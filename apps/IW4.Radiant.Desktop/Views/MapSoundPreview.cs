@@ -177,7 +177,7 @@ internal sealed class MapSoundPreview : IDisposable
             {
                 voice.Player?.Pause();
             }
-            Publish(!_enabled ? "Map sounds off · use Sounds above the camera." : "Map sounds paused while you listen to one sound.");
+            Publish(!_enabled ? "Map sounds off · choose Preview → Map sounds." : "Map sounds paused while you listen to one sound.");
             return;
         }
         if (_sourceDirectory is null)

@@ -215,7 +215,7 @@ void main()
     vec3 sunCoordinate = vec3(0.0);
     vec2 sunDepthGradient = vec2(0.0);
     vec3 localReceiverPlane = vec3(0.0);
-    if (uLit)
+    if (uLit && !uWaterPreview)
     {
         sunCoordinate = (uSunViewProjection * vec4(vPosition, 1.0)).xyz * 0.5 + 0.5;
         vec3 receiverPlane = cross(dFdx(sunCoordinate), dFdy(sunCoordinate));
@@ -225,7 +225,7 @@ void main()
     }
     // Alpha and cubic clipping may discard neighboring fragments; resolve the
     // tangent frame while derivatives are still defined for the whole quad.
-    vec3 previewNormal = materialNormal();
+    vec3 previewNormal = !uWaterPreview && (uLit || uCompiledLightmapMode == 3) ? materialNormal() : vec3(0.0);
     if (uCubicClip && any(greaterThan(abs(vPosition - uCubicClipCenter), vec3(uCubicClipDistance))))
         discard;
     vec4 surface = uTextured && uIgnoreVertexColor ? vec4(1.0) : vColor;
@@ -291,11 +291,11 @@ void main()
     applyMaterialAlpha(surface.a);
     vec3 color = uLinearCapture ? surface.rgb * surface.rgb : surface.rgb;
     vec3 normal = previewNormal;
-    vec3 viewDirection = normalize(uEye - vPosition);
-    float specularMap = uHasMaterialSpecularMap ? texture(uMaterialSpecularMap, vTexCoord).r : 0.0;
-    vec3 specularLighting = vec3(0.0);
     if (uLit)
     {
+        vec3 viewDirection = uHasMaterialSpecularMap ? normalize(uEye - vPosition) : vec3(0.0);
+        float specularMap = uHasMaterialSpecularMap ? texture(uMaterialSpecularMap, vTexCoord).r : 0.0;
+        vec3 specularLighting = vec3(0.0);
         vec3 illumination = vec3(0.25 * uSunAmbientScale);
         if (uSunEnabled)
         {
@@ -305,8 +305,11 @@ void main()
                 float visibility = sunVisibility(sunCoordinate, sunDepthGradient);
                 illumination += uSunColor * diffuse * visibility;
                 // Broad editor highlight; the native exponent is not recovered.
-                vec3 halfDirection = normalize(uSunDirection + viewDirection);
-                specularLighting += uSunColor * pow(max(dot(normal, halfDirection), 0.0), 32.0) * visibility;
+                if (uHasMaterialSpecularMap)
+                {
+                    vec3 halfDirection = normalize(uSunDirection + viewDirection);
+                    specularLighting += uSunColor * pow(max(dot(normal, halfDirection), 0.0), 32.0) * visibility;
+                }
             }
         }
         for (int i = 0; i < uLightCount; i++)
@@ -353,9 +356,12 @@ void main()
                 continue;
             float visibility = shadowVisibility(i, -toLight, lightPositionRadius.w, diffuse, localReceiverPlane);
             illumination += lightColorExponent.rgb * attenuation * diffuse * visibility;
-            vec3 halfDirection = normalize(toLight / max(distanceToLight, 0.0001) + viewDirection);
-            specularLighting += lightColorExponent.rgb * attenuation *
-                pow(max(dot(normal, halfDirection), 0.0), 32.0) * visibility;
+            if (uHasMaterialSpecularMap)
+            {
+                vec3 halfDirection = normalize(toLight / max(distanceToLight, 0.0001) + viewDirection);
+                specularLighting += lightColorExponent.rgb * attenuation *
+                    pow(max(dot(normal, halfDirection), 0.0), 32.0) * visibility;
+            }
         }
         color *= illumination;
         if (uHasMaterialSpecularMap) color += specularMap * specularLighting;

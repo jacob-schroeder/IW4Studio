@@ -158,6 +158,16 @@ internal sealed class SceneRenderer
     internal bool HasRenderingError { get; private set; }
     internal bool HasAnimatedWater { get; private set; }
     internal bool HasVisibleAnimatedWater { get; private set; }
+    internal bool PreviewWater
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            _sceneDirty = true;
+        }
+    }
     internal bool HasPendingTextures => _materialTextures.HasPendingTextures || _destructiblePreparation is not null;
     internal bool HasActiveFxPreview => _fxPreview is not null;
     internal bool HasPlayingFxPreview => _fxPreview?.IsPlaying == true || _fxTransitionClock.IsRunning;
@@ -175,6 +185,29 @@ internal sealed class SceneRenderer
         _mapFxPreviews.All(item => item.Preview.IsFinished);
     internal string? MapFxPreviewNotice => _mapFxPreviewNotice;
     internal event EventHandler? StatusChanged;
+
+    internal bool PreviewLighting
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (_compiledPreview is null) RefreshScene();
+        }
+    }
+
+    internal bool PreviewMaterialShaders
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (!value) _materialTextures.DropPendingMaterialMaps();
+            _reflectionsDirty = true;
+        }
+    }
 
     internal void RefreshScene() => _sceneDirty = true;
     internal void PreviewLightInfluence(MapEntity source) => _lightInfluencePreviewSources.Add(source);
@@ -589,7 +622,7 @@ internal sealed class SceneRenderer
 
     internal unsafe void Render(PixelSize size, int framebuffer, Matrix4x4 viewProjection, Vector3 eye,
         EditorSession session,
-        Func<string, MaterialSource?>? resolveMaterial, bool previewLighting, FilmPreview filmPreview, FogPreview fogPreview,
+        Func<string, MaterialSource?>? resolveMaterial, FilmPreview filmPreview, FogPreview fogPreview,
         bool showWalkPlayer, double walkPlayerSeconds, Vector3 walkForward,
         float horizontalMotionAmount, bool running)
     {
@@ -597,6 +630,7 @@ internal sealed class SceneRenderer
             return;
         try
         {
+            bool previewLighting = PreviewLighting && _compiledPreview is null;
             SyncWalkPlayer(gl, showWalkPlayer);
             MapDocument document = session.Scene.Document;
             XModelSource? destructibleModel = _compiledPreview is not null || session.Scene.DestructiblePreviewEntity is null
@@ -660,7 +694,7 @@ internal sealed class SceneRenderer
                 _sceneDirty = true;
                 UploadScene(gl, session, resolveMaterial);
             }
-            if (_compiledPreview is null)
+            if (previewLighting)
                 _lighting.UpdateSweep(gl, session.LightSweepPreviewEntity, session.LightSweepPreviewSeconds);
             byte walkSunIndex = showWalkPlayer ? _stages?.SunIndexAt(eye) ?? (byte)1 : (byte)1;
             // A Stage can contain the player without owning any visible geometry.
@@ -676,14 +710,18 @@ internal sealed class SceneRenderer
                     resolveMaterial, _materialTextures, _lineTexture);
                 _shadowsDirty = false;
             }
-            var visibleWater = new List<string>();
-            foreach (string material in _waterMaterials)
-                if (!_waterMaterialBounds.TryGetValue(material, out var bounds) ||
-                    Contains(bounds, eye) || IntersectsClip(bounds, viewProjection))
-                    visibleWater.Add(material);
-            HasVisibleAnimatedWater = visibleWater.Count != 0;
-            _water.Update(gl, _reflectionsDirty && !session.DeferPreviewLighting ? _waterMaterials : visibleWater,
-                resolveMaterial);
+            HasVisibleAnimatedWater = false;
+            if (HasAnimatedWater)
+            {
+                var visibleWater = new List<string>();
+                foreach (string material in _waterMaterials)
+                    if (!_waterMaterialBounds.TryGetValue(material, out var bounds) ||
+                        Contains(bounds, eye) || IntersectsClip(bounds, viewProjection))
+                        visibleWater.Add(material);
+                _water.Update(gl, _reflectionsDirty && !session.DeferPreviewLighting ? _waterMaterials : visibleWater,
+                    resolveMaterial);
+                HasVisibleAnimatedWater = visibleWater.Count != 0;
+            }
             if (_compiledPreview is null && HasAnimatedWater && !session.DeferPreviewLighting &&
                 (_reflectionsDirty || _reflectionLighting != previewLighting))
             {
@@ -718,13 +756,16 @@ internal sealed class SceneRenderer
             gl.Uniform1(_linearCaptureLocation, 0);
             gl.Uniform1(_compiledLightmapModeLocation, 0);
             gl.Uniform1(_fogEnabledLocation, 0);
-            gl.Uniform3(_fogColorLocation, fogPreview.Color.X, fogPreview.Color.Y, fogPreview.Color.Z);
-            gl.Uniform1(_fogStartLocation, fogPreview.StartDistance);
-            gl.Uniform1(_fogDensityLocation, MathF.Log(2) / fogPreview.HalfDistance);
-            gl.Uniform1(_fogMaxOpacityLocation, fogPreview.MaxOpacity);
-            _lighting.Bind(gl, _shadows.IsAvailable);
+            if (fogPreview.Enabled)
+            {
+                gl.Uniform3(_fogColorLocation, fogPreview.Color.X, fogPreview.Color.Y, fogPreview.Color.Z);
+                gl.Uniform1(_fogStartLocation, fogPreview.StartDistance);
+                gl.Uniform1(_fogDensityLocation, MathF.Log(2) / fogPreview.HalfDistance);
+                gl.Uniform1(_fogMaxOpacityLocation, fogPreview.MaxOpacity);
+            }
+            _lighting.Bind(gl, previewLighting && _shadows.IsAvailable);
             _shadows.Bind(gl);
-            _sunlight.Bind(gl, _lineTexture, enabled: _compiledPreview is null);
+            _sunlight.Bind(gl, _lineTexture, enabled: previewLighting);
             gl.BindVertexArray(_vertexArray);
             gl.ActiveTexture(TextureUnit.Texture0);
             gl.BindTexture(TextureTarget.Texture2D, _lineTexture);
@@ -785,7 +826,7 @@ internal sealed class SceneRenderer
             gl.DrawArrays(PrimitiveType.Lines, _axesStart, (uint)_axesCount);
             gl.Uniform1(_cubicClipLocation, 0);
             gl.DrawArrays(PrimitiveType.Lines, _leakPathStart, (uint)_leakPathCount);
-            if (_compiledPreview is null) _water.RenderUnderwater(gl, eye);
+            if (PreviewWater && _compiledPreview is null) _water.RenderUnderwater(gl, eye);
             if (showWalkPlayer && _walkPlayer is not null && !_walkPlayerFailed)
             {
                 try { RenderWalkPlayer(gl, size, eye, walkForward, previewLighting, walkSunIndex,
@@ -825,12 +866,12 @@ internal sealed class SceneRenderer
                 DrawFilmPreview(gl, size, framebuffer, filmPreview);
             string?[] notices = _compiledPreview is not null
                 ? [_fxPreviewNotice, _mapFxPreviewNotice, _materialTextures.Error, _skies.Notice,
-                    _water.Notice, _reflections.Notice, _compiledWaterNotice,
+                    PreviewWater ? _water.Notice : null, PreviewWater ? _reflections.Notice : null, _compiledWaterNotice,
                     _compiledModelFailures.Count == 0 ? null : "Compiled models unavailable: " +
                         string.Join("; ", _compiledModelFailures.Select(item => $"{item.Key}: {item.Value}")),
                     _walkPlayerNotice]
                 : [session.Scene.Notice, _fxPreviewNotice, _mapFxPreviewNotice, _materialTextures.Error,
-                    _skies.Notice, _water.Notice,
+                    _skies.Notice, PreviewWater ? _water.Notice : null,
                     HasAnimatedWater ? _reflections.Notice : null,
                     previewLighting ? _lighting.GetNotice(_sunlight.IsAvailable) : null,
                     previewLighting ? _shadows.Notice : null, previewLighting ? _sunlight.Notice : null,
@@ -937,7 +978,7 @@ internal sealed class SceneRenderer
         gl.Uniform1(_hasWaterReflectionLocation, 0);
         gl.Uniform1(_litLocation, previewLighting ? 1 : 0);
         gl.Uniform1(_texturedLocation, 1);
-        _sunlight.Bind(gl, _lineTexture, sunIndex, enabled: _compiledPreview is null);
+        _sunlight.Bind(gl, _lineTexture, sunIndex, enabled: previewLighting);
         gl.Uniform3(_eyeLocation, eye.X, eye.Y, eye.Z);
         gl.ColorMask(true, true, true, false);
         gl.DepthMask(true);
@@ -1508,7 +1549,7 @@ internal sealed class SceneRenderer
     private void RenderSurfaces(GL gl, Func<string, MaterialSource?>? resolveMaterial, bool previewLighting,
         bool previewAlpha, Vector3 eye, Matrix4x4 viewProjection, bool transparent, bool capture = false)
     {
-        if (_compiledPreview is null) _sunlight.Bind(gl, _lineTexture);
+        if (previewLighting) _sunlight.Bind(gl, _lineTexture);
         var textures = new Dictionary<string, uint>(StringComparer.Ordinal);
         MapEntity? drawnOwner = null;
         void UseOwner(MapEntity? owner)
@@ -1522,7 +1563,7 @@ internal sealed class SceneRenderer
             if (batch.Owner is { } owner && (capture || !_physicsVisible.Contains(owner))) continue;
             MaterialSurfaceState state = _surfaceStates[batch.Material];
             MaterialSource? source = resolveMaterial?.Invoke(batch.Material);
-            bool water = source?.IsWater == true &&
+            bool water = PreviewWater && source?.IsWater == true &&
                 (_compiledPreview is null || IsSupportedCompiledWater(source));
             bool drawTransparent = previewAlpha && (state.IsBlended || !state.DepthWrite);
             if (drawTransparent != transparent) continue;
@@ -1550,7 +1591,8 @@ internal sealed class SceneRenderer
             }
             SceneMaterialDrawing.Apply(gl, previewAlpha ? state : OpaquePreview(state),
                 _alphaTestLocation, _premultiplyAlphaLocation, _ignoreVertexColorLocation);
-            if (_compiledPreview is not null) gl.Uniform1(_ignoreVertexColorLocation, 0);
+            if (_compiledPreview is not null)
+                gl.Uniform1(_ignoreVertexColorLocation, !PreviewWater && source?.IsWater == true ? 1 : 0);
             BindCompiledLightmap(gl, _compiledPreview?.LightingAt(batch.Start) ??
                 (CompiledBspPreview.NoLightmap, (byte)0));
             gl.BindTexture(TextureTarget.Texture2D, texture);
@@ -1613,7 +1655,7 @@ internal sealed class SceneRenderer
                 if (material != triangle.Material)
                 {
                     MaterialSource? source = resolveMaterial?.Invoke(triangle.Material);
-                    bool water = source?.IsWater == true &&
+                    bool water = PreviewWater && source?.IsWater == true &&
                         (_compiledPreview is null || IsSupportedCompiledWater(source));
                     SceneMaterialDrawing.Apply(gl, _surfaceStates[triangle.Material], _alphaTestLocation, _premultiplyAlphaLocation, _ignoreVertexColorLocation);
                     if (_compiledPreview is not null) gl.Uniform1(_ignoreVertexColorLocation, 0);
@@ -1723,6 +1765,12 @@ internal sealed class SceneRenderer
 
     private void BindOptionalSamplers(GL gl)
     {
+        if (!PreviewMaterialShaders)
+        {
+            gl.Uniform1(_hasMaterialNormalLocation, 0);
+            gl.Uniform1(_hasMaterialSpecularLocation, 0);
+            gl.Uniform1(_hasMaterialDetailLocation, 0);
+        }
         // Drivers validate active samplers even when their shader branches are disabled.
         // Start with complete textures; feature-specific binds replace these before drawing.
         gl.ActiveTexture(TextureUnit.Texture3);
@@ -1800,9 +1848,9 @@ internal sealed class SceneRenderer
         gl.Uniform1(_cubicClipLocation, 0);
         gl.Uniform1(_linearCaptureLocation, 1);
         gl.Uniform1(_fogEnabledLocation, 0);
-        _lighting.Bind(gl, _shadows.IsAvailable);
+        _lighting.Bind(gl, previewLighting && _shadows.IsAvailable);
         _shadows.Bind(gl);
-        _sunlight.Bind(gl, _lineTexture);
+        _sunlight.Bind(gl, _lineTexture, enabled: previewLighting);
         gl.ActiveTexture(TextureUnit.Texture0);
         gl.BindVertexArray(_vertexArray);
         gl.FrontFace(FrontFaceDirection.Ccw);
@@ -1838,6 +1886,7 @@ internal sealed class SceneRenderer
     {
         Vector3 tint = source?.ColorTint ?? Vector3.One;
         gl.Uniform3(_colorTintLocation, tint.X, tint.Y, tint.Z);
+        if (!PreviewMaterialShaders) return;
         gl.ActiveTexture(TextureUnit.Texture10);
         uint normal = _materialTextures.GetMapTexture(gl, source?.NormalMap);
         gl.BindTexture(TextureTarget.Texture2D, normal != 0 ? normal : _lineTexture);
@@ -1909,7 +1958,7 @@ internal sealed class SceneRenderer
         ClearCompiledLightmaps(gl);
         _stages = null;
         _stageLightingNotice = null;
-        if (MapSunProperties.TryRead(session.Scene.Document.World, out MapSunProperties? worldSun, out _) &&
+        if (PreviewLighting && MapSunProperties.TryRead(session.Scene.Document.World, out MapSunProperties? worldSun, out _) &&
             worldSun is not null)
             try { _stages = MapStageLighting.Read(session.Scene.Document); }
             catch (Exception exception) when (exception is InvalidDataException or NotSupportedException or ArgumentException)
@@ -1917,7 +1966,8 @@ internal sealed class SceneRenderer
                 _stageLightingNotice = $"Stage lighting preview unavailable: {exception.Message}";
             }
         var scene = new SceneGeometry(session.Scene, session.TransformMode, session.Tool, resolveMaterial,
-            LeakPath, LeakPointIndex, _fxPreviewOutlinesMarkers || _mapFxPreviews.Count != 0, _stages);
+            LeakPath, LeakPointIndex, _fxPreviewOutlinesMarkers || _mapFxPreviews.Count != 0, PreviewWater,
+            _stages is { SunCount: > 1 } ? _stages : null);
         _destructibleRanges.Clear();
         _destructibleRanges.AddRange(scene.DestructibleRanges);
         _destructibleOutlines.Clear();
@@ -1936,7 +1986,7 @@ internal sealed class SceneRenderer
         _lightInfluencePreviewSources.Clear();
         _transformPreviewDelta = Matrix4x4.Identity;
         _transformPreviewDirty = false;
-        if (!session.DeferPreviewLighting) _lighting.Update(gl, session.Scene);
+        if (PreviewLighting && !session.DeferPreviewLighting) _lighting.Update(gl, session.Scene);
         _batches.Clear();
         _batches.AddRange(scene.Batches);
         _surfaceBatches.Clear();
@@ -1948,38 +1998,35 @@ internal sealed class SceneRenderer
                 _surfaceBatchBounds.Remove((batch.Start, batch.Count, batch.WireStart, batch.WireCount));
         _usedSunIndices.Clear();
         _usedSunIndices.Add(1);
-        foreach (var batch in _surfaceBatches)
-            for (int index = batch.Start; index < batch.Start + batch.Count; index += 3)
-                _usedSunIndices.Add(scene.Vertices[index].SunIndex);
-        foreach (var batch in scene.PhysicsBatches)
-            for (int index = batch.Start; index < batch.Start + batch.Count; index += 3)
-                _usedSunIndices.Add(scene.Vertices[index].SunIndex);
-        if (_stages is not null)
-            foreach (var (entity, model) in _foliagePreview)
-            {
-                var (minimum, maximum) = model.Bounds;
-                _usedSunIndices.Add(_stages.SunIndexAt(Vector3.Transform(
-                    minimum * 0.5f + maximum * 0.5f, XModelGeometry.Transform(entity))));
-            }
         _drawBatches.Clear();
         _drawBatches.AddRange(_surfaceBatches.Select(batch => ((MapEntity?)null, batch.Material,
             batch.Start, batch.Count, batch.WireStart, batch.WireCount)));
         _drawBatches.AddRange(scene.PhysicsBatches.Select(batch => ((MapEntity?)batch.Owner, batch.Material,
             batch.Start, batch.Count, batch.WireStart, batch.WireCount)));
         _sourceSunRanges.Clear();
-        foreach (var batch in _drawBatches)
+        if (_stages is { SunCount: > 1 })
         {
-            int end = batch.Start + batch.Count;
-            for (int start = batch.Start; start < end;)
+            foreach (var batch in _drawBatches)
             {
-                byte sunIndex = scene.Vertices[start].SunIndex;
-                int next = start + 3;
-                while (next < end && scene.Vertices[next].SunIndex == sunIndex) next += 3;
-                _sourceSunRanges.Add((start, next, sunIndex));
-                start = next;
+                int end = batch.Start + batch.Count;
+                for (int start = batch.Start; start < end;)
+                {
+                    byte sunIndex = scene.Vertices[start].SunIndex;
+                    int next = start + 3;
+                    while (next < end && scene.Vertices[next].SunIndex == sunIndex) next += 3;
+                    _usedSunIndices.Add(sunIndex);
+                    _sourceSunRanges.Add((start, next, sunIndex));
+                    start = next;
+                }
+            }
+            _sourceSunRanges.Sort((left, right) => left.Start.CompareTo(right.Start));
+            foreach (var (entity, model) in _foliagePreview)
+            {
+                var (minimum, maximum) = model.Bounds;
+                _usedSunIndices.Add(_stages.SunIndexAt(Vector3.Transform(
+                    minimum * 0.5f + maximum * 0.5f, XModelGeometry.Transform(entity))));
             }
         }
-        _sourceSunRanges.Sort((left, right) => left.Start.CompareTo(right.Start));
         _physicsOutlines.Clear();
         _physicsOutlines.AddRange(scene.PhysicsOutlines);
         _physicsBounds.Clear();
@@ -1991,7 +2038,7 @@ internal sealed class SceneRenderer
         {
             MaterialSource? source = resolveMaterial?.Invoke(batch.Material);
             MaterialSurfaceState state = source?.Surface ?? MaterialSurfaceState.Opaque;
-            if (source?.IsWater == true)
+            if (PreviewWater && source?.IsWater == true)
             {
                 HasAnimatedWater = true;
                 _waterMaterials.Add(batch.Material);
@@ -1999,21 +2046,28 @@ internal sealed class SceneRenderer
                     Source = GfxBlend.SourceAlpha, Destination = GfxBlend.InverseSourceAlpha, DepthWrite = true,
                     CullFace = GfxCullFace.None, AlphaTest = null, SortKey = (int)WaterMaterialAuthoring.SurfaceSortKey };
             }
+            else if (source?.IsWater == true)
+                state = OpaquePreview(state) with { CullFace = GfxCullFace.None, AlphaTest = null };
             _surfaceStates.TryAdd(batch.Material, state);
         }
         _water.RemoveUnused(gl, _waterMaterials);
-        _water.SetVolumes(session.Scene.Document.World.Brushes.Where(brush =>
-            brush.Faces.Count != 0 && brush.Faces.All(face => resolveMaterial?.Invoke(face.Material)?.IsWater == true))
-            .Select(brush => (brush, resolveMaterial?.Invoke(brush.Faces
-                .OrderByDescending(face => face.Normal.Z)
-                .ThenBy(face => face.Material, StringComparer.Ordinal)
-                .First().Material))));
+        if (PreviewWater)
+            _water.SetVolumes(session.Scene.Document.World.Brushes.Where(brush =>
+                brush.Faces.Count != 0 && brush.Faces.All(face => resolveMaterial?.Invoke(face.Material)?.IsWater == true))
+                .Select(brush => (brush, resolveMaterial?.Invoke(brush.Faces
+                    .OrderByDescending(face => face.Normal.Z)
+                    .ThenBy(face => face.Material, StringComparer.Ordinal)
+                    .First().Material))));
+        else _water.SetVolumes([]);
         if (!HasAnimatedWater) _reflections.Reload(gl);
         _probeOrigins.Clear();
-        _probeOrigins.Add(new GfxReflectionProbe(0, 0, 0));
-        foreach (MapEntity entity in session.Scene.Document.Entities)
-            if (entity.ClassName == "reflection_probe" && entity.TryGetOrigin(out Vector3 origin))
-                _probeOrigins.Add(new GfxReflectionProbe(origin.X, origin.Y, origin.Z));
+        if (HasAnimatedWater)
+        {
+            _probeOrigins.Add(new GfxReflectionProbe(0, 0, 0));
+            foreach (MapEntity entity in session.Scene.Document.Entities)
+                if (entity.ClassName == "reflection_probe" && entity.TryGetOrigin(out Vector3 origin))
+                    _probeOrigins.Add(new GfxReflectionProbe(origin.X, origin.Y, origin.Z));
+        }
         _waterProbes.Clear();
         _waterDrawRanges.Clear();
         _compiledWaterDrawBatches.Clear();
@@ -2082,14 +2136,16 @@ internal sealed class SceneRenderer
         _waterMaterialBounds.Clear();
         foreach (var batch in _surfaceBatches)
         {
-            MaterialSource? source = resolveMaterial?.Invoke(batch.Material);
-            float height = source?.Ocean?.Height ?? 0;
             bool water = _waterMaterials.Contains(batch.Material);
+            if (!water && !PreviewLighting) continue;
+            MaterialSource? source = resolveMaterial?.Invoke(batch.Material);
+            if (!water && (source?.IsSky == true || source?.IsWater == true)) continue;
+            float height = water ? source?.Ocean?.Height ?? 0 : 0;
             for (int index = batch.Start; index < batch.Start + batch.Count; index++)
             {
                 Vector3 position = data[index].Position;
                 Vector3 extent = new Vector3(height * data[index].Color.X);
-                if (source?.IsSky != true && !water)
+                if (!water)
                 {
                     _surfaceBounds = _surfaceBounds is { } bounds
                         ? (Vector3.Min(bounds.Min, position - extent), Vector3.Max(bounds.Max, position + extent))
@@ -2131,7 +2187,7 @@ internal sealed class SceneRenderer
             if (!_lightInfluenceRanges.TryGetValue(source, out var range)) return false;
             var vertices = new List<SceneVertex>(range.Count);
             SceneGeometry.AddLightInfluence(vertices, scene, source);
-            if (!_lighting.UpdateInfluence(gl, scene, source)) return false;
+            if (PreviewLighting && !_lighting.UpdateInfluence(gl, scene, source)) return false;
             if (!UploadPreviewRange(gl, range, vertices)) return false;
         }
         _lightInfluencePreviewSources.Clear();
@@ -2295,9 +2351,12 @@ internal sealed class SceneRenderer
         foreach (var batch in _surfaceBatches)
         {
             MaterialSource? source = resolveMaterial?.Invoke(batch.Material);
-            _surfaceStates.TryAdd(batch.Material,
-                source?.Surface ?? MaterialSurfaceState.Opaque);
+            MaterialSurfaceState state = source?.Surface ?? MaterialSurfaceState.Opaque;
+            if (!PreviewWater && source?.IsWater == true)
+                state = OpaquePreview(state) with { CullFace = GfxCullFace.None, AlphaTest = null };
+            _surfaceStates.TryAdd(batch.Material, state);
             if (source?.IsWater != true) continue;
+            if (!PreviewWater) continue;
             if (!IsSupportedCompiledWater(source)) { unsupportedWater.Add(batch.Material); continue; }
             if (!_waterMaterials.Contains(batch.Material, StringComparer.Ordinal))
                 _waterMaterials.Add(batch.Material);

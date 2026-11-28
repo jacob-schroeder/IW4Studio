@@ -28,7 +28,7 @@
         }
       ],
       "tips": [
-        "Use the camera FX toggle to preview map effects. Trigger keys must be unique, including those inside prefabs."
+        "Use Preview → Map FX above the camera to preview map effects. Trigger keys must be unique, including those inside prefabs."
       ]
     },
     {
@@ -53,12 +53,12 @@
       "title": "Tune global fog",
       "steps": [
         {
-          "title": "Open camera fog controls",
-          "text": "Use the fog button above the camera, enable fog, and set start distance, half distance, maximum opacity, and color. Review any field error before building."
+          "title": "Open global fog controls",
+          "text": "In the Environment inspector, choose Fog settings… and enable fog. Set start distance, half distance, maximum opacity, and color. Review any field error before building."
         }
       ],
       "tips": [
-        "Camera fog is an approximation of the in-game result."
+        "Preview → Fog is a camera approximation of the in-game result."
       ]
     }
   ],

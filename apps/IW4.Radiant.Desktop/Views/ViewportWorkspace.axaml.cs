@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -86,7 +87,7 @@ public partial class ViewportWorkspace : UserControl
         UpdateFilmPreview();
         FogColor.PreserveColorScale = true;
         FogColor.SelectedColor = MapFogProperties.Default.Color;
-        FogColor.SelectedColorChanged += UpdateFogDraft;
+        FogColor.SelectedColorChanged += () => UpdateFogDraft();
         foreach (var field in new[] { FogStart, FogHalfDistance, FogMaxOpacity })
         {
             field.LostFocus += (_, _) => FinishFogEdit();
@@ -152,7 +153,15 @@ public partial class ViewportWorkspace : UserControl
         }
         _compiledPreviewVisible = preview is not null;
         CameraView.CompiledPreview = preview;
+        if (preview is not null)
+        {
+            CloseFogSettings();
+            FilmPreviewPanel.IsVisible = false;
+        }
         PreviewLights.IsEnabled = preview is null;
+        ToolTip.SetTip(PreviewLights, preview is null
+            ? "Preview sunlight, point and spot lights with shadows"
+            : "Compiled BSP uses its baked lighting and shadows");
         if (preview is null && _activeBeforeCompiledPreview is { } active)
         {
             _activeView = active;
@@ -275,7 +284,17 @@ public partial class ViewportWorkspace : UserControl
     {
         if (_dialogs?.BlocksInput == true || _compiledPreviewVisible) return;
         ShowCamera();
-        FogToggle.IsChecked = true;
+        FilmPreviewPanel.IsVisible = false;
+        FogPreviewPanel.IsVisible = true;
+    }
+
+    internal void ShowFilmSettings()
+    {
+        if (_dialogs?.BlocksInput == true || _compiledPreviewVisible) return;
+        ShowCamera();
+        CloseFogSettings();
+        FilmPreviewPanel.IsVisible = true;
+        FilmBrightness.Focus();
     }
 
     internal void CyclePlane() => ShowGrid((OrthoPlane)(((int)_activeGrid.Plane + 1) % GridViews.Count));
@@ -383,6 +402,31 @@ public partial class ViewportWorkspace : UserControl
         if (CameraView is not null) CameraView.PreviewLighting = PreviewLights.IsChecked == true;
     }
 
+    private void CameraPreview_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_dialogs?.BlocksInput == true)
+        {
+            CameraPreviewButton.IsChecked = false;
+            return;
+        }
+        if (CameraPreviewButton.IsChecked == true) FlyoutBase.ShowAttachedFlyout(CameraPreviewButton);
+        else FlyoutBase.GetAttachedFlyout(CameraPreviewButton)?.Hide();
+    }
+
+    private void CameraPreview_Closed(object? sender, EventArgs e) => CameraPreviewButton.IsChecked = false;
+
+    private void PreviewFog_Changed(object? sender, RoutedEventArgs e) => UpdateFogDraft(applyToMap: false);
+
+    private void PreviewWater_Changed(object? sender, RoutedEventArgs e)
+    {
+        if (CameraView is not null) CameraView.PreviewWater = PreviewWater.IsChecked == true;
+    }
+
+    private void PreviewMaterialShaders_Changed(object? sender, RoutedEventArgs e)
+    {
+        if (CameraView is not null) CameraView.PreviewMaterialShaders = PreviewMaterialShaders.IsChecked == true;
+    }
+
     internal void EnablePreviewLights()
     {
         if (CameraView.CompiledPreview is not null) return;
@@ -390,21 +434,10 @@ public partial class ViewportWorkspace : UserControl
         CameraView.PreviewLighting = true;
     }
 
-    private void FilmPanel_Changed(object? sender, RoutedEventArgs e)
+    private void CloseFogSettings()
     {
-        if (FilmPreviewPanel is not null)
-            FilmPreviewPanel.IsVisible = FilmToggle.IsChecked == true;
-        if (FilmToggle.IsChecked == true && FogToggle is not null)
-            FogToggle.IsChecked = false;
-    }
-
-    private void FogPanel_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (FogToggle.IsChecked != true) FinishFogEdit();
-        if (FogPreviewPanel is not null)
-            FogPreviewPanel.IsVisible = FogToggle.IsChecked == true;
-        if (FogToggle.IsChecked == true && FilmToggle is not null)
-            FilmToggle.IsChecked = false;
+        FinishFogEdit();
+        FogPreviewPanel.IsVisible = false;
     }
 
     private void FogEnabled_Changed(object? sender, RoutedEventArgs e)
@@ -431,9 +464,6 @@ public partial class ViewportWorkspace : UserControl
         }
         finally { _updatingFog = false; }
         FogControls.IsEnabled = properties is not null;
-        CameraView.FogAdjustment = properties is { } authored
-            ? new FogPreview(true, authored.Color, authored.StartDistance, authored.HalfDistance, authored.MaxOpacity)
-            : FogPreview.Disabled;
         UpdateFogDraft();
     }
 
@@ -460,19 +490,18 @@ public partial class ViewportWorkspace : UserControl
         return true;
     }
 
-    private void UpdateFogDraft()
+    private void UpdateFogDraft(bool applyToMap = true)
     {
         if (_updatingFog || CameraView is null || FogError is null) return;
         bool valid = TryGetFogDraft(out MapFogProperties? draft, out string? draftError);
         string? error = _fogSourceError ?? draftError;
-        if (valid && error is null && _fogSession is not null && _dialogs?.BlocksInput != true)
+        if (applyToMap && valid && error is null && _fogSession is not null && _dialogs?.BlocksInput != true)
             TryApplyFogDraft(out error);
         FogError.Text = error;
         FogError.IsVisible = error is not null;
-        if (valid && error is null)
-            CameraView.FogAdjustment = draft is { } values
-                ? new FogPreview(true, values.Color, values.StartDistance, values.HalfDistance, values.MaxOpacity)
-                : FogPreview.Disabled;
+        CameraView.FogAdjustment = valid && error is null && PreviewFog.IsChecked == true && draft is { } values
+            ? new FogPreview(true, values.Color, values.StartDistance, values.HalfDistance, values.MaxOpacity)
+            : FogPreview.Disabled;
     }
 
     internal bool TryApplyFogDraft(out string? error)
@@ -507,6 +536,8 @@ public partial class ViewportWorkspace : UserControl
         return true;
     }
 
+    private void PreviewFilm_Changed(object? sender, RoutedEventArgs e) => UpdateFilmPreview();
+
     private void FilmReset_Click(object? sender, RoutedEventArgs e)
     {
         _updatingFilm = true;
@@ -527,9 +558,10 @@ public partial class ViewportWorkspace : UserControl
         FilmBrightnessValue.Text = $"{FilmBrightness.Value:+0.00;-0.00;0.00}";
         FilmContrastValue.Text = $"{FilmContrast.Value:0.00}×";
         FilmDesaturationValue.Text = $"{FilmDesaturation.Value:P0}";
-        CameraView.FilmAdjustment = new FilmPreview((float)FilmBrightness.Value, (float)FilmContrast.Value,
-            (float)FilmDesaturation.Value, DisplayTint(FilmLightTint.SelectedColor),
-            DisplayTint(FilmDarkTint.SelectedColor));
+        CameraView.FilmAdjustment = PreviewFilm.IsChecked == true
+            ? new FilmPreview((float)FilmBrightness.Value, (float)FilmContrast.Value,
+                (float)FilmDesaturation.Value, DisplayTint(FilmLightTint.SelectedColor), DisplayTint(FilmDarkTint.SelectedColor))
+            : FilmPreview.Neutral;
     }
 
     private static Vector3 DisplayTint(Vector3 linear) => new(
@@ -537,8 +569,8 @@ public partial class ViewportWorkspace : UserControl
         MathF.Sqrt(Math.Clamp(linear.Y, 0, 1)),
         MathF.Sqrt(Math.Clamp(linear.Z, 0, 1)));
 
-    private void CloseFilm_Click(object? sender, RoutedEventArgs e) => FilmToggle.IsChecked = false;
-    private void CloseFog_Click(object? sender, RoutedEventArgs e) => FogToggle.IsChecked = false;
+    private void CloseFilm_Click(object? sender, RoutedEventArgs e) => FilmPreviewPanel.IsVisible = false;
+    private void CloseFog_Click(object? sender, RoutedEventArgs e) => CloseFogSettings();
 
     private void Labels_Changed(object? sender, SelectionChangedEventArgs e)
     {

@@ -41,12 +41,14 @@ internal sealed class SceneGeometry
 
     internal SceneGeometry(EditorScene editor, TransformMode transformMode, EditorTool tool,
         Func<string, MaterialSource?>? resolveMaterial, LeakPath? leakPath, int leakPointIndex,
-        bool outlineFxMarkers, MapStageLighting? stages = null)
+        bool outlineFxMarkers, bool previewWater, MapStageLighting? stages = null)
     {
         MapDocument document = editor.Document;
         WaterShoreGeometry? shore = null;
-        var staticBrushes = document.Entities.Where(entity => entity.ClassName is "worldspawn" or "func_group")
-            .SelectMany(entity => entity.Brushes).ToHashSet();
+        var staticBrushes = previewWater
+            ? document.Entities.Where(entity => entity.ClassName is "worldspawn" or "func_group")
+                .SelectMany(entity => entity.Brushes).ToHashSet()
+            : null;
         EditorSelection selection = editor.Selection;
         var selectedObjects = selection.WholeObjects();
         var selectedFaces = selection.Items.OfType<BrushFaceSelection>().Select(face => face.Face).ToHashSet();
@@ -106,18 +108,16 @@ internal sealed class SceneGeometry
                 var geometry = GetMaterialGeometry(polygon.Face.Material, physicsOwner);
                 int start = geometry.Triangles.Count, wireStart = geometry.Lines.Count;
                 IReadOnlyList<(Vector3 A, Vector3 B)>? contacts = null;
-                if (source?.IsWater == true && staticBrushes.Contains(brush))
+                bool water = previewWater && source?.IsWater == true;
+                if (water && staticBrushes?.Contains(brush) == true)
                 {
                     shore ??= new WaterShoreGeometry(document, name => resolveMaterial?.Invoke(name));
                     contacts = shore.Contacts(polygon);
                 }
                 AddPolygon(polygon, geometry.Triangles, Vector3.One, selected ? highlight : null, geometry.Lines,
                     ownerOutlines,
-                    source?.Ocean, contacts);
-                Vector3 center = polygon.Vertices.Aggregate(Vector3.Zero, (sum, vertex) => sum + vertex) /
-                    polygon.Vertices.Length;
-                StampSun(geometry.Triangles, start, stages?.SunIndexAt(center) ?? (byte)1);
-                geometry.Surfaces.Add((start, geometry.Triangles.Count - start, center));
+                    previewWater ? source?.Ocean : null, contacts);
+                RecordSurface(polygon, geometry.Triangles, geometry.Surfaces, start, water, Vector3.Zero);
                 if (moving) selectedMaterialRanges.Add((polygon.Face.Material, start,
                     geometry.Triangles.Count - start, wireStart, geometry.Lines.Count - wireStart, polygon.Face));
             }
@@ -375,8 +375,15 @@ internal sealed class SceneGeometry
         LeakPathCount = all.Count - LeakPathStart;
         Vertices = all.ToArray();
 
-        static void StampSun(List<SceneVertex> vertices, int start, byte sunIndex)
+        void RecordSurface(MapPolygon polygon, List<SceneVertex> vertices,
+            List<(int Start, int Count, Vector3 Center)> surfaces, int start, bool water, Vector3 offset)
         {
+            if (!water && stages is null) return;
+            Vector3 center = polygon.Vertices.Aggregate(Vector3.Zero, (sum, vertex) => sum + vertex) /
+                polygon.Vertices.Length + offset;
+            if (water) surfaces.Add((start, vertices.Count - start, center));
+            byte sunIndex = stages?.SunIndexAt(center) ?? (byte)1;
+            if (sunIndex == 1) return; // Scene vertices start with the world sun.
             for (int index = start; index < vertices.Count; index++)
                 vertices[index] = vertices[index].WithSunIndex(sunIndex);
         }
@@ -416,7 +423,8 @@ internal sealed class SceneGeometry
                 SceneVertex vertex = geometry.Triangles[index];
                 geometry.Triangles[index] = new SceneVertex(vertex.Position + offset, vertex.Normal, vertex.Uv, vertex.Color);
             }
-            MaterialSurfaceState surface = resolveMaterial?.Invoke(pane.Face.Material)?.Surface ?? MaterialSurfaceState.Opaque;
+            MaterialSource? source = resolveMaterial?.Invoke(pane.Face.Material);
+            MaterialSurfaceState surface = source?.Surface ?? MaterialSurfaceState.Opaque;
             if (surface.CullFace != GfxCullFace.None)
                 for (int index = start; index < end; index += 3)
                     for (int corner = 2; corner >= 0; corner--)
@@ -424,11 +432,7 @@ internal sealed class SceneGeometry
                         SceneVertex vertex = geometry.Triangles[index + corner];
                         geometry.Triangles.Add(new SceneVertex(vertex.Position, -vertex.Normal, vertex.Uv, vertex.Color));
                     }
-            Vector3 center = pane.Vertices.Aggregate(Vector3.Zero, (sum, vertex) => sum + vertex) /
-                pane.Vertices.Length + offset;
-            StampSun(geometry.Triangles, start, stages?.SunIndexAt(center) ?? (byte)1);
-            geometry.Surfaces.Add((start, geometry.Triangles.Count - start,
-                center));
+            RecordSurface(pane, geometry.Triangles, geometry.Surfaces, start, previewWater && source?.IsWater == true, offset);
             for (int index = 0; index < pane.Vertices.Length; index++)
                 AddLine(geometry.Lines, pane.Vertices[index] + offset,
                     pane.Vertices[(index + 1) % pane.Vertices.Length] + offset, wireColor);

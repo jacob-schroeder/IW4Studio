@@ -126,6 +126,7 @@ public partial class MainWindow
         };
         Workspace.MapSoundsPreviewChanged += enabled =>
         {
+            RefreshMapAudioDependencies();
             RefreshMapSoundPreview();
             SetStatus(enabled ? "Placed sounds preview on. Move the camera near a sound marker to hear it."
                 : "Placed sounds preview off.");
@@ -325,7 +326,7 @@ public partial class MainWindow
         bool finished = Workspace.Camera.IsMapFxPreviewFinished;
         string? notice = Workspace.Camera.MapFxPreviewNotice;
         Workspace.SetMapFxPlaybackState(active, paused, finished);
-        string message = !Workspace.MapFxEnabled ? "Map FX off · use FX above the camera." :
+        string message = !Workspace.MapFxEnabled ? "Map FX off · choose Preview → Map FX above the camera." :
             Workspace.FxBrowser.SourceDirectory is null ? "Choose a library to preview map FX." :
             _mapFxEmitters.Length == 0 ? "No visible FX markers in this map." :
             !active ? "Map FX unavailable · see details." : finished ? "Map FX finished · replay above the camera." :
@@ -530,6 +531,7 @@ public partial class MainWindow
         if (source?.Water is not { } water) return null;
         return new MaterialSource(definition.Name, source.ImagePath, source.IsSky, source.SamplerState)
         {
+            WaterFallback = source.WaterFallback,
             TechniqueSet = source.TechniqueSet,
             Water = WaterMaterialAuthoring.CreateWater(water, definition),
             Ocean = definition.Ocean,

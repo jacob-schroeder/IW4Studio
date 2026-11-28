@@ -59,6 +59,13 @@ internal sealed class SceneMaterialTextures
             _pending.Remove(material);
     }
 
+    internal void DropPendingMaterialMaps()
+    {
+        // Auxiliary maps use a material name followed by a NUL and the channel name.
+        foreach (string key in _pending.Keys.Where(key => key.Contains('\0')).ToArray())
+            _pending.Remove(key);
+    }
+
     internal void ForgetHandles()
     {
         CancelPending();
@@ -99,7 +106,7 @@ internal sealed class SceneMaterialTextures
             }
             else
             {
-                _pending.Add(material, source);
+                _pending.Add(material, source.WaterFallback is { HasPreviewImage: true } fallback ? fallback : source);
                 return GetFallbackTexture(gl);
             }
         }
@@ -161,7 +168,7 @@ internal sealed class SceneMaterialTextures
             fixed (byte* address = pixels)
                 gl.TexImage2D(TextureTarget.Texture2D, 0, InternalFormat.Rgba8, (uint)size.Width, (uint)size.Height,
                     0, Silk.NET.OpenGL.PixelFormat.Rgba, PixelType.UnsignedByte, address);
-            if (material.Contains('\0'))
+            if (source.Name.Contains('\0'))
             {
                 MaterialSamplerState state = source.SamplerState;
                 bool nearest = (state & MaterialSamplerState.FilterMask) is

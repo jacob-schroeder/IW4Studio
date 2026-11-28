@@ -20,6 +20,7 @@ internal sealed record MaterialSource(
     internal MaterialSource? NormalMap { get; init; }
     internal MaterialSource? SpecularMap { get; init; }
     internal MaterialSource? DetailMap { get; init; }
+    internal MaterialSource? WaterFallback { get; init; }
     internal Vector2 DetailScale { get; init; } = Vector2.One;
     internal string TechniqueSetBasename => Path.GetFileName(TechniqueSet);
     internal bool UsesVertexColor => TechniqueSetBasename.StartsWith("wc_", StringComparison.Ordinal);

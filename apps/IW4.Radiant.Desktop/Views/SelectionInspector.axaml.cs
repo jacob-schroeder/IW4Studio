@@ -26,9 +26,13 @@ public partial class SelectionInspector : UserControl
     internal event Action? WaterAppearanceRequested;
     internal event Action? CompleteWaterVolumeRequested;
     internal event Action? FogSettingsRequested;
+    internal event Action? FilmSettingsRequested;
 
     private void FogSettings_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         FogSettingsRequested?.Invoke();
+
+    private void FilmSettings_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        FilmSettingsRequested?.Invoke();
 
     internal void ShowTool(EditorTool tool)
     {

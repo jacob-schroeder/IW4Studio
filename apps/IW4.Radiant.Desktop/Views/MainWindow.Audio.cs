@@ -21,7 +21,7 @@ public partial class MainWindow
 
     private void RefreshMapAudioDependencies()
     {
-        string? root = Workspace.SoundBrowser.SourceDirectory;
+        string? root = Workspace.MapSoundsEnabled ? Workspace.SoundBrowser.SourceDirectory : null;
         var dependencies = new HashSet<(string Name, SoundEmitterSettings Settings)>();
         if (root is not null)
         {

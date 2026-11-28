@@ -37,6 +37,7 @@ public partial class MainWindow : Window
         Inspector.WaterAppearanceRequested += ApplyWaterVolume;
         Inspector.CompleteWaterVolumeRequested += CompleteWaterVolume;
         Inspector.FogSettingsRequested += Workspace.ShowFogSettings;
+        Inspector.FilmSettingsRequested += Workspace.ShowFilmSettings;
         Workspace.InitializeActions(_dialogs, FinishGestures);
         Workspace.InitializeFogActions(_session);
         Workspace.LayoutChanged += RefreshLayoutControls;

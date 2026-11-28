@@ -53,7 +53,8 @@ internal static class MaterialCatalog
             (string? colorMap, bool isSky, MaterialWater? water, Vector4 waterColor, Vector4 envMapParms, Vector3 colorTint,
                 MaterialSamplerState samplerState, MaterialSurfaceState surface, MaterialGameFlags gameFlags,
                 MaterialSurfaceTypeBits surfaceTypeBits, string techniqueSet) material;
-            try { material = ReadMaterial(path); }
+            MaterialSource? waterFallback;
+            try { material = ReadMaterial(path, name, imageRoot, out waterFallback); }
             catch (Exception exception) when (exception is NotSupportedException ||
                 includeUnavailable && exception is IOException or InvalidDataException or JsonException)
             {
@@ -74,7 +75,7 @@ internal static class MaterialCatalog
                     SourceDirectory = root,
                     SourceImage = hasSource && !isSky && water is null && colorMap is not null
                         ? (Path.GetDirectoryName(imageRoot) ?? imageRoot, colorMap) : null,
-                    Water = water, WaterColor = waterColor, EnvMapParms = envMapParms, ColorTint = colorTint,
+                    Water = water, WaterFallback = waterFallback, WaterColor = waterColor, EnvMapParms = envMapParms, ColorTint = colorTint,
                     Surface = surface, GameFlags = gameFlags,
                     SurfaceTypeBits = surfaceTypeBits, TechniqueSet = techniqueSet,
                     NormalMap = previewMaps.Normal, SpecularMap = previewMaps.Specular,
@@ -122,7 +123,7 @@ internal static class MaterialCatalog
         string materialPath = Path.Combine(root, "materials", $"{name}.json");
         if (!File.Exists(materialPath)) return null;
         var (colorMap, isSky, water, waterColor, envMapParms, colorTint, samplerState, surface, gameFlags,
-            surfaceTypeBits, techniqueSet) = ReadMaterial(materialPath);
+            surfaceTypeBits, techniqueSet) = ReadMaterial(materialPath, name, Path.Combine(root, "images"), out var waterFallback);
         bool hasSource = false;
         string? imagePath = colorMap is null ? null : ResolveImage(colorMap, out hasSource);
         if (imagePath is null && !hasSource && !isSky && water is null) return null;
@@ -131,7 +132,7 @@ internal static class MaterialCatalog
         {
             SourceDirectory = root,
             SourceImage = hasSource && !isSky && water is null && colorMap is not null ? (root, colorMap) : null,
-            Water = water, WaterColor = waterColor, EnvMapParms = envMapParms, ColorTint = colorTint, Surface = surface,
+            Water = water, WaterFallback = waterFallback, WaterColor = waterColor, EnvMapParms = envMapParms, ColorTint = colorTint, Surface = surface,
             GameFlags = gameFlags, SurfaceTypeBits = surfaceTypeBits, TechniqueSet = techniqueSet,
             NormalMap = previewMaps.Normal, SpecularMap = previewMaps.Specular,
             DetailMap = previewMaps.Detail, DetailScale = previewMaps.DetailScale,
@@ -174,48 +175,7 @@ internal static class MaterialCatalog
                     name.GetString() != role ||
                     !texture.TryGetProperty("image", out JsonElement image) || image.ValueKind != JsonValueKind.String)
                     continue;
-                string? imageName = image.GetString();
-                if (string.IsNullOrWhiteSpace(imageName)) return null;
-                string candidate = imageName.Replace('*', '_').Replace('\\', '/');
-                if (Path.IsPathRooted(candidate) || candidate.Split('/').Any(part => part is "" or "." or ".."))
-                    return null;
-                string full = Path.Combine(imageRoot, candidate);
-                bool hasSource = File.Exists(full + ".image.json");
-                string? imagePath = ImageExtensions.Select(extension => full + extension).FirstOrDefault(File.Exists);
-                if (imagePath is null && !hasSource) return null;
-                MaterialSamplerState state = ImagePreviewSampler;
-                if (texture.TryGetProperty("samplerState", out JsonElement sampler) &&
-                    sampler.ValueKind == JsonValueKind.Object)
-                {
-                    string? filter = sampler.TryGetProperty("filter", out JsonElement filterValue) &&
-                        filterValue.ValueKind == JsonValueKind.String ? filterValue.GetString() : null;
-                    string? mipMap = sampler.TryGetProperty("mipMap", out JsonElement mipValue) &&
-                        mipValue.ValueKind == JsonValueKind.String ? mipValue.GetString() : null;
-                    state = filter switch
-                    {
-                        "nearest" => MaterialSamplerState.FilterNearest,
-                        "linear" => MaterialSamplerState.FilterLinear,
-                        "aniso2x" => MaterialSamplerState.FilterAnisotropic2X,
-                        "aniso4x" => MaterialSamplerState.FilterAnisotropic4X,
-                        _ => MaterialSamplerState.FilterDisabled
-                    };
-                    state |= mipMap switch
-                    {
-                        "nearest" => MaterialSamplerState.MipMapNearest,
-                        "linear" => MaterialSamplerState.MipMapLinear,
-                        _ => MaterialSamplerState.MipMapDisabled
-                    };
-                    if (sampler.TryGetProperty("clampU", out JsonElement clampU) && clampU.ValueKind == JsonValueKind.True)
-                        state |= MaterialSamplerState.ClampU;
-                    if (sampler.TryGetProperty("clampV", out JsonElement clampV) && clampV.ValueKind == JsonValueKind.True)
-                        state |= MaterialSamplerState.ClampV;
-                    if (sampler.TryGetProperty("clampW", out JsonElement clampW) && clampW.ValueKind == JsonValueKind.True)
-                        state |= MaterialSamplerState.ClampW;
-                }
-                return new MaterialSource(materialName + "\0" + role, imagePath ?? "", false, state)
-                {
-                    SourceImage = hasSource ? (Path.GetDirectoryName(imageRoot) ?? imageRoot, imageName) : null
-                };
+                return ReadPreviewTexture(texture, materialName, imageRoot, role);
             }
             return null;
         }
@@ -233,10 +193,57 @@ internal static class MaterialCatalog
         return (Find("normalMap"), Find("specularMap"), Find("detailMap"), detailScale);
     }
 
+    private static MaterialSource? ReadPreviewTexture(JsonElement texture, string materialName, string imageRoot, string role)
+    {
+        if (!texture.TryGetProperty("image", out JsonElement image) || image.ValueKind != JsonValueKind.String ||
+            image.GetString() is not { } imageName || string.IsNullOrWhiteSpace(imageName)) return null;
+        string candidate = imageName.Replace('*', '_').Replace('\\', '/');
+        if (Path.IsPathRooted(candidate) || candidate.Split('/').Any(part => part is "" or "." or ".."))
+            return null;
+        string full = Path.Combine(imageRoot, candidate);
+        bool hasSource = File.Exists(full + ".image.json");
+        string? imagePath = ImageExtensions.Select(extension => full + extension).FirstOrDefault(File.Exists);
+        if (imagePath is null && !hasSource) return null;
+        MaterialSamplerState state = ImagePreviewSampler;
+        if (texture.TryGetProperty("samplerState", out JsonElement sampler) &&
+            sampler.ValueKind == JsonValueKind.Object)
+        {
+            string? filter = sampler.TryGetProperty("filter", out JsonElement filterValue) &&
+                filterValue.ValueKind == JsonValueKind.String ? filterValue.GetString() : null;
+            string? mipMap = sampler.TryGetProperty("mipMap", out JsonElement mipValue) &&
+                mipValue.ValueKind == JsonValueKind.String ? mipValue.GetString() : null;
+            state = filter switch
+            {
+                "nearest" => MaterialSamplerState.FilterNearest,
+                "linear" => MaterialSamplerState.FilterLinear,
+                "aniso2x" => MaterialSamplerState.FilterAnisotropic2X,
+                "aniso4x" => MaterialSamplerState.FilterAnisotropic4X,
+                _ => MaterialSamplerState.FilterDisabled
+            };
+            state |= mipMap switch
+            {
+                "nearest" => MaterialSamplerState.MipMapNearest,
+                "linear" => MaterialSamplerState.MipMapLinear,
+                _ => MaterialSamplerState.MipMapDisabled
+            };
+            if (sampler.TryGetProperty("clampU", out JsonElement clampU) && clampU.ValueKind == JsonValueKind.True)
+                state |= MaterialSamplerState.ClampU;
+            if (sampler.TryGetProperty("clampV", out JsonElement clampV) && clampV.ValueKind == JsonValueKind.True)
+                state |= MaterialSamplerState.ClampV;
+            if (sampler.TryGetProperty("clampW", out JsonElement clampW) && clampW.ValueKind == JsonValueKind.True)
+                state |= MaterialSamplerState.ClampW;
+        }
+        return new MaterialSource(materialName + "\0" + role, imagePath ?? "", false, state)
+        {
+            SourceImage = hasSource ? (Path.GetDirectoryName(imageRoot) ?? imageRoot, imageName) : null
+        };
+    }
+
     private static (string? Image, bool IsSky, MaterialWater? Water, Vector4 WaterColor, Vector4 EnvMapParms, Vector3 ColorTint, MaterialSamplerState SamplerState,
         MaterialSurfaceState Surface, MaterialGameFlags GameFlags, MaterialSurfaceTypeBits SurfaceTypeBits,
-        string TechniqueSet) ReadMaterial(string path)
+        string TechniqueSet) ReadMaterial(string path, string materialName, string imageRoot, out MaterialSource? waterFallback)
     {
+        waterFallback = null;
         try
         {
             using var stream = File.OpenRead(path);
@@ -316,6 +323,8 @@ internal static class MaterialCatalog
                     gameFlags != (MaterialGameFlags.NoMarks | MaterialGameFlags.HasReflection))
                     throw new NotSupportedException($"Material '{path}': the supported native water profile requires the proven Water surface type and 0x14 game flags.");
                 water = ReadWaterMap(nativeWaterMap);
+                if (colorMap is { } fallback)
+                    waterFallback = ReadPreviewTexture(fallback, materialName, imageRoot, "colorMap");
                 waterColor = ReadConstant("waterColor", Vector4.Zero, required: true);
                 envMapParms = ReadConstant("envMapParms", Vector4.Zero, required: true);
             }

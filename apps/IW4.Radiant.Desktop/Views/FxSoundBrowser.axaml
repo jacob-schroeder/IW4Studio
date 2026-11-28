@@ -46,7 +46,7 @@
             <TextBlock x:Name="SourceText" Text="Choose the raw library" Classes="caption"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock x:Name="MapPreviewStateText" Classes="caption" IsVisible="False"
-                       Text="Map sounds off · use Sounds above the camera." TextTrimming="CharacterEllipsis" />
+                       Text="Map sounds off · choose Preview → Map sounds." TextTrimming="CharacterEllipsis" />
             <TextBlock x:Name="ResultText" Classes="caption" Text="Use the same raw library as Build PS3 map."
                        TextTrimming="CharacterEllipsis" />
         </StackPanel>

@@ -191,7 +191,7 @@
                     <views:OrganizationInspector x:Name="Organization" Margin="12" />
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="EnvironmentTab" ToolTip.Tip="Environment · sunlight and skies" AutomationProperties.Name="Environment">
+            <TabItem x:Name="EnvironmentTab" ToolTip.Tip="Environment · sunlight, skies, fog, and film" AutomationProperties.Name="Environment">
                 <TabItem.Header>
                     <materialIcons:MaterialIcon Kind="WeatherSunny" Width="16" Height="16" />
                 </TabItem.Header>
@@ -201,6 +201,7 @@
                             <Button Content="Fog settings…" Click="FogSettings_Click" HorizontalAlignment="Stretch" />
                             <TextBlock Text="Saved with the map" Classes="caption" />
                         </StackPanel>
+                        <Button Content="Film settings…" Click="FilmSettings_Click" HorizontalAlignment="Stretch" />
                         <views:SunlightInspector x:Name="Sunlight" />
                         <Separator />
                         <views:SkyInspector x:Name="Skies" />

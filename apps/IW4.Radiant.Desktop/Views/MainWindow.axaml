@@ -76,7 +76,7 @@
                 <MenuItem Header="Problems and output" Click="Console_Click" />
                 <MenuItem Header="Map _Scripts…" Click="MapScripts_Click" />
                 <MenuItem Header="Show / hide inspector" Click="Inspector_Click" />
-                <MenuItem Header="Environment · sunlight and skies" Click="Environment_Click" />
+                <MenuItem Header="Environment · sunlight, skies, fog, and film" Click="Environment_Click" />
                 <MenuItem Header="Camera preview">
                     <MenuItem x:Name="CubicClipMenu" Header="_Cubic clipping" ToggleType="CheckBox" Click="CubicClip_Click" />
                     <MenuItem x:Name="CubicClipNearMenu" Header="Decrease clipping distance" Tag="-1" Click="CubicClipDistance_Click" />
@@ -257,7 +257,7 @@
                 <ToggleButton x:Name="InspectorButton" Classes="toolbarButton" Click="Inspector_Click" ToolTip.Tip="Show / hide inspector" AutomationProperties.Name="Show inspector">
                     <materialIcons:MaterialIcon Kind="TuneVariant" Width="16" Height="16" />
                 </ToggleButton>
-                <Button Classes="toolbarButton" Click="Environment_Click" ToolTip.Tip="Environment · sunlight and skies" AutomationProperties.Name="Environment">
+                <Button Classes="toolbarButton" Click="Environment_Click" ToolTip.Tip="Environment · sunlight, skies, fog, and film" AutomationProperties.Name="Environment">
                     <materialIcons:MaterialIcon Kind="WeatherSunny" Width="16" Height="16" />
                 </Button>
                </StackPanel>

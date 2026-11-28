@@ -10,62 +10,67 @@
         <Border x:Name="CameraPanel" Classes="viewportPanel" Grid.Column="2">
             <Grid RowDefinitions="34,*">
                 <Border Classes="panelHeader">
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="7,0,2,0">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="7,0,2,0">
                         <TextBlock Text="Camera" VerticalAlignment="Center" />
-                        <ToggleButton x:Name="FilmToggle" Grid.Column="1" Classes="viewportAction" Margin="0,0,3,0"
-                                      IsCheckedChanged="FilmPanel_Changed" ToolTip.Tip="Film preview controls · Adjust the camera image only; changes are not saved or baked."
-                                      AutomationProperties.Name="Film preview controls">
-                            <icons:MaterialIcon Kind="Filmstrip" Width="16" Height="16" />
+                        <ToggleButton x:Name="CameraPreviewButton" Grid.Column="1" Classes="viewportAction" Content="Preview"
+                                      Width="NaN" MinWidth="56" Padding="6,0" Margin="0,0,5,0"
+                                      Click="CameraPreview_Click" ToolTip.Tip="Choose what the camera previews"
+                                      AutomationProperties.Name="Camera preview controls">
+                            <FlyoutBase.AttachedFlyout>
+                                <Flyout Placement="Bottom" Closed="CameraPreview_Closed">
+                                    <StackPanel Spacing="6" MinWidth="190" Margin="4">
+                                        <TextBlock Text="Camera preview" Classes="panelTitle" Margin="0,0,0,3" />
+                                        <CheckBox x:Name="PreviewFog" Content="Fog" IsCheckedChanged="PreviewFog_Changed"
+                                                  ToolTip.Tip="Show map fog in the camera. Edit it in Environment → Fog settings." />
+                                        <CheckBox x:Name="PreviewFilm" Content="Film" IsCheckedChanged="PreviewFilm_Changed"
+                                                  ToolTip.Tip="Show the current Environment → Film settings in the camera" />
+                                        <CheckBox x:Name="PreviewLights" Content="Lighting &amp; shadows"
+                                                  IsCheckedChanged="PreviewLights_Changed"
+                                                  ToolTip.Tip="Preview sunlight, point and spot lights with shadows" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <CheckBox x:Name="MapFxToggle" Content="Map FX" IsCheckedChanged="MapFx_Changed"
+                                                      ToolTip.Tip="Show placed supported effects in the camera. This preview does not edit the map." />
+                                            <StackPanel x:Name="MapFxTransport" Orientation="Horizontal" Spacing="3" IsVisible="False">
+                                                <Button x:Name="MapFxPauseButton" Classes="viewportAction" Width="28" IsEnabled="False"
+                                                        Click="MapFxPause_Click" ToolTip.Tip="Pause placed FX preview"
+                                                        AutomationProperties.Name="Pause placed FX preview">
+                                                    <Grid>
+                                                        <icons:MaterialIcon x:Name="MapFxPauseIcon" Kind="PauseCircleOutline" Width="16" Height="16" />
+                                                        <icons:MaterialIcon x:Name="MapFxResumeIcon" Kind="PlayCircleOutline" Width="16" Height="16" IsVisible="False" />
+                                                    </Grid>
+                                                </Button>
+                                                <Button x:Name="MapFxRestartButton" Classes="viewportAction" Width="28" IsEnabled="False"
+                                                        Click="MapFxRestart_Click" ToolTip.Tip="Restart placed FX preview"
+                                                        AutomationProperties.Name="Restart placed FX preview">
+                                                    <icons:MaterialIcon Kind="Restart" Width="16" Height="16" />
+                                                </Button>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <CheckBox x:Name="MapSoundsToggle" Content="Map sounds" IsCheckedChanged="MapSounds_Changed"
+                                                  ToolTip.Tip="Hear nearby placed sounds by camera distance and direction. Listen temporarily pauses map audio. Supported loaded sounds on macOS." />
+                                        <CheckBox x:Name="PreviewMaterialShaders" Content="Material shaders" IsCheckedChanged="PreviewMaterialShaders_Changed"
+                                                  ToolTip.Tip="Show normal, specular and detail maps on lit materials. Animated water has its own switch." />
+                                        <CheckBox x:Name="PreviewWater" Content="Animated water" IsCheckedChanged="PreviewWater_Changed"
+                                                  ToolTip.Tip="Show waves and reflections. Turn off to use the water material’s editor texture." />
+                                    </StackPanel>
+                                </Flyout>
+                            </FlyoutBase.AttachedFlyout>
                         </ToggleButton>
-                        <ToggleButton x:Name="FogToggle" Grid.Column="2" Classes="viewportAction" Margin="0,0,3,0"
-                                      IsCheckedChanged="FogPanel_Changed" ToolTip.Tip="Edit global fog saved in the map. Camera preview approximates the in-game result."
-                                      AutomationProperties.Name="Global fog controls">
-                            <icons:MaterialIcon Kind="WeatherFog" Width="16" Height="16" />
-                        </ToggleButton>
-                        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="3" Margin="0,0,3,0">
-                            <ToggleButton x:Name="MapFxToggle" Classes="viewportAction" Content="FX" Width="36"
-                                          IsCheckedChanged="MapFx_Changed" ToolTip.Tip="Show placed supported effects in the camera. This preview does not edit the map."
-                                          AutomationProperties.Name="Preview placed effects (FX)" />
-                            <StackPanel x:Name="MapFxTransport" Orientation="Horizontal" Spacing="3" IsVisible="False">
-                                <Button x:Name="MapFxPauseButton" Classes="viewportAction" Width="28" IsEnabled="False"
-                                        Click="MapFxPause_Click" ToolTip.Tip="Pause placed FX preview"
-                                        AutomationProperties.Name="Pause placed FX preview">
-                                    <Grid>
-                                        <icons:MaterialIcon x:Name="MapFxPauseIcon" Kind="PauseCircleOutline" Width="16" Height="16" />
-                                        <icons:MaterialIcon x:Name="MapFxResumeIcon" Kind="PlayCircleOutline" Width="16" Height="16" IsVisible="False" />
-                                    </Grid>
-                                </Button>
-                                <Button x:Name="MapFxRestartButton" Classes="viewportAction" Width="28" IsEnabled="False"
-                                        Click="MapFxRestart_Click" ToolTip.Tip="Restart placed FX preview"
-                                        AutomationProperties.Name="Restart placed FX preview">
-                                    <icons:MaterialIcon Kind="Restart" Width="16" Height="16" />
-                                </Button>
-                            </StackPanel>
-                        </StackPanel>
-                        <ToggleButton x:Name="MapSoundsToggle" Grid.Column="4" Classes="viewportAction" Margin="0,0,3,0"
-                                      IsCheckedChanged="MapSounds_Changed" ToolTip.Tip="Preview placed sounds · Hear nearby sounds by camera distance and direction. Listen temporarily pauses map audio. Supported loaded sounds on macOS."
-                                      AutomationProperties.Name="Preview placed sounds">
-                            <icons:MaterialIcon Kind="VolumeHigh" Width="16" Height="16" />
-                        </ToggleButton>
-                        <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="2">
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
                         <ToggleButton x:Name="EditorCamera" Classes="viewportAction" Content="Editor" Width="48"
                                       IsCheckedChanged="EditorCamera_Changed" ToolTip.Tip="Orbit and edit the map" AutomationProperties.Name="Editor camera" />
                         <ToggleButton x:Name="FlyCamera" Classes="viewportAction" Content="Fly" Width="42" Margin="0,0,5,0"
                                       IsCheckedChanged="FlyCamera_Changed" ToolTip.Tip="Fly through the map: WASD to move, Q/E down/up, right-drag to look, Shift for speed. Escape returns to orbit."
                                       AutomationProperties.Name="Fly camera" />
                         </StackPanel>
-                        <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="3" Margin="0,0,5,0">
+                        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="3" Margin="0,0,5,0">
                             <ToggleButton x:Name="WalkCamera" Classes="viewportAction" Content="Walk" Width="48"
                                           IsCheckedChanged="WalkCamera_Changed" AutomationProperties.Name="Player walk preview" />
                             <Button x:Name="ResetWalkCamera" Classes="viewportAction" Content="Reset" Width="48" IsVisible="False"
                                     Click="ResetWalkCamera_Click" ToolTip.Tip="Return to the walk entry position (R)"
                                     AutomationProperties.Name="Reset player walk position" />
                         </StackPanel>
-                        <ToggleButton x:Name="PreviewLights" Grid.Column="7" Classes="viewportAction" IsChecked="True"
-                                      IsCheckedChanged="PreviewLights_Changed" ToolTip.Tip="Preview sunlight, point and spot lights with shadows" AutomationProperties.Name="Preview lights">
-                            <icons:MaterialIcon Kind="LightbulbOutline" Width="16" Height="16" />
-                        </ToggleButton>
-                        <Button Grid.Column="8" Classes="viewportAction" Tag="0" Click="Maximize_Click" ToolTip.Tip="Maximize / restore camera (Ctrl/Cmd+Space)" AutomationProperties.Name="Maximize or restore camera">
+                        <Button Grid.Column="4" Classes="viewportAction" Tag="0" Click="Maximize_Click" ToolTip.Tip="Maximize / restore camera (Ctrl/Cmd+Space)" AutomationProperties.Name="Maximize or restore camera">
                             <icons:MaterialIcon Kind="Fullscreen" Width="16" Height="16" />
                         </Button>
                     </Grid>
@@ -115,12 +120,12 @@
                         <Grid RowDefinitions="Auto,*">
                             <Border Padding="12,8,12,10" BorderBrush="#30343B" BorderThickness="0,0,0,1">
                                 <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="4">
-                                    <TextBlock Text="Film · camera preview" Classes="panelTitle" VerticalAlignment="Center" />
+                                    <TextBlock Text="Film settings" Classes="panelTitle" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                                        <Button Content="Reset" Click="FilmReset_Click" AutomationProperties.Name="Reset film preview" />
-                                        <Button Classes="viewportAction" Content="×" Click="CloseFilm_Click" AutomationProperties.Name="Close film preview" />
+                                        <Button Content="Reset" Click="FilmReset_Click" AutomationProperties.Name="Reset film settings" />
+                                        <Button Classes="viewportAction" Content="×" Click="CloseFilm_Click" AutomationProperties.Name="Close film settings" />
                                     </StackPanel>
-                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="Temporary · not saved with the map"
+                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="Turn on Preview → Film to see your adjustments in the camera."
                                                Classes="caption" TextWrapping="Wrap" />
                                 </Grid>
                             </Border>
@@ -130,15 +135,15 @@
                                     <Grid ColumnDefinitions="74,*,30" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="4" RowSpacing="8">
                                         <TextBlock Text="Brightness" Classes="fieldLabel" />
                                         <Slider x:Name="FilmBrightness" Grid.Column="1" Minimum="-1" Maximum="1" Value="0"
-                                                AutomationProperties.Name="Film preview brightness" />
+                                                AutomationProperties.Name="Film settings brightness" />
                                         <TextBlock x:Name="FilmBrightnessValue" Grid.Column="2" Classes="caption" VerticalAlignment="Center" HorizontalAlignment="Right" />
                                         <TextBlock Grid.Row="1" Text="Contrast" Classes="fieldLabel" />
                                         <Slider x:Name="FilmContrast" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="4" Value="1"
-                                                AutomationProperties.Name="Film preview contrast" />
+                                                AutomationProperties.Name="Film settings contrast" />
                                         <TextBlock x:Name="FilmContrastValue" Grid.Row="1" Grid.Column="2" Classes="caption" VerticalAlignment="Center" HorizontalAlignment="Right" />
                                         <TextBlock Grid.Row="2" Text="Desaturation" Classes="fieldLabel" />
                                         <Slider x:Name="FilmDesaturation" Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" Value="0"
-                                                AutomationProperties.Name="Film preview desaturation" />
+                                                AutomationProperties.Name="Film settings desaturation" />
                                         <TextBlock x:Name="FilmDesaturationValue" Grid.Row="2" Grid.Column="2" Classes="caption" VerticalAlignment="Center" HorizontalAlignment="Right" />
                                     </Grid>
                                     <Expander Header="Color tint" HorizontalContentAlignment="Stretch">

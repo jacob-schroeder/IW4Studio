@@ -34,7 +34,6 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
     private bool? _paintSelecting;
     private ContextMenu? _objectMenu;
     internal bool PhysicsContextMenuOpen => PhysicsPlacementActive && _objectMenu?.IsOpen == true;
-    private bool _previewLighting = true;
     private FilmPreview _filmPreview = FilmPreview.Neutral;
     private FogPreview _fogPreview = FogPreview.Disabled;
     private bool _flyMode;
@@ -100,7 +99,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
             _session = value;
             if (_session is not null)
             {
-                _session.LightSweepPreviewAvailable = _previewLighting && CompiledPreview is null;
+                _session.LightSweepPreviewAvailable = PreviewLighting && CompiledPreview is null;
                 _session.TransformPreviewChanged += OnTransformPreviewChanged;
                 _session.LightInfluencePreviewChanged += OnLightInfluencePreviewChanged;
                 _session.LightSweepPlaybackChanged += OnLightSweepPlaybackChanged;
@@ -132,10 +131,10 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
 
     internal bool PreviewLighting
     {
-        get => _previewLighting;
+        get => _renderer.PreviewLighting;
         set
         {
-            _previewLighting = value;
+            _renderer.PreviewLighting = value;
             if (_session is { } session)
             {
                 session.LightSweepPreviewAvailable = value && CompiledPreview is null;
@@ -143,6 +142,16 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
             }
             RequestNextFrameRendering();
         }
+    }
+    internal bool PreviewMaterialShaders
+    {
+        get => _renderer.PreviewMaterialShaders;
+        set { _renderer.PreviewMaterialShaders = value; RequestNextFrameRendering(); }
+    }
+    internal bool PreviewWater
+    {
+        get => _renderer.PreviewWater;
+        set { _renderer.PreviewWater = value; RequestNextFrameRendering(); }
     }
     internal CompiledBspPreview? CompiledPreview
     {
@@ -615,7 +624,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
         double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         var size = new PixelSize(Math.Max(1, (int)(Bounds.Width * scaling)), Math.Max(1, (int)(Bounds.Height * scaling)));
         _renderer.Render(size, framebuffer, _navigation.ViewProjection((float)size.Width / size.Height), _navigation.Eye,
-            session, ResolveMaterial, CompiledPreview is null && PreviewLighting, FilmAdjustment, FogAdjustment,
+            session, ResolveMaterial, FilmAdjustment, FogAdjustment,
             WalkMode && ShowWalkPlayer, _walkPlayerSeconds,
             _navigation.Forward, _walkPlayerMotionAmount, _walkPlayerRunning);
         NotifyFxPreviewStatusChanged(fxWasActive, previousFxNotice);

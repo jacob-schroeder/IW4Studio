@@ -35,7 +35,7 @@
         },
         {
           "title": "Review preview",
-          "text": "Enable Sounds above the camera to hear placed emitters; use Reset to discard sound overrides when defaults are preferable."
+          "text": "Choose Preview → Map sounds above the camera to hear placed emitters. Use Reset to restore the default sound settings."
         }
       ],
       "tips": [

@@ -77,8 +77,8 @@ public partial class FxSoundBrowser : UserControl
         PreviewButton.Classes.Set("compact", IsSoundBrowser);
         MapPreviewStateText.IsVisible = true;
         MapPreviewStateText.Text = IsSoundBrowser
-            ? "Map sounds off · use Sounds above the camera."
-            : "Map FX off · use FX above the camera.";
+            ? "Map sounds off · choose Preview → Map sounds."
+            : "Map FX off · choose Preview → Map FX.";
         ChooseSourceButton.Click += async (_, _) => await ChooseSourceAsync(owner);
         SearchBox.TextChanged += (_, _) => FilterAssets();
         AssetList.SelectionChanged += (_, _) => ShowSelected();
