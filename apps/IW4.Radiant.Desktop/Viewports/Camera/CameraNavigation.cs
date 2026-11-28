@@ -8,6 +8,7 @@ internal sealed class CameraNavigation
     internal const float ZoomSensitivity = 0.14f;
     private const float FieldOfView = MathF.PI / 3;
     private const float MinimumOrbitDistance = 0.05f;
+    private const float LinearZoomDistance = 4;
     private Vector3 _target;
     private float _yaw = -MathF.PI * 0.3f, _pitch = MathF.PI * 0.22f, _distance = 1024;
 
@@ -26,8 +27,9 @@ internal sealed class CameraNavigation
         }
     }
 
-    internal Vector3 Eye => _target + EyeOffset;
-    internal Vector3 Forward => ViewAxes().Forward;
+    internal Vector3 Eye => _target - Forward * _distance;
+    internal Vector3 Forward => new(-MathF.Cos(_pitch) * MathF.Cos(_yaw),
+        -MathF.Cos(_pitch) * MathF.Sin(_yaw), -MathF.Sin(_pitch));
     internal Vector3 Right => ViewAxes().Right;
     internal Vector3 Target => _target;
     internal float NearPlane => Math.Clamp(_distance * 0.01f, 0.001f, 0.5f);
@@ -38,7 +40,7 @@ internal sealed class CameraNavigation
     internal void RestorePose((Vector3 Target, float Yaw, float Pitch, float Distance) pose) =>
         (_target, _yaw, _pitch, _distance) = pose;
 
-    internal void SetEye(Vector3 eye) => _target = eye - EyeOffset;
+    internal void SetEye(Vector3 eye) => _target = eye + Forward * _distance;
 
     internal void EnterPlayerView(Vector3 eye, float? heading)
     {
@@ -51,9 +53,6 @@ internal sealed class CameraNavigation
         SetEye(eye);
     }
 
-    private Vector3 EyeOffset => _distance * new Vector3(MathF.Cos(_pitch) * MathF.Cos(_yaw),
-        MathF.Cos(_pitch) * MathF.Sin(_yaw), MathF.Sin(_pitch));
-
     internal Matrix4x4 ViewProjection(float aspect)
     {
         // Keep the near plane in front of the camera even at close inspection distances.
@@ -65,7 +64,8 @@ internal sealed class CameraNavigation
         // System.Numerics' stock perspective uses a 0..1 depth range; OpenGL uses -1..1.
         var projection = new Matrix4x4(y / aspect, 0, 0, 0, 0, y, 0, 0,
             0, 0, -(far + near) / (far - near), -1, 0, 0, -2 * far * near / (far - near), 0);
-        return Matrix4x4.CreateLookAt(Eye, _target, Vector3.UnitZ) * projection;
+        Vector3 forward = Forward;
+        return Matrix4x4.CreateLookTo(_target - forward * _distance, forward, Vector3.UnitZ) * projection;
     }
 
     internal void Pan(float deltaX, float deltaY, float viewportHeight)
@@ -85,7 +85,7 @@ internal sealed class CameraNavigation
     {
         Vector3 eye = Eye;
         Orbit(deltaX, deltaY);
-        _target = eye - EyeOffset;
+        SetEye(eye);
     }
 
     internal void MoveLocal(float right, float forward, float up)
@@ -94,8 +94,18 @@ internal sealed class CameraNavigation
         _target += viewRight * right + viewForward * forward + Vector3.UnitZ * up;
     }
 
-    internal void Zoom(float delta) =>
-        _distance = Math.Clamp(_distance * MathF.Exp(-delta * ZoomSensitivity), MinimumOrbitDistance, 1000000);
+    internal void Zoom(float delta)
+    {
+        // Use constant wheel travel near the pivot, joining the usual exponential zoom at the same speed.
+        float zoomPosition = _distance >= LinearZoomDistance
+            ? MathF.Log(_distance / LinearZoomDistance)
+            : _distance / LinearZoomDistance - 1;
+        zoomPosition -= delta * ZoomSensitivity;
+        float distance = LinearZoomDistance * (zoomPosition >= 0 ? MathF.Exp(zoomPosition) : 1 + zoomPosition);
+        if (distance < MinimumOrbitDistance)
+            _target += Forward * (MinimumOrbitDistance - distance);
+        _distance = Math.Clamp(distance, MinimumOrbitDistance, 1000000);
+    }
 
     internal (Vector3 Origin, Vector3 Direction) PickRay(float x, float y, float aspect)
     {
@@ -109,7 +119,7 @@ internal sealed class CameraNavigation
 
     private (Vector3 Forward, Vector3 Right, Vector3 Up) ViewAxes()
     {
-        Vector3 forward = Vector3.Normalize(_target - Eye);
+        Vector3 forward = Forward;
         Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
         return (forward, right, Vector3.Cross(right, forward));
     }
