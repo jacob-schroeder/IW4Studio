@@ -15,12 +15,14 @@ public partial class SkyInspector : UserControl
     private MaterialSource? _previewSource;
     private Bitmap? _preview;
     private bool _updating;
+    private Task<MaterialSource[]>? _pendingSkies;
 
     public SkyInspector() => InitializeComponent();
 
     internal void InitializeActions(EditorSession session, EditorDialogs dialogs, Action finishGestures, MaterialBrowser browser)
     {
         _browser = browser;
+        Loaded += (_, _) => RefreshSelection(session);
         SkyList.SelectionChanged += (_, _) =>
         {
             if (!_updating) RefreshSelection(session);
@@ -44,13 +46,19 @@ public partial class SkyInspector : UserControl
         RefreshSelection(session);
     }
 
-    internal void RefreshSelection(EditorSession session)
+    internal async void RefreshSelection(EditorSession session)
     {
-        if (_updating || _browser is not { } browser) return;
+        if (_updating || !IsLoaded || _browser is not { } browser) return;
+        Task<MaterialSource[]> load = browser.GetAvailableSkiesAsync();
+        if (ReferenceEquals(_pendingSkies, load)) return;
+        _pendingSkies = load;
+        MaterialSource[] skies = await load;
+        if (!ReferenceEquals(_pendingSkies, load)) return;
+        _pendingSkies = null;
+        if (!IsLoaded || !ReferenceEquals(load, browser.GetAvailableSkiesAsync())) return;
         _updating = true;
         try
         {
-            MaterialSource[] skies = browser.AvailableSkies.ToArray();
             if (!skies.SequenceEqual(_listedSkies, ReferenceEqualityComparer.Instance))
             {
                 string? chosen = (SkyList.SelectedItem as ComboBoxItem)?.Tag as string;

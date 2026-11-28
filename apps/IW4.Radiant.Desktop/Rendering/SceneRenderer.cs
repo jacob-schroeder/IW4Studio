@@ -69,6 +69,9 @@ internal sealed class SceneRenderer
     private readonly Dictionary<string, uint> _passTextures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MaterialSource?> _passMaterials = new(StringComparer.Ordinal);
     private readonly SceneMaterialTextures _materialTextures = new();
+    private readonly SceneGeometry.Workspace _sceneWorkspace = new();
+    private readonly SceneGeometry.BrushMeshCache _brushMeshCache = new();
+    private readonly SceneGeometry.TerrainMeshCache _terrainMeshCache = new();
     private readonly SceneLighting _lighting = new();
     private readonly SceneShadows _shadows = new();
     private readonly SceneSunlight _sunlight = new();
@@ -110,6 +113,8 @@ internal sealed class SceneRenderer
         _outlineStart, _outlineCount, _axesStart, _axesCount, _leakPathStart, _leakPathCount;
     private bool _sceneDirty = true, _texturesDirty = true, _shadowsDirty = true;
     private SceneVertex[] _transformPreviewVertices = [];
+    private int _transformPreviewVertexCount;
+    private int _vertexBufferCapacity;
     private readonly List<SceneGeometry.TransformRange> _transformPreviewRanges = [];
     private (int Start, int Count) _transformGizmoRange;
     private bool _translationOnlyPreview;
@@ -1984,6 +1989,8 @@ internal sealed class SceneRenderer
 
     private unsafe void UploadScene(GL gl, EditorSession session, Func<string, MaterialSource?>? resolveMaterial)
     {
+        SceneVertex[] previousVertices = _transformPreviewVertices;
+        int previousVertexCount = _transformPreviewVertexCount;
         _compiledWaterNotice = null;
         ClearCompiledLightmaps(gl);
         _stages = null;
@@ -1997,12 +2004,14 @@ internal sealed class SceneRenderer
             }
         var scene = new SceneGeometry(session.Scene, session.TransformMode, session.Tool, resolveMaterial,
             LeakPath, LeakPointIndex, _fxPreviewOutlinesMarkers || _mapFxPreviews.Count != 0, PreviewWater,
+            _sceneWorkspace, _brushMeshCache, _terrainMeshCache,
             _stages is { SunCount: > 1 } ? _stages : null);
         _destructibleRanges.Clear();
         _destructibleRanges.AddRange(scene.DestructibleRanges);
         _destructibleOutlines.Clear();
         _destructibleOutlines.AddRange(scene.DestructibleOutlines);
         _transformPreviewVertices = scene.Vertices;
+        _transformPreviewVertexCount = scene.VertexCount;
         _transformGizmoRange = scene.GizmoPreviewRange;
         _translationOnlyPreview = scene.TranslationOnlyPreview;
         _transformPreviewRanges.Clear();
@@ -2194,8 +2203,8 @@ internal sealed class SceneRenderer
         // Non-casting backdrops must not consume the sun map's resolution.
         // Keep receiver bounds when nothing casts, so an empty shadow map still supplies sunlight.
         _surfaceBounds = shadowCasterBounds ?? _surfaceBounds;
-        fixed (SceneVertex* pointer = data)
-            gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(data.Length * sizeof(SceneVertex)), pointer, BufferUsageARB.StaticDraw);
+        UploadSceneVertices(gl, previousVertices, previousVertexCount, data, scene.VertexCount);
+        _sceneWorkspace.Release(previousVertices, scene.VertexCount);
         for (uint attribute = 0; attribute < 4; attribute++)
             gl.EnableVertexAttribArray(attribute);
         gl.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, (uint)sizeof(SceneVertex), (void*)0);
@@ -2207,6 +2216,53 @@ internal sealed class SceneRenderer
         _sceneDirty = false;
         _shadowsDirty = _reflectionsDirty = true;
     }
+
+    private unsafe void UploadSceneVertices(GL gl, SceneVertex[] previous, int previousCount,
+        SceneVertex[] current, int currentCount)
+    {
+        // Material batches and overlays retain their offsets when only a brush moves.
+        // When an overlay changes size, the common prefix (usually the whole terrain)
+        // still stays in the existing buffer.
+        if (currentCount > _vertexBufferCapacity)
+        {
+            _vertexBufferCapacity = currentCount + Math.Max(4096, currentCount / 16);
+            gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(_vertexBufferCapacity * sizeof(SceneVertex)),
+                (void*)0, BufferUsageARB.DynamicDraw);
+            fixed (SceneVertex* pointer = current)
+                gl.BufferSubData(BufferTargetARB.ArrayBuffer, 0,
+                    (nuint)(currentCount * sizeof(SceneVertex)), pointer);
+            return;
+        }
+
+        int index = 0, runs = 0, uploaded = 0;
+        while (index < currentCount)
+        {
+            if (index < previousCount && SameVertex(previous[index], current[index]))
+            {
+                index++;
+                continue;
+            }
+            int start = index++;
+            while (index < currentCount &&
+                (index >= previousCount || !SameVertex(previous[index], current[index]))) index++;
+            int count = index - start;
+            uploaded += count;
+            if (++runs > 128 || uploaded > currentCount / 3)
+            {
+                fixed (SceneVertex* pointer = current)
+                    gl.BufferSubData(BufferTargetARB.ArrayBuffer, 0,
+                        (nuint)(currentCount * sizeof(SceneVertex)), pointer);
+                return;
+            }
+            fixed (SceneVertex* pointer = &current[start])
+                gl.BufferSubData(BufferTargetARB.ArrayBuffer, (nint)(start * sizeof(SceneVertex)),
+                    (nuint)(count * sizeof(SceneVertex)), pointer);
+        }
+    }
+
+    private static bool SameVertex(SceneVertex left, SceneVertex right) =>
+        left.Position == right.Position && left.Normal == right.Normal && left.Uv == right.Uv &&
+        left.Color == right.Color && left.SunIndex == right.SunIndex;
 
     private bool UpdateLightInfluence(GL gl, EditorScene scene)
     {
@@ -2348,11 +2404,16 @@ internal sealed class SceneRenderer
     private unsafe void UploadCompiledScene(GL gl, CompiledBspPreview preview,
         Func<string, MaterialSource?>? resolveMaterial)
     {
+        _sceneWorkspace.Clear();
+        _brushMeshCache.Clear();
+        _terrainMeshCache.Clear();
+        _vertexBufferCapacity = 0;
         _activeDestructibleSource = null;
         _destructibleRanges.Clear();
         _destructibleOutlines.Clear();
         UploadCompiledLightmaps(gl, preview);
         _transformPreviewVertices = [];
+        _transformPreviewVertexCount = 0;
         _transformPreviewRanges.Clear();
         _transformGizmoRange = default;
         _transformConnectionRanges.Clear();
@@ -2601,6 +2662,11 @@ internal sealed class SceneRenderer
         _physicsTransparentTriangles.Clear();
         _sortedTransparentTriangles.Clear();
         _transformPreviewVertices = [];
+        _transformPreviewVertexCount = 0;
+        _sceneWorkspace.Clear();
+        _brushMeshCache.Clear();
+        _terrainMeshCache.Clear();
+        _vertexBufferCapacity = 0;
         _transformPreviewRanges.Clear();
         _transformGizmoRange = default;
         _transformConnectionRanges.Clear();

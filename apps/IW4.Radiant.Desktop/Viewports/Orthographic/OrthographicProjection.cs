@@ -12,6 +12,7 @@ internal sealed class OrthographicProjection
     internal OrthoPlane Plane { get; private set; }
     internal Size Size { get; set; }
     internal double Zoom => _zoom;
+    internal event Action? Navigated;
     private double MinimumZoom => Math.Max(1, Math.Min(Size.Width, Size.Height) - 112) / 262144;
 
     internal void SetPlane(OrthoPlane plane)
@@ -26,14 +27,18 @@ internal sealed class OrthographicProjection
         _zoom = 0.8;
     }
 
-    internal void Pan(Vector delta) =>
+    internal void Pan(Vector delta)
+    {
         _center += new Vector2((float)(-delta.X / _zoom), (float)(delta.Y / _zoom));
+        Navigated?.Invoke();
+    }
 
     internal void ZoomAt(Point position, double wheelDelta)
     {
         Vector2 before = ToWorld(position);
         _zoom = Math.Clamp(_zoom * Math.Exp(wheelDelta * 0.16), MinimumZoom, 64);
         _center += before - ToWorld(position);
+        Navigated?.Invoke();
     }
 
     internal void Frame(Vector3 minimum, Vector3 maximum)

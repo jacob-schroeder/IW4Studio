@@ -3,8 +3,6 @@ using System.IO.Compression;
 using System.Numerics;
 using IW4.Game.Assets.Image;
 
-using IW4.Formats.Image;
-
 namespace IW4.Render.Textures;
 
 internal static class GfxImageDecoder
@@ -57,36 +55,6 @@ internal static class GfxImageDecoder
                 compression,
                 "A proven BC format is required.")
         };
-    }
-
-    public static bool TryDecodePng(GfxImageAsset image, out DecodedGfxImage decoded, out string reason)
-    {
-        return TryDecodePng(image, image.PayloadBytes, image.Width, image.Height, out decoded, out reason);
-    }
-
-    public static bool TryDecodePng(
-        GfxImageAsset image,
-        IReadOnlyList<byte> payloadBytes,
-        int width,
-        int height,
-        out DecodedGfxImage decoded,
-        out string reason,
-        bool sampleNativeChannels = false)
-    {
-        decoded = default;
-
-        if (!TryDecodeRgba(image, payloadBytes, width, height, out DecodedRgbaGfxImage rgba, out reason, sampleNativeChannels))
-            return false;
-
-        decoded = new DecodedGfxImage(
-            rgba.Name,
-            rgba.Width,
-            rgba.Height,
-            rgba.Format,
-            rgba.HasTransparency,
-            rgba.RgbaBytes,
-            PngWriter.WriteRgba(rgba.Width, rgba.Height, rgba.RgbaBytes));
-        return true;
     }
 
     public static bool TryDecodeRgba(

@@ -26,6 +26,10 @@ public partial class MaterialBrowser : UserControl
     private RadiantSettings? _settings;
     private bool _updatingCollections;
     private int _loadRevision;
+    private Rect _tilesViewport;
+    private bool _loadingTiles;
+    private readonly Queue<MaterialThumbnail> _decodedTiles = new();
+    private Task<MaterialSource[]>? _availableSkies;
     private string? _libraryRoot;
     private readonly Dictionary<string, MaterialThumbnail> _missingMaterials = new(StringComparer.Ordinal);
 
@@ -51,6 +55,8 @@ public partial class MaterialBrowser : UserControl
         {
             if (InUseToggle.IsChecked == true && RefreshUsedMaterials(session)) FilterMaterials();
         };
+        ThumbnailSize.ValueChanged += (_, _) => LoadVisibleThumbnails();
+        Loaded += (_, _) => LoadVisibleThumbnails();
         MaterialList.SelectionChanged += (_, _) =>
         {
             if (!_filtering) PreviewMaterial(session);
@@ -101,9 +107,18 @@ public partial class MaterialBrowser : UserControl
     internal MaterialSource? ResolveMaterial(string name) =>
         _materials.GetValueOrDefault(name) is { Material.PreviewDefinitionAvailable: true } thumbnail
             ? thumbnail.Material : null;
-    internal IReadOnlyList<MaterialSource> AvailableSkies => _materials.Values
-        .Where(material => material.IsSky && material.Preview is not null)
-        .Select(material => material.Material).OrderBy(material => material.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    internal Task<MaterialSource[]> GetAvailableSkiesAsync()
+    {
+        if (_availableSkies is not null) return _availableSkies;
+        MaterialSource[] candidates = _materials.Values.Where(item => item.IsSky)
+            .Select(item => item.Material).OrderBy(source => source.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        return _availableSkies = Task.Run(() => candidates.Where(source =>
+        {
+            if (!File.Exists(source.ImagePath)) return false;
+            using var preview = LoadThumbnail(source);
+            return preview is not null;
+        }).ToArray());
+    }
 
     internal void InitializeFavorites(RadiantSettings settings)
     {
@@ -452,7 +467,7 @@ public partial class MaterialBrowser : UserControl
 
     internal void ChooseMaterial(string name)
     {
-        if (!_materials.TryGetValue(name, out var material) || material.Preview is null)
+        if (!_materials.TryGetValue(name, out var material) || !material.Material.PreviewDefinitionAvailable)
             throw new ArgumentException($"Material '{name}' has no available preview.");
         if (ActiveFavoriteCollection() is { } collection &&
             !collection.Materials.Contains(name, StringComparer.Ordinal)) FavoriteCollection.SelectedIndex = 0;
@@ -482,7 +497,9 @@ public partial class MaterialBrowser : UserControl
         ReleasePreview();
         foreach (var material in _materials.Values) material.Preview?.Dispose();
         _materials.Clear();
+        _decodedTiles.Clear();
         _missingMaterials.Clear();
+        _availableSkies = null;
         _libraryRoot = null;
         ClearSourceReadiness();
     }
@@ -520,47 +537,16 @@ public partial class MaterialBrowser : UserControl
                 return false;
             ReleaseImages(invalidateLoad: false);
             _libraryRoot = MaterialCatalog.NormalizeRoot(root);
-            MaterialSource[] sources = catalog.Values.ToArray();
-            // Definitions are usable while thumbnails load, including by modal material pickers.
-            foreach (MaterialSource source in sources)
-                _materials.Add(source.Name, new MaterialThumbnail(source, null));
+            foreach (MaterialSource source in catalog.Values)
+                _materials.Add(source.Name, new MaterialThumbnail(source));
             catalogInstalled = true;
             session.Material = "";
             MaterialName.Text = "";
             MaterialFilter.Text = "";
             FilterMaterials();
-            int skippedImages = 0;
-            for (int index = 0; index < sources.Length;)
-            {
-                int batchSize = index == 0 ? 16 : 64;
-                var batch = sources[index..Math.Min(index + batchSize, sources.Length)];
-                var (thumbnails, skipped) = await Task.Run(() => LoadThumbnails(batch));
-                if (revision != _loadRevision)
-                {
-                    foreach (var thumbnail in thumbnails) thumbnail.Preview?.Dispose();
-                    return false;
-                }
-                skippedImages += skipped;
-                var updates = thumbnails.ToDictionary(thumbnail => thumbnail.Name, StringComparer.Ordinal);
-                foreach (var thumbnail in thumbnails) _materials[thumbnail.Name] = thumbnail;
-                // A thumbnail does not change the filter or ordering. Replace only its displayed tile.
-                var selected = MaterialList.SelectedItem as MaterialThumbnail;
-                _filtering = true;
-                try
-                {
-                    for (int visibleIndex = 0; visibleIndex < _visibleMaterials.Count; visibleIndex++)
-                        if (updates.TryGetValue(_visibleMaterials[visibleIndex].Name, out var thumbnail))
-                            _visibleMaterials[visibleIndex] = thumbnail;
-                    if (selected is not null && updates.TryGetValue(selected.Name, out var replacement))
-                        MaterialList.SelectedItem = replacement;
-                }
-                finally { _filtering = false; }
-                index += batch.Length;
-            }
             CatalogChanged?.Invoke();
             loaded = true;
-            setStatus($"Loaded {_materials.Values.Count(material => material.Preview is not null)} material previews from {root}." +
-                (skippedImages > 0 ? $" {skippedImages} images could not be read." : "") +
+            setStatus($"Loaded {_materials.Count} material definitions from {root}." +
                 (unsupportedMaterials > 0 ? $" {unsupportedMaterials} material definitions have no editor preview." : ""));
         }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception))
@@ -586,33 +572,84 @@ public partial class MaterialBrowser : UserControl
         return loaded;
     }
 
-    private static (List<MaterialThumbnail> Materials, int SkippedImages) LoadThumbnails(
-        IReadOnlyList<MaterialSource> sources)
+    private void OnTilePanelSizeChanged(object? sender, SizeChangedEventArgs e) => LoadVisibleThumbnails();
+
+    private void OnTilesViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
     {
-        var thumbnails = new List<MaterialThumbnail>();
-        int skipped = 0;
+        _tilesViewport = e.EffectiveViewport;
+        LoadVisibleThumbnails();
+    }
+
+    // Follow the latest viewport after every decode so a fast scroll or filter discards the old queue.
+    private async void LoadVisibleThumbnails()
+    {
+        if (_loadingTiles) return;
+        _loadingTiles = true;
         try
         {
-            foreach (var material in sources)
+            while (TileRange() is { } range)
             {
-                try
+                var (first, end, columns) = range;
+                int startPrefetch = Math.Max(0, first - columns);
+                int endPrefetch = Math.Min(end + columns, _visibleMaterials.Count);
+                MaterialThumbnail? tile = NextInRange(first, end) ?? NextInRange(end, endPrefetch)
+                    ?? NextInRange(startPrefetch, first);
+                if (tile is null) break;
+                TrimThumbnailCache(startPrefetch, endPrefetch);
+                Bitmap? preview = await Task.Run(() => LoadThumbnail(tile.Material));
+                if (_materials.GetValueOrDefault(tile.Name) == tile)
                 {
-                    var preview = MaterialImages.Load(material, 96);
-                    thumbnails.Add(new MaterialThumbnail(material, preview));
+                    tile.CompletePreview(preview);
+                    if (preview is not null) _decodedTiles.Enqueue(tile);
                 }
-                catch (Exception exception) when (FileOperationErrors.IsExpected(exception))
-                {
-                    skipped++;
-                    thumbnails.Add(new MaterialThumbnail(material, null));
-                }
+                else preview?.Dispose();
             }
-            return (thumbnails, skipped);
         }
-        catch
+        finally { _loadingTiles = false; }
+    }
+
+    private void TrimThumbnailCache(int start, int end)
+    {
+        const int capacity = 256;
+        if (_decodedTiles.Count < capacity || _decodedTiles.Count <= 2 * (end - start)) return;
+        var keep = new HashSet<MaterialThumbnail>();
+        for (int i = start; i < end; i++) keep.Add(_visibleMaterials[i]);
+        int count = _decodedTiles.Count;
+        for (int i = 0; i < count && _decodedTiles.Count > capacity / 2; i++)
         {
-            foreach (var thumbnail in thumbnails) thumbnail.Preview?.Dispose();
-            throw;
+            var oldest = _decodedTiles.Dequeue();
+            if (keep.Contains(oldest)) _decodedTiles.Enqueue(oldest);
+            else oldest.ReleasePreview();
         }
+    }
+
+    private static Bitmap? LoadThumbnail(MaterialSource source)
+    {
+        try { return MaterialImages.Load(source, 96); }
+        catch (Exception exception) when (FileOperationErrors.IsExpected(exception)) { return null; }
+    }
+
+    private (int First, int End, int Columns)? TileRange()
+    {
+        if (VisualRoot is null || !IsEffectivelyVisible || _visibleMaterials.Count == 0 || _tilesViewport.Height <= 0 ||
+            MaterialList.ItemsPanelRoot is not WrapPanel panel || panel.Bounds.Width <= 0 ||
+            MaterialList.ContainerFromIndex(0) is not Control first || first.Bounds.Height <= 0) return null;
+
+        double tileWidth = first.Bounds.Width + first.Margin.Left + first.Margin.Right;
+        double tileHeight = first.Bounds.Height + first.Margin.Top + first.Margin.Bottom;
+        int columns = Math.Max(1, (int)Math.Floor(panel.Bounds.Width / tileWidth));
+        double top = Math.Clamp(_tilesViewport.Y, 0, panel.Bounds.Height);
+        double bottom = Math.Clamp(_tilesViewport.Bottom, top, panel.Bounds.Height);
+        int firstVisible = Math.Min((int)Math.Floor(top / tileHeight) * columns, _visibleMaterials.Count);
+        int end = Math.Min((int)Math.Ceiling(bottom / tileHeight) * columns, _visibleMaterials.Count);
+        return (firstVisible, end, columns);
+    }
+
+    private MaterialThumbnail? NextInRange(int start, int limit)
+    {
+        for (int i = start; i < limit; i++)
+            if (_visibleMaterials[i].NeedsPreview) return _visibleMaterials[i];
+        return null;
     }
 
     private bool RefreshUsedMaterials(EditorSession session)
@@ -644,7 +681,7 @@ public partial class MaterialBrowser : UserControl
         {
             foreach (string name in _usedMaterials.Where(name => !_materials.ContainsKey(name)))
                 _missingMaterials.TryAdd(name, new MaterialThumbnail(new MaterialSource(name, "", false,
-                    IW4.Game.Assets.Material.MaterialSamplerState.None) { PreviewDefinitionAvailable = false }, null));
+                    IW4.Game.Assets.Material.MaterialSamplerState.None) { PreviewDefinitionAvailable = false }));
             candidates = candidates.Concat(_missingMaterials.Values.Where(material =>
                 _usedMaterials.Contains(material.Name) && !_materials.ContainsKey(material.Name)));
         }
@@ -675,6 +712,7 @@ public partial class MaterialBrowser : UserControl
             MaterialList.SelectedItem = selected is not null && shown.Contains(selected) ? selected : null;
         }
         finally { _filtering = false; }
+        LoadVisibleThumbnails();
         if (selected is not null && MaterialList.SelectedItem is null)
         {
             ReleasePreview();
@@ -725,7 +763,7 @@ public partial class MaterialBrowser : UserControl
     private async Task ApplyMaterialAsync(EditorSession session, EditorDialogs dialogs, Action finishGestures,
         MaterialThumbnail material)
     {
-        if (dialogs.BlocksInput || material.Preview is null) return;
+        if (dialogs.BlocksInput || !material.Material.PreviewDefinitionAvailable) return;
         finishGestures();
         try
         {
@@ -735,12 +773,13 @@ public partial class MaterialBrowser : UserControl
             bool hasSurfaceSelection = SurfaceEditing.GetFaces(session).Any() ||
                 session.Selection.Items.Select(EditorSelection.Owner).OfType<MapTerrain>().Any() ||
                 session.Selection.Items.OfType<MapEntity>().Any(entity => entity.Terrains.Count > 0);
-            if (material.IsSky && hasSurfaceSelection) SkyEditing.Apply(session, material.Material);
-            else
+            // Selection already decoded the full preview, even if the tile is still queued.
+            if (_preview is null || session.Material != name)
             {
                 using var image = MaterialImages.Load(material.Material, 256);
-                SelectionEditing.ApplyMaterial(session, name);
             }
+            if (material.IsSky && hasSurfaceSelection) SkyEditing.Apply(session, material.Material);
+            else SelectionEditing.ApplyMaterial(session, name);
         }
         catch (ArgumentException exception) { await dialogs.MessageAsync("Material name", exception.Message); }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception)) { await dialogs.MessageAsync("Cannot read material image", exception.Message); }

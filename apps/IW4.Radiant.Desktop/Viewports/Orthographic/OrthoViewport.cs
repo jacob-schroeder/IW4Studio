@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 using IW4.Radiant.Desktop.Editing;
 using IW4.Radiant.Desktop.MapSource;
 using IW4.Radiant.Desktop.Materials;
@@ -16,6 +17,7 @@ public sealed class OrthoViewport : Control
     private readonly OrthographicProjection _projection = new();
     private readonly OrthographicDrawing _drawing;
     private readonly OrthographicGestures _gestures;
+    private readonly DispatcherTimer _navigationIdle = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private ContextMenu? _objectMenu;
 
     internal EntityLabelMode LabelMode
@@ -26,8 +28,18 @@ public sealed class OrthoViewport : Control
 
     public OrthoViewport()
     {
-        _drawing = new OrthographicDrawing(_projection);
+        _drawing = new OrthographicDrawing(_projection, InvalidateVisual);
         _gestures = new OrthographicGestures(this, _projection);
+        _projection.Navigated += () =>
+        {
+            _navigationIdle.Stop();
+            _navigationIdle.Start();
+        };
+        _navigationIdle.Tick += (_, _) =>
+        {
+            _navigationIdle.Stop();
+            _drawing.FinishNavigation();
+        };
         _gestures.ContextMenuRequested += OpenObjectMenu;
         _gestures.CursorStatusChanged += message => CursorStatusChanged?.Invoke(message);
         Focusable = true;
@@ -53,6 +65,8 @@ public sealed class OrthoViewport : Control
                 previous.LightInfluencePreviewChanged -= LightInfluencePreviewChanged;
             }
             _gestures.Session = value;
+            _drawing.SceneContentChanged();
+            _drawing.InvalidateTerrainWires();
             if (Session is { } current)
             {
                 current.Changed += SessionChanged;
@@ -144,6 +158,7 @@ public sealed class OrthoViewport : Control
     private void SessionChanged(object? sender, EventArgs e)
     {
         _objectMenu?.Close();
+        _drawing.SceneContentChanged();
         _gestures.SessionChanged();
     }
 
@@ -160,7 +175,8 @@ public sealed class OrthoViewport : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-        _drawing.Draw(context, Session, _gestures, IsFocused);
+        _drawing.Draw(context, Session, _gestures, IsFocused, TopLevel.GetTopLevel(this)?.RenderScaling ?? 1,
+            _navigationIdle.IsEnabled);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -260,6 +276,8 @@ public sealed class OrthoViewport : Control
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        _navigationIdle.Stop();
+        _drawing.InvalidateTerrainWires();
         _gestures.CancelGesture();
         _objectMenu?.Close();
         base.OnDetachedFromVisualTree(e);

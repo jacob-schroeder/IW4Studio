@@ -1,3 +1,4 @@
+using IW4.Formats.Image;
 using IW4.Game.Assets.Image;
 using IW4.Runtime.Assets.Images;
 
@@ -11,9 +12,9 @@ namespace IW4.Render.Textures;
 public sealed class GfxImagePreviewSnapshot
 {
     private readonly byte[] _rgbaBytes;
-    private readonly byte[] _pngBytes;
+    private byte[]? _pngBytes;
 
-    internal GfxImagePreviewSnapshot(DecodedGfxImage decoded)
+    internal GfxImagePreviewSnapshot(DecodedRgbaGfxImage decoded)
     {
         Name = decoded.Name;
         Width = decoded.Width;
@@ -21,7 +22,6 @@ public sealed class GfxImagePreviewSnapshot
         Format = decoded.Format;
         HasTransparency = decoded.HasTransparency;
         _rgbaBytes = decoded.RgbaBytes;
-        _pngBytes = decoded.PngBytes;
     }
 
     public string Name { get; }
@@ -36,7 +36,10 @@ public sealed class GfxImagePreviewSnapshot
 
     public byte[] GetRgbaBytesCopy() => _rgbaBytes.ToArray();
 
-    public byte[] GetPngBytesCopy() => _pngBytes.ToArray();
+    public byte[] GetPngBytesCopy() =>
+        LazyInitializer.EnsureInitialized(ref _pngBytes, EncodePng).ToArray();
+
+    private byte[] EncodePng() => PngWriter.WriteRgba(Width, Height, _rgbaBytes);
 }
 
 /// <summary>
@@ -79,12 +82,12 @@ public static class GfxImagePreviewDecoder
                 image,
                 out GfxImagePayload payload,
                 out streamedReason) &&
-            GfxImageDecoder.TryDecodePng(
+            GfxImageDecoder.TryDecodeRgba(
                 image,
                 payload.Payload,
                 payload.Width,
                 payload.Height,
-                out DecodedGfxImage streamed,
+                out DecodedRgbaGfxImage streamed,
                 out streamedReason,
                 sampleNativeChannels))
         {
@@ -93,12 +96,12 @@ public static class GfxImagePreviewDecoder
             return true;
         }
 
-        if (GfxImageDecoder.TryDecodePng(
+        if (GfxImageDecoder.TryDecodeRgba(
                 image,
                 image.PayloadBytes,
                 image.Width,
                 image.Height,
-                out DecodedGfxImage embedded,
+                out DecodedRgbaGfxImage embedded,
                 out string embeddedReason,
                 sampleNativeChannels))
         {
@@ -170,12 +173,12 @@ public static class GfxImagePreviewDecoder
             return false;
         }
 
-        if (!GfxImageDecoder.TryDecodePng(
+        if (!GfxImageDecoder.TryDecodeRgba(
                 image,
                 payload.Payload,
                 payload.Width,
                 payload.Height,
-                out DecodedGfxImage decoded,
+                out DecodedRgbaGfxImage decoded,
                 out reason))
         {
             return false;

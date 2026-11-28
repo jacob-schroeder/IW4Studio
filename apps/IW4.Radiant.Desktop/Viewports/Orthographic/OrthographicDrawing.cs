@@ -2,10 +2,17 @@ using System.Globalization;
 using System.Numerics;
 using Avalonia;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Rendering.SceneGraph;
+using Avalonia.Skia;
+using Avalonia.Threading;
 using IW4.Radiant.Desktop.Editing;
 using IW4.Radiant.Desktop.MapSource;
 using IW4.Radiant.Desktop.Materials;
 using IW4.Radiant.Desktop.Rendering;
+using SkiaSharp;
 using Vector = Avalonia.Vector;
 
 namespace IW4.Radiant.Desktop.Viewports.Orthographic;
@@ -25,7 +32,9 @@ internal sealed class OrthographicDrawing
     private static readonly Pen BrushPen = new(Brush("#9AA0AA"));
     private static readonly Pen ClipBrushPen = new(Brush("#D959D9"));
     private static readonly Pen LadderBrushPen = new(Brush("#F2CC33"));
-    private static readonly Pen TerrainPen = new(Brush("#84988B"));
+    private static readonly Color TerrainColor = Color.Parse("#84988B");
+    private const double TerrainWireWidth = 1;
+    private static readonly Pen TerrainPen = new(new SolidColorBrush(TerrainColor), TerrainWireWidth);
     private static readonly Pen EntityPen = new(Brush("#A29AAE"), 1.5);
     private static readonly Pen FxMarkerPen = new(Brush("#E8B66A"), 1.8);
     private static readonly Pen SoundMarkerPen = new(Brush("#79BCE0"), 1.8);
@@ -46,29 +55,150 @@ internal sealed class OrthographicDrawing
     private static readonly Pen ZAxisPen = new(Brush("#6B9AC8"), 1.5);
 
     private readonly OrthographicProjection _projection;
+    private readonly Action _invalidateVisual;
+    private readonly ImmutablePen _terrainFallbackPen;
+    private readonly Dictionary<(string Text, IBrush Ink), FormattedText> _entityLabelText = [];
     private readonly List<(MapEntity Entity, Rect Bounds, Point Origin)> _hoverTargets = [];
     private bool _hoverTargetsReady;
     private MapEntity? _hovered;
     private MapDocument? _modelWireDocument;
     private long _modelWirePreviewRevision;
-    private bool _modelWireTransformPreview;
     private OrthoPlane _modelWirePlane;
-    private Size _modelWireSize;
-    private double _modelWireZoom;
-    private Point _modelWireOrigin;
-    private StreamGeometry? _modelWires;
-    private StreamGeometry? _selectedModelWires;
+    private readonly Dictionary<MapEntity, ModelWireframe> _modelWires =
+        new(ReferenceEqualityComparer.Instance);
+    private readonly List<ModelWireframe> _selectedModelWires = [];
     private MapDocument? _brushWireDocument;
     private OrthoPlane _brushWirePlane;
-    private Size _brushWireSize;
-    private double _brushWireZoom;
-    private Point _brushWireOrigin;
-    private readonly Dictionary<MapBrush, List<(Pen Pen, StreamGeometry Geometry)>> _brushWires =
+    private readonly Dictionary<MapBrush, (IReadOnlyList<MapPolygon> Polygons,
+        List<(Pen Pen, StreamGeometry Geometry)> Wires)> _brushWires =
         new(ReferenceEqualityComparer.Instance);
+    private Matrix _wireTransform;
+    private double _wirePenZoom;
+    private Pen _brushWirePen = BrushPen;
+    private Pen _clipBrushWirePen = ClipBrushPen;
+    private Pen _ladderBrushWirePen = LadderBrushPen;
+    private Pen _entityWirePen = EntityPen;
+    private Pen _selectedWirePen = SelectedPen;
+    private MapDocument? _terrainWireDocument;
+    private OrthoPlane _terrainWirePlane;
+    private Size _terrainWireSize;
+    private double _terrainWireZoom;
+    private double _terrainWireScaling;
+    private Point _terrainWireOrigin;
+    private Vector _terrainWirePadding;
+    private Size _terrainWireImageSize;
+    private HashSet<MapTerrain>? _terrainWireSelection;
+    private TerrainWireSource[]? _terrainWireSources;
+    private bool _terrainContentNeedsValidation;
+    private readonly List<(Bitmap? Image, MapTerrain[]? LiveTerrains)> _terrainWires = [];
+    private readonly List<(TerrainNavigationChunk? Chunk, MapTerrain? SelectedTerrain)> _terrainNavigationWires = [];
+    private CancellationTokenSource? _terrainRasterCancellation;
+    private Task<TerrainRasterPixels?>? _terrainRasterTask;
+    private TerrainRasterKey? _terrainRasterDesired;
+    private TerrainRasterKey? _terrainRasterFailed;
+    private long _terrainContentVersion;
+    private double _terrainLastRenderScaling;
+    private bool _terrainNavigationActive;
 
     private readonly record struct TerrainWireframe(int Width, int Height, Vector3[] Vertices);
+    private readonly record struct TerrainWireSource(bool IsCurve, int Width, int Height, Vector3[] Vertices);
+    private readonly record struct TerrainSegmentKey(long AX, long AY, long BX, long BY);
+    private readonly record struct TerrainRasterKey(long ContentVersion, OrthoPlane Plane, Size Size,
+        double Zoom, Point Origin, double Scaling);
+    private readonly record struct TerrainRasterChunk(SKPoint[] Segments, Rect Bounds);
+    private sealed record TerrainRasterRun(TerrainRasterChunk[]? Chunks, MapTerrain? SelectedTerrain);
+    private sealed record TerrainRasterPixels(int Width, int Height, Vector Padding,
+        (SKBitmap? Bitmap, MapTerrain? SelectedTerrain)[] Runs);
 
-    internal OrthographicDrawing(OrthographicProjection projection) => _projection = projection;
+    private sealed class TerrainNavigationChunk(SKPoint[] segments, Rect bounds)
+    {
+        private int _firstBucket = int.MinValue, _secondBucket = int.MinValue;
+        private SKPoint[]? _firstLevel, _secondLevel;
+
+        internal Rect Bounds => bounds;
+        internal SKPoint[] OriginalSegments => segments;
+
+        internal SKPoint[] Segments(double deviceZoom)
+        {
+            if (!double.IsFinite(deviceZoom) || deviceZoom <= 0 || deviceZoom >= 2) return segments;
+            int bucket = (int)Math.Ceiling(Math.Log2(deviceZoom));
+            if (bucket == _firstBucket && _firstLevel is { } first) return first;
+            if (bucket == _secondBucket && _secondLevel is { } second) return second;
+            double quantum = 0.5 / Math.Pow(2, bucket);
+            var indexes = new Dictionary<TerrainSegmentKey, int>();
+            var representatives = new List<(SKPoint A, SKPoint B, float LengthSquared)>();
+            for (int index = 0; index < segments.Length; index += 2)
+            {
+                SKPoint a = segments[index], b = segments[index + 1];
+                float dx = b.X - a.X, dy = b.Y - a.Y;
+                float lengthSquared = dx * dx + dy * dy;
+                if (lengthSquared == 0) continue;
+                long ax = (long)Math.Round(a.X / quantum), ay = (long)Math.Round(a.Y / quantum);
+                long bx = (long)Math.Round(b.X / quantum), by = (long)Math.Round(b.Y / quantum);
+                if (ax > bx || ax == bx && ay > by) (ax, ay, bx, by) = (bx, by, ax, ay);
+                var key = new TerrainSegmentKey(ax, ay, bx, by);
+                if (indexes.TryGetValue(key, out int existing))
+                {
+                    if (lengthSquared > representatives[existing].LengthSquared)
+                        representatives[existing] = (a, b, lengthSquared);
+                }
+                else
+                {
+                    indexes.Add(key, representatives.Count);
+                    representatives.Add((a, b, lengthSquared));
+                }
+            }
+            var level = new SKPoint[representatives.Count * 2];
+            for (int index = 0; index < representatives.Count; index++)
+            {
+                level[index * 2] = representatives[index].A;
+                level[index * 2 + 1] = representatives[index].B;
+            }
+            _secondBucket = _firstBucket;
+            _secondLevel = _firstLevel;
+            _firstBucket = bucket;
+            _firstLevel = level;
+            return level;
+        }
+    }
+    private sealed class ModelWireframe((Vector3 Min, Vector3 Max) enclosing)
+    {
+        internal (Vector3 Min, Vector3 Max) Enclosing { get; } = enclosing;
+        internal (Vector3 Min, Vector3 Max)? Bounds { get; set; }
+        internal StreamGeometry? Geometry { get; set; }
+    }
+
+    internal OrthographicDrawing(OrthographicProjection projection, Action invalidateVisual)
+    {
+        _projection = projection;
+        _invalidateVisual = invalidateVisual;
+        _terrainFallbackPen = TerrainPen.ToImmutable();
+    }
+    internal void InvalidateTerrainWires()
+    {
+        _terrainContentVersion++;
+        _terrainRasterDesired = null;
+        _terrainRasterFailed = null;
+        _terrainRasterCancellation?.Cancel();
+        ClearTerrainImages();
+        _terrainWireDocument = null;
+        _terrainWireSelection = null;
+        _terrainWireSources = null;
+        _terrainContentNeedsValidation = false;
+        _terrainNavigationWires.Clear();
+    }
+    private void ClearTerrainImages()
+    {
+        foreach (var wire in _terrainWires) wire.Image?.Dispose();
+        _terrainWires.Clear();
+    }
+    internal void SceneContentChanged()
+    {
+        _terrainContentNeedsValidation = true;
+        _brushWires.Clear();
+        _entityLabelText.Clear();
+    }
+
     internal LeakPath? LeakPath { get; set; }
     internal int LeakPointIndex { get; set; }
     internal EntityLabelMode LabelMode { get; set; }
@@ -91,7 +221,8 @@ internal sealed class OrthographicDrawing
         return nearest;
     }
 
-    internal void Draw(DrawingContext context, EditorSession? session, OrthographicGestures gestures, bool focused)
+    internal void Draw(DrawingContext context, EditorSession? session, OrthographicGestures gestures, bool focused,
+        double renderScaling, bool terrainNavigationActive)
     {
         context.DrawRectangle(BackgroundBrush, null, new Rect(_projection.Size));
         DrawGrid(context, session?.GridSize ?? 16);
@@ -103,44 +234,35 @@ internal sealed class OrthographicDrawing
             EditorScene scene = session.Scene;
             MapDocument document = scene.Document;
             bool transformPreview = session.DeferPreviewLighting;
-            Point projectionOrigin = _projection.ToScreen(Vector2.Zero);
-            if (!ReferenceEquals(_brushWireDocument, document) ||
-                _brushWirePlane != _projection.Plane || _brushWireSize != _projection.Size ||
-                _brushWireZoom != _projection.Zoom || _brushWireOrigin != projectionOrigin)
-            {
-                _brushWires.Clear();
-                _brushWireDocument = document;
-                _brushWirePlane = _projection.Plane;
-                _brushWireSize = _projection.Size;
-                _brushWireZoom = _projection.Zoom;
-                _brushWireOrigin = projectionOrigin;
-            }
+            PrepareBrushWires(document);
             var selectedObjects = scene.Selection.WholeObjects();
             var selectedBrushes = scene.Selection.Items.Select(EditorSelection.Owner).OfType<MapBrush>().ToHashSet();
             Rect viewport = new(_projection.Size);
-            foreach (var brush in document.Brushes)
+            using (context.PushTransform(_wireTransform))
             {
-                var brushBounds = brush.GetBounds();
-                if (!viewport.Intersects(_projection.ScreenBounds(brushBounds.Min, brushBounds.Max).Inflate(2))) continue;
-                bool selected = selectedObjects.Contains(brush);
-                if (!selected && !selectedBrushes.Contains(brush))
+                foreach (var brush in document.Brushes)
                 {
-                    DrawUnchangedBrush(context, brush);
-                    continue;
-                }
-                IReadOnlyList<MapPolygon> polygons = brush.GetPolygons();
-                if (selected)
-                    DrawPolygon(context, OrthographicGeometry.ConvexHull(polygons.SelectMany(p => p.Vertices).Select(_projection.ToScreen)),
-                        SelectionFill, null);
-                foreach (var polygon in polygons)
-                {
-                    bool faceSelected = scene.Selection.Contains(new BrushFaceSelection(brush, polygon.Face));
-                    DrawPolygon(context, polygon.Vertices.Select(_projection.ToScreen).ToArray(), faceSelected ? SelectionFill : null,
-                        selected || faceSelected ? SelectedPen : BrushOutlinePen(polygon));
+                    var brushBounds = brush.GetBounds();
+                    if (!viewport.Intersects(_projection.ScreenBounds(brushBounds.Min, brushBounds.Max).Inflate(2))) continue;
+                    bool selected = selectedObjects.Contains(brush);
+                    if (!selected && !selectedBrushes.Contains(brush))
+                    {
+                        DrawUnchangedBrush(context, brush);
+                        continue;
+                    }
+                    IReadOnlyList<MapPolygon> polygons = brush.GetPolygons();
+                    if (selected)
+                        DrawPolygon(context, OrthographicGeometry.ConvexHull(polygons.SelectMany(p => p.Vertices).Select(WirePoint)),
+                            SelectionFill, null);
+                    foreach (var polygon in polygons)
+                    {
+                        bool faceSelected = scene.Selection.Contains(new BrushFaceSelection(brush, polygon.Face));
+                        DrawPolygon(context, polygon.Vertices.Select(WirePoint).ToArray(), faceSelected ? SelectionFill : null,
+                            selected || faceSelected ? _selectedWirePen : BrushWirePen(BrushOutlinePen(polygon)));
+                    }
                 }
             }
-            foreach (var terrain in document.Terrains)
-                DrawTerrain(context, WireframeFor(terrain), selectedObjects.Contains(terrain), !terrain.IsCurve);
+            DrawTerrainWires(context, document, scene.Selection, selectedObjects, renderScaling, terrainNavigationActive);
             DrawModelWireframes(context, scene, transformPreview);
             var labels = new List<(string Text, Point Position, IBrush Brush, bool Priority)>();
             if (gestures.PointerInside && !gestures.IsActive && LabelMode != EntityLabelMode.Selected)
@@ -275,58 +397,57 @@ internal sealed class OrthographicDrawing
     private void DrawModelWireframes(DrawingContext context, EditorScene scene, bool transformPreview)
     {
         MapDocument document = scene.Document;
-        Point origin = _projection.ToScreen(Vector2.Zero);
         if (!ReferenceEquals(_modelWireDocument, document) ||
             !transformPreview && _modelWirePreviewRevision != scene.ModelPreviewRevision ||
-            _modelWireTransformPreview != transformPreview ||
-            _modelWirePlane != _projection.Plane ||
-            _modelWireSize != _projection.Size || _modelWireZoom != _projection.Zoom || _modelWireOrigin != origin)
+            _modelWirePlane != _projection.Plane)
         {
             _modelWireDocument = document;
             _modelWirePreviewRevision = scene.ModelPreviewRevision;
-            _modelWireTransformPreview = transformPreview;
             _modelWirePlane = _projection.Plane;
-            _modelWireSize = _projection.Size;
-            _modelWireZoom = _projection.Zoom;
-            _modelWireOrigin = origin;
-            _modelWires = new StreamGeometry();
-            _selectedModelWires = new StreamGeometry();
-            using StreamGeometryContext normal = _modelWires.Open();
-            using StreamGeometryContext selected = _selectedModelWires.Open();
-            Rect viewport = new(_projection.Size);
+            _modelWires.Clear();
+        }
+        _selectedModelWires.Clear();
+        Rect viewport = new(_projection.Size);
+        using (context.PushTransform(_wireTransform))
+        {
             foreach (MapEntity entity in document.Entities.Where(XModelGeometry.IsModel))
             {
                 bool isSelected = scene.Selection.Contains(entity);
                 if (transformPreview && isSelected) continue;
-                if (scene.PreviewModelForEntity(entity) is not { } model || model.Document.Vertices.Count == 0) continue;
-                var enclosing = XModelGeometry.EnclosingBounds(entity, model);
-                if (!viewport.Intersects(_projection.ScreenBounds(enclosing.Min, enclosing.Max))) continue;
-                var bounds = XModelGeometry.Bounds(entity, model);
+                if (!_modelWires.TryGetValue(entity, out ModelWireframe? wire))
+                {
+                    if (scene.PreviewModelForEntity(entity) is not { } model || model.Document.Vertices.Count == 0) continue;
+                    wire = new ModelWireframe(XModelGeometry.EnclosingBounds(entity, model));
+                    _modelWires.Add(entity, wire);
+                }
+                if (!viewport.Intersects(_projection.ScreenBounds(wire.Enclosing.Min, wire.Enclosing.Max))) continue;
+                if (wire.Bounds is not { } bounds)
+                {
+                    if (scene.PreviewModelForEntity(entity) is not { } model) continue;
+                    bounds = XModelGeometry.Bounds(entity, model);
+                    wire.Bounds = bounds;
+                }
                 Rect screenBounds = _projection.ScreenBounds(bounds.Min, bounds.Max);
                 if (!viewport.Intersects(screenBounds)) continue;
-                StreamGeometryContext path = isSelected ? selected : normal;
-                // At overview scale triangles merge into a dense blot. Draw a selected
-                // model's live footprint below during a drag, then restore its mesh on release.
-                if (!isSelected && Math.Max(screenBounds.Width, screenBounds.Height) < 72)
+                if (isSelected)
                 {
-                    path.BeginFigure(new Point(screenBounds.Left, screenBounds.Top), false);
-                    path.LineTo(new Point(screenBounds.Right, screenBounds.Top));
-                    path.LineTo(new Point(screenBounds.Right, screenBounds.Bottom));
-                    path.LineTo(new Point(screenBounds.Left, screenBounds.Bottom));
-                    path.EndFigure(true);
-                    continue;
+                    _selectedModelWires.Add(wire);
+                    EnsureModelGeometry(scene, entity, wire);
                 }
-                foreach (var triangle in XModelGeometry.GetTriangles(entity, model))
+                else if (Math.Max(screenBounds.Width, screenBounds.Height) < 72)
+                    context.DrawRectangle(null, _entityWirePen,
+                        OrthographicGeometry.Rectangle(WirePoint(bounds.Min), WirePoint(bounds.Max)));
+                else
                 {
-                    path.BeginFigure(_projection.ToScreen(triangle.A.Position), false);
-                    path.LineTo(_projection.ToScreen(triangle.B.Position));
-                    path.LineTo(_projection.ToScreen(triangle.C.Position));
-                    path.EndFigure(true);
+                    EnsureModelGeometry(scene, entity, wire);
+                    if (wire.Geometry is { } geometry)
+                        context.DrawGeometry(null, _entityWirePen, geometry);
                 }
             }
+            foreach (ModelWireframe wire in _selectedModelWires)
+                if (wire.Geometry is { } geometry)
+                    context.DrawGeometry(null, _selectedWirePen, geometry);
         }
-        if (_modelWires is not null) context.DrawGeometry(null, EntityPen, _modelWires);
-        if (_selectedModelWires is not null) context.DrawGeometry(null, SelectedPen, _selectedModelWires);
         if (transformPreview)
             foreach (MapEntity entity in scene.Selection.Items.OfType<MapEntity>().Where(XModelGeometry.IsModel))
                 if (scene.PreviewModelForEntity(entity) is { } model)
@@ -334,6 +455,21 @@ internal sealed class OrthographicDrawing
                     var bounds = XModelGeometry.Bounds(entity, model);
                     context.DrawRectangle(null, SelectedPen, _projection.ScreenBounds(bounds.Min, bounds.Max));
                 }
+    }
+
+    private void EnsureModelGeometry(EditorScene scene, MapEntity entity, ModelWireframe wire)
+    {
+        if (wire.Geometry is not null || scene.PreviewModelForEntity(entity) is not { } model) return;
+        var geometry = new StreamGeometry();
+        using (StreamGeometryContext path = geometry.Open())
+            foreach (var triangle in XModelGeometry.GetTriangles(entity, model))
+            {
+                path.BeginFigure(WirePoint(triangle.A.Position), false);
+                path.LineTo(WirePoint(triangle.B.Position));
+                path.LineTo(WirePoint(triangle.C.Position));
+                path.EndFigure(true);
+            }
+        wire.Geometry = geometry;
     }
 
     private void DrawGrid(DrawingContext context, float gridSize)
@@ -369,12 +505,479 @@ internal sealed class OrthographicDrawing
         return new(surface.Width, surface.Height, surface.Vertices);
     }
 
+    private void DrawTerrainWires(DrawingContext context, MapDocument document, EditorSelection selection,
+        IReadOnlySet<object> selectedObjects, double renderScaling, bool navigationActive)
+    {
+        _terrainLastRenderScaling = renderScaling;
+        _terrainNavigationActive = navigationActive;
+        HashSet<MapTerrain> selectedTerrains = selectedObjects.OfType<MapTerrain>()
+            .Concat(selection.Items.Select(EditorSelection.Owner).OfType<MapTerrain>()).ToHashSet();
+        Point origin = _projection.ToScreen(Vector2.Zero);
+        if ((_terrainContentNeedsValidation || !ReferenceEquals(_terrainWireDocument, document)) &&
+            _terrainWireSelection is { Count: 0 } && selectedTerrains.Count == 0 &&
+            TerrainSourcesMatch(document))
+        {
+            _terrainWireDocument = document;
+            _terrainContentNeedsValidation = false;
+        }
+        if (_terrainContentNeedsValidation || !ReferenceEquals(_terrainWireDocument, document) ||
+            _terrainWirePlane != _projection.Plane || _terrainWireSelection is null ||
+            !_terrainWireSelection.SetEquals(selectedTerrains))
+        {
+            InvalidateTerrainWires();
+            _terrainWireDocument = document;
+            _terrainWirePlane = _projection.Plane;
+            _terrainWireSelection = selectedTerrains;
+            MapTerrain[] terrains = document.Terrains.ToArray();
+            BuildTerrainNavigationWires(terrains, selectedTerrains);
+            if (selectedTerrains.Count == 0) _terrainWireSources = CaptureTerrainSources(terrains);
+        }
+        if (navigationActive)
+        {
+            _terrainRasterDesired = null;
+            _terrainRasterCancellation?.Cancel();
+        }
+        Point exactOrigin = origin;
+        bool exactImage = !navigationActive && TryExactTerrainImage(origin, renderScaling, out exactOrigin);
+        if (!navigationActive && !exactImage)
+            RequestTerrainRaster(renderScaling, origin);
+
+        if (!navigationActive && _terrainRasterFailed is { } failed &&
+            SameTerrainRasterKey(failed, CurrentTerrainRasterKey(renderScaling, origin)))
+        {
+            DrawTerrainNavigationWires(context, selectedObjects, origin, renderScaling, exact: true);
+            return;
+        }
+
+        bool useImage = exactImage || _terrainWires.Any(wire => wire.Image is not null) &&
+            CanProjectTerrainImage(origin, renderScaling);
+        if (!useImage)
+        {
+            DrawTerrainNavigationWires(context, selectedObjects, origin, renderScaling);
+            return;
+        }
+        foreach (var wire in _terrainWires)
+        {
+            if (wire.Image is { } image)
+                context.DrawImage(image, new Rect(new Size(image.PixelSize.Width, image.PixelSize.Height)),
+                    TerrainImageDestination(exactImage ? exactOrigin : origin,
+                        exactImage ? 1 : _projection.Zoom / _terrainWireZoom));
+            else if (wire.LiveTerrains is { } terrains)
+                foreach (MapTerrain terrain in terrains)
+                    DrawTerrain(context, WireframeFor(terrain), selectedObjects.Contains(terrain), !terrain.IsCurve);
+        }
+    }
+
+    private TerrainRasterKey CurrentTerrainRasterKey(double renderScaling, Point origin) =>
+        new(_terrainContentVersion, _projection.Plane, _projection.Size, _projection.Zoom, origin, renderScaling);
+
+    internal void FinishNavigation()
+    {
+        if (!_terrainNavigationActive) return;
+        _terrainNavigationActive = false;
+        if (_terrainContentNeedsValidation || _terrainWireDocument is null)
+        {
+            _invalidateVisual();
+            return;
+        }
+
+        // The moving frame is already on screen. Redraw when the full-detail image is ready.
+        Point origin = _projection.ToScreen(Vector2.Zero);
+        if (TryExactTerrainImage(origin, _terrainLastRenderScaling, out _))
+        {
+            if (!CanProjectTerrainImage(origin, _terrainLastRenderScaling)) _invalidateVisual();
+            return;
+        }
+        RequestTerrainRaster(_terrainLastRenderScaling, origin);
+        if (_terrainRasterFailed is not null) _invalidateVisual();
+    }
+
+    private static bool SameTerrainRasterKey(TerrainRasterKey left, TerrainRasterKey right) =>
+        left.ContentVersion == right.ContentVersion && left.Plane == right.Plane && left.Size == right.Size &&
+        left.Scaling == right.Scaling &&
+        Math.Abs(left.Zoom / right.Zoom - 1) * Math.Max(left.Size.Width, left.Size.Height) * left.Scaling < 0.01 &&
+        Math.Abs(left.Origin.X - right.Origin.X) * left.Scaling < 0.01 &&
+        Math.Abs(left.Origin.Y - right.Origin.Y) * left.Scaling < 0.01;
+
+    private void RequestTerrainRaster(double renderScaling, Point origin)
+    {
+        TerrainRasterKey key = CurrentTerrainRasterKey(renderScaling, origin);
+        if (_terrainRasterFailed is { } failed && SameTerrainRasterKey(failed, key)) return;
+        if (_terrainRasterTask is not null && _terrainRasterDesired is { } desired &&
+            SameTerrainRasterKey(desired, key)) return;
+        _terrainRasterDesired = key;
+        _terrainRasterFailed = null;
+        _terrainRasterCancellation?.Cancel();
+        if (_terrainRasterTask is not null) return;
+
+        var runs = new List<TerrainRasterRun>();
+        var chunks = new List<TerrainRasterChunk>();
+        foreach (var wire in _terrainNavigationWires)
+        {
+            if (wire.Chunk is { } chunk)
+                chunks.Add(new TerrainRasterChunk(chunk.OriginalSegments, chunk.Bounds));
+            else if (wire.SelectedTerrain is { } terrain)
+            {
+                if (chunks.Count > 0) { runs.Add(new TerrainRasterRun(chunks.ToArray(), null)); chunks.Clear(); }
+                runs.Add(new TerrainRasterRun(null, terrain));
+            }
+        }
+        if (chunks.Count > 0) runs.Add(new TerrainRasterRun(chunks.ToArray(), null));
+        int staticRuns = runs.Count(run => run.Chunks is not null);
+        if (staticRuns == 0)
+        {
+            _terrainRasterFailed = key;
+            ClearTerrainImages();
+            return;
+        }
+        bool validScale = renderScaling > 0 && double.IsFinite(renderScaling);
+        int viewportWidth = validScale ? (int)Math.Round(_projection.Size.Width * renderScaling) : 0;
+        int viewportHeight = validScale ? (int)Math.Round(_projection.Size.Height * renderScaling) : 0;
+        int width = validScale ? (int)Math.Ceiling(_projection.Size.Width * renderScaling * 1.5) : 0;
+        int height = validScale ? (int)Math.Ceiling(_projection.Size.Height * renderScaling * 1.5) : 0;
+        if ((long)width * height * staticRuns > 8_000_000)
+        {
+            width = validScale ? (int)Math.Ceiling(_projection.Size.Width * renderScaling) : 0;
+            height = validScale ? (int)Math.Ceiling(_projection.Size.Height * renderScaling) : 0;
+        }
+        if (!validScale || width <= 0 || height <= 0 || staticRuns > 2 ||
+            (long)width * height * staticRuns > 8_000_000)
+        {
+            _terrainRasterFailed = key;
+            ClearTerrainImages();
+            return;
+        }
+        Vector padding = new((width - viewportWidth) / 2 / renderScaling,
+            (height - viewportHeight) / 2 / renderScaling);
+        var cancellation = new CancellationTokenSource();
+        _terrainRasterCancellation = cancellation;
+        TerrainRasterRun[] snapshot = runs.ToArray();
+        _terrainRasterTask = Task.Run(() => RasterizeTerrain(snapshot, width, height, padding,
+            key.Origin, key.Zoom, key.Scaling, cancellation.Token));
+        Task<TerrainRasterPixels?> task = _terrainRasterTask;
+        _ = task.ContinueWith(completed => Dispatcher.UIThread.Post(() =>
+            CompleteTerrainRaster(key, completed)), TaskScheduler.Default);
+    }
+
+    private static TerrainRasterPixels? RasterizeTerrain(TerrainRasterRun[] runs, int width, int height,
+        Vector padding, Point origin, double zoom, double scaling, CancellationToken cancellation)
+    {
+        var output = new (SKBitmap? Bitmap, MapTerrain? SelectedTerrain)[runs.Length];
+        using var paint = new SKPaint
+        {
+            Color = new SKColor(TerrainColor.R, TerrainColor.G, TerrainColor.B),
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = (float)(TerrainWireWidth * scaling),
+            StrokeCap = SKStrokeCap.Butt,
+            StrokeJoin = SKStrokeJoin.Miter
+        };
+        try
+        {
+            for (int index = 0; index < runs.Length; index++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                TerrainRasterRun run = runs[index];
+                if (run.Chunks is not { } source)
+                {
+                    output[index] = (null, run.SelectedTerrain);
+                    continue;
+                }
+                var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+                output[index] = (bitmap, null);
+                using var canvas = new SKCanvas(bitmap);
+                canvas.Clear(SKColors.Transparent);
+                foreach (TerrainRasterChunk chunk in source)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    Rect bounds = chunk.Bounds;
+                    double left = (origin.X + padding.X + bounds.Left * zoom) * scaling;
+                    double top = (origin.Y + padding.Y + bounds.Top * zoom) * scaling;
+                    double right = (origin.X + padding.X + bounds.Right * zoom) * scaling;
+                    double bottom = (origin.Y + padding.Y + bounds.Bottom * zoom) * scaling;
+                    if (right < -2 || bottom < -2 || left > width + 2 || top > height + 2) continue;
+                    SKPoint[] points = chunk.Segments;
+                    var devicePoints = new SKPoint[points.Length];
+                    for (int point = 0; point < points.Length; point++)
+                        devicePoints[point] = new SKPoint(
+                            (float)((origin.X + padding.X + points[point].X * zoom) * scaling),
+                            (float)((origin.Y + padding.Y + points[point].Y * zoom) * scaling));
+                    canvas.DrawPoints(SKPointMode.Lines, devicePoints, paint);
+                }
+            }
+            return new TerrainRasterPixels(width, height, padding, output);
+        }
+        catch
+        {
+            foreach (var run in output) run.Bitmap?.Dispose();
+            throw;
+        }
+    }
+
+    private void CompleteTerrainRaster(TerrainRasterKey key, Task<TerrainRasterPixels?> task)
+    {
+        if (!ReferenceEquals(_terrainRasterTask, task)) return;
+        _terrainRasterTask = null;
+        _terrainRasterCancellation?.Dispose();
+        _terrainRasterCancellation = null;
+        bool current = _terrainRasterDesired is { } desired && SameTerrainRasterKey(desired, key) &&
+            !_terrainNavigationActive && !_terrainContentNeedsValidation && SameTerrainRasterKey(key,
+                CurrentTerrainRasterKey(_terrainLastRenderScaling, _projection.ToScreen(Vector2.Zero)));
+        TerrainRasterPixels? result = task.Status == TaskStatus.RanToCompletion ? task.Result : null;
+        if (current && result is not null)
+        {
+            try
+            {
+                ClearTerrainImages();
+                _terrainWireSize = key.Size;
+                _terrainWireZoom = key.Zoom;
+                _terrainWireScaling = key.Scaling;
+                _terrainWireOrigin = key.Origin;
+                _terrainWirePadding = result.Padding;
+                _terrainWireImageSize = new Size(result.Width / key.Scaling, result.Height / key.Scaling);
+                foreach (var run in result.Runs)
+                {
+                    if (run.Bitmap is not { } bitmap)
+                    {
+                        if (run.SelectedTerrain is { } selected) _terrainWires.Add((null, [selected]));
+                        continue;
+                    }
+                    var image = new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Premul,
+                        bitmap.GetPixels(), new PixelSize(result.Width, result.Height),
+                        new Vector(key.Scaling * 96, key.Scaling * 96), bitmap.RowBytes);
+                    _terrainWires.Add((image, null));
+                }
+                _terrainRasterDesired = null;
+                _terrainRasterFailed = null;
+                _invalidateVisual();
+            }
+            catch
+            {
+                ClearTerrainImages();
+                _terrainRasterFailed = key;
+                _invalidateVisual();
+            }
+        }
+        else
+        {
+            _ = task.Exception;
+            if (current && task.IsFaulted) _terrainRasterFailed = key;
+            if (_terrainRasterDesired is not null) _invalidateVisual();
+        }
+        if (result is not null)
+            foreach (var run in result.Runs) run.Bitmap?.Dispose();
+    }
+
+    private void BuildTerrainNavigationWires(MapTerrain[] terrains, HashSet<MapTerrain> selectedTerrains)
+    {
+        for (int start = 0; start < terrains.Length;)
+        {
+            if (selectedTerrains.Contains(terrains[start]))
+            {
+                _terrainNavigationWires.Add((null, terrains[start++]));
+                continue;
+            }
+            int end = start;
+            while (end < terrains.Length && end - start < 32 && !selectedTerrains.Contains(terrains[end])) end++;
+            var segments = new List<SKPoint>();
+            double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+            double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+            for (int index = start; index < end; index++)
+                AppendTerrainNavigationSegments(segments, WireframeFor(terrains[index]),
+                    ref minX, ref minY, ref maxX, ref maxY);
+            if (double.IsFinite(minX))
+                _terrainNavigationWires.Add((new TerrainNavigationChunk(segments.ToArray(),
+                    new Rect(minX, minY, maxX - minX, maxY - minY)), null));
+            start = end;
+        }
+    }
+
+    private void AppendTerrainNavigationSegments(List<SKPoint> segments, TerrainWireframe terrain,
+        ref double minX, ref double minY, ref double maxX, ref double maxY)
+    {
+        for (int x = 0; x < terrain.Width; x++)
+        for (int y = 0; y < terrain.Height; y++)
+        {
+            int index = x * terrain.Height + y;
+            Vector2 projected = _projection.Project(terrain.Vertices[index]);
+            var point = new SKPoint(projected.X, -projected.Y);
+            minX = Math.Min(minX, point.X);
+            minY = Math.Min(minY, point.Y);
+            maxX = Math.Max(maxX, point.X);
+            maxY = Math.Max(maxY, point.Y);
+            if (x + 1 < terrain.Width)
+            {
+                Vector2 neighbor = _projection.Project(terrain.Vertices[index + terrain.Height]);
+                segments.Add(point);
+                segments.Add(new SKPoint(neighbor.X, -neighbor.Y));
+            }
+            if (y + 1 < terrain.Height)
+            {
+                Vector2 neighbor = _projection.Project(terrain.Vertices[index + 1]);
+                segments.Add(point);
+                segments.Add(new SKPoint(neighbor.X, -neighbor.Y));
+            }
+        }
+    }
+
+    private void DrawTerrainNavigationWires(DrawingContext context, IReadOnlySet<object> selectedObjects,
+        Point origin, double renderScaling, bool exact = false)
+    {
+        double zoom = _projection.Zoom;
+        Rect viewport = new(_projection.Size);
+        foreach (var wire in _terrainNavigationWires)
+        {
+            if (wire.Chunk is { } chunk)
+            {
+                Rect bounds = chunk.Bounds;
+                Rect screen = new(origin.X + bounds.X * zoom, origin.Y + bounds.Y * zoom,
+                    bounds.Width * zoom, bounds.Height * zoom);
+                if (!viewport.Intersects(screen.Inflate(2))) continue;
+                context.Custom(new TerrainSegmentsOperation(exact ? chunk.OriginalSegments : chunk.Segments(zoom * renderScaling),
+                    screen.Inflate(2), origin, zoom, _terrainFallbackPen));
+            }
+            else if (wire.SelectedTerrain is { } terrain)
+                DrawTerrain(context, WireframeFor(terrain), selectedObjects.Contains(terrain), !terrain.IsCurve);
+        }
+    }
+
+    private sealed class TerrainSegmentsOperation(SKPoint[] segments, Rect bounds, Point origin, double zoom,
+        ImmutablePen fallbackPen)
+        : ICustomDrawOperation
+    {
+        public Rect Bounds => bounds;
+        public bool HitTest(Point point) => false;
+        public bool Equals(ICustomDrawOperation? other) => false;
+        public void Dispose() { }
+
+        public void Render(ImmediateDrawingContext context)
+        {
+            if (context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is { } feature)
+            {
+                using var lease = feature.Lease();
+                using var paint = new SKPaint
+                {
+                    Color = new SKColor(TerrainColor.R, TerrainColor.G, TerrainColor.B,
+                        (byte)Math.Clamp(Math.Round(255 * lease.CurrentOpacity), 0, 255)),
+                    IsAntialias = true,
+                    Style = SKPaintStyle.Stroke,
+                    StrokeWidth = (float)(TerrainWireWidth / zoom),
+                    StrokeCap = SKStrokeCap.Butt,
+                    StrokeJoin = SKStrokeJoin.Miter
+                };
+                SKCanvas canvas = lease.SkCanvas;
+                canvas.Save();
+                canvas.Translate((float)origin.X, (float)origin.Y);
+                canvas.Scale((float)zoom);
+                canvas.DrawPoints(SKPointMode.Lines, segments, paint);
+                canvas.Restore();
+                return;
+            }
+
+            for (int index = 0; index < segments.Length; index += 2)
+                context.DrawLine(fallbackPen,
+                    new Point(origin.X + segments[index].X * zoom, origin.Y + segments[index].Y * zoom),
+                    new Point(origin.X + segments[index + 1].X * zoom, origin.Y + segments[index + 1].Y * zoom));
+        }
+    }
+
+    private bool TryExactTerrainImage(Point origin, double renderScaling, out Point alignedOrigin)
+    {
+        alignedOrigin = origin;
+        if (!_terrainWires.Any(wire => wire.Image is not null) ||
+            _terrainWireSize != _projection.Size || _terrainWireScaling != renderScaling) return false;
+        double ratio = _projection.Zoom / _terrainWireZoom;
+        if (Math.Abs(ratio - 1) * Math.Max(_terrainWireImageSize.Width, _terrainWireImageSize.Height) * renderScaling >= 0.01)
+            return false;
+        double dx = (origin.X - _terrainWireOrigin.X) * renderScaling;
+        double dy = (origin.Y - _terrainWireOrigin.Y) * renderScaling;
+        double xPixels = Math.Round(dx), yPixels = Math.Round(dy);
+        if (Math.Abs(dx - xPixels) >= 0.01 || Math.Abs(dy - yPixels) >= 0.01) return false;
+        alignedOrigin = new Point(_terrainWireOrigin.X + xPixels / renderScaling,
+            _terrainWireOrigin.Y + yPixels / renderScaling);
+        Rect destination = TerrainImageDestination(alignedOrigin, 1);
+        return destination.Left <= 0 && destination.Top <= 0 &&
+            destination.Right >= _projection.Size.Width && destination.Bottom >= _projection.Size.Height;
+    }
+
+    private bool CanProjectTerrainImage(Point origin, double renderScaling)
+    {
+        if (_terrainWireSize != _projection.Size || _terrainWireScaling != renderScaling) return false;
+        double ratio = _projection.Zoom / _terrainWireZoom;
+        if (ratio is < 0.82 or > 1.22) return false;
+        Rect destination = TerrainImageDestination(origin, ratio);
+        return destination.Left <= 0 && destination.Top <= 0 &&
+            destination.Right >= _projection.Size.Width && destination.Bottom >= _projection.Size.Height;
+    }
+
+    private Rect TerrainImageDestination(Point origin, double ratio)
+    {
+        return new Rect(origin.X - ratio * (_terrainWireOrigin.X + _terrainWirePadding.X),
+            origin.Y - ratio * (_terrainWireOrigin.Y + _terrainWirePadding.Y),
+            _terrainWireImageSize.Width * ratio, _terrainWireImageSize.Height * ratio);
+    }
+
+    private static TerrainWireSource[]? CaptureTerrainSources(MapTerrain[] terrains)
+    {
+        if (terrains.Sum(terrain => (long)terrain.Vertices.Length) > 100_000) return null;
+        return terrains.Select(terrain => new TerrainWireSource(terrain.IsCurve, terrain.Width, terrain.Height,
+            (Vector3[])terrain.Vertices.Clone())).ToArray();
+    }
+
+    private bool TerrainSourcesMatch(MapDocument document)
+    {
+        if (_terrainWireSources is not { } sources) return false;
+        MapTerrain[] terrains = document.Terrains.ToArray();
+        if (terrains.Length != sources.Length) return false;
+        for (int index = 0; index < terrains.Length; index++)
+        {
+            MapTerrain terrain = terrains[index];
+            TerrainWireSource source = sources[index];
+            if (terrain.IsCurve != source.IsCurve || terrain.Width != source.Width ||
+                terrain.Height != source.Height || !terrain.Vertices.AsSpan().SequenceEqual(source.Vertices))
+                return false;
+        }
+        return true;
+    }
+
+    private void PrepareBrushWires(MapDocument document)
+    {
+        Point origin = _projection.ToScreen(Vector2.Zero);
+        double zoom = _projection.Zoom;
+        _wireTransform = new Matrix(zoom, 0, 0, -zoom, origin.X, origin.Y);
+        if (!ReferenceEquals(_brushWireDocument, document) || _brushWirePlane != _projection.Plane)
+        {
+            _brushWires.Clear();
+            _brushWireDocument = document;
+            _brushWirePlane = _projection.Plane;
+        }
+        if (_wirePenZoom == zoom) return;
+        _wirePenZoom = zoom;
+        _brushWirePen = ScaledWirePen(BrushPen);
+        _clipBrushWirePen = ScaledWirePen(ClipBrushPen);
+        _ladderBrushWirePen = ScaledWirePen(LadderBrushPen);
+        _entityWirePen = ScaledWirePen(EntityPen);
+        _selectedWirePen = ScaledWirePen(SelectedPen);
+    }
+
+    private Pen ScaledWirePen(Pen pen) => new(pen.Brush, pen.Thickness / _projection.Zoom);
+
+    private Pen BrushWirePen(Pen pen) =>
+        ReferenceEquals(pen, LadderBrushPen) ? _ladderBrushWirePen :
+        ReferenceEquals(pen, ClipBrushPen) ? _clipBrushWirePen : _brushWirePen;
+
+    private Point WirePoint(Vector3 position)
+    {
+        Vector2 projected = _projection.Project(position);
+        return new Point(projected.X, projected.Y);
+    }
+
     private void DrawUnchangedBrush(DrawingContext context, MapBrush brush)
     {
-        if (!_brushWires.TryGetValue(brush, out var wires))
+        IReadOnlyList<MapPolygon> polygons = brush.GetPolygons();
+        if (!_brushWires.TryGetValue(brush, out var cached) || !ReferenceEquals(cached.Polygons, polygons))
         {
-            wires = [];
-            var polygons = brush.GetPolygons();
+            var wires = new List<(Pen Pen, StreamGeometry Geometry)>();
             for (int start = 0; start < polygons.Count;)
             {
                 Pen pen = BrushOutlinePen(polygons[start]);
@@ -384,15 +987,17 @@ internal sealed class OrthographicDrawing
                 {
                     Vector3[] vertices = polygons[start++].Vertices;
                     if (vertices.Length < 2) continue;
-                    path.BeginFigure(_projection.ToScreen(vertices[0]), false);
-                    for (int index = 1; index < vertices.Length; index++) path.LineTo(_projection.ToScreen(vertices[index]));
+                    path.BeginFigure(WirePoint(vertices[0]), false);
+                    for (int index = 1; index < vertices.Length; index++) path.LineTo(WirePoint(vertices[index]));
                     path.EndFigure(true);
                 } while (start < polygons.Count && ReferenceEquals(pen, BrushOutlinePen(polygons[start])));
                 wires.Add((pen, geometry));
             }
-            _brushWires.Add(brush, wires);
+            cached = (polygons, wires);
+            _brushWires[brush] = cached;
         }
-        foreach (var wire in wires) context.DrawGeometry(null, wire.Pen, wire.Geometry);
+        foreach (var wire in cached.Wires)
+            context.DrawGeometry(null, BrushWirePen(wire.Pen), wire.Geometry);
     }
 
     private static Pen BrushOutlinePen(MapPolygon polygon) =>
@@ -571,8 +1176,13 @@ internal sealed class OrthographicDrawing
         Rect viewport = new(_projection.Size);
         foreach (var label in labels.OrderByDescending(label => label.Priority))
         {
-            var text = new FormattedText(label.Text, CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight, Typeface.Default, 11, label.Brush);
+            var key = (label.Text, label.Brush);
+            if (!_entityLabelText.TryGetValue(key, out FormattedText? text))
+            {
+                text = new FormattedText(label.Text, CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight, Typeface.Default, 11, label.Brush);
+                _entityLabelText.Add(key, text);
+            }
             Rect bounds = new(label.Position, new Size(text.Width + 6, text.Height + 4));
             if (!viewport.Intersects(bounds)) continue;
             if (LabelMode == EntityLabelMode.Auto && !label.Priority && occupied.Any(area => area.Intersects(bounds)))
