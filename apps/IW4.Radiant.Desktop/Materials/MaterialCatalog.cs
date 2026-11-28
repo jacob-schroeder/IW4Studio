@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.IO.Compression;
 using System.Numerics;
 using System.Text.Json;
 using IW4.Formats.SourceFormat.Material;
@@ -10,7 +11,8 @@ namespace IW4.Radiant.Desktop.Materials;
 
 internal static class MaterialCatalog
 {
-    private static readonly string[] ImageExtensions = [".dds", ".png", ".jpg", ".jpeg", ".bmp"];
+    private const string EditorSuffix = "_editor";
+    private static readonly string[] ImageExtensions = [".dds", ".png", ".jpg", ".jpeg", ".bmp", ".iwi"];
     private const MaterialSamplerState ImagePreviewSampler = MaterialSamplerState.FilterLinear | MaterialSamplerState.MipMapLinear;
 
     internal static (Dictionary<string, MaterialSource> Materials, int Unsupported) Read(string root, bool includeUnavailable = false)
@@ -28,6 +30,8 @@ internal static class MaterialCatalog
             AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
         };
         var images = new Dictionary<string, string>(StringComparer.Ordinal);
+        var loosePcImages = new Dictionary<string, (string ImagePath, string? IwdPath)>(StringComparer.OrdinalIgnoreCase);
+        bool hasLooseImageRoot = Directory.Exists(Path.Combine(root, "images"));
         if (Directory.Exists(imageRoot))
             foreach (string path in Directory.EnumerateFiles(imageRoot, "*", options)
                          .Where(path => ImageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
@@ -37,6 +41,8 @@ internal static class MaterialCatalog
             {
                 string name = Path.ChangeExtension(Path.GetRelativePath(imageRoot, path), null).Replace('\\', '/');
                 images.TryAdd(name, path);
+                if (hasLooseImageRoot && Path.GetExtension(path).Equals(".iwi", StringComparison.OrdinalIgnoreCase))
+                    loosePcImages.TryAdd(name, (path, null));
             }
         if (materialRoot is null)
             return (Ordered(images.ToDictionary(pair => pair.Key,
@@ -84,6 +90,38 @@ internal static class MaterialCatalog
                 };
             }
         }
+        string[] pcMaterialFiles = materialFiles.Where(path => Path.GetExtension(path).Length == 0).ToArray();
+        var pcPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in pcMaterialFiles)
+            pcPaths.TryAdd(Path.GetRelativePath(materialRoot, path).Replace('\\', '/'), path);
+        var pcImages = pcMaterialFiles.Length == 0
+            ? new Dictionary<string, (string ImagePath, string? IwdPath)>(StringComparer.OrdinalIgnoreCase)
+            : IndexPcImages(root, options, loosePcImages);
+        foreach (string path in pcMaterialFiles)
+        {
+            string name = Path.GetRelativePath(materialRoot, path).Replace('\\', '/');
+            if (name.EndsWith(EditorSuffix, StringComparison.OrdinalIgnoreCase) &&
+                pcPaths.TryGetValue(name[..(name.Length - EditorSuffix.Length)], out string? basePath) &&
+                PcMaterialReader.UsesEditorMaterial(basePath))
+                continue;
+            if (materials.ContainsKey(name)) continue;
+            try
+            {
+                pcPaths.TryGetValue(name + EditorSuffix, out string? editorPath);
+                MaterialSource material = PcMaterialReader.Read(path, name,
+                    imageName => ResolvePcImage(imageName, pcImages), editorPath);
+                if (material.PreviewDefinitionAvailable || includeUnavailable)
+                    materials[name] = material;
+            }
+            catch (Exception exception) when (exception is NotSupportedException ||
+                includeUnavailable && exception is IOException or InvalidDataException)
+            {
+                unsupported++;
+                if (includeUnavailable)
+                    materials[name] = new MaterialSource(name, "", false, ImagePreviewSampler)
+                        { PreviewDefinitionAvailable = false, Cod4SourcePath = path };
+            }
+        }
         return (Ordered(materials), unsupported);
 
         string? ResolveImage(string assetName, out bool hasSource)
@@ -105,6 +143,10 @@ internal static class MaterialCatalog
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         if (!Directory.Exists(root))
             throw new DirectoryNotFoundException($"Asset folder '{root}' does not exist.");
+        string raw = Path.Combine(root, "raw");
+        if (!Directory.Exists(Path.Combine(root, "materials")) && !Directory.Exists(Path.Combine(root, "xmodel")) &&
+            (Directory.Exists(Path.Combine(raw, "materials")) || Directory.Exists(Path.Combine(raw, "xmodel"))))
+            return raw;
         string selectedName = Path.GetFileName(root);
         if (Directory.GetParent(root) is { } parent &&
             ((selectedName.Equals("images", StringComparison.OrdinalIgnoreCase) && Directory.Exists(Path.Combine(parent.FullName, "materials"))) ||
@@ -116,12 +158,26 @@ internal static class MaterialCatalog
 
     internal static MaterialSource? ReadOne(string root, string name)
     {
-        if (string.IsNullOrWhiteSpace(name) || Path.IsPathRooted(name) ||
+        if (!Directory.Exists(root) || string.IsNullOrWhiteSpace(name) || Path.IsPathRooted(name) ||
             name.Split('/').Any(part => part is "" or "." or "..") || name.Contains('\\'))
             return null;
-        root = Path.GetFullPath(root);
+        root = NormalizeRoot(root);
         string materialPath = Path.Combine(root, "materials", $"{name}.json");
-        if (!File.Exists(materialPath)) return null;
+        if (!File.Exists(materialPath))
+        {
+            string pcPath = Path.Combine(root, "materials", name);
+            if (!File.Exists(pcPath)) return null;
+            string editorPath = pcPath + EditorSuffix;
+            var pcImages = IndexPcImages(root, new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
+            });
+            MaterialSource pcMaterial = PcMaterialReader.Read(pcPath, name,
+                imageName => ResolvePcImage(imageName, pcImages), File.Exists(editorPath) ? editorPath : null);
+            return pcMaterial.PreviewDefinitionAvailable ? pcMaterial : null;
+        }
         var (colorMap, isSky, water, waterColor, envMapParms, colorTint, samplerState, surface, gameFlags,
             surfaceTypeBits, techniqueSet) = ReadMaterial(materialPath, name, Path.Combine(root, "images"), out var waterFallback);
         bool hasSource = false;
@@ -154,6 +210,53 @@ internal static class MaterialCatalog
     private static Dictionary<string, MaterialSource> Ordered(Dictionary<string, MaterialSource> values) =>
         values.OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+
+    private static Dictionary<string, (string ImagePath, string? IwdPath)> IndexPcImages(
+        string root, EnumerationOptions options,
+        Dictionary<string, (string ImagePath, string? IwdPath)>? looseImages = null)
+    {
+        var images = looseImages ?? new Dictionary<string, (string ImagePath, string? IwdPath)>(StringComparer.OrdinalIgnoreCase);
+        string imageRoot = Path.Combine(root, "images");
+        if (looseImages is null && Directory.Exists(imageRoot))
+            foreach (string image in Directory.EnumerateFiles(imageRoot, "*", options)
+                         .Where(path => Path.GetExtension(path).Equals(".iwi", StringComparison.OrdinalIgnoreCase))
+                         .Order(StringComparer.Ordinal))
+            {
+                string name = Path.ChangeExtension(Path.GetRelativePath(imageRoot, image), null).Replace('\\', '/');
+                images.TryAdd(name, (image, null));
+            }
+
+        string mainRoot = Path.Combine(Directory.GetParent(root)?.FullName ?? root, "main");
+        if (!Directory.Exists(mainRoot)) return images;
+        foreach (string iwdPath in Directory.EnumerateFiles(mainRoot, "*", SearchOption.TopDirectoryOnly)
+                     .Where(path => Path.GetExtension(path).Equals(".iwd", StringComparison.OrdinalIgnoreCase))
+                     .OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
+        {
+            using var archive = ZipFile.OpenRead(iwdPath);
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                string entryName = entry.FullName.Replace('\\', '/');
+                if (!entryName.StartsWith("images/", StringComparison.OrdinalIgnoreCase) ||
+                    !Path.GetExtension(entryName).Equals(".iwi", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string relative = entryName["images/".Length..];
+                if (relative.Split('/').Any(part => part is "" or "." or "..")) continue;
+                string name = Path.ChangeExtension(relative, null);
+                images.TryAdd(name, (entry.FullName, iwdPath));
+            }
+        }
+        return images;
+    }
+
+    private static (string ImagePath, string? IwdPath)? ResolvePcImage(string imageName,
+        IReadOnlyDictionary<string, (string ImagePath, string? IwdPath)> images)
+    {
+        string relative = imageName.Replace('\\', '/');
+        if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) ||
+            relative.Split('/').Any(part => part is "" or "." or ".."))
+            return null;
+        return images.TryGetValue(relative, out var image) ? image : null;
+    }
 
     private static (MaterialSource? Normal, MaterialSource? Specular, MaterialSource? Detail, Vector2 DetailScale)
         ReadPreviewMaps(string materialPath, string materialName, string imageRoot, string techniqueSet)

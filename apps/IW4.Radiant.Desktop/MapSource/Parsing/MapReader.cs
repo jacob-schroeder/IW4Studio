@@ -19,7 +19,7 @@ internal sealed class MapReader
         _scanner = new MapTokenizer(source);
     }
 
-    public MapDocument Read()
+    public MapDocument Read(bool allowAdditionalWorldspawns)
     {
         MapToken signature = Expect("iwmap");
         MapToken version = Take();
@@ -36,7 +36,7 @@ internal sealed class MapReader
         while (HasToken)
             document.Entities.Add(ReadEntity());
         if (document.Entities[0].ClassName != "worldspawn" ||
-            document.Entities.Count(entity => entity.ClassName == "worldspawn") != 1)
+            (!allowAdditionalWorldspawns && document.Entities.Skip(1).Any(entity => entity.ClassName == "worldspawn")))
             throw Error(signature, "A map must begin with exactly one worldspawn entity.");
         return document;
     }

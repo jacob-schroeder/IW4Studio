@@ -92,7 +92,11 @@ internal sealed class SceneGeometry
             internal SceneVertex[]? Lines { get; set; }
         }
 
-        private readonly record struct FaceKey(Vector3 A, Vector3 B, Vector3 C, string Material, string Projection);
+        private readonly record struct FaceKey(Vector3 A, Vector3 B, Vector3 C, string Material, string Projection,
+            MapFace.TextureMapping? PreviewMapping)
+        {
+            internal FaceKey(MapFace face) : this(face.A, face.B, face.C, face.Material, face.Projection, face.PreviewMapping) { }
+        }
 
         private sealed class Entry(FaceKey[] faces, Polygon[] polygons)
         {
@@ -109,25 +113,17 @@ internal sealed class SceneGeometry
         {
             var hash = new HashCode();
             foreach (MapFace face in brush.Faces)
-            {
-                hash.Add(face.A);
-                hash.Add(face.B);
-                hash.Add(face.C);
-                hash.Add(face.Material, StringComparer.Ordinal);
-                hash.Add(face.Projection, StringComparer.Ordinal);
-            }
+                hash.Add(new FaceKey(face));
             int key = hash.ToHashCode();
             if (_entries.TryGetValue(key, out List<Entry>? bucket))
                 foreach (Entry entry in bucket)
                     if (entry.Faces.Length == brush.Faces.Count && entry.Faces.Select((face, index) =>
-                            face == new FaceKey(brush.Faces[index].A, brush.Faces[index].B, brush.Faces[index].C,
-                                brush.Faces[index].Material, brush.Faces[index].Projection)).All(equal => equal))
+                            face == new FaceKey(brush.Faces[index])).All(equal => equal))
                     {
                         entry.LastUse = ++_use;
                         return entry.Polygons;
                     }
-            FaceKey[] faces = brush.Faces.Select(face => new FaceKey(face.A, face.B, face.C,
-                face.Material, face.Projection)).ToArray();
+            FaceKey[] faces = brush.Faces.Select(face => new FaceKey(face)).ToArray();
             Polygon[] polygons = brush.GetPolygons().Select(polygon =>
                 new Polygon(brush.Faces.IndexOf(polygon.Face), polygon.Vertices)).ToArray();
             if (polygons.Any(polygon => polygon.FaceIndex < 0)) return null;
@@ -765,7 +761,7 @@ internal sealed class SceneGeometry
             IReadOnlyList<(Vector3 A, Vector3 B)>? contacts = null)
         {
             Vector3 normal = polygon.Face.Normal;
-            var projection = SurfaceProjection.Parse(polygon.Face.Projection).GetMapping(normal);
+            var projection = polygon.Face.GetMapping(normal);
             foreach (MapPolygon tile in OceanSurfaceGeometry.Subdivide(polygon, ocean, contacts, contacts is null ? null : shore))
             for (int i = 1; i < tile.Vertices.Length - 1; i++)
             {

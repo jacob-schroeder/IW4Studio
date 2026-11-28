@@ -83,7 +83,8 @@ internal static class SelectionTransforms
             group.Key.Transform(transform, group.Where(vertex => !session.IsPatchVertexLocked(vertex)).Select(vertex => vertex.Index).ToArray());
     }
 
-    internal static void ApplyEntity(MapEntity entity, Matrix4x4 transform, bool textureLock)
+    internal static void ApplyEntity(MapEntity entity, Matrix4x4 transform, bool textureLock,
+        bool prefabPreview = false)
     {
         if (entity.PreservedPrimitives.Count > 0)
             throw new ArgumentException("This entity contains unsupported source primitives and cannot be transformed without losing their placement.");
@@ -102,7 +103,11 @@ internal static class SelectionTransforms
                 else entity.Properties["modelscale"] = result.X.ToString("G9", System.Globalization.CultureInfo.InvariantCulture);
             }
         }
-        foreach (MapBrush brush in entity.Brushes) brush.Transform(transform, textureLock);
+        foreach (MapBrush brush in entity.Brushes)
+        {
+            if (prefabPreview) brush.TransformForPrefabPreview(transform);
+            else brush.Transform(transform, textureLock);
+        }
         foreach (MapTerrain terrain in entity.Terrains) terrain.Transform(transform);
         if (entity.ClassName == "worldspawn") return;
         Vector3 position = Vector3.Transform(EditorSession.EntityOrigin(entity), transform);

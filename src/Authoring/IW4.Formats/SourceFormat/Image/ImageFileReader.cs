@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace IW4.Formats.SourceFormat.Image;
 
-internal static class ImageFileReader
+internal static partial class ImageFileReader
 {
     private const int MaximumDimension = 16_384;
     private const long MaximumDecodedByteCount = 256L * 1024 * 1024;
@@ -446,22 +446,7 @@ internal static class ImageFileReader
                 "represented by the Material editor.");
         }
 
-        PixelEncoding encoding = storedFormat switch
-        {
-            0x01 => PixelEncoding.Bgra32,
-            0x02 => PixelEncoding.Bgr24,
-            0x03 => PixelEncoding.LuminanceAlpha,
-            0x04 => PixelEncoding.Luminance,
-            0x05 => PixelEncoding.Alpha,
-            0x0b => PixelEncoding.Bc1,
-            0x0c => PixelEncoding.Bc2,
-            0x0d => PixelEncoding.Bc3,
-            0x0e => PixelEncoding.Bc5,
-            _ => throw new NotSupportedException(
-                $"IWI8 format 0x{storedFormat:X2} is not supported; expected " +
-                "bitmap RGBA/RGB/luminance-alpha/luminance/alpha, " +
-                "DXT1/DXT3/DXT5, or DXN.")
-        };
+        PixelEncoding encoding = IwiPixelEncoding(storedFormat, version);
         int mipCount = (flags & Iwi8NoMipMaps) != 0
             ? 1
             : ComputeFullMipCount(
@@ -511,6 +496,21 @@ internal static class ImageFileReader
         bool usesSrgbReads = gamma == Iwi8GammaSrgb;
         return new ImageFileDocument(levels, shape, usesSrgbReads);
     }
+
+    private static PixelEncoding IwiPixelEncoding(byte storedFormat, int version) => storedFormat switch
+    {
+        0x01 => PixelEncoding.Bgra32,
+        0x02 => PixelEncoding.Bgr24,
+        0x03 => PixelEncoding.LuminanceAlpha,
+        0x04 => PixelEncoding.Luminance,
+        0x05 => PixelEncoding.Alpha,
+        0x0b => PixelEncoding.Bc1,
+        0x0c => PixelEncoding.Bc2,
+        0x0d => PixelEncoding.Bc3,
+        0x0e when version == 8 => PixelEncoding.Bc5,
+        _ => throw new NotSupportedException(
+            $"Unsupported IWI{version} pixel format 0x{storedFormat:X2}.")
+    };
 
     private static ImageSourceMipLevel[] ReadDdsMipLevels(
         ImageStreamReader reader,
@@ -734,6 +734,17 @@ internal static class ImageFileReader
         }
     }
 
+    private static int EncodedSurfaceSize(int width, int height, PixelEncoding encoding) => checked(encoding switch
+    {
+        PixelEncoding.Rgba32 or PixelEncoding.Bgra32 => width * height * 4,
+        PixelEncoding.Bgr24 => width * height * 3,
+        PixelEncoding.LuminanceAlpha => width * height * 2,
+        PixelEncoding.Luminance or PixelEncoding.Alpha => width * height,
+        PixelEncoding.Bc1 => ((width + 3) / 4) * ((height + 3) / 4) * 8,
+        PixelEncoding.Bc2 or PixelEncoding.Bc3 or PixelEncoding.Bc5 => ((width + 3) / 4) * ((height + 3) / 4) * 16,
+        _ => throw new ArgumentOutOfRangeException(nameof(encoding))
+    });
+
     private static MipLayout[] CreateMipLayouts(
         int width,
         int height,
@@ -772,23 +783,7 @@ internal static class ImageFileReader
             {
                 surfacePixelCount = checked(mipWidth * mipHeight);
                 surfaceDecodedByteCount = checked(surfacePixelCount * 4);
-                surfaceEncodedByteCount = encoding switch
-                {
-                    PixelEncoding.Rgba32 or PixelEncoding.Bgra32 =>
-                        surfaceDecodedByteCount,
-                    PixelEncoding.Bgr24 => checked(surfacePixelCount * 3),
-                    PixelEncoding.LuminanceAlpha => checked(surfacePixelCount * 2),
-                    PixelEncoding.Luminance or PixelEncoding.Alpha =>
-                        surfacePixelCount,
-                    PixelEncoding.Bc1 => checked(
-                        Math.Max(1, (mipWidth + 3) / 4) *
-                        Math.Max(1, (mipHeight + 3) / 4) * 8),
-                    PixelEncoding.Bc2 or PixelEncoding.Bc3 or PixelEncoding.Bc5 =>
-                        checked(
-                            Math.Max(1, (mipWidth + 3) / 4) *
-                            Math.Max(1, (mipHeight + 3) / 4) * 16),
-                    _ => throw new ArgumentOutOfRangeException(nameof(encoding))
-                };
+                surfaceEncodedByteCount = EncodedSurfaceSize(mipWidth, mipHeight, encoding);
                 totalEncodedByteCount = checked(
                     surfaceEncodedByteCount * surfaceCount);
                 totalLevelDecodedByteCount = checked(

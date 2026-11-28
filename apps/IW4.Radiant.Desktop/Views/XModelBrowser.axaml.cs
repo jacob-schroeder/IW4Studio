@@ -46,7 +46,7 @@ public partial class XModelBrowser : UserControl
         if (source is null)
         {
             error = _catalog is null
-                ? "Load an extracted XModel library in the Models tab."
+                ? "Choose an XModel library in the Models tab."
                 : $"Model '{name}' is not in the loaded library. Load the library containing this preset in the Models tab.";
             return null;
         }
@@ -164,7 +164,7 @@ public partial class XModelBrowser : UserControl
     {
         if (_dialogs is not { } dialogs || dialogs.BlocksInput) return;
         var folders = await dialogs.ShowModalAsync(() => owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-            { Title = "Choose extracted raw assets containing xmodel and model_export", AllowMultiple = false }));
+            { Title = "Choose CoD4 mod tools or a raw asset folder containing xmodel", AllowMultiple = false }));
         if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } root) await LoadFolderAsync(root);
     }
 

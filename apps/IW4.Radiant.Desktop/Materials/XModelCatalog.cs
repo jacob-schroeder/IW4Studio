@@ -40,11 +40,12 @@ internal sealed class XModelCatalog
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException($"Asset folder '{root}' does not exist.");
-        if (Path.GetFileName(root) is "xmodel" or "model_export" or "materials" or "images")
+        if (Path.GetFileName(root) is "xmodel" or "xmodelsurfs" or "xmodelparts" or "model_export" or "materials" or "images")
             root = Path.GetDirectoryName(root) ?? root;
+        root = MaterialCatalog.NormalizeRoot(root);
         string modelRoot = Path.Combine(root, "xmodel");
         if (!Directory.Exists(modelRoot))
-            throw new DirectoryNotFoundException("Choose an extracted raw asset folder containing xmodel metadata and model_export geometry.");
+            throw new DirectoryNotFoundException("Choose a raw asset folder containing xmodel files.");
         var models = new Dictionary<string, XModelSource>(StringComparer.Ordinal);
         var (catalogMaterials, _) = MaterialCatalog.Read(root);
         var materials = new ConcurrentDictionary<string, MaterialSource>(catalogMaterials, StringComparer.Ordinal);
@@ -53,7 +54,8 @@ internal sealed class XModelCatalog
             RecurseSubdirectories = true, IgnoreInaccessible = true,
             AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
         };
-        foreach (string path in Directory.EnumerateFiles(modelRoot, "*.json", options).Order(StringComparer.Ordinal))
+        string[] modelFiles = Directory.EnumerateFiles(modelRoot, "*", options).Order(StringComparer.Ordinal).ToArray();
+        foreach (string path in modelFiles.Where(path => Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase)))
         {
             string name = Path.ChangeExtension(Path.GetRelativePath(modelRoot, path), null).Replace('\\', '/');
             try
@@ -94,6 +96,12 @@ internal sealed class XModelCatalog
             {
                 throw new InvalidDataException($"XModel metadata '{path}': {exception.Message}", exception);
             }
+        }
+        foreach (string path in modelFiles.Where(path => Path.GetExtension(path).Length == 0))
+        {
+            string name = Path.GetRelativePath(modelRoot, path).Replace('\\', '/');
+            if (models.ContainsKey(name)) continue;
+            models.Add(name, new XModelSource(name, root, path));
         }
         return new XModelCatalog(root, models, materials);
     }

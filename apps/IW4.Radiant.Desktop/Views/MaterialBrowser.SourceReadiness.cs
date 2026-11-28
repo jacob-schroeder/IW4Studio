@@ -42,6 +42,15 @@ public partial class MaterialBrowser
             SourceReadiness.Text = "Choose an asset library";
             return;
         }
+        if (selected.Material.Cod4SourcePath is { } cod4Path)
+        {
+            SourceReadiness.Text = selected.Material.HasPreviewImage ? "CoD4 authoring source" : "CoD4 source · preview image unavailable";
+            ToolTip.SetTip(SourceReadiness, $"CoD4 PC material for editor preview. IW4 builds require IW4 material sources.\n{cod4Path}");
+            _selectedSourcePath = cod4Path;
+            ShowSourceButton.IsEnabled = true;
+            ToolTip.SetTip(ShowSourceButton, cod4Path);
+            return;
+        }
 
         _sourceReadCancellation = new CancellationTokenSource();
         CancellationToken token = _sourceReadCancellation.Token;

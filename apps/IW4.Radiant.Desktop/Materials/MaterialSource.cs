@@ -12,8 +12,10 @@ internal sealed record MaterialSource(
     MaterialSamplerState SamplerState)
 {
     internal string? SourceDirectory { get; init; }
+    internal string? Cod4SourcePath { get; init; }
+    internal string? IwdPath { get; init; }
     internal (string Root, string Name)? SourceImage { get; init; }
-    internal bool HasPreviewImage => SourceImage is not null || File.Exists(ImagePath);
+    internal bool HasPreviewImage => SourceImage is not null || IwdPath is not null || File.Exists(ImagePath);
     internal bool PreviewDefinitionAvailable { get; init; } = true;
     internal string TechniqueSet { get; init; } = "";
     internal Vector3 ColorTint { get; init; } = Vector3.One;

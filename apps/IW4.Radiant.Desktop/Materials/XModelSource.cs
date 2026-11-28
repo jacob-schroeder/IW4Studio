@@ -42,8 +42,18 @@ internal sealed class XModelSource
         _bounds = new(CalculateBounds);
     }
 
+    internal XModelSource(string name, string rawRoot, string rawPath)
+    {
+        Name = name;
+        SourcePath = rawPath;
+        IsCoD4Raw = true;
+        _document = new Lazy<XModelExportDocument>(() => CoD4XModelReader.Read(rawRoot, name));
+        _bounds = new(CalculateBounds);
+    }
+
     internal string Name { get; }
     internal string SourcePath { get; }
+    internal bool IsCoD4Raw { get; }
     internal XModelExportDocument Document => _document.Value;
     internal (Vector3[] Points, int[] Triangles)[]? LoadCollisionParts()
     {

@@ -114,7 +114,7 @@ public partial class MaterialBrowser : UserControl
             .Select(item => item.Material).OrderBy(source => source.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         return _availableSkies = Task.Run(() => candidates.Where(source =>
         {
-            if (!File.Exists(source.ImagePath)) return false;
+            if (!source.HasPreviewImage) return false;
             using var preview = LoadThumbnail(source);
             return preview is not null;
         }).ToArray());
@@ -517,7 +517,7 @@ public partial class MaterialBrowser : UserControl
         if (dialogs.BlocksInput) return false;
         finishGestures();
         var folders = await dialogs.ShowModalAsync(() => owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-            { Title = "Choose raw assets or a texture folder", AllowMultiple = false }));
+            { Title = "Choose CoD4 mod tools, raw assets, or a texture folder", AllowMultiple = false }));
         if (folders.Count == 0 || folders[0].TryGetLocalPath() is not { } root) return false;
         return await LoadFolderAsync(root);
     }
@@ -768,7 +768,7 @@ public partial class MaterialBrowser : UserControl
         try
         {
             string name = material.Name;
-            if (!material.Material.IsWater && !File.Exists(material.Material.ImagePath))
+            if (!material.Material.IsWater && !material.Material.HasPreviewImage)
                 throw new ArgumentException("Choose a material with an available image or recognized native water profile from the browser.");
             bool hasSurfaceSelection = SurfaceEditing.GetFaces(session).Any() ||
                 session.Selection.Items.Select(EditorSelection.Owner).OfType<MapTerrain>().Any() ||

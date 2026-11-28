@@ -30,9 +30,7 @@ internal sealed class MapBrush
 
     public void Transform(Matrix4x4 matrix, bool textureLock)
     {
-        if (matrix.M14 != 0 || matrix.M24 != 0 || matrix.M34 != 0 || matrix.M44 != 1 ||
-            !Matrix4x4.Invert(matrix, out _) || !float.IsFinite(matrix.GetDeterminant()))
-            throw new ArgumentException("Brush transforms must be finite, invertible affine transforms.");
+        ValidateTransform(matrix);
         BrushGeometry.Validate(this);
         var candidate = Clone();
         bool mirrored = matrix.GetDeterminant() < 0;
@@ -55,11 +53,59 @@ internal sealed class MapBrush
             Faces[index].B = candidate.Faces[index].B;
             Faces[index].C = candidate.Faces[index].C;
             Faces[index].Projection = candidate.Faces[index].Projection;
+            Faces[index].PreviewMapping = null;
         }
         // The candidate's validated polygon vertices are already at the new position.
         // Rebind their face handles to the original brush, which remains selected.
         _polygons = candidate.GetPolygons().Select((polygon, index) => new MapPolygon(Faces[index], polygon.Vertices)).ToList();
         _bounds = null;
+    }
+
+    // Legacy prefab source can contain faces which the strict brush editor cannot
+    // validate as a closed volume. Keep every plane available to preview rendering.
+    internal void TransformForPrefabPreview(Matrix4x4 matrix)
+    {
+        if (matrix == Matrix4x4.Identity) return;
+        Matrix4x4 inverse = ValidateTransform(matrix);
+        Matrix4x4 inverseTranspose = Matrix4x4.Transpose(inverse);
+        Vector3 translation = matrix.Translation;
+        bool mirrored = matrix.GetDeterminant() < 0;
+        var polygons = GetPolygons();
+        foreach (MapFace face in Faces)
+        {
+            var mapping = face.GetMapping(face.Normal);
+            face.A = Vector3.Transform(face.A, matrix);
+            face.B = Vector3.Transform(face.B, matrix);
+            face.C = Vector3.Transform(face.C, matrix);
+            if (mirrored) (face.B, face.C) = (face.C, face.B);
+            if (!BrushGeometry.IsFinite(face.A) || !BrushGeometry.IsFinite(face.B) || !BrushGeometry.IsFinite(face.C))
+                throw new ArgumentException("The transformed prefab brush contains nonfinite plane points.");
+            Vector3 u = Vector3.TransformNormal(mapping.U, inverseTranspose);
+            Vector3 v = Vector3.TransformNormal(mapping.V, inverseTranspose);
+            Vector2 offset = new((float)(mapping.Offset.X - BrushGeometry.Dot(u, translation)),
+                (float)(mapping.Offset.Y - BrushGeometry.Dot(v, translation)));
+            if (!BrushGeometry.IsFinite(u) || !BrushGeometry.IsFinite(v) ||
+                !float.IsFinite(offset.X) || !float.IsFinite(offset.Y))
+                throw new ArgumentException("The transformed prefab texture mapping exceeds the supported numeric range.");
+            face.PreviewMapping = new(u, v, offset);
+        }
+        // Transform the local hull once instead of intersecting rounded world-space
+        // planes again. This also preserves thin faces in distant prefab instances.
+        foreach (var polygon in polygons)
+        {
+            for (int i = 0; i < polygon.Vertices.Length; i++)
+                polygon.Vertices[i] = Vector3.Transform(polygon.Vertices[i], matrix);
+            if (mirrored) Array.Reverse(polygon.Vertices);
+        }
+        _bounds = null;
+    }
+
+    private static Matrix4x4 ValidateTransform(Matrix4x4 matrix)
+    {
+        if (matrix.M14 != 0 || matrix.M24 != 0 || matrix.M34 != 0 || matrix.M44 != 1 ||
+            !Matrix4x4.Invert(matrix, out var inverse) || !float.IsFinite(matrix.GetDeterminant()))
+            throw new ArgumentException("Brush transforms must be finite, invertible affine transforms.");
+        return inverse;
     }
 
     public void Translate(Vector3 offset, bool textureLock = false) =>

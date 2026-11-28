@@ -28,7 +28,7 @@ internal sealed class XModelPreviewRenderer
         Vector2 pan = default, XModelSource? framingSource = null)
     {
         XModelExportDocument document = source.Document;
-        var textures = document.Materials.Select(material => Texture(material.Name)).ToArray();
+        var textures = document.Materials.Select(material => Texture(material.Name, source.IsCoD4Raw)).ToArray();
         float radians = MathF.PI / 180;
         Vector3 eye = new(MathF.Cos(pitch * radians) * MathF.Cos(yaw * radians),
             MathF.Cos(pitch * radians) * MathF.Sin(yaw * radians), MathF.Sin(pitch * radians));
@@ -104,7 +104,7 @@ internal sealed class XModelPreviewRenderer
                 new Avalonia.Vector(96, 96), size * 4);
     }
 
-    private (int Width, int Height, byte[] Pixels, MaterialSurfaceState Surface) Texture(string name)
+    private (int Width, int Height, byte[] Pixels, MaterialSurfaceState Surface) Texture(string name, bool coD4Raw)
     {
         if (_textures.TryGetValue(name, out var texture)) return texture;
         if (_resolveNativeTexture is not null)
@@ -113,16 +113,24 @@ internal sealed class XModelPreviewRenderer
             _textures.Add(name, texture);
             return texture;
         }
-        if (_resolveMaterial?.Invoke(name) is not { IsSky: false } material)
-            throw new FileNotFoundException($"Model material '{name}' has no available color image. Extract its material and image into the raw asset folder.");
-        using var image = MaterialImages.Load(material, 256);
-        using var converted = new WriteableBitmap(image.PixelSize, new Avalonia.Vector(96, 96), PixelFormat.Rgba8888, AlphaFormat.Unpremul);
-        using var buffer = converted.Lock();
-        image.CopyPixels(buffer);
-        byte[] pixels = new byte[checked(image.PixelSize.Width * image.PixelSize.Height * 4)];
-        for (int row = 0; row < image.PixelSize.Height; row++)
-            Marshal.Copy(buffer.Address + row * buffer.RowBytes, pixels, row * image.PixelSize.Width * 4, image.PixelSize.Width * 4);
-        texture = (image.PixelSize.Width, image.PixelSize.Height, pixels, material.Surface);
+        try
+        {
+            if (_resolveMaterial?.Invoke(name) is not { IsSky: false } material)
+                throw new FileNotFoundException($"Model material '{name}' has no available color image. Extract its material and image into the raw asset folder.");
+            using var image = MaterialImages.Load(material, 256);
+            using var converted = new WriteableBitmap(image.PixelSize, new Avalonia.Vector(96, 96), PixelFormat.Rgba8888, AlphaFormat.Unpremul);
+            using var buffer = converted.Lock();
+            image.CopyPixels(buffer);
+            byte[] pixels = new byte[checked(image.PixelSize.Width * image.PixelSize.Height * 4)];
+            for (int row = 0; row < image.PixelSize.Height; row++)
+                Marshal.Copy(buffer.Address + row * buffer.RowBytes, pixels, row * image.PixelSize.Width * 4, image.PixelSize.Width * 4);
+            texture = (image.PixelSize.Width, image.PixelSize.Height, pixels, material.Surface);
+        }
+        catch (Exception exception) when (coD4Raw && FileOperationErrors.IsExpected(exception))
+        {
+            // Missing CoD4 images should not hide otherwise usable model geometry.
+            return (1, 1, [200, 200, 200, 255], MaterialSurfaceState.Opaque);
+        }
         _textures.Add(name, texture);
         return texture;
     }

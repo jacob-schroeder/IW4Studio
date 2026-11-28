@@ -5,7 +5,7 @@ using IW4.Radiant.Desktop.Rendering;
 
 namespace IW4.Radiant.Desktop.Editing;
 
-internal sealed class PrefabLibrary
+internal sealed class PrefabLibrary(bool forDisplay = true)
 {
     private const int MaximumDepth = 32, MaximumInstances = 4096;
     private readonly Dictionary<MapEntity, (string Signature, MapDocument? Preview, Dictionary<MapEntity, TargetScope>? Scopes, string? Error)> _previews = [];
@@ -41,7 +41,7 @@ internal sealed class PrefabLibrary
         RecordSourceIndices(result, sourceEntityIndices);
         MapEntity[] instances = result.Entities.Where(IsPrefab).ToArray();
         if (instances.Length == 0) return;
-        var library = new PrefabLibrary();
+        var library = new PrefabLibrary(forDisplay: false);
         var targetResolutions = result.Entities.Where(entity => !IsPrefab(entity) && entity.Properties.ContainsKey("target"))
             .ToDictionary(entity => entity, entity => result.ResolveTargets(entity).ToArray());
         var targetNames = result.Entities.Where(entity => !IsPrefab(entity))
@@ -125,14 +125,8 @@ internal sealed class PrefabLibrary
         if (_previews.TryGetValue(instance, out var cached) && cached.Signature == signature) return cached.Preview;
         try
         {
-            string source = GetSourcePath(instance, mapPath);
-            var chain = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (mapPath is not null) chain.Add(CanonicalPath(mapPath));
-            int count = 0;
             var scopes = new Dictionary<MapEntity, TargetScope>();
-            MapDocument preview = Expand(source, SourceRoot(mapPath ?? source), chain, ref count, scopes);
-            Matrix4x4 transform = InstanceTransform(instance);
-            foreach (MapEntity entity in preview.Entities) SelectionTransforms.ApplyEntity(entity, transform, textureLock: true);
+            MapDocument preview = ExpandInstance(instance, mapPath, forDisplay, scopes);
             _previews[instance] = (signature, preview, scopes, null);
             return preview;
         }
@@ -356,7 +350,7 @@ internal sealed class PrefabLibrary
 
     internal void Explode(EditorSession session, MapEntity instance)
     {
-        MapDocument source = (GetPreview(instance, session.FilePath) ?? throw new ArgumentException(Error(instance, session.FilePath))).Clone();
+        MapDocument source = ExpandInstance(instance, session.FilePath, preview: false);
         session.Edit(() =>
         {
             foreach (object item in MapOrganization.Objects(source)) MapOrganization.Assign(item, MapOrganization.Layer(instance));
@@ -370,8 +364,20 @@ internal sealed class PrefabLibrary
         });
     }
 
+    private MapDocument ExpandInstance(MapEntity instance, string? mapPath, bool preview,
+        Dictionary<MapEntity, TargetScope>? scopes = null)
+    {
+        string source = GetSourcePath(instance, mapPath);
+        var chain = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (mapPath is not null) chain.Add(CanonicalPath(mapPath));
+        int count = 0;
+        MapDocument result = Expand(source, SourceRoot(mapPath ?? source), chain, ref count, preview, scopes);
+        TransformInstance(result, instance, preview);
+        return result;
+    }
+
     private MapDocument Expand(string path, string referenceRoot, HashSet<string> chain, ref int count,
-        Dictionary<MapEntity, TargetScope>? scopes = null, TargetScope? parentScope = null)
+        bool preview = false, Dictionary<MapEntity, TargetScope>? scopes = null, TargetScope? parentScope = null)
     {
         string canonical = CanonicalPath(path);
         if (chain.Count >= MaximumDepth || ++count > MaximumInstances) throw new FormatException("The prefab nesting is too large to expand safely.");
@@ -379,7 +385,9 @@ internal sealed class PrefabLibrary
         try
         {
             if (!_sources.TryGetValue(canonical, out MapDocument? source))
-                _sources.Add(canonical, source = MapFile.Read(path));
+                _sources.Add(canonical, source = MapFile.Read(path, allowAdditionalWorldspawns: preview));
+            else if (!preview && source.Entities.Skip(1).Any(entity => entity.ClassName == "worldspawn"))
+                throw new FormatException($"{Path.GetFileName(path)}: A map must begin with exactly one worldspawn entity.");
             var result = source.Clone();
             if (result.Entities.Any(entity => entity.PreservedPrimitives.Count > 0))
                 throw new FormatException($"{Path.GetFileName(path)} contains unsupported primitives; open its source to inspect them before placing or exploding it.");
@@ -392,9 +400,8 @@ internal sealed class PrefabLibrary
             }
             foreach (MapEntity instance in result.Entities.Where(IsPrefab).ToArray())
             {
-                MapDocument child = Expand(ResolveSourcePath(instance, referenceRoot), referenceRoot, chain, ref count, scopes, scope);
-                Matrix4x4 transform = InstanceTransform(instance);
-                foreach (MapEntity entity in child.Entities) SelectionTransforms.ApplyEntity(entity, transform, textureLock: true);
+                MapDocument child = Expand(ResolveSourcePath(instance, referenceRoot), referenceRoot, chain, ref count, preview, scopes, scope);
+                TransformInstance(child, instance, preview);
                 WaterMaterialAuthoring.MergeDefinitions(result.World.Properties, child.World.Properties);
                 result.World.Brushes.AddRange(child.World.Brushes);
                 result.World.Terrains.AddRange(child.World.Terrains);
@@ -436,6 +443,13 @@ internal sealed class PrefabLibrary
         Vector3 scale = XModelGeometry.Scale(instance);
         if (scale.X != scale.Y || scale.X != scale.Z) throw new ArgumentException("Prefab instances require a uniform modelscale.");
         return Matrix4x4.CreateScale(scale) * EntityOrientation.Rotation(instance) * Matrix4x4.CreateTranslation(EditorSession.EntityOrigin(instance));
+    }
+
+    private static void TransformInstance(MapDocument document, MapEntity instance, bool preview)
+    {
+        Matrix4x4 transform = InstanceTransform(instance);
+        foreach (MapEntity entity in document.Entities)
+            SelectionTransforms.ApplyEntity(entity, transform, textureLock: true, prefabPreview: preview);
     }
 
     private static void RequireWithin(string root, string path)

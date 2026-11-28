@@ -5,11 +5,11 @@ namespace IW4.Radiant.Desktop.MapSource;
 
 internal static class MapFile
 {
-    public static MapDocument Read(string path, List<int>? skippedFaceLines = null)
+    public static MapDocument Read(string path, List<int>? skippedFaceLines = null, bool allowAdditionalWorldspawns = false)
     {
         try
         {
-            return Parse(File.ReadAllText(path, new UTF8Encoding(false, true)), path, skippedFaceLines);
+            return Parse(File.ReadAllText(path, new UTF8Encoding(false, true)), path, skippedFaceLines, allowAdditionalWorldspawns);
         }
         catch (DecoderFallbackException exception)
         {
@@ -17,9 +17,9 @@ internal static class MapFile
         }
     }
 
-    private static MapDocument Parse(string contents, string path, List<int>? skippedFaceLines = null)
+    private static MapDocument Parse(string contents, string path, List<int>? skippedFaceLines = null, bool allowAdditionalWorldspawns = false)
     {
-        try { return new MapReader(contents, skippedFaceLines).Read(); }
+        try { return new MapReader(contents, skippedFaceLines).Read(allowAdditionalWorldspawns); }
         catch (FormatException exception)
         {
             throw new FormatException($"{Path.GetFileName(path)}: {exception.Message}", exception);

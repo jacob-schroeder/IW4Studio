@@ -2335,7 +2335,7 @@ internal sealed class SceneRenderer
                 if (rangeTranslation == Vector3.Zero) continue;
             }
             (Vector3 U, Vector3 V, Vector2 Offset)? mapping = !session.TextureLock && range.ProjectedFace is { } face
-                ? SurfaceProjection.Parse(face.Projection).GetMapping(face.Normal) : null;
+                ? face.GetMapping(face.Normal) : null;
             for (int index = start; index < start + count; index++)
             {
                 SceneVertex vertex = _transformPreviewVertices[index];

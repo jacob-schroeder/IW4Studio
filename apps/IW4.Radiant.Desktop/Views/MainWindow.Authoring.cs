@@ -166,10 +166,9 @@ public partial class MainWindow
         {
             settings.MaterialFolder = root;
             settings.Save();
+            root = MaterialCatalog.NormalizeRoot(root);
             SuggestEmitterSource(root);
             if (suppressRelatedModelRestore) return;
-            if (Path.GetFileName(Path.TrimEndingDirectorySeparator(root)) is "images" or "materials")
-                root = Path.GetDirectoryName(root) ?? root;
             if (Directory.Exists(Path.Combine(root, "xmodel"))) await Workspace.Models.LoadFolderAsync(root, nonBlocking);
         };
         Workspace.Models.PlacementRequested += (model, align) => BeginPlacement(model.Name,

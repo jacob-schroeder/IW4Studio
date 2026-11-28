@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Media.Imaging;
@@ -31,12 +32,13 @@ internal static class MaterialImages
                     $"Image '{sourceImage.Name}' has invalid source metadata.", exception);
             }
         }
-        if (bitmap is null &&
-            (material.IsSky || Path.GetExtension(material.ImagePath).Equals(".dds", StringComparison.OrdinalIgnoreCase)))
+        string extension = Path.GetExtension(material.ImagePath);
+        if (bitmap is null && (material.IsSky || extension.Equals(".dds", StringComparison.OrdinalIgnoreCase) ||
+                               extension.Equals(".iwi", StringComparison.OrdinalIgnoreCase)))
         {
-            ImageSourceMipLevel mip = ReadDdsMip(material, maximumDimension,
+            ImageSourceMipLevel mip = ReadMip(material, maximumDimension,
                 material.IsSky ? ImageFileShape.Cube : ImageFileShape.TwoDimensional);
-            // A sky preview shows its actual first DDS face (+X), not a synthesized environment.
+            // A sky thumbnail displays the first cube face (+X).
             using var pixels = mip.RgbaBytes.Pin();
             bitmap = new Bitmap(PixelFormat.Rgba8888, AlphaFormat.Unpremul, (nint)pixels.Pointer,
                 new PixelSize(mip.Width, mip.Height), new Vector(96, 96), checked(mip.Width * 4));
@@ -98,19 +100,33 @@ internal static class MaterialImages
 
     internal static ImageSourceMipLevel LoadCube(MaterialSource material, int maximumDimension)
     {
-        ImageSourceMipLevel mip = ReadDdsMip(material, maximumDimension, ImageFileShape.Cube);
+        ImageSourceMipLevel mip = ReadMip(material, maximumDimension, ImageFileShape.Cube);
         if (mip.Width > maximumDimension || mip.Height > maximumDimension)
             throw new NotSupportedException($"Sky material '{material.Name}' has no cubemap mip within the {maximumDimension}-pixel limit.");
         return mip;
     }
 
-    private static ImageSourceMipLevel ReadDdsMip(MaterialSource material, int maximumDimension, ImageFileShape shape)
+    private static ImageSourceMipLevel ReadMip(MaterialSource material, int maximumDimension, ImageFileShape shape)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumDimension, 1);
         if (string.IsNullOrWhiteSpace(material.ImagePath))
             throw new FileNotFoundException($"Material '{material.Name}' has no available color-map image.");
-        if (!Path.GetExtension(material.ImagePath).Equals(".dds", StringComparison.OrdinalIgnoreCase))
-            throw new NotSupportedException($"Sky material '{material.Name}' requires a DDS cubemap.");
+        string extension = Path.GetExtension(material.ImagePath);
+        if (extension.Equals(".iwi", StringComparison.OrdinalIgnoreCase))
+        {
+            if (material.IwdPath is { } package)
+            {
+                using var archive = ZipFile.OpenRead(package);
+                var entry = archive.GetEntry(material.ImagePath) ??
+                    throw new FileNotFoundException($"Image '{material.ImagePath}' is missing from '{package}'.");
+                using var contents = entry.Open();
+                return ImageFileReader.ReadIwi6Mip(contents, entry.Length, maximumDimension, shape);
+            }
+            using var iwi = File.OpenRead(material.ImagePath);
+            return ImageFileReader.ReadIwi6Mip(iwi, iwi.Length, maximumDimension, shape);
+        }
+        if (!extension.Equals(".dds", StringComparison.OrdinalIgnoreCase))
+            throw new NotSupportedException($"Sky material '{material.Name}' requires a DDS or CoD4 IWI cubemap.");
         using var stream = File.OpenRead(material.ImagePath);
         ImageFileDocument image = new ImageExchange().Read(stream, ImageFileFormat.Dds);
         if (image.Shape != shape)
