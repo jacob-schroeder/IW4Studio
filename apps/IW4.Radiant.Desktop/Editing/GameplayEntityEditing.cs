@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using IW4.Radiant.Desktop.MapSource;
+using IW4.Radiant.Desktop.Materials;
 using IW4.Radiant.Desktop.Rendering;
 using IW4.Formats.SourceFormat.Weapon;
 using IW4.Formats.SourceFormat.Physics;
@@ -21,6 +22,10 @@ internal static class GameplayEntityEditing
 {
     internal const string TurretClassName = "misc_turret";
     internal const string TurretModelName = "weapon_minigun";
+
+    internal static bool IsBrushVolume(MapEntity entity) => entity.Brushes.Count != 0 &&
+        (entity.ClassName is "info_volume" or "stage" ||
+         entity.ClassName != "trigger_radius" && entity.ClassName.StartsWith("trigger_", StringComparison.Ordinal));
 
     // Native gameplay classes and compiler-owned lighting markers.
     internal static IReadOnlyList<GameplayEntityType> Types { get; } =
@@ -204,11 +209,29 @@ internal static class GameplayEntityEditing
         if (className == "trigger_hurt") entity.Properties["dmg"] = "10000";
         session.Edit(() =>
         {
-            foreach (var brush in brushes) { session.Document.World.Brushes.Remove(brush); entity.Brushes.Add(brush); }
+            ApplyVolumeMaterial(brushes, className);
+            foreach (var brush in brushes)
+            {
+                session.Document.World.Brushes.Remove(brush);
+                entity.Brushes.Add(brush);
+            }
             session.Document.Entities.Add(entity);
             session.Selection.Set(entity);
         });
         return entity;
+    }
+
+    internal static void ApplyVolumeMaterial(IEnumerable<MapBrush> brushes, string className)
+    {
+        string? material = className switch
+        {
+            "stage" => CaulkMaterial.Name,
+            "info_volume" => "volume",
+            _ when className != "trigger_radius" && className.StartsWith("trigger_", StringComparison.Ordinal) => "trigger",
+            _ => null
+        };
+        if (material is null) return;
+        foreach (MapBrush brush in brushes) BrushToolEditing.SetMaterial(brush, material);
     }
 
     internal static int ConvertModels(EditorSession session)
@@ -221,7 +244,8 @@ internal static class GameplayEntityEditing
     }
 
     internal static bool CanCreateBrushEntity(EditorSession session) => session.Selection.Count > 0 &&
-        session.Selection.Items.All(item => item is MapBrush brush && session.Document.World.Brushes.Contains(brush));
+        session.Selection.Items.All(item => item is MapBrush brush && session.Document.World.Brushes.Contains(brush) &&
+            session.Visibility.CanSelect(session.Document, brush));
 
     internal static bool CanConvertModels(EditorSession session) => session.Selection.Items.OfType<MapEntity>()
         .Any(entity => entity.ClassName == "misc_model" && XModelGeometry.IsModel(entity));

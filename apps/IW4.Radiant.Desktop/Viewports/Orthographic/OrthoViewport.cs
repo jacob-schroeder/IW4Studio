@@ -104,6 +104,8 @@ public sealed class OrthoViewport : Control
     }
 
     internal event Action<BrushKind>? BrushKindRequested;
+    internal event Action<string, IReadOnlyList<MapBrush>, BrushFaceSelection?>? BrushToolMaterialRequested;
+    internal Func<IEnumerable<string>>? ToolMaterialNames { get; set; }
     internal event Action? WaterRequested;
     internal event Action<MapEntity>? EntityInspectorRequested;
     internal event Action<MapEntity>? ScriptRequested;
@@ -287,8 +289,11 @@ public sealed class OrthoViewport : Control
     {
         if (Session is not { } session) return;
         _objectMenu?.Close();
-        _objectMenu = OrthographicObjectMenu.Open(this, session,
-            OrthographicGeometry.HitTest(session, _projection, point), position,
+        object? hit = OrthographicGeometry.HitTest(session, _projection, point);
+        MapBrush? clickedBrush = OrthographicGeometry.HitTestBrush(session, _projection, point, hit);
+        _objectMenu = OrthographicObjectMenu.Open(this, session, hit, clickedBrush, position,
+            ToolMaterialNames?.Invoke() ?? [],
+            (name, brushes, face) => BrushToolMaterialRequested?.Invoke(name, brushes, face),
             kind => BrushKindRequested?.Invoke(kind),
             () => WaterRequested?.Invoke(),
             entity => EntityInspectorRequested?.Invoke(entity),
@@ -296,6 +301,7 @@ public sealed class OrthoViewport : Control
             () => ModelsRequested?.Invoke(),
             () => PrefabsRequested?.Invoke(),
             () => OrganizationRequested?.Invoke(),
-            message => CursorStatusChanged?.Invoke(message));
+            message => CursorStatusChanged?.Invoke(message),
+            () => ReferenceEquals(Session, session));
     }
 }

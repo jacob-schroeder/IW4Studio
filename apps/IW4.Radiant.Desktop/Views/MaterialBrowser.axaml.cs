@@ -32,8 +32,25 @@ public partial class MaterialBrowser : UserControl
     private Task<MaterialSource[]>? _availableSkies;
     private string? _libraryRoot;
     private readonly Dictionary<string, MaterialThumbnail> _missingMaterials = new(StringComparer.Ordinal);
+    private string[]? _toolMaterialNames;
 
-    public MaterialBrowser() => InitializeComponent();
+    public MaterialBrowser()
+    {
+        InitializeComponent();
+        AddBuiltInTools();
+    }
+
+    private void AddBuiltInTools()
+    {
+        _toolMaterialNames = null;
+        foreach (string name in MaterialSource.StockToolNames)
+            _materials.TryAdd(name, new MaterialThumbnail(new MaterialSource(name, "", false,
+                IW4.Game.Assets.Material.MaterialSamplerState.None) { PreviewDefinitionAvailable = false }));
+    }
+
+    internal IEnumerable<string> ToolMaterialNames => _toolMaterialNames ??= _materials.Values
+        .Where(item => item.Material.HasPreviewImage && item.IsAuthoringTool)
+        .Select(item => item.Name).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
 
     internal void InitializeActions(Window owner, EditorSession session, EditorDialogs dialogs,
         Action finishGestures, Action<string> setStatus, Func<string?> findBootstrapDirectory)
@@ -46,6 +63,7 @@ public partial class MaterialBrowser : UserControl
         RefreshSourceButton.Click += async (_, _) => await RefreshSourceReadinessAsync();
         BrowseButton.Click += async (_, _) => await BrowseAsync(owner, session, dialogs, finishGestures, setStatus);
         MaterialFilter.TextChanged += (_, _) => FilterMaterials();
+        AuthoringToolsToggle.IsCheckedChanged += (_, _) => FilterMaterials();
         InUseToggle.IsCheckedChanged += (_, _) =>
         {
             if (InUseToggle.IsChecked == true) RefreshUsedMaterials(session);
@@ -100,12 +118,13 @@ public partial class MaterialBrowser : UserControl
     internal event Func<string, bool, Task>? FolderLoaded;
     internal string? LibraryRoot => _libraryRoot;
     internal MaterialPickerOption[] AvailableMaterialOptions =>
-        _libraryRoot is { } root && Directory.Exists(Path.Combine(root, "materials"))
-            ? _materials.Values.Where(item => item.Material.PreviewDefinitionAvailable)
-                .Select(item => new MaterialPickerOption(item.Name, item.Material, null)).ToArray()
-            : [];
+        _materials.Values.Where(item => item.Material.IsBuiltInTool || item.Material.UsesBuiltInToolArtwork ||
+                _libraryRoot is { } root && Directory.Exists(Path.Combine(root, "materials")) &&
+                item.Material.PreviewDefinitionAvailable)
+            .Select(item => new MaterialPickerOption(item.Name, item.Material, null)).ToArray();
     internal MaterialSource? ResolveMaterial(string name) =>
-        _materials.GetValueOrDefault(name) is { Material.PreviewDefinitionAvailable: true } thumbnail
+        _materials.GetValueOrDefault(name) is { Material: { PreviewDefinitionAvailable: true } or
+            { IsEditorOnly: true } or { IsBuiltInTool: true } or { UsesBuiltInToolArtwork: true } } thumbnail
             ? thumbnail.Material : null;
     internal Task<MaterialSource[]> GetAvailableSkiesAsync()
     {
@@ -467,26 +486,17 @@ public partial class MaterialBrowser : UserControl
 
     internal void ChooseMaterial(string name)
     {
-        if (!_materials.TryGetValue(name, out var material) || !material.Material.PreviewDefinitionAvailable)
+        if (!_materials.TryGetValue(name, out var material) ||
+            !material.Material.PreviewDefinitionAvailable && !material.Material.HasPreviewImage)
             throw new ArgumentException($"Material '{name}' has no available preview.");
         if (ActiveFavoriteCollection() is { } collection &&
             !collection.Materials.Contains(name, StringComparer.Ordinal)) FavoriteCollection.SelectedIndex = 0;
         if (InUseToggle.IsChecked == true && !_usedMaterials.Contains(name)) InUseToggle.IsChecked = false;
+        if (AuthoringToolsToggle.IsChecked == true && !material.IsAuthoringTool) AuthoringToolsToggle.IsChecked = false;
         MaterialFilter.Text = name;
         FilterMaterials();
         MaterialList.SelectedItem = material;
         MaterialList.ScrollIntoView(material);
-    }
-
-    internal void UsePlayerClip(EditorSession session)
-    {
-        MaterialList.SelectedItem = null;
-        ReleasePreview();
-        ClearSourceReadiness();
-        MaterialName.Text = ClipBrushMaterial.PlayerClip;
-        PreviewInfo.Text = "Player clip · invisible in game; blocks players. Magenta outlines show the editable volume.";
-        session.Material = ClipBrushMaterial.PlayerClip;
-        session.Refresh();
     }
 
     internal void ReleaseImages(bool invalidateLoad = true)
@@ -502,6 +512,8 @@ public partial class MaterialBrowser : UserControl
         _availableSkies = null;
         _libraryRoot = null;
         ClearSourceReadiness();
+        AuthoringInfo.IsVisible = false;
+        AddBuiltInTools();
     }
 
     private void ReleasePreview()
@@ -538,7 +550,8 @@ public partial class MaterialBrowser : UserControl
             ReleaseImages(invalidateLoad: false);
             _libraryRoot = MaterialCatalog.NormalizeRoot(root);
             foreach (MaterialSource source in catalog.Values)
-                _materials.Add(source.Name, new MaterialThumbnail(source));
+                _materials[source.Name] = new MaterialThumbnail(source);
+            _toolMaterialNames = null;
             catalogInstalled = true;
             session.Material = "";
             MaterialName.Text = "";
@@ -546,7 +559,7 @@ public partial class MaterialBrowser : UserControl
             FilterMaterials();
             CatalogChanged?.Invoke();
             loaded = true;
-            setStatus($"Loaded {_materials.Count} material definitions from {root}." +
+            setStatus($"Loaded {catalog.Count} material definitions from {root}." +
                 (unsupportedMaterials > 0 ? $" {unsupportedMaterials} material definitions have no editor preview." : ""));
         }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception))
@@ -673,6 +686,7 @@ public partial class MaterialBrowser : UserControl
     {
         string filter = MaterialFilter.Text ?? "";
         bool inUse = InUseToggle.IsChecked == true;
+        bool authoringTools = AuthoringToolsToggle.IsChecked == true;
         MaterialFavoriteCollection? collection = ActiveFavoriteCollection();
         HashSet<string>? favorites = collection is null ? null : new(collection.Materials, StringComparer.Ordinal);
         // Keep referenced but absent definitions discoverable without adding them to the renderer's catalog.
@@ -689,6 +703,7 @@ public partial class MaterialBrowser : UserControl
         MaterialThumbnail[] matches = candidates.Where(material =>
                 (favorites is null || favorites.Contains(material.Name)) &&
                 (!inUse || _usedMaterials.Contains(material.Name)) &&
+                (!authoringTools || material.IsAuthoringTool) &&
                 material.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(material => material.Name.Equals(filter, StringComparison.OrdinalIgnoreCase))
             .ThenBy(material => material.Name, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -718,11 +733,13 @@ public partial class MaterialBrowser : UserControl
             ReleasePreview();
             ClearSourceReadiness();
             PreviewInfo.Text = "Choose a material to preview.";
+            AuthoringInfo.IsVisible = false;
         }
         MaterialInfo.Text = (inUse ? $"{matches.Length} materials" : matches.Length == available
             ? $"{available} materials"
             : $"{matches.Length} of {available} materials") + (inUse ? " · in use" : "") +
             (collection is null ? "" : $" · {collection.Name}") +
+            (authoringTools ? " · tool materials" : "") +
             (matches.Length > 2000 ? " · first 2,000 shown; narrow search" : "");
     }
     internal bool UseMaterial(EditorSession session, MaterialSource material)
@@ -739,16 +756,28 @@ public partial class MaterialBrowser : UserControl
     {
         ReleasePreview();
         PreviewInfo.Text = "Choose a material to preview.";
+        AuthoringInfo.IsVisible = false;
         ToolTip.SetTip(PreviewInfo, null);
         _ = RefreshSourceReadinessAsync();
         if (material is null) return;
         MaterialName.Text = material.Name;
+        var thumbnail = _materials.GetValueOrDefault(material.Name) ?? new MaterialThumbnail(material);
+        AuthoringInfo.IsVisible = thumbnail.IsAuthoringTool;
+        AuthoringInfo.Text = thumbnail.IsAuthoringTool ? thumbnail.AuthoringTip : "";
         session.Material = "";
+        if (material.IsBuiltInTool && !material.HasPreviewImage)
+        {
+            PreviewInfo.Text = "Built-in IW4 authoring surface · no image needed.";
+            session.Material = material.Name;
+            session.Refresh();
+            return;
+        }
         try
         {
             _preview = MaterialImages.Load(material, 256);
             MaterialPreview.Source = _preview;
-            PreviewInfo.Text = material.IsWater
+            PreviewInfo.Text = material.UsesBuiltInToolArtwork ? "Editor tool artwork · source readiness varies" :
+                material.UsesBuiltInWhiteImage ? MaterialSource.BuiltInWhiteImage : material.IsWater
                 ? "Water · appearance and motion are editable in the inspector."
                 : Path.GetFileName(material.ImagePath) + (material.IsSky ? " · Sky cube, +X face" : "");
             session.Material = material.Name;
@@ -763,7 +792,7 @@ public partial class MaterialBrowser : UserControl
     private async Task ApplyMaterialAsync(EditorSession session, EditorDialogs dialogs, Action finishGestures,
         MaterialThumbnail material)
     {
-        if (dialogs.BlocksInput || !material.Material.PreviewDefinitionAvailable) return;
+        if (dialogs.BlocksInput || !material.Material.PreviewDefinitionAvailable && !material.Material.HasPreviewImage) return;
         finishGestures();
         try
         {
@@ -774,7 +803,7 @@ public partial class MaterialBrowser : UserControl
                 session.Selection.Items.Select(EditorSelection.Owner).OfType<MapTerrain>().Any() ||
                 session.Selection.Items.OfType<MapEntity>().Any(entity => entity.Terrains.Count > 0);
             // Selection already decoded the full preview, even if the tile is still queued.
-            if (_preview is null || session.Material != name)
+            if ((_preview is null || session.Material != name) && (!material.Material.IsBuiltInTool || material.Material.HasPreviewImage))
             {
                 using var image = MaterialImages.Load(material.Material, 256);
             }

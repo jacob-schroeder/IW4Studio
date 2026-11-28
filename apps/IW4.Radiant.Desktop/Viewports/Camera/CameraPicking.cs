@@ -8,11 +8,12 @@ namespace IW4.Radiant.Desktop.Viewports.Camera;
 
 internal static class CameraPicking
 {
-    internal static object? Pick(EditorSession session, CameraNavigation camera, Point point, Size size, EditorTool tool)
-        => PickAll(session, camera, point, size, tool).FirstOrDefault().Item;
+    internal static object? Pick(EditorSession session, CameraNavigation camera, Point point, Size size, EditorTool tool,
+        Func<string, bool>? visibleMaterial = null)
+        => PickAll(session, camera, point, size, tool, visibleMaterial).FirstOrDefault().Item;
 
     internal static IReadOnlyList<(object Item, string Label)> PickAll(EditorSession session, CameraNavigation camera,
-        Point point, Size size, EditorTool tool)
+        Point point, Size size, EditorTool tool, Func<string, bool>? visibleMaterial = null)
     {
         if (size.Width <= 0 || size.Height <= 0)
             return [];
@@ -21,14 +22,19 @@ internal static class CameraPicking
         var hits = new Dictionary<object, (float Distance, string Label)>();
         EditorScene scene = session.Scene;
         MapDocument document = scene.Document;
-        foreach (var brush in document.Brushes)
+        foreach (MapEntity entity in document.Entities)
         {
-            if (!SurfaceRaycast.RayBounds(origin, direction, brush.GetBounds())) continue;
-            foreach (var polygon in brush.GetPolygons())
+            bool volume = GameplayEntityEditing.IsBrushVolume(entity);
+            if (volume && visibleMaterial is not null) continue;
+            foreach (var brush in entity.Brushes)
             {
-                object item = tool == EditorTool.Face ? new BrushFaceSelection(brush, polygon.Face) : brush;
-                for (int i = 1; i < polygon.Vertices.Length - 1; i++)
-                    Consider(item, polygon.Vertices[0], polygon.Vertices[i], polygon.Vertices[i + 1], polygon.Face.Material);
+                if (!SurfaceRaycast.RayBounds(origin, direction, brush.GetBounds())) continue;
+                foreach (var polygon in brush.GetPolygons())
+                {
+                    object item = tool == EditorTool.Face ? new BrushFaceSelection(brush, polygon.Face) : brush;
+                    for (int i = 1; i < polygon.Vertices.Length - 1; i++)
+                        Consider(item, polygon.Vertices[0], polygon.Vertices[i], polygon.Vertices[i + 1], polygon.Face.Material);
+                }
             }
         }
         foreach (var terrain in document.Terrains)
@@ -49,7 +55,7 @@ internal static class CameraPicking
                 if (model.Document.Vertices.Count != 0 &&
                     !SurfaceRaycast.RayBounds(origin, direction, XModelGeometry.EnclosingBounds(entity, model))) continue;
                 foreach (var triangle in XModelGeometry.GetTriangles(entity, model))
-                    Consider(entity, triangle.A.Position, triangle.B.Position, triangle.C.Position);
+                    Consider(entity, triangle.A.Position, triangle.B.Position, triangle.C.Position, triangle.Material);
             }
             else if (!modelEntity && entity.ClassName == "trigger_radius")
             {
@@ -72,7 +78,7 @@ internal static class CameraPicking
         {
             if (!SurfaceRaycast.RayTriangle(origin, direction, a, b, c, out float distance) ||
                 distance < camera.NearPlane || !InCubicClip(session, origin + direction * distance, origin) ||
-                !scene.CanSelect(item)) return;
+                !scene.CanSelect(item) || material is not null && visibleMaterial?.Invoke(material) == false) return;
             object owner = scene.Owner(item);
             if (!hits.TryGetValue(owner, out var previous) || distance < previous.Distance)
             {

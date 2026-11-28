@@ -124,7 +124,11 @@ internal static class GeometryEditing
             patches.Add(CreateCurve(shape, size, session.Material));
 
         Matrix4x4 transform = orientation * Matrix4x4.CreateTranslation(center);
-        foreach (MapBrush brush in brushes) brush.Transform(transform, textureLock: true);
+        foreach (MapBrush brush in brushes)
+        {
+            brush.Transform(transform, textureLock: true);
+            if (session.Material == SpatialBrushMaterial.Portal) BrushToolEditing.SetMaterial(brush, session.Material);
+        }
         foreach (MapTerrain patch in patches) patch.Transform(transform);
         if (replaced is not null)
         {

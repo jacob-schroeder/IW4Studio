@@ -17,6 +17,10 @@ internal static class MaterialImages
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumDimension, 1);
         if (material.IsWater)
             return CreateWaterPreview(material, Math.Min(maximumDimension, 128));
+        if (material.UsesBuiltInWhiteImage)
+            return CreateWhitePreview();
+        if (material.UsesBuiltInToolArtwork)
+            return CreateToolPreview(material.Name);
         Bitmap? bitmap = null;
         if (!material.IsSky && material.SourceImage is { } sourceImage)
         {
@@ -75,6 +79,120 @@ internal static class MaterialImages
         fixed (byte* address = pixels)
             return new Bitmap(PixelFormat.Rgba8888, AlphaFormat.Unpremul, (nint)address,
                 new PixelSize(decoded.Width, decoded.Height), new Vector(96, 96), checked(decoded.Width * 4));
+    }
+
+    private static unsafe Bitmap CreateWhitePreview()
+    {
+        byte[] pixel = [255, 255, 255, 255];
+        fixed (byte* address = pixel)
+            return new Bitmap(PixelFormat.Rgba8888, AlphaFormat.Unpremul, (nint)address,
+                new PixelSize(1, 1), new Vector(96, 96), 4);
+    }
+
+    private static readonly Dictionary<char, string[]> ToolGlyphs = new()
+    {
+        ['A'] = ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+        ['B'] = ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+        ['C'] = ["01111", "10000", "10000", "10000", "10000", "10000", "01111"],
+        ['D'] = ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+        ['E'] = ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+        ['F'] = ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+        ['G'] = ["01111", "10000", "10000", "10111", "10001", "10001", "01111"],
+        ['H'] = ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+        ['I'] = ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
+        ['J'] = ["00111", "00010", "00010", "00010", "10010", "10010", "01100"],
+        ['K'] = ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+        ['L'] = ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+        ['M'] = ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+        ['N'] = ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+        ['O'] = ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+        ['P'] = ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+        ['Q'] = ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+        ['R'] = ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+        ['S'] = ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+        ['T'] = ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+        ['U'] = ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+        ['V'] = ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+        ['W'] = ["10001", "10001", "10001", "10101", "10101", "10101", "01010"],
+        ['X'] = ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
+        ['Y'] = ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+        ['Z'] = ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+        ['0'] = ["01110", "10011", "10101", "10101", "10101", "11001", "01110"],
+        ['1'] = ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+        ['2'] = ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+        ['3'] = ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+        ['4'] = ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+        ['5'] = ["11111", "10000", "10000", "11110", "00001", "00001", "11110"],
+        ['6'] = ["01111", "10000", "10000", "11110", "10001", "10001", "01110"],
+        ['7'] = ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+        ['8'] = ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+        ['9'] = ["01110", "10001", "10001", "01111", "00001", "00001", "11110"]
+    };
+
+    private static unsafe Bitmap CreateToolPreview(string name)
+    {
+        const int size = 128;
+        byte[] pixels = new byte[size * size * 4];
+        int hash = 17;
+        foreach (char letter in name) hash = unchecked(hash * 31 + letter);
+        byte red = (byte)(55 + (uint)hash % 75);
+        byte green = (byte)(55 + (uint)(hash >> 8) % 75);
+        byte blue = (byte)(65 + (uint)(hash >> 16) % 75);
+        if (name == ClipBrushMaterial.PlayerClip) (red, green, blue) = (118, 55, 135);
+        else if (name == ClipBrushMaterial.WeaponClip) (red, green, blue) = (145, 78, 32);
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            bool stripe = (x + y) % 32 < 3;
+            bool border = y % 64 is 0 or 1 or 62 or 63 || x is 0 or 1 or 126 or 127;
+            int offset = (y * size + x) * 4;
+            pixels[offset] = border ? (byte)220 : stripe ? (byte)Math.Min(red + 20, 255) : red;
+            pixels[offset + 1] = border ? (byte)220 : stripe ? (byte)Math.Min(green + 20, 255) : green;
+            pixels[offset + 2] = border ? (byte)220 : stripe ? (byte)Math.Min(blue + 20, 255) : blue;
+            pixels[offset + 3] = 255;
+        }
+        string label = MaterialSource.ToolLabel(name);
+        if (label == name) label = Path.GetFileName(name).Replace('_', ' ');
+        string[] words = label.ToUpperInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var lines = new List<string>();
+        foreach (string word in words)
+        {
+            if (lines.Count > 0 && lines[^1].Length + word.Length + 1 <= 18)
+                lines[^1] += " " + word;
+            else
+                lines.Add(word.Length <= 18 ? word : word[..18]);
+        }
+        if (lines.Count > 4) lines = lines.Take(4).ToList();
+        int scale = lines.Count <= 2 && lines.All(line => line.Length <= 9) ? 2 : 1;
+        int rowHeight = 7 * scale + 4;
+        foreach (int band in new[] { 0, 64 })
+        for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
+        {
+            string line = lines[lineIndex];
+            int left = (size - (line.Length * 6 - 1) * scale) / 2;
+            int top = band + (64 - lines.Count * rowHeight) / 2 + lineIndex * rowHeight;
+            for (int character = 0; character < line.Length; character++)
+            {
+                if (!ToolGlyphs.TryGetValue(line[character], out string[]? glyph)) continue;
+                for (int row = 0; row < 7; row++)
+                for (int column = 0; column < 5; column++)
+                {
+                    if (glyph[row][column] != '1') continue;
+                    for (int dy = 0; dy < scale; dy++)
+                    for (int dx = 0; dx < scale; dx++)
+                    {
+                        int x = left + (character * 6 + column) * scale + dx;
+                        int y = top + row * scale + dy;
+                        if ((uint)x >= size || (uint)y >= size) continue;
+                        int offset = (y * size + x) * 4;
+                        pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = 250;
+                    }
+                }
+            }
+        }
+        fixed (byte* address = pixels)
+            return new Bitmap(PixelFormat.Rgba8888, AlphaFormat.Unpremul, (nint)address,
+                new PixelSize(size, size), new Vector(96, 96), size * 4);
     }
 
     private static unsafe Bitmap CreateWaterPreview(MaterialSource material, int size)

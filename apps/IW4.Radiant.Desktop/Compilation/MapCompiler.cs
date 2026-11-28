@@ -20,6 +20,12 @@ namespace IW4.Radiant.Desktop.Compilation;
 
 internal static class MapCompiler
 {
+    // Brush-backed trigger_* entities use the source trigger tool material.
+    // The PS3 converted-map readback retains SOLID and NODRAW|NOCASTSHADOW.
+    internal const string TriggerMaterial = "trigger";
+    internal const string VolumeMaterial = "volume";
+    private const int TriggerSurfaceFlags = 0x00040080;
+
     private static readonly string[] TeamSpawns = ["mp_tdm_spawn", "mp_tdm_spawn_allies_start", "mp_tdm_spawn_axis_start"];
 
     internal static void ValidateNavigableSource(MapDocument document)
@@ -29,8 +35,13 @@ internal static class MapCompiler
             MapEntity entity = document.Entities[entityIndex];
             for (int brushIndex = 0; brushIndex < entity.Brushes.Count; brushIndex++)
             {
-                try { BrushGeometry.Validate(entity.Brushes[brushIndex]); }
-                catch (ArgumentException exception)
+                try
+                {
+                    MapBrush brush = entity.Brushes[brushIndex];
+                    BrushGeometry.Validate(brush);
+                    ValidateSpatialBrush(entity, brush);
+                }
+                catch (Exception exception) when (exception is ArgumentException or InvalidDataException or NotSupportedException)
                 {
                     throw new MapBuildLocationException(document,
                         new SelectionPath(entityIndex, Brush: brushIndex), exception);
@@ -44,6 +55,7 @@ internal static class MapCompiler
                         new NotSupportedException("Terrain must belong to worldspawn before compilation."));
                 try
                 {
+                    ValidateSpatialTerrain(entity.Terrains[terrainIndex]);
                     MapSurfaceCompiler.ValidateTerrain(entity.Terrains[terrainIndex]);
                     _ = TerrainContents.ReadNonColliding(entity.Terrains[terrainIndex]);
                 }
@@ -76,6 +88,42 @@ internal static class MapCompiler
     internal static IEnumerable<MapEntity> BrushEntities(MapDocument document) =>
         document.Entities.Where(entity => entity != document.World && entity.Brushes.Count > 0);
 
+    internal static bool IsLowerableInfoVolumeBrush(MapEntity entity, MapBrush brush) =>
+        entity.ClassName == "info_volume" && brush.Faces.Count > 0 && !BrushGlass.IsGlass(brush) &&
+        brush.Faces.All(face => face.Material == VolumeMaterial);
+
+    internal static void ValidateVolumeMaterialUse(MapDocument document)
+    {
+        foreach (MapEntity entity in document.Entities)
+        foreach (MapBrush brush in entity.Brushes)
+            if (brush.Faces.Any(face => face.Material == VolumeMaterial) &&
+                !IsLowerableInfoVolumeBrush(entity, brush))
+                throw new NotSupportedException("The volume material requires every face of a non-glass info_volume brush.");
+        if (document.Terrains.Any(terrain => terrain.Material == VolumeMaterial))
+            throw new NotSupportedException("The volume material is supported only on info_volume brushes, not meshes.");
+    }
+
+    private static void ValidateSpatialTerrain(MapTerrain terrain)
+    {
+        if (SpatialBrushMaterial.IsSpatial(terrain.Material))
+            throw new InvalidDataException($"'{terrain.Material}' needs a closed world brush. A mesh cannot define this volume.");
+    }
+
+    private static bool ValidateSpatialBrush(MapEntity entity, MapBrush brush)
+    {
+        if (!brush.Faces.Any(face => SpatialBrushMaterial.IsSpatial(face.Material))) return false;
+        if (entity.ClassName is not ("worldspawn" or "func_group"))
+            throw new InvalidDataException($"Portals and light-grid volumes must belong to the world or a static group. This brush belongs to '{entity.ClassName}'.");
+        if (!brush.Faces.All(face => face.Material == SpatialBrushMaterial.LightGridVolume) &&
+            !SpatialBrushMaterial.IsPortal(brush))
+            throw new InvalidDataException("Use portal on the opening and portal_nodraw on its sides, or lightgrid_volume on every face of a light-grid brush.");
+        if (BrushContents.ReadForCompilation(brush) is not (BrushKind.Structural or BrushKind.Detail) ||
+            BrushGlass.Read(brush) is not null)
+            throw new InvalidDataException("Remove collision or glass overrides from the portal or light-grid brush.");
+        ValidateDirectives(brush.Directives, brushContents: true);
+        return true;
+    }
+
     internal static D3dbspFile Compile(MapDocument document, string assetName,
         IReadOnlyDictionary<string, MaterialSource> materials, IReadOnlyDictionary<string, XModelSource> models,
         CancellationToken cancellationToken = default, string? sourcePath = null, IProgress<string>? progress = null)
@@ -89,6 +137,11 @@ internal static class MapCompiler
         IReadOnlyDictionary<string, MaterialSource> materials, IReadOnlyDictionary<string, XModelSource> models,
         CancellationToken cancellationToken, IProgress<string>? progress)
     {
+        ValidateVolumeMaterialUse(document);
+        foreach (MapEntity entity in document.Entities.Where(entity => entity.ClassName == "info_volume"))
+        foreach (MapBrush brush in entity.Brushes.Where(brush => IsLowerableInfoVolumeBrush(entity, brush)))
+        foreach (MapFace face in brush.Faces)
+            face.Material = CaulkMaterial.Name;
         if (!MapFogProperties.TryRead(document.World, out _, out string? fogError))
             throw new InvalidDataException(fogError);
         foreach (MapEntity group in document.Entities.Where(entity => entity.ClassName == "func_group").ToArray())
@@ -100,6 +153,24 @@ internal static class MapCompiler
                 if (key is not ("classname" or "targetname" or "origin" or "angles" or "angle"))
                     throw new NotSupportedException($"Editor group property '{key}' has no proven world-geometry compilation rule.");
             MapOrganization.Ungroup(document, group);
+        }
+        // This is an expanded build snapshot. The authored brushes stay in the .map,
+        // while collision, surface lighting, spawn checks and the linker see only runtime geometry.
+        var portalOpenings = new List<MapPolygon>();
+        var lightGridVolumes = new List<MapBrush>();
+        foreach (MapEntity entity in document.Entities)
+        {
+            foreach (MapTerrain terrain in entity.Terrains) ValidateSpatialTerrain(terrain);
+            entity.Brushes.RemoveAll(brush =>
+            {
+                if (!ValidateSpatialBrush(entity, brush)) return false;
+                BrushGeometry.Validate(brush);
+                if (brush.Faces[0].Material == SpatialBrushMaterial.LightGridVolume)
+                    lightGridVolumes.Add(brush);
+                else
+                    portalOpenings.AddRange(brush.GetPolygons().Where(p => p.Face.Material == SpatialBrushMaterial.Portal));
+                return true;
+            });
         }
         Vector3[] probeOrigins = Validate(document, assetName, materials);
         MapStageLighting stages = MapStageLighting.Read(document);
@@ -115,9 +186,15 @@ internal static class MapCompiler
                 if (ClipBrushMaterial.IsPlayerClip(name))
                     return new ClipMaterial { Name = name, Contents = (CollisionContents)ClipBrushMaterial.Contents,
                         SurfaceFlags = (CollisionSurfaceFlags)ClipBrushMaterial.SurfaceFlags };
+                if (ClipBrushMaterial.IsWeaponClip(name))
+                    return new ClipMaterial { Name = name, Contents = (CollisionContents)ClipBrushMaterial.WeaponBaseContents,
+                        SurfaceFlags = (CollisionSurfaceFlags)ClipBrushMaterial.WeaponSurfaceFlags };
                 if (ClipBrushMaterial.IsLadder(name))
                     return new ClipMaterial { Name = name, Contents = (CollisionContents)ClipBrushMaterial.Contents,
                         SurfaceFlags = (CollisionSurfaceFlags)ClipBrushMaterial.LadderSurfaceFlags };
+                if (name == TriggerMaterial)
+                    return new ClipMaterial { Name = name, Contents = CollisionContents.Solid,
+                        SurfaceFlags = (CollisionSurfaceFlags)TriggerSurfaceFlags };
                 if (CaulkMaterial.IsCaulk(name))
                     return new ClipMaterial { Name = name, Contents = (CollisionContents)CaulkMaterial.Contents,
                         SurfaceFlags = (CollisionSurfaceFlags)CaulkMaterial.SurfaceFlags };
@@ -169,7 +246,8 @@ internal static class MapCompiler
         collision = TerrainCollisionCompiler.Append(collision,
             document.World.Terrains.Where(terrain => !TerrainContents.ReadNonColliding(terrain)).ToArray());
         var primaryLights = BrushRenderCompiler.CompilePrimaryLights(document, assetName, stages);
-        var graphics = BrushRenderCompiler.Compile(document, assetName, collision, primaryLights, materials, models, probeOrigins, stages, cancellationToken, progress);
+        var graphics = BrushRenderCompiler.Compile(document, assetName, collision, primaryLights, materials, models, probeOrigins, stages,
+            portalOpenings, lightGridVolumes, cancellationToken, progress);
         progress?.Report("Compiling breakable glass…");
         FxGlassSystem glass = BrushGlassCompiler.Compile(document, materials, graphics.DpvsPlanes.CellCount);
         progress?.Report("Assembling compiled map and model placements…");
@@ -214,6 +292,8 @@ internal static class MapCompiler
     private static Vector3[] Validate(MapDocument document, string assetName, IReadOnlyDictionary<string, MaterialSource> materials)
     {
         var probeOrigins = new List<Vector3>();
+        var triggerBrushes = document.Entities.Where(entity => entity.ClassName.StartsWith("trigger_", StringComparison.Ordinal))
+            .SelectMany(entity => entity.Brushes).ToHashSet();
         if (!assetName.StartsWith("maps/mp/mp_", StringComparison.Ordinal) ||
             !assetName.EndsWith(".d3dbsp", StringComparison.Ordinal) ||
             assetName[8..^7].Any(character => character is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '_')))
@@ -230,6 +310,10 @@ internal static class MapCompiler
             BrushGeometry.Validate(brush);
             _ = BrushLighting.Read(brush);
             BrushKind kind = BrushContents.ReadForCompilation(brush);
+            if (brush.Faces.Any(face => face.Material == TriggerMaterial) &&
+                (!triggerBrushes.Contains(brush) || !brush.Faces.All(face => face.Material == TriggerMaterial) ||
+                 kind is not (BrushKind.Structural or BrushKind.Detail)))
+                throw new NotSupportedException("The trigger material requires every face of a trigger_* brush with no conflicting contents override.");
             var glassSettings = BrushGlass.Read(brush);
             if (kind == BrushKind.BreakableGlass)
             {
@@ -245,11 +329,13 @@ internal static class MapCompiler
             if (brush.Faces.Any(face => ClipBrushMaterial.IsPlayerClip(face.Material)) &&
                 !brush.Faces.All(face => ClipBrushMaterial.IsPlayerClip(face.Material)))
                 throw new NotSupportedException("Apply clip_player to every face of a player clip brush. Mixed player clip and visible faces are not supported by compilation.");
+            if (brush.Faces.Any(face => ClipBrushMaterial.IsWeaponClip(face.Material)) &&
+                !brush.Faces.All(face => ClipBrushMaterial.IsWeaponClip(face.Material)))
+                throw new NotSupportedException("Apply clip_weap to every face of a weapon clip brush. Mixed weapon clip and other faces are not supported by compilation.");
             if (brush.Faces.Any(face => ClipBrushMaterial.IsLadder(face.Material)) && kind != BrushKind.Ladder)
                 throw new NotSupportedException("Apply ladder to every face of a ladder brush. Mixed ladder and other faces are not supported by compilation.");
             if (kind == BrushKind.Ladder && !document.World.Brushes.Contains(brush))
                 throw new NotSupportedException("Ladder collision must belong to worldspawn before compilation.");
-            bool playerClip = brush.Faces.All(face => ClipBrushMaterial.IsPlayerClip(face.Material));
             bool anySky = brush.Faces.Any(face => materials.TryGetValue(face.Material, out var material) && material.IsSky);
             bool sky = brush.Faces.All(face => materials.TryGetValue(face.Material, out var material) && material.IsSky);
             bool anyWater = brush.Faces.Any(face => materials.TryGetValue(face.Material, out var material) && material.IsWater);
@@ -265,8 +351,8 @@ internal static class MapCompiler
                 throw new NotSupportedException("Ocean waves require an upward horizontal water surface. Select a horizontal water top and apply ocean waves.");
             if (water && kind != BrushKind.Structural)
                 throw new NotSupportedException("Native water already supplies its proven DETAIL|WATER contents. Remove the brush contents override.");
-            if (kind != BrushKind.Structural && (playerClip || sky))
-                throw new NotSupportedException("Brush contents directives require visible, non-sky world materials. Player clip and sky already define their native contents.");
+            if (sky && kind != BrushKind.Structural)
+                throw new NotSupportedException("Brush contents directives require visible, non-sky world materials. Sky already defines its native contents.");
             foreach (MapFace face in brush.Faces)
             {
                 var projection = SurfaceProjection.Parse(face.Projection);
@@ -291,8 +377,9 @@ internal static class MapCompiler
                     if (materials.TryGetValue(terrain.Material, out var paintedMaterial) && !paintedMaterial.UsesVertexColor &&
                         terrain.Colors.Any(color => color != Vector4.One))
                         throw new NotSupportedException($"Material '{terrain.Material}' does not consume painted vertex color or alpha. Apply a wc_ world material before painting, or reset its vertex colors to white and alpha to 100%.");
-                    if (ClipBrushMaterial.IsCollisionOnly(terrain.Material) || materials.TryGetValue(terrain.Material, out var material) && material.IsSky)
-                        throw new NotSupportedException("Use world brushes for sky, player clip and ladder. These materials are not supported on meshes.");
+                    if (terrain.Material == TriggerMaterial || ClipBrushMaterial.IsCollisionOnly(terrain.Material) ||
+                        materials.TryGetValue(terrain.Material, out var material) && material.IsSky)
+                        throw new NotSupportedException($"Material '{terrain.Material}' needs a brush volume and cannot be compiled on a mesh.");
                     if (materials.TryGetValue(terrain.Material, out var terrainMaterial) && terrainMaterial.IsWater)
                         throw new NotSupportedException("Native water requires a closed world-brush volume; water materials are not supported on terrain meshes.");
                 }

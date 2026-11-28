@@ -58,30 +58,36 @@ internal static class SurfaceRaycast
 
     internal static bool TryHit(MapDocument document, Vector3 origin, Vector3 direction,
         Func<string, XModelSource?> resolveModel, Func<string, MaterialSource?>? resolveMaterial,
-        IReadOnlySet<MapEntity>? excluded, out Vector3 point, out Vector3 normal)
+        IReadOnlySet<MapEntity>? excluded, out Vector3 point, out Vector3 normal,
+        Func<string, bool>? visibleMaterial = null)
         => TryHit(document, origin, direction, resolveModel, resolveMaterial, excluded, includeModels: true,
-            out point, out normal);
+            out point, out normal, visibleMaterial);
 
     internal static bool TryHitSurfaces(MapDocument document, Vector3 origin, Vector3 direction,
-        Func<string, MaterialSource?>? resolveMaterial, out Vector3 point, out Vector3 normal)
+        Func<string, MaterialSource?>? resolveMaterial, out Vector3 point, out Vector3 normal,
+        Func<string, bool>? visibleMaterial = null)
         => TryHit(document, origin, direction, _ => null, resolveMaterial, null, includeModels: false,
-            out point, out normal);
+            out point, out normal, visibleMaterial);
 
     private static bool TryHit(MapDocument document, Vector3 origin, Vector3 direction,
         Func<string, XModelSource?> resolveModel, Func<string, MaterialSource?>? resolveMaterial,
-        IReadOnlySet<MapEntity>? excluded, bool includeModels, out Vector3 point, out Vector3 normal)
+        IReadOnlySet<MapEntity>? excluded, bool includeModels, out Vector3 point, out Vector3 normal,
+        Func<string, bool>? visibleMaterial)
     {
         float closest = float.PositiveInfinity;
         Vector3 hitNormal = Vector3.Zero;
         foreach (var entity in document.Entities)
         {
             if (excluded?.Contains(entity) == true) continue;
-            foreach (var brush in entity.Brushes)
+            if (!GameplayEntityEditing.IsBrushVolume(entity))
             {
-                if (!RayBounds(origin, direction, brush.GetBounds())) continue;
-                foreach (var polygon in brush.GetPolygons())
-                    for (int index = 1; index < polygon.Vertices.Length - 1; index++)
-                        Consider(polygon.Vertices[0], polygon.Vertices[index], polygon.Vertices[index + 1], polygon.Face.Material);
+                foreach (var brush in entity.Brushes)
+                {
+                    if (!RayBounds(origin, direction, brush.GetBounds())) continue;
+                    foreach (var polygon in brush.GetPolygons())
+                        for (int index = 1; index < polygon.Vertices.Length - 1; index++)
+                            Consider(polygon.Vertices[0], polygon.Vertices[index], polygon.Vertices[index + 1], polygon.Face.Material);
+                }
             }
             foreach (var terrain in entity.Terrains)
             {
@@ -106,7 +112,8 @@ internal static class SurfaceRaycast
         void Consider(Vector3 a, Vector3 b, Vector3 c, string material)
         {
             if (!RayTriangle(origin, direction, a, b, c, out float distance) || distance >= closest) return;
-            if (ClipBrushMaterial.IsCollisionOnly(material)) return;
+            if (ClipBrushMaterial.IsCollisionOnly(material) ||
+                visibleMaterial is not null && !visibleMaterial(material)) return;
             if (resolveMaterial?.Invoke(material) is { IsSky: true }) return;
             Vector3 triangleNormal = Vector3.Normalize(Vector3.Cross(b - a, c - a));
             if (Vector3.Dot(triangleNormal, direction) > 0) triangleNormal = -triangleNormal;

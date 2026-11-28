@@ -30,6 +30,28 @@ internal static class OrthographicGeometry
         return best;
     }
 
+    internal static MapBrush? HitTestBrush(EditorSession session, OrthographicProjection projection,
+        Point point, object? hit)
+    {
+        if (hit is null) return null;
+        MapBrush? best = null;
+        double bestScore = double.PositiveInfinity;
+        Rect query = new Rect(point, default(Size)).Inflate(7);
+        foreach ((object item, Point[] polygon) in ProjectedPolygons(session, projection, query,
+                     terrainsOnly: false, rawBrushes: true))
+        {
+            if (item is not MapBrush brush || !ReferenceEquals(session.Scene.Owner(brush), hit)) continue;
+            double distance = double.PositiveInfinity;
+            for (int i = 0; i < polygon.Length; i++)
+                distance = Math.Min(distance, DistanceToSegment(point, polygon[i], polygon[(i + 1) % polygon.Length]));
+            double score = distance <= 7 ? distance : Contains(polygon, point) ? 12 + Math.Min(2, distance / 1000) : double.PositiveInfinity;
+            if (score >= bestScore) continue;
+            bestScore = score;
+            best = brush;
+        }
+        return best;
+    }
+
     internal static IEnumerable<object> HitTestSegment(EditorSession session, OrthographicProjection projection, Point start, Point end)
     {
         var hits = new HashSet<object>();
@@ -60,7 +82,7 @@ internal static class OrthographicGeometry
     }
 
     private static IEnumerable<(object Item, Point[] Polygon)> ProjectedPolygons(EditorSession session,
-        OrthographicProjection projection, Rect query, bool terrainsOnly)
+        OrthographicProjection projection, Rect query, bool terrainsOnly, bool rawBrushes = false)
     {
         EditorScene scene = session.Scene;
         bool Overlaps((Vector3 Min, Vector3 Max) bounds)
@@ -73,7 +95,7 @@ internal static class OrthographicGeometry
             foreach (var brush in scene.Document.Brushes)
             {
                 if (!Overlaps(brush.GetBounds()) || !scene.CanSelect(brush)) continue;
-                yield return (scene.Owner(brush), ConvexHull(brush.GetPolygons()
+                yield return (rawBrushes ? brush : scene.Owner(brush), ConvexHull(brush.GetPolygons()
                     .SelectMany(polygon => polygon.Vertices).Select(projection.ToScreen)));
             }
         foreach (var terrain in scene.Document.Terrains)

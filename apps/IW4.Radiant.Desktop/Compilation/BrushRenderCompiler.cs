@@ -10,6 +10,7 @@ using IW4.Radiant.Desktop.Materials;
 using IW4.Radiant.Desktop.MapSource;
 using IW4.Radiant.Desktop.Editing;
 using IW4.Render.Geometry;
+using IW4.Radiant.Desktop.Rendering;
 using Bounds = IW4.Game.Math.Bounds;
 
 namespace IW4.Radiant.Desktop.Compilation;
@@ -67,7 +68,7 @@ internal static class BrushRenderCompiler
         MapDocument document, string assetName, ClipMapAsset clip, ComWorldAsset com,
         IReadOnlyDictionary<string, MaterialSource> materialSources, IReadOnlyDictionary<string, XModelSource> models,
         IReadOnlyList<Vector3> probeOrigins, MapStageLighting stages,
-        CancellationToken cancellationToken, IProgress<string>? progress = null)
+        IReadOnlyList<MapPolygon> portalOpenings, IReadOnlyList<MapBrush> lightGridVolumes, CancellationToken cancellationToken, IProgress<string>? progress = null)
     {
         progress?.Report("Compiling render surfaces…");
         MapRenderSurface[] polygons = MapSurfaceCompiler.Compile(document, materialSources, stages);
@@ -80,7 +81,7 @@ internal static class BrushRenderCompiler
         using GpuRayTraversal? traversal = lightingScene.CreateGpuTraversal(progress);
         progress?.Report($"Lighting acceleration: {traversal?.Name ?? "CPU"}.");
         var (lightmaps, faceUvs, faceLightmapIndices) = BrushLightmapCompiler.BakeLightmaps(lightingScene, traversal, progress);
-        GfxLightGrid lightGrid = BrushLightGridCompiler.BakeLightGrid(lightingScene, traversal, progress);
+        GfxLightGrid lightGrid = BrushLightGridCompiler.BakeLightGrid(lightingScene, traversal, lightGridVolumes, progress);
         var (probeImages, probes) = BrushReflectionCompiler.CaptureProbes(lightingScene, probeOrigins, traversal, progress);
         progress?.Report("Assembling rendered geometry…");
         int vertexCount = polygons.Sum(polygon => polygon.Vertices.Length);
@@ -94,7 +95,8 @@ internal static class BrushRenderCompiler
         {
             string name = collisionMaterial.Name ?? throw new InvalidDataException("A collision material has no name.");
             // Collision rows repeat a material name for each authored brush contents category.
-            if (ClipBrushMaterial.IsCollisionOnly(name) || CaulkMaterial.IsCaulk(name) || materials.ContainsKey(name)) continue;
+            if (ClipBrushMaterial.IsCollisionOnly(name) || CaulkMaterial.IsCaulk(name) ||
+                name == MapCompiler.TriggerMaterial || materials.ContainsKey(name)) continue;
             materials.Add(name, new MaterialAsset
             {
                 Info = new MaterialInfo
@@ -161,16 +163,22 @@ internal static class BrushRenderCompiler
 
         int unbatchedWorldSurfaces = polygons.Count(polygon => polygon.ModelIndex == 0);
         int[] surfaceModels = polygons.Select(polygon => polygon.ModelIndex).ToArray();
-        MergeCompatibleDraws(polygons, vertexCount, ref surfaces, ref surfaceBounds, ref indices, ref surfaceModels);
+        Plane[] portalPlanes = portalOpenings.Select(opening => new Plane(opening.Face.Normal,
+            -Vector3.Dot(opening.Face.Normal, opening.Vertices[0]))).Distinct().ToArray();
+        MergeCompatibleDraws(polygons, vertexCount, portalPlanes, ref surfaces, ref surfaceBounds, ref indices, ref surfaceModels);
         if (surfaces.Length > ushort.MaxValue)
             throw new InvalidDataException("Compilation supports at most 65535 native render surfaces after compatible draws are merged.");
         int worldSurfaceCount = surfaceModels.Count(model => model == 0);
 
         // The render world must enclose both the authored placements and
         // every stored surface (inline brush-model vertices are entity-local).
-        Bounds bounds = GetBounds(document.Brushes.SelectMany(brush => brush.GetVertices())
+        IEnumerable<Vector3> worldVertices = document.Brushes.SelectMany(brush => brush.GetVertices())
             .Concat(document.Terrains.SelectMany(terrain => terrain.Vertices))
-            .Concat(polygons.SelectMany(polygon => RenderBoundsVertices(polygon, modelTransforms[polygon.ModelIndex]))));
+            .Concat(polygons.SelectMany(polygon => RenderBoundsVertices(polygon, modelTransforms[polygon.ModelIndex])));
+        if (portalOpenings.Count > 0)
+            worldVertices = worldVertices.Concat(portalOpenings.SelectMany(opening => opening.Vertices))
+                .Concat(probeOrigins).Concat(PlacementBounds(document, models));
+        Bounds bounds = GetBounds(worldVertices);
         ushort[] surfaceIndices = Enumerable.Range(0, worldSurfaceCount).Select(index => checked((ushort)index)).ToArray();
         uint surfaceCount = checked((uint)worldSurfaceCount);
         uint surfaceWords = checked(4 * ((surfaceCount + 127) >> 7));
@@ -178,7 +186,14 @@ internal static class BrushRenderCompiler
             (surfaces[index].Flags & GfxSurfaceFlags.CastsSunShadow) != 0).ToArray();
         byte[] cellProbes = Enumerable.Range(probes.Count > 1 ? 1 : 0, probes.Count > 1 ? probes.Count - 1 : 1)
             .Select(index => checked((byte)index)).ToArray();
-        var partition = RenderCellCompiler.Compile(bounds, surfaceBounds, surfaceIndices, cellProbes, unbatchedWorldSurfaces);
+        MapBrush[] structuralBrushes = portalOpenings.Count == 0 ? [] : document.World.Brushes.Where(brush =>
+            BrushContents.Read(brush) == BrushKind.Structural && brush.Faces.All(face =>
+                CaulkMaterial.IsCaulk(face.Material) ||
+                materialSources.TryGetValue(face.Material, out var source) && !source.IsSky && !source.IsWater &&
+                !MaterialSource.IsEditorOnlyMaterial(face.Material, source) && source.Surface.DepthWrite &&
+                !source.Surface.IsBlended && source.Surface.AlphaTest is null)).ToArray();
+        var partition = RenderCellCompiler.Compile(bounds, surfaceBounds, surfaceIndices, cellProbes,
+            unbatchedWorldSurfaces, portalOpenings.Select(opening => opening.Vertices).ToArray(), structuralBrushes, cancellationToken);
         return new GfxWorldAsset
         {
             Name = assetName,
@@ -248,7 +263,7 @@ internal static class BrushRenderCompiler
         };
     }
 
-    private static void MergeCompatibleDraws(MapRenderSurface[] polygons, int vertexCount,
+    private static void MergeCompatibleDraws(MapRenderSurface[] polygons, int vertexCount, Plane[] portalPlanes,
         ref GfxSurface[] surfaces, ref GfxSurfaceBounds[] bounds, ref List<ushort> indices, ref int[] models)
     {
         var merged = new List<GfxSurface>();
@@ -265,6 +280,9 @@ internal static class BrushRenderCompiler
             bool opaqueWorld = models[first] == 0 && original.Material?.Info.SortKey is
                 MaterialSortKey.OpaqueAmbient or MaterialSortKey.Opaque;
             int vertexLimit = displaced ? ushort.MaxValue : SrfTriangles.SoftwareTriangleCullVertexLimit;
+            Bounds initial = bounds[first].Bounds;
+            Vector3 center = ToVector(initial.MidPoint), extent = ToVector(initial.HalfSize);
+            Vector3 batchMin = center - extent, batchMax = center + extent;
             while ((displaced || opaqueWorld) && end < surfaces.Length &&
                    (polygons[end].Displacement > 0) == displaced &&
                    models[end] == models[first] && surfaces[end].Material == original.Material &&
@@ -274,6 +292,16 @@ internal static class BrushRenderCompiler
                    vertices + surfaces[end].Triangles.VertexCount <= vertexLimit &&
                    (triangles + surfaces[end].Triangles.TriCount) * 3 <= ushort.MaxValue)
             {
+                if (portalPlanes.Length != 0 && models[first] == 0)
+                {
+                    Bounds next = bounds[end].Bounds;
+                    Vector3 nextCenter = ToVector(next.MidPoint), nextExtent = ToVector(next.HalfSize);
+                    Vector3 min = Vector3.Min(batchMin, nextCenter - nextExtent);
+                    Vector3 max = Vector3.Max(batchMax, nextCenter + nextExtent);
+                    if (!SharesPortalSides(portalPlanes, center, extent, nextCenter, nextExtent, min, max)) break;
+                    batchMin = min;
+                    batchMax = max;
+                }
                 vertices += surfaces[end].Triangles.VertexCount;
                 triangles += surfaces[end++].Triangles.TriCount;
             }
@@ -321,6 +349,43 @@ internal static class BrushRenderCompiler
         indices = mergedIndices;
         models = mergedModels.ToArray();
     }
+
+    private static bool SharesPortalSides(Plane[] planes, Vector3 center, Vector3 extent,
+        Vector3 nextCenter, Vector3 nextExtent, Vector3 min, Vector3 max)
+    {
+        // Even two boxes on one side of an oblique cut can have a combined AABB that crosses it.
+        Vector3 combinedCenter = (min + max) * 0.5f, combinedExtent = (max - min) * 0.5f;
+        foreach (Plane plane in planes)
+        {
+            Vector3 absoluteNormal = Vector3.Abs(plane.Normal);
+            int Side(Vector3 midpoint, Vector3 halfSize)
+            {
+                float distance = Plane.DotCoordinate(plane, midpoint);
+                float radius = Vector3.Dot(absoluteNormal, halfSize) + BrushGeometry.PlaneTolerance;
+                return distance > radius ? 1 : distance < -radius ? -1 : 0;
+            }
+            int side = Side(center, extent);
+            if (Side(nextCenter, nextExtent) != side || Side(combinedCenter, combinedExtent) != side) return false;
+        }
+        return true;
+    }
+
+    private static IEnumerable<Vector3> PlacementBounds(MapDocument document, IReadOnlyDictionary<string, XModelSource> models)
+    {
+        foreach (MapEntity entity in document.Entities)
+        {
+            if (entity.TryGetOrigin(out Vector3 origin)) yield return origin;
+            if (entity.ClassName != "misc_model") continue;
+            string name = entity.Properties.GetValueOrDefault("model") ?? "";
+            if (!models.TryGetValue(name, out var model))
+                throw new InvalidDataException($"Static model '{name}' is unavailable for visibility cell bounds.");
+            var bounds = XModelGeometry.EnclosingBounds(entity, model);
+            yield return bounds.Min;
+            yield return bounds.Max;
+        }
+    }
+
+    private static Vector3 ToVector(Vec3 value) => new(value.X, value.Y, value.Z);
 
     internal static byte NearestProbe(Vector3 center, IReadOnlyList<GfxReflectionProbe> probes)
     {

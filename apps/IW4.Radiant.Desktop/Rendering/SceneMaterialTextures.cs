@@ -47,15 +47,26 @@ internal sealed class SceneMaterialTextures
     internal void RemoveUnused(GL gl, IEnumerable<string> materials)
     {
         var used = materials.ToHashSet(StringComparer.Ordinal);
-        foreach (string material in _textures.Keys.Where(key => !used.Contains(key.Split('\0')[0])).ToArray())
+        RemoveWhere(gl, name => !used.Contains(name));
+    }
+
+    internal void RemoveWhere(GL gl, Func<string, bool> remove)
+    {
+        bool ShouldRemove(string key)
+        {
+            int channel = key.IndexOf('\0');
+            return remove(channel < 0 ? key : key[..channel]);
+        }
+        foreach (string material in _textures.Keys.Where(ShouldRemove).ToArray())
         {
             uint texture = _textures[material];
             if (texture != 0 && texture != _fallbackTexture)
                 gl.DeleteTexture(texture);
             _textures.Remove(material);
-            _failures.Remove(material);
+            if (_failures.Remove(material, out string? failure) && failure == Error)
+                Error = _failures.Values.FirstOrDefault();
         }
-        foreach (string material in _pending.Keys.Where(key => !used.Contains(key.Split('\0')[0])).ToArray())
+        foreach (string material in _pending.Keys.Where(ShouldRemove).ToArray())
             _pending.Remove(material);
     }
 

@@ -28,6 +28,21 @@ public partial class MainWindow
     private void ChangeGrid(int direction) =>
         GridCombo.SelectedIndex = Math.Clamp(GridCombo.SelectedIndex + direction, 0, GridSizes.Length - 1);
 
+    private void ApplyContextToolMaterial(string material, IReadOnlyList<MapBrush> brushes,
+        BrushFaceSelection? portalFace)
+    {
+        if (_dialogs.BlocksInput) return;
+        FinishGestures();
+        try
+        {
+            SelectionEditing.ApplyBrushToolMaterial(_session, material, brushes, portalFace);
+            Workspace.Materials.ChooseMaterial(material);
+            SetStatus($"Applied {material} to {brushes.Count} brush{(brushes.Count == 1 ? "" : "es")}.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or FormatException)
+        { SetStatus(exception.Message); }
+    }
+
     private async void ApplyBrushKind(BrushKind kind)
     {
         if (_dialogs.BlocksInput) return;
@@ -78,13 +93,8 @@ public partial class MainWindow
             }
             else
             {
-                if (kind == BrushKind.Ladder && brushes.Any(brush =>
-                        MapOrganization.Entity(_session.Document, brush)?.ClassName is not ("worldspawn" or "func_group")))
-                    throw new InvalidOperationException("Ladders require static world or group brushes. Remove brush entities from the selection.");
                 _session.Edit(() => { foreach (MapBrush brush in brushes) BrushContents.Set(brush, kind); });
-                SetStatus(kind == BrushKind.Ladder
-                    ? $"Set {brushes.Length} brush(es) to Ladder. Place the volume in front of the ladder rungs. Editor Walk does not preview climbing."
-                    : $"Set {brushes.Length} brush(es) to {kind}. Saved as native .map contents.");
+                SetStatus($"Set {brushes.Length} brush(es) to {kind}.");
             }
         }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception))

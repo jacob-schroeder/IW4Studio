@@ -1,6 +1,7 @@
 using System.Numerics;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Math;
+using IW4.Radiant.Desktop.MapSource;
 
 namespace IW4.Radiant.Desktop.Compilation;
 
@@ -11,8 +12,14 @@ internal static class RenderCellCompiler
     private const int OpaqueGroupCapacity = (8192 - 4) / 2;
 
     internal static (GfxWorldDpvsPlanes Planes, GfxCell[] Cells, GfxCellTree[] Trees, ushort[] SortedSurfaces)
-        Compile(Bounds world, GfxSurfaceBounds[] surfaces, ushort[] ids, byte[] probes, int unbatchedWorldSurfaces)
+        Compile(Bounds world, GfxSurfaceBounds[] surfaces, ushort[] ids, byte[] probes, int unbatchedWorldSurfaces,
+            IReadOnlyList<Vector3[]> authoredPortals, IReadOnlyList<MapBrush> structuralBrushes,
+            CancellationToken cancellationToken = default)
     {
+        if (authoredPortals.Count != 0)
+            return AuthoredRenderCellCompiler.Compile(world, surfaces, ids, probes, authoredPortals,
+                structuralBrushes, cancellationToken);
+
         if (unbatchedWorldSurfaces > OpaqueGroupCapacity)
         {
             // Split along the longer horizontal axis. Keep boundary-crossing

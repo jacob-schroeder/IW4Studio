@@ -148,6 +148,14 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
         get => _renderer.PreviewMaterialShaders;
         set { _renderer.PreviewMaterialShaders = value; RequestNextFrameRendering(); }
     }
+    internal CameraMaterialMode MaterialMode
+    {
+        get => _renderer.MaterialMode;
+        set { _renderer.MaterialMode = value; RequestNextFrameRendering(); }
+    }
+    private bool PreviewGameMaterials => MaterialMode == CameraMaterialMode.Game;
+    private bool VisibleGameMaterial(string name) =>
+        !MaterialSource.IsEditorOnlyMaterial(name, ResolveMaterial?.Invoke(name));
     internal bool PreviewWater
     {
         get => _renderer.PreviewWater;
@@ -330,6 +338,8 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
     internal event Action? NavigationModeChanged;
     internal event Action? NavigationChanged;
     internal event Action<BrushKind>? BrushKindRequested;
+    internal event Action<string, IReadOnlyList<MapBrush>, BrushFaceSelection?>? BrushToolMaterialRequested;
+    internal Func<IEnumerable<string>>? ToolMaterialNames { get; set; }
     internal event Action? WaterRequested;
     internal event Action<MapEntity>? EntityInspectorRequested;
     internal event Action<MapEntity>? ScriptRequested;
@@ -754,7 +764,8 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
             }
             else if (additive || session.Tool == EditorTool.Face)
             {
-                object? picked = vertex ?? CameraPicking.Pick(session, _navigation, point, Bounds.Size, session.Tool);
+                object? picked = vertex ?? CameraPicking.Pick(session, _navigation, point, Bounds.Size, session.Tool,
+                    PreviewGameMaterials ? VisibleGameMaterial : null);
                 if (session.Tool == EditorTool.Select)
                 {
                     _dragPointer = e.Pointer;
@@ -877,12 +888,16 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
             {
                 bool placementActive = PhysicsPlacementActive;
                 IReadOnlyList<(object Item, string Label)> hits = placementActive ? [] :
-                    CameraPicking.PickAll(session, _navigation, point, Bounds.Size, EditorTool.Select);
+                    CameraPicking.PickAll(session, _navigation, point, Bounds.Size, EditorTool.Select,
+                        PreviewGameMaterials ? VisibleGameMaterial : null);
                 BrushFaceSelection? face = placementActive ? null :
-                    CameraPicking.PickAll(session, _navigation, point, Bounds.Size, EditorTool.Face)
+                    CameraPicking.PickAll(session, _navigation, point, Bounds.Size, EditorTool.Face,
+                            PreviewGameMaterials ? VisibleGameMaterial : null)
                         .FirstOrDefault().Item as BrushFaceSelection;
                 _objectMenu = CameraObjectMenu.Open(this, session,
                     hits, face, point,
+                    ToolMaterialNames?.Invoke() ?? [],
+                    (name, brushes, targetFace) => BrushToolMaterialRequested?.Invoke(name, brushes, targetFace),
                     kind => BrushKindRequested?.Invoke(kind),
                     () => WaterRequested?.Invoke(),
                     () => CreateModelPlayerClipRequested?.Invoke(),
@@ -913,7 +928,8 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
         if (_session is not { Tool: EditorTool.Select } session) return;
         try
         {
-            PaintSelection(session, CameraPicking.Pick(session, _navigation, point, Bounds.Size, session.Tool));
+            PaintSelection(session, CameraPicking.Pick(session, _navigation, point, Bounds.Size, session.Tool,
+                PreviewGameMaterials ? VisibleGameMaterial : null));
         }
         catch (Exception exception) when (IsEditError(exception))
         {
@@ -1061,7 +1077,8 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
             Vector3 sample = center + tangent * (MathF.Cos(angle) * distance) + bitangent * (MathF.Sin(angle) * distance);
             Vector3 rayOrigin = sample + normal * 60;
             if (!SurfaceRaycast.TryHitSurfaces(surfaces, rayOrigin, -normal, ResolveMaterial,
-                    out Vector3 hit, out Vector3 hitNormal) || Vector3.Distance(hit, sample) > 120) continue;
+                    out Vector3 hit, out Vector3 hitNormal, PreviewGameMaterials ? VisibleGameMaterial : null) ||
+                Vector3.Distance(hit, sample) > 120) continue;
             FoliagePaletteModel? item = PickFoliageModel(totalWeight);
             if (item is null) continue;
             float itemMinimum = item.UsesCustomPlacement ? item.MinimumScale : FoliageMinimumScale;
@@ -1134,8 +1151,9 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
             (float)(1 - point.Y / Math.Max(1, Bounds.Height) * 2), Aspect);
         bool found = includeModels
             ? SurfaceRaycast.TryHit(surfaces, origin, direction, name => session.Scene.ResolveModel?.Invoke(name),
-                ResolveMaterial, null, out hit, out normal)
-            : SurfaceRaycast.TryHitSurfaces(surfaces, origin, direction, ResolveMaterial, out hit, out normal);
+                ResolveMaterial, null, out hit, out normal, PreviewGameMaterials ? VisibleGameMaterial : null)
+            : SurfaceRaycast.TryHitSurfaces(surfaces, origin, direction, ResolveMaterial, out hit, out normal,
+                PreviewGameMaterials ? VisibleGameMaterial : null);
         return found && CameraPicking.InCubicClip(session, hit, origin);
     }
 

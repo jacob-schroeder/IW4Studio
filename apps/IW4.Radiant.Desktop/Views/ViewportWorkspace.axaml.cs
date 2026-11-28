@@ -159,6 +159,8 @@ public partial class ViewportWorkspace : UserControl
             FilmPreviewPanel.IsVisible = false;
         }
         PreviewLights.IsEnabled = preview is null;
+        PreviewMaterialMode.IsEnabled = preview is null;
+        PreviewMaterialMode.SelectedIndex = (int)(preview is null ? CameraView.MaterialMode : CameraMaterialMode.Game);
         ToolTip.SetTip(PreviewLights, preview is null
             ? "Preview sunlight, point and spot lights with shadows"
             : "Compiled BSP uses its baked lighting and shadows");
@@ -416,6 +418,12 @@ public partial class ViewportWorkspace : UserControl
     private void CameraPreview_Closed(object? sender, EventArgs e) => CameraPreviewButton.IsChecked = false;
 
     private void PreviewFog_Changed(object? sender, RoutedEventArgs e) => UpdateFogDraft(applyToMap: false);
+
+    private void PreviewMaterialMode_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_compiledPreviewVisible && CameraView is not null && sender is ComboBox { SelectedIndex: >= 0 } mode)
+            CameraView.MaterialMode = (CameraMaterialMode)mode.SelectedIndex;
+    }
 
     private void PreviewWater_Changed(object? sender, RoutedEventArgs e)
     {

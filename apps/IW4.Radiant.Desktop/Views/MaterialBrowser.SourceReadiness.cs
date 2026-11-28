@@ -32,9 +32,10 @@ public partial class MaterialBrowser
         ShowSourceButton.IsEnabled = false;
         SourceReadiness.Text = "Checking source…";
         ToolTip.SetTip(SourceReadiness, null);
-        if (ClipBrushMaterial.IsCollisionOnly(selected.Name) || CaulkMaterial.IsCaulk(selected.Name))
+        if (selected.Material.IsBuiltInTool)
         {
-            SourceReadiness.Text = "Built in · collision surface";
+            SourceReadiness.Text = "IW4 built-in · no material source needed";
+            ToolTip.SetTip(SourceReadiness, selected.AuthoringTip);
             return;
         }
         if (_libraryRoot is not { } root)
@@ -44,8 +45,9 @@ public partial class MaterialBrowser
         }
         if (selected.Material.Cod4SourcePath is { } cod4Path)
         {
-            SourceReadiness.Text = selected.Material.HasPreviewImage ? "CoD4 authoring source" : "CoD4 source · preview image unavailable";
-            ToolTip.SetTip(SourceReadiness, $"CoD4 PC material for editor preview. IW4 builds require IW4 material sources.\n{cod4Path}");
+            SourceReadiness.Text = selected.IsAuthoringTool ? "CoD4 tool material" :
+                selected.Material.HasPreviewImage ? "CoD4 authoring source" : "CoD4 source · preview image unavailable";
+            ToolTip.SetTip(SourceReadiness, $"{selected.AuthoringTip}\nCoD4 PC materials do not automatically convert to IW4 build sources.\n{cod4Path}");
             _selectedSourcePath = cod4Path;
             ShowSourceButton.IsEnabled = true;
             ToolTip.SetTip(ShowSourceButton, cod4Path);

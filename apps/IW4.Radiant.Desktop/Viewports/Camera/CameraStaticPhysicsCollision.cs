@@ -41,7 +41,7 @@ internal static class CameraStaticPhysicsCollision
                 throw new NotSupportedException($"{label} cannot classify preserved map primitives.");
             foreach (MapBrush brush in entity.Brushes)
             {
-                if (excludedBrushes.Contains(brush)) continue;
+                if (excludedBrushes.Contains(brush) || SpatialBrushMaterial.IsToolBrush(brush)) continue;
                 BrushGeometry.Validate(brush);
                 BrushKind kind = BrushContents.ReadForCompilation(brush);
                 if (kind is BrushKind.NonColliding or BrushKind.WeaponClip ||

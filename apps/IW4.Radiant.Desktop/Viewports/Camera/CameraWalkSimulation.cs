@@ -93,16 +93,14 @@ internal sealed class CameraWalkSimulation : IDisposable
                 throw new NotSupportedException($"Walk collision supports static world/group geometry; brush entity '{entity.ClassName}' may move or use runtime collision rules. Convert it to world geometry before entering Walk.");
             foreach (MapBrush brush in entity.Brushes)
             {
+                if (SpatialBrushMaterial.IsToolBrush(brush)) continue;
                 BrushGeometry.Validate(brush);
                 BrushKind kind = BrushContents.ReadForCompilation(brush);
-                bool playerClip = brush.Faces.All(face => ClipBrushMaterial.IsPlayerClip(face.Material));
-                bool ladder = kind == BrushKind.Ladder;
-                bool clip = playerClip || ladder;
-                if (!clip && brush.Faces.Any(face => ClipBrushMaterial.IsCollisionOnly(face.Material)))
-                    throw new NotSupportedException("Walk collision requires the same collision material on every face of a player clip or ladder brush.");
-                if (playerClip && kind != BrushKind.Structural)
-                    throw new NotSupportedException("Player clip brushes cannot also have a contents override.");
+                if (brush.Faces.Any(face => ClipBrushMaterial.IsCollisionOnly(face.Material)) &&
+                    !brush.Faces.All(face => face.Material == brush.Faces[0].Material))
+                    throw new NotSupportedException("Walk collision requires the same collision material on every face of a player clip, weapon clip or ladder brush.");
                 if (kind is BrushKind.NonColliding or BrushKind.WeaponClip) continue;
+                bool clip = kind is BrushKind.PlayerClip or BrushKind.Ladder;
                 if (!clip)
                 {
                     bool anySky = false, anyWater = false, anySolid = false;

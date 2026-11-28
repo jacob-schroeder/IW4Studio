@@ -182,15 +182,18 @@ internal static class MapBuildPipeline
         IReadOnlyList<(string Name, string Path)> rawFiles, IReadOnlyDictionary<string, string> soundVariants,
         CancellationToken cancellationToken)
     {
+        MapCompiler.ValidateVolumeMaterialUse(document);
         MapBrush[] glass = document.Brushes.Where(BrushGlass.IsGlass).ToArray();
         string? compassMaterial = MapStartupScript.FindCompassMaterial(Path.GetFileNameWithoutExtension(sourcePath),
             assetDirectory, document.Entities.Select(entity => entity.Properties));
-        string[] materialNames = document.Brushes.Where(brush => !BrushGlass.IsGlass(brush))
-            .SelectMany(brush => brush.Faces).Select(face => face.Material)
+        string[] materialNames = document.Entities.SelectMany(entity => entity.Brushes
+                .Where(brush => !BrushGlass.IsGlass(brush) && !MapCompiler.IsLowerableInfoVolumeBrush(entity, brush))
+                .SelectMany(brush => brush.Faces).Select(face => face.Material).Where(name => !SpatialBrushMaterial.IsSpatial(name)))
             .Concat(document.Terrains.Select(terrain => terrain.Material))
             .Concat(glass.SelectMany(BrushGlassCompiler.RequiredMaterialNames))
             .Concat(compassMaterial is null ? [] : new[] { compassMaterial })
-            .Where(name => !CaulkMaterial.IsCaulk(name) && !ClipBrushMaterial.IsCollisionOnly(name))
+            .Where(name => !CaulkMaterial.IsCaulk(name) && !ClipBrushMaterial.IsCollisionOnly(name) &&
+                name != MapCompiler.TriggerMaterial)
             .Distinct(StringComparer.Ordinal).ToArray();
         MapFactionSettings factions = MapFactionAuthoring.Read(document.World.Properties);
         return new FastFileDependencyPreflightRequest

@@ -37,7 +37,13 @@ internal sealed class MapStatisticsWindow : Window
         }
         Row("Brushes", brushes.Length);
         foreach (BrushKind kind in Enum.GetValues<BrushKind>())
-            Row("    " + (kind == BrushKind.NonColliding ? "Non-colliding" : kind == BrushKind.WeaponClip ? "Weapon clip" : kind.ToString()),
+            Row("    " + (kind switch
+            {
+                BrushKind.NonColliding => "Non-colliding",
+                BrushKind.PlayerClip => "Player clip",
+                BrushKind.WeaponClip => "Weapon clip",
+                _ => kind.ToString()
+            }),
                 brushes.Count(brush => BrushContents.Read(brush) == kind));
         Row("Brush faces", brushes.Sum(brush => brush.Faces.Count));
         Row("Terrain meshes", terrains.Count(terrain => !terrain.IsCurve));

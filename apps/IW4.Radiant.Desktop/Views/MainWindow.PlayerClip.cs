@@ -1,5 +1,6 @@
 using Avalonia.Interactivity;
 using IW4.Radiant.Desktop.Editing;
+using IW4.Radiant.Desktop.Materials;
 using IW4.Radiant.Desktop.Viewports.Camera;
 
 namespace IW4.Radiant.Desktop.Views;
@@ -42,7 +43,7 @@ public partial class MainWindow
         SetTool(EditorTool.Select);
         _session.Select(null);
         Workspace.ShowGrid(Workspace.ActivePlane);
-        Workspace.Materials.UsePlayerClip(_session);
+        Workspace.Materials.ChooseMaterial(ClipBrushMaterial.PlayerClip);
         SetStatus("Draw player clip in a grid view · Set Base and Depth, then shape the brush around the model · Invisible in game; blocks players");
         Workspace.FocusActiveView();
     }
@@ -54,8 +55,8 @@ public partial class MainWindow
         try
         {
             PlayerClipEditing.Apply(_session);
-            Workspace.Materials.UsePlayerClip(_session);
-            SetStatus("Selected brushes now block players and are invisible in game. Magenta outlines show the editable clip volumes.");
+            Workspace.Materials.ChooseMaterial(ClipBrushMaterial.PlayerClip);
+            SetStatus("Selected brushes now block players and are invisible in game.");
         }
         catch (ArgumentException exception)
         {

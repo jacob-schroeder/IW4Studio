@@ -51,6 +51,8 @@ public partial class MainWindow : Window
             view.CanAcceptModelDrop = () => !_dialogs.BlocksInput;
             view.CursorStatusChanged += SetStatus;
             view.BrushKindRequested += ApplyBrushKind;
+            view.ToolMaterialNames = () => Workspace.Materials.ToolMaterialNames;
+            view.BrushToolMaterialRequested += ApplyContextToolMaterial;
             view.WaterRequested += ApplyWaterVolume;
             view.ScriptRequested += ShowEntityScript;
             view.EntityInspectorRequested += entity =>
@@ -79,6 +81,8 @@ public partial class MainWindow : Window
         Workspace.Camera.InteractionStatusChanged += SetStatus;
         Workspace.Camera.RendererStatusChanged += OnCompiledPreviewRendererStatus;
         Workspace.Camera.BrushKindRequested += ApplyBrushKind;
+        Workspace.Camera.ToolMaterialNames = () => Workspace.Materials.ToolMaterialNames;
+        Workspace.Camera.BrushToolMaterialRequested += ApplyContextToolMaterial;
         Workspace.Camera.WaterRequested += ApplyWaterVolume;
         Workspace.Camera.ScriptRequested += ShowEntityScript;
         Workspace.Camera.EntityInspectorRequested += entity =>

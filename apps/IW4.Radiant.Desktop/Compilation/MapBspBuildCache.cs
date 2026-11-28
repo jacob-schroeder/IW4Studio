@@ -42,6 +42,7 @@ internal static class MapBspBuildCache
         AddText(hash, assetName);
         files.AddMapText(serializedExpandedMap ?? MapWriter.Serialize(expanded));
         var materialNames = expanded.Brushes.SelectMany(brush => brush.Faces.Select(face => face.Material))
+            .Where(name => !SpatialBrushMaterial.IsSpatial(name))
             .Concat(expanded.Terrains.Select(terrain => terrain.Material)).ToHashSet(StringComparer.Ordinal);
         IReadOnlyDictionary<string, WaterMaterialDefinition> authoredWater =
             WaterMaterialAuthoring.ReadDefinitions(expanded.World.Properties);

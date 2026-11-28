@@ -42,6 +42,7 @@ internal static class WaterEditing
                 foreach (MapPolygon top in tops) _ = OceanSurfaceGeometry.Subdivide(top, ocean).Count();
             }
         }
+        session.Material = material.Name;
         session.Edit(() =>
         {
             foreach (MapBrush brush in brushes)

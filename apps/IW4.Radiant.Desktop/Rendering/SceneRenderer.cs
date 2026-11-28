@@ -138,6 +138,7 @@ internal sealed class SceneRenderer
     private string? _destructiblePreparationNotice;
     private IReadOnlyList<string> _preparedFxMaterials = [];
     private bool _worldTextureUploaded;
+    private bool _materialVariantsDirty;
     private readonly Dictionary<string, string> _compiledModelFailures = new(StringComparer.Ordinal);
     private string? _compiledWaterNotice;
     private IReadOnlyList<(MapEntity Entity, XModelSource Model)> _foliagePreview = [];
@@ -166,6 +167,18 @@ internal sealed class SceneRenderer
     internal bool HasRenderingError { get; private set; }
     internal bool HasAnimatedWater { get; private set; }
     internal bool HasVisibleAnimatedWater { get; private set; }
+    internal CameraMaterialMode MaterialMode
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            if (field == CameraMaterialMode.Game || value == CameraMaterialMode.Game)
+                _materialVariantsDirty = true;
+            field = value;
+            _sceneDirty = true;
+        }
+    }
     internal bool PreviewWater
     {
         get;
@@ -638,6 +651,19 @@ internal sealed class SceneRenderer
             return;
         try
         {
+            var authoringMaterial = resolveMaterial;
+            if (_materialVariantsDirty)
+            {
+                _materialTextures.RemoveWhere(gl, name => authoringMaterial?.Invoke(name)?.GameMaterial is not null);
+                _fxMaterials.Clear();
+                _materialVariantsDirty = false;
+            }
+            if ((MaterialMode == CameraMaterialMode.Game || _compiledPreview is not null) && authoringMaterial is not null)
+                resolveMaterial = name =>
+                {
+                    var source = authoringMaterial(name);
+                    return source?.GameMaterial ?? source;
+                };
             bool previewLighting = PreviewLighting && _compiledPreview is null;
             SyncWalkPlayer(gl, showWalkPlayer);
             MapDocument document = session.Scene.Document;
@@ -1364,6 +1390,8 @@ internal sealed class SceneRenderer
         foreach (var batch in mesh.Batches)
         {
             MaterialSource? source = resolveMaterial?.Invoke(batch.Material);
+            if (_compiledPreview is null && MaterialMode != CameraMaterialMode.Authoring &&
+                MaterialSource.IsEditorOnlyMaterial(batch.Material, source)) continue;
             MaterialSurfaceState state = source?.Surface ?? MaterialSurfaceState.Opaque;
             bool drawTransparent = previewAlpha && (state.IsBlended || !state.DepthWrite);
             if (drawTransparent != transparent) continue;
@@ -2005,7 +2033,7 @@ internal sealed class SceneRenderer
         var scene = new SceneGeometry(session.Scene, session.TransformMode, session.Tool, resolveMaterial,
             LeakPath, LeakPointIndex, _fxPreviewOutlinesMarkers || _mapFxPreviews.Count != 0, PreviewWater,
             _sceneWorkspace, _brushMeshCache, _terrainMeshCache,
-            _stages is { SunCount: > 1 } ? _stages : null);
+            _stages is { SunCount: > 1 } ? _stages : null, MaterialMode);
         _destructibleRanges.Clear();
         _destructibleRanges.AddRange(scene.DestructibleRanges);
         _destructibleOutlines.Clear();

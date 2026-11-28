@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
 using IW4.Formats.SourceFormat.Material;
+using IW4.Game.Assets.ColMap;
 using IW4.Game.Assets.Material;
 
 namespace IW4.Radiant.Desktop.Materials;
@@ -19,7 +20,7 @@ internal static class PcMaterialReader
         try
         {
             MaterialSource editor = ReadCore(editorPath, name, resolveImage, File.ReadAllBytes(editorPath));
-            return editor.PreviewDefinitionAvailable ? editor with { Cod4SourcePath = path } : material;
+            return editor.PreviewDefinitionAvailable ? editor with { Cod4SourcePath = path, GameMaterial = material } : material;
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or NotSupportedException)
         {
@@ -115,8 +116,9 @@ internal static class PcMaterialReader
                 detailScale = new Vector2(x, y);
         }
 
-        (string ImagePath, string? IwdPath)? previewImage = colorImage is null ? null : resolveImage(colorImage);
-        previewImage ??= resolveImage(referenceImage);
+        bool builtInWhite = colorImage == MaterialSource.BuiltInWhiteImage;
+        (string ImagePath, string? IwdPath)? previewImage = colorImage is null || builtInWhite ? null : resolveImage(colorImage);
+        if (!builtInWhite) previewImage ??= resolveImage(referenceImage);
         MaterialSource? Preview(string? image, MaterialSamplerState sampler, string role)
         {
             (string ImagePath, string? IwdPath)? imageFile = image is null ? null : resolveImage(image);
@@ -124,11 +126,16 @@ internal static class PcMaterialReader
                 imageFile.Value.ImagePath, false, sampler) { IwdPath = imageFile.Value.IwdPath };
         }
 
-        return new MaterialSource(name, previewImage?.ImagePath ?? "", (gameFlags & (byte)MaterialGameFlags.Sky) != 0, colorSampler)
+        return new MaterialSource(name, previewImage?.ImagePath ?? "",
+            (gameFlags & (byte)MaterialGameFlags.Sky) != 0, colorSampler)
         {
             Cod4SourcePath = path,
+            UsesBuiltInWhiteImage = builtInWhite,
             IwdPath = previewImage?.IwdPath,
             TechniqueSet = techniqueSet,
+            // Several drawable SDK materials also use the tools technique.
+            IsEditorOnly = techniqueSet == "tools" &&
+                ((CollisionSurfaceFlags)U32(0x20)).HasFlag(CollisionSurfaceFlags.NoDraw),
             ColorTint = tint,
             Surface = ReadSurface(U32(0x28), U32(0x2c), sortKey),
             GameFlags = (MaterialGameFlags)gameFlags,
@@ -137,7 +144,7 @@ internal static class PcMaterialReader
             SpecularMap = Preview(specularImage, specularSampler, "specularMap"),
             DetailMap = Preview(detailImage, detailSampler, "detailMap"),
             DetailScale = detailScale,
-            PreviewDefinitionAvailable = previewImage is not null
+            PreviewDefinitionAvailable = previewImage is not null || builtInWhite
         };
 
         int Table(uint offset, int count, int stride)

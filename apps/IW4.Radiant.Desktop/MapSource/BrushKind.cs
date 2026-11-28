@@ -5,6 +5,7 @@ internal enum BrushKind
     Structural,
     Detail,
     NonColliding,
+    PlayerClip,
     WeaponClip,
     BreakableGlass,
     Ladder

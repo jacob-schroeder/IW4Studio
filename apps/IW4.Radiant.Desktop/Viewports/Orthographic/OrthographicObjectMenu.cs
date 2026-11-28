@@ -8,10 +8,12 @@ namespace IW4.Radiant.Desktop.Viewports.Orthographic;
 
 internal static class OrthographicObjectMenu
 {
-    internal static ContextMenu Open(Control viewport, EditorSession session, object? hit, Vector3 position,
+    internal static ContextMenu Open(Control viewport, EditorSession session, object? hit, MapBrush? clickedBrush,
+        Vector3 position, IEnumerable<string> availableTools,
+        Action<string, IReadOnlyList<MapBrush>, BrushFaceSelection?> applyTool,
         Action<BrushKind> classify, Action water, Action<MapEntity> inspectEntity, Action<MapEntity> showScript,
         Action showModels, Action showPrefabs,
-        Action showOrganization, Action<string> status)
+        Action showOrganization, Action<string> status, Func<bool> isViewportCurrent)
     {
         MapDocument document = session.Document;
         var menu = new ContextMenu();
@@ -91,7 +93,8 @@ internal static class OrthographicObjectMenu
         menu.Items.Add(organization);
 
         menu.Items.Add(new Separator());
-        MenuItem brushTypes = BrushTypes(session, document, classify, water);
+        MenuItem brushTypes = BrushToolMenu.Create(session, document, hit, clickedBrush, null,
+            availableTools, applyTool, classify, water, inspectEntity, status, IsCurrent);
         menu.Items.Add(brushTypes);
         var geometry = session.Selection.Items.Select(EditorSelection.Owner)
             .Where(item => item is MapBrush or MapTerrain && session.Visibility.CanSelect(document, item))
@@ -113,7 +116,7 @@ internal static class OrthographicObjectMenu
         menu.Open(viewport);
         return menu;
 
-        bool IsCurrent() => ReferenceEquals(document, session.Document);
+        bool IsCurrent() => isViewportCurrent() && ReferenceEquals(document, session.Document);
 
         void Run(Action action, string message)
         {
@@ -122,33 +125,6 @@ internal static class OrthographicObjectMenu
             catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or FormatException)
             { status(exception.Message); }
         }
-    }
-
-    private static MenuItem BrushTypes(EditorSession session, MapDocument document, Action<BrushKind> classify, Action water)
-    {
-        bool canWater = WaterEditing.GetBrushes(session).Length > 0;
-        var menu = new MenuItem
-        {
-            Header = "Brush type",
-            IsEnabled = canWater || session.Selection.Items.Select(EditorSelection.Owner).OfType<MapBrush>()
-                .Any(brush => session.Visibility.CanSelect(document, brush))
-        };
-        foreach (var (label, kind) in new[]
-                 {
-                     ("Structural", BrushKind.Structural), ("Detail", BrushKind.Detail),
-                     ("Non Collide", BrushKind.NonColliding), ("Weapon Clip", BrushKind.WeaponClip),
-                     ("Ladder", BrushKind.Ladder), ("Breakable glass", BrushKind.BreakableGlass)
-                 })
-        {
-            var item = new MenuItem { Header = label };
-            item.Click += (_, _) => classify(kind);
-            menu.Items.Add(item);
-        }
-        var waterItem = new MenuItem { Header = "Water", IsEnabled = canWater };
-        ToolTip.SetTip(waterItem, "Apply water to all selected brushes.");
-        waterItem.Click += (_, _) => water();
-        menu.Items.Add(waterItem);
-        return menu;
     }
 
     private static MenuItem EntityTypes(EditorSession session, Vector3 position, Action<MapEntity> inspectEntity,

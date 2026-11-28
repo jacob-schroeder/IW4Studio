@@ -20,6 +20,17 @@
                                 <Flyout Placement="Bottom" Closed="CameraPreview_Closed">
                                     <StackPanel Spacing="6" MinWidth="190" Margin="4">
                                         <TextBlock Text="Camera preview" Classes="panelTitle" Margin="0,0,0,3" />
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <TextBlock Text="Tool materials" Classes="fieldLabel" VerticalAlignment="Center" />
+                                            <ComboBox x:Name="PreviewMaterialMode" Grid.Column="1" SelectedIndex="0"
+                                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Tool materials in camera"
+                                                      ToolTip.Tip="Choose how clip, trigger and other tool surfaces appear in the camera."
+                                                      SelectionChanged="PreviewMaterialMode_Changed">
+                                                <ComboBoxItem Content="Textured" ToolTip.Tip="Show tool textures, such as Clip and Trig. Surfaces without tool artwork use outlines." />
+                                                <ComboBoxItem Content="Outlines" ToolTip.Tip="See through tool surfaces while keeping them selectable." />
+                                                <ComboBoxItem Content="Hidden" ToolTip.Tip="Select through tool surfaces and show game materials where available. This changes only the camera view." />
+                                            </ComboBox>
+                                        </Grid>
                                         <CheckBox x:Name="PreviewFog" Content="Fog" IsCheckedChanged="PreviewFog_Changed"
                                                   ToolTip.Tip="Show map fog in the camera. Edit it in Environment → Fog settings." />
                                         <CheckBox x:Name="PreviewFilm" Content="Film" IsCheckedChanged="PreviewFilm_Changed"

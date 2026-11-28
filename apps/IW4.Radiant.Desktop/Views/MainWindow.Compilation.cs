@@ -156,9 +156,9 @@ public partial class MainWindow
         bool hasPrimaryLocalLights = document.Entities.Any(entity => entity.ClassName == "light" &&
             MapLight.TryCreate(entity, document.ResolveTargets(entity), out MapLight light, out _) && light.IsPrimary);
         bool hasStages = document.Entities.Any(entity => entity.ClassName == "stage");
-        // Stage and local-primary assignment need every static model's bounds, independently
-        // of whether its geometry participates in the shadow bake.
-        IEnumerable<string> modelNames = hasStages || hasPrimaryLocalLights
+        // Visibility bounds and primary-light assignment include models that cast no shadows.
+        bool hasPortals = document.Brushes.Any(SpatialBrushMaterial.IsPortal);
+        IEnumerable<string> modelNames = hasStages || hasPrimaryLocalLights || hasPortals
             ? document.Entities.Where(entity => entity.ClassName == "misc_model")
                 .Select(entity => entity.Properties.GetValueOrDefault("model") ?? "").Distinct(StringComparer.Ordinal)
             : shadowModelNames;
@@ -168,7 +168,8 @@ public partial class MainWindow
                 throw new InvalidDataException($"Model '{name}' is unavailable. Load it in the model browser before building."));
         var materials = new Dictionary<string, MaterialSource>(StringComparer.Ordinal);
         foreach (string name in document.Brushes.SelectMany(brush => brush.Faces)
-                     .Select(face => face.Material).Concat(document.Terrains.Select(terrain => terrain.Material))
+                     .Select(face => face.Material).Where(name => !SpatialBrushMaterial.IsSpatial(name))
+                     .Concat(document.Terrains.Select(terrain => terrain.Material))
                      .Concat(shadowModelNames.SelectMany(name => models[name].Document.Materials).Select(material => material.Name))
                      .Concat(document.Brushes.Where(BrushGlass.IsGlass).SelectMany(BrushGlassCompiler.RequiredMaterialNames))
                      .Distinct(StringComparer.Ordinal))

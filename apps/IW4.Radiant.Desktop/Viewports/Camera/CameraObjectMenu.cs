@@ -10,6 +10,7 @@ internal static class CameraObjectMenu
 {
     internal static ContextMenu Open(CameraViewport viewport, EditorSession session,
         IReadOnlyList<(object Item, string Label)> hits, BrushFaceSelection? target, Point position,
+        IEnumerable<string> availableTools, Action<string, IReadOnlyList<MapBrush>, BrushFaceSelection?> applyTool,
         Action<BrushKind> classify, Action water, Action createModelPlayerClip, Action<MapEntity> inspectEntity,
         Action<MapEntity> showScript, Action<string> status)
     {
@@ -17,10 +18,6 @@ internal static class CameraObjectMenu
         var menu = new ContextMenu();
         bool openedForSimulation = viewport.PhysicsPlacementActive || viewport.GlassShatterActive;
         var entries = new List<(object Item, MenuItem Menu)>();
-        var kinds = new MenuItem { Header = "Brush type" };
-        var waterItem = new MenuItem { Header = "Water" };
-        ToolTip.SetTip(waterItem, "Apply water to all selected brushes.");
-        waterItem.Click += (_, _) => { if (IsCurrent()) water(); };
         var playerClip = new MenuItem { Header = "Create player clip from models" };
         var script = new MenuItem { Header = "Show script" };
         script.Click += (_, _) =>
@@ -154,18 +151,11 @@ internal static class CameraObjectMenu
             menu.Items.Add(lighting);
             menu.Items.Add(new Separator());
         }
-        foreach (var (label, kind) in new[]
-                 {
-                     ("Structural", BrushKind.Structural), ("Detail", BrushKind.Detail),
-                     ("Non Collide", BrushKind.NonColliding), ("Weapon Clip", BrushKind.WeaponClip),
-                     ("Ladder", BrushKind.Ladder), ("Breakable glass", BrushKind.BreakableGlass)
-                 })
-        {
-            var entry = new MenuItem { Header = label };
-            entry.Click += (_, _) => { if (IsCurrent()) classify(kind); };
-            kinds.Items.Add(entry);
-        }
-        kinds.Items.Add(waterItem);
+        object? topHit = hits.FirstOrDefault().Item;
+        MapBrush? clickedBrush = target is { } hitFace && ReferenceEquals(session.Scene.Owner(hitFace.Brush), topHit)
+            ? hitFace.Brush : topHit as MapBrush;
+        MenuItem kinds = BrushToolMenu.Create(session, document, topHit, clickedBrush, target,
+            availableTools, applyTool, classify, water, inspectEntity, status, IsCurrent);
         menu.Items.Add(kinds);
         menu.Items.Add(playerClip);
         menu.Items.Add(destructible);
@@ -188,10 +178,6 @@ internal static class CameraObjectMenu
             }
             selectAll.IsEnabled = entries.Any(entry => entry.Menu.IsEnabled && !entry.Menu.IsChecked);
             deselectAll.IsEnabled = entries.Any(entry => entry.Menu.IsEnabled && entry.Menu.IsChecked);
-            bool canWater = IsCurrent() && WaterEditing.GetBrushes(session).Length > 0;
-            waterItem.IsEnabled = canWater;
-            kinds.IsEnabled = IsCurrent() && (canWater || session.Selection.Items.Select(EditorSelection.Owner).OfType<MapBrush>()
-                .Any(brush => session.Visibility.CanSelect(document, brush)));
             playerClip.IsVisible = playerClip.IsEnabled = IsCurrent() && PlayerClipEditing.CanGenerateFromModels(session);
             MapEntity? destructibleTarget = IsCurrent() ? DestructibleTarget() : null;
             destructible.IsVisible = destructible.IsEnabled = destructibleTarget is not null;

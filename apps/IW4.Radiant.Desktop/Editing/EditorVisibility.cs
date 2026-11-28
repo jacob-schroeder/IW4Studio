@@ -27,6 +27,12 @@ internal sealed class EditorVisibility
              owner is MapEntity parent && parent.Brushes.Cast<object>().Concat(parent.Terrains).Any(_isolated.Contains));
     }
 
+    internal MapEntity? BrushOwner(MapDocument document, MapBrush brush)
+    {
+        Ensure(document);
+        return _owners.GetValueOrDefault(brush);
+    }
+
     internal bool CanSelect(MapDocument document, object item)
     {
         object owner = EditorSelection.Owner(item);
@@ -50,12 +56,12 @@ internal sealed class EditorVisibility
         {
             category = item switch
             {
-                MapBrush brush when brush.Faces.Count > 0 && brush.Faces.All(face => Materials.ClipBrushMaterial.IsCollisionOnly(face.Material)) => EditorFilter.PlayerClip,
                 MapBrush brush => BrushContents.Read(brush) switch
                 {
                     BrushKind.Detail => EditorFilter.Detail,
                     BrushKind.BreakableGlass => EditorFilter.Detail,
                     BrushKind.NonColliding => EditorFilter.NonColliding,
+                    BrushKind.PlayerClip or BrushKind.Ladder => EditorFilter.PlayerClip,
                     BrushKind.WeaponClip => EditorFilter.WeaponClip,
                     _ => EditorFilter.Structural
                 },

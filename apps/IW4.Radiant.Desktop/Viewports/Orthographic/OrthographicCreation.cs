@@ -1,3 +1,4 @@
+using IW4.Radiant.Desktop.Materials;
 using System.Numerics;
 using IW4.Radiant.Desktop.Editing;
 using IW4.Radiant.Desktop.MapSource;
@@ -13,6 +14,7 @@ internal static class OrthographicCreation
             float bottom = session.Snap(session.BrushBottom);
             float top = Math.Max(bottom + session.GridSize, session.Snap(bottom + session.BrushHeight));
             var brush = MapBrush.CreateBox(projection.Unproject(min, bottom), projection.Unproject(max, top), session.Material);
+            if (session.Material == SpatialBrushMaterial.Portal) BrushToolEditing.SetMaterial(brush, session.Material);
             session.Document.World.Brushes.Add(brush);
             return brush;
         }

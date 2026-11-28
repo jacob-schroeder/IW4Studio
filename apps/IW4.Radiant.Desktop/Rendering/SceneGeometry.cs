@@ -8,6 +8,8 @@ using IW4.Radiant.Desktop.Compilation;
 
 namespace IW4.Radiant.Desktop.Rendering;
 
+internal enum CameraMaterialMode { Authoring, Outlines, Game }
+
 internal sealed class SceneGeometry
 {
     internal sealed class Workspace
@@ -306,7 +308,7 @@ internal sealed class SceneGeometry
     internal SceneGeometry(EditorScene editor, TransformMode transformMode, EditorTool tool,
         Func<string, MaterialSource?>? resolveMaterial, LeakPath? leakPath, int leakPointIndex,
         bool outlineFxMarkers, bool previewWater, Workspace workspace, BrushMeshCache brushCache, TerrainMeshCache terrainCache,
-        MapStageLighting? stages = null)
+        MapStageLighting? stages = null, CameraMaterialMode materialMode = CameraMaterialMode.Authoring)
     {
         workspace.Begin();
         MapDocument document = editor.Document;
@@ -339,14 +341,20 @@ internal sealed class SceneGeometry
         var ladderColor = new Vector3(0.95f, 0.8f, 0.2f);
         var caulkColor = new Vector3(0.45f, 0.68f, 0.72f);
         var wireColor = new Vector3(0.48f, 0.51f, 0.55f);
+        var faceMaterials = new Dictionary<string, (MaterialSource? Source, bool DrawAsHelper)>(StringComparer.Ordinal);
+        var volumeOwners = new Dictionary<MapBrush, MapEntity>(ReferenceEqualityComparer.Instance);
+        foreach (MapEntity entity in document.Entities.Where(GameplayEntityEditing.IsBrushVolume))
+            foreach (MapBrush brush in entity.Brushes) volumeOwners.TryAdd(brush, entity);
         foreach (var brush in document.Brushes.Concat(editor.ShatterFragments?.Keys ?? []))
         {
             if (editor.IsShatterSource(brush)) continue;
+            volumeOwners.TryGetValue(brush, out MapEntity? volumeOwner);
+            if (volumeOwner is not null && materialMode == CameraMaterialMode.Game) continue;
             bool moving = transformPreview && selectedObjects.Contains(brush);
             int brushOutlineStart = outlines.Count;
             bool glass = BrushGlass.IsGlass(brush);
             if (moving && glass) TranslationOnlyPreview = true; // Resizing can change the thin axis.
-            if (glass && TryAddGlassPane(brush))
+            if (glass && volumeOwner is null && TryAddGlassPane(brush))
             {
                 if (moving) AddOutlinePreviewRange(brushOutlineStart, outlines.Count - brushOutlineStart);
                 continue;
@@ -363,20 +371,25 @@ internal sealed class SceneGeometry
                 bool faceSelected = selectedFaces.Contains(polygon.Face);
                 bool selected = editor.ShatterFragmentOwner(brush) is null &&
                     (selectedObjects.Contains(brush) || faceSelected);
-                MaterialSource? source = resolveMaterial?.Invoke(polygon.Face.Material);
+                string material = polygon.Face.Material;
+                var (source, helperMaterial) = FaceMaterial(material);
+                bool drawAsHelper = volumeOwner is not null && materialMode != CameraMaterialMode.Authoring || helperMaterial;
+                if (drawAsHelper && materialMode == CameraMaterialMode.Game) continue;
                 if (moving && source?.IsWater == true) TranslationOnlyPreview = true;
                 if (faceSelected && physicsOwner is null) AddHighlight(polygon);
-                if (ClipBrushMaterial.IsCollisionOnly(polygon.Face.Material) || CaulkMaterial.IsCaulk(polygon.Face.Material) ||
-                    !OceanSurfaceGeometry.IsVisibleSurface(polygon, source?.IsWater == true))
+                if (drawAsHelper || !OceanSurfaceGeometry.IsVisibleSurface(polygon, source?.IsWater == true))
                 {
                     for (int index = 0; index < polygon.Vertices.Length; index++)
                         AddLine(ownerOutlines, polygon.Vertices[index], polygon.Vertices[(index + 1) % polygon.Vertices.Length],
-                            selected ? highlight : ClipBrushMaterial.IsLadder(polygon.Face.Material) ? ladderColor :
+                            selected ? highlight : volumeOwner is { ClassName: "stage" } ? ladderColor :
+                                volumeOwner is { ClassName: "info_volume" } ? caulkColor :
+                                volumeOwner is not null ? clipColor :
+                                ClipBrushMaterial.IsLadder(polygon.Face.Material) ? ladderColor :
                                 CaulkMaterial.IsCaulk(polygon.Face.Material) ? caulkColor :
                                 source?.IsWater == true ? wireColor : clipColor);
                     continue;
                 }
-                var geometry = GetMaterialGeometry(polygon.Face.Material, physicsOwner);
+                var geometry = GetMaterialGeometry(material, physicsOwner);
                 int start = geometry.Triangles.Count, wireStart = geometry.Lines.Count;
                 IReadOnlyList<(Vector3 A, Vector3 B)>? contacts = null;
                 bool water = previewWater && source?.IsWater == true;
@@ -407,7 +420,7 @@ internal sealed class SceneGeometry
                     AddPolygon(polygon, geometry.Triangles, Vector3.One, selected ? highlight : null, geometry.Lines,
                         ownerOutlines, previewWater ? source?.Ocean : null, contacts);
                 RecordSurface(polygon, geometry.Triangles, geometry.Surfaces, start, water, Vector3.Zero);
-                if (moving) selectedMaterialRanges.Add((polygon.Face.Material, start,
+                if (moving) selectedMaterialRanges.Add((material, start,
                     geometry.Triangles.Count - start, wireStart, geometry.Lines.Count - wireStart, polygon.Face));
             }
             if (moving) AddOutlinePreviewRange(brushOutlineStart, outlines.Count - brushOutlineStart);
@@ -421,6 +434,17 @@ internal sealed class SceneGeometry
                 MapTerrain terrain = entity.Terrains[partIndex];
                 TerrainMeshCache.Part part = parts[partIndex];
                 terrainVertexCount += part.Triangles.Length + part.Lines.Length;
+                if (FaceMaterial(terrain.Material).DrawAsHelper)
+                {
+                    if (materialMode == CameraMaterialMode.Game) continue;
+                    int start = outlines.Count;
+                    Vector3 color = selectedObjects.Contains(terrain) ? highlight : clipColor;
+                    foreach (SceneVertex vertex in part.Lines)
+                        outlines.Add(new SceneVertex(vertex.Position, vertex.Normal, vertex.Uv, color));
+                    if (transformPreview && selectedObjects.Contains(terrain))
+                        AddOutlinePreviewRange(start, outlines.Count - start);
+                    continue;
+                }
                 var geometry = GetMaterialGeometry(terrain.Material);
                 int triangleStart = geometry.Triangles.Count, wireStart = geometry.Lines.Count;
                 int terrainOutlineStart = outlines.Count;
@@ -456,14 +480,30 @@ internal sealed class SceneGeometry
                 int outlineStart = ownerOutlines.Count;
                 byte modelSunIndex = stages?.SunIndexAt(Vector3.Transform(
                     model.Bounds.Min * 0.5f + model.Bounds.Max * 0.5f, XModelGeometry.Transform(entity))) ?? (byte)1;
+                string? lastMaterial = null;
+                bool drawAsHelper = false;
                 foreach (var triangle in XModelGeometry.GetTriangles(entity, model))
                 {
+                    if (triangle.Material != lastMaterial)
+                    {
+                        lastMaterial = triangle.Material;
+                        drawAsHelper = FaceMaterial(lastMaterial).DrawAsHelper;
+                    }
+                    Vector3 a = triangle.A.Position, b = triangle.B.Position, c = triangle.C.Position;
+                    if (drawAsHelper)
+                    {
+                        if (materialMode == CameraMaterialMode.Game) continue;
+                        Vector3 color = selectedModel ? highlight : clipColor;
+                        AddLine(ownerOutlines, a, b, color);
+                        AddLine(ownerOutlines, b, c, color);
+                        AddLine(ownerOutlines, c, a, color);
+                        continue;
+                    }
                     var geometry = GetMaterialGeometry(triangle.Material, physicsOwner);
                     if (moving || destructibleSource is not null)
                         starts.TryAdd(triangle.Material, (geometry.Triangles.Count, geometry.Lines.Count));
                     geometry.Triangles.AddRange([triangle.A.WithSunIndex(modelSunIndex),
                         triangle.B.WithSunIndex(modelSunIndex), triangle.C.WithSunIndex(modelSunIndex)]);
-                    Vector3 a = triangle.A.Position, b = triangle.B.Position, c = triangle.C.Position;
                     AddLine(geometry.Lines, a, b, wireColor);
                     AddLine(geometry.Lines, b, c, wireColor);
                     AddLine(geometry.Lines, c, a, wireColor);
@@ -677,6 +717,15 @@ internal sealed class SceneGeometry
         terrainCache.Trim(document.Entities.Count(entity => entity.Terrains.Count != 0) + 2,
             terrainVertexCount * 2 + 65536);
 
+        (MaterialSource? Source, bool DrawAsHelper) FaceMaterial(string name)
+        {
+            if (faceMaterials.TryGetValue(name, out var result)) return result;
+            MaterialSource? source = resolveMaterial?.Invoke(name);
+            bool helper = MaterialSource.IsEditorOnlyMaterial(name, source) &&
+                (materialMode != CameraMaterialMode.Authoring || source?.HasPreviewImage != true);
+            return faceMaterials[name] = (source, helper);
+        }
+
         void RecordSurface(MapPolygon polygon, List<SceneVertex> vertices,
             List<(int Start, int Count, Vector3 Center)> surfaces, int start, bool water, Vector3 offset)
         {
@@ -713,6 +762,7 @@ internal sealed class SceneGeometry
                 return false;
             }
 
+            if (FaceMaterial(pane.Face.Material).DrawAsHelper) return false;
             MapEntity? owner = editor.PhysicsPlacementOwner(brush);
             var geometry = GetMaterialGeometry(pane.Face.Material, owner);
             int start = geometry.Triangles.Count, wireStart = geometry.Lines.Count;
@@ -746,6 +796,7 @@ internal sealed class SceneGeometry
             List<SceneVertex> ownerOutlines = owner is null ? outlines : GetPhysicsOutlines(owner);
             foreach (MapPolygon polygon in brush.GetPolygons())
             {
+                if (materialMode == CameraMaterialMode.Game && FaceMaterial(polygon.Face.Material).DrawAsHelper) continue;
                 bool faceSelected = selectedFaces.Contains(polygon.Face);
                 if (faceSelected && owner is null) AddHighlight(polygon);
                 if (!selectedObjects.Contains(brush) && !faceSelected) continue;

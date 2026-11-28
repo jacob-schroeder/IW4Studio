@@ -24,7 +24,7 @@
         },
         {
           "title": "Convert existing brushes",
-          "text": "Select world brushes and choose Make selected brushes player clip. Their faces become invisible player collision while the brushes remain editable."
+          "text": "Right-click a world brush and choose Brush type → Tool material → Player Clip. Applying clip_player from Materials writes the same material to every face. The Textured camera preview shows the clip artwork."
         }
       ],
       "tips": [

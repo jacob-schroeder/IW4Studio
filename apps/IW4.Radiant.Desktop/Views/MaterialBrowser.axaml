@@ -9,17 +9,19 @@
             <Button x:Name="BrowseButton" Grid.Column="1" Classes="panelAction" Content="Choose library…"
                     ToolTip.Tip="Choose a raw asset library or texture folder" />
         </Grid>
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="12,0" ColumnSpacing="8">
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" Margin="12,0" ColumnSpacing="8">
             <ComboBox x:Name="FavoriteCollection" Classes="compact"
                       AutomationProperties.Name="Material collection"
                       ToolTip.Tip="Filter materials by a saved collection. Combines with search and In Use." />
             <ToggleButton x:Name="InUseToggle" Grid.Column="1" Classes="compact" Content="In use"
                           ToolTip.Tip="Show materials used by this map's brushes, terrain and resolved prefabs. Combines with search." />
-            <ToggleButton x:Name="PreviewToggle" Grid.Column="2" Classes="compact" Content="Preview"
+            <ToggleButton x:Name="AuthoringToolsToggle" Grid.Column="2" Classes="compact" Content="Tool materials"
+                          ToolTip.Tip="Filter the list to tool materials such as clip_player, caulk and trigger." />
+            <ToggleButton x:Name="PreviewToggle" Grid.Column="3" Classes="compact" Content="Image preview"
                           IsChecked="False" ToolTip.Tip="Show the selected image and its details" />
-            <Button x:Name="ManageFavoritesButton" Grid.Column="3" Classes="panelAction" Content="Edit…"
+            <Button x:Name="ManageFavoritesButton" Grid.Column="4" Classes="panelAction" Content="Edit…"
                     AutomationProperties.Name="Manage material collections" />
-            <Button x:Name="FindReplaceButton" Grid.Column="4" Classes="panelAction" Content="Replace…"
+            <Button x:Name="FindReplaceButton" Grid.Column="5" Classes="panelAction" Content="Replace…"
                     AutomationProperties.Name="Find and replace materials"
                     ToolTip.Tip="Replace an exact material name on selected surfaces or throughout this map" />
         </Grid>
@@ -44,7 +46,7 @@
                 </ListBox.Styles>
                 <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="views:MaterialThumbnail">
-                        <Grid RowDefinitions="*,Auto" ToolTip.Tip="{CompiledBinding Name}">
+                        <Grid RowDefinitions="*,Auto" ToolTip.Tip="{CompiledBinding AuthoringTip}">
                             <Border Background="#303237" CornerRadius="5">
                                 <Grid>
                                     <TextBlock Text="No preview" Classes="caption" FontSize="10"
@@ -77,7 +79,7 @@
             </Grid>
         </Grid>
         <Border Grid.Row="3" BorderBrush="#393C42" BorderThickness="0,1,0,0" Padding="12,4,12,8">
-            <Grid RowDefinitions="Auto,Auto" RowSpacing="2">
+            <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="2">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
                     <TextBlock Text="Active material" Classes="fieldLabel" VerticalAlignment="Center"
                                ToolTip.Tip="The material used for new geometry" />
@@ -105,6 +107,8 @@
                             TickFrequency="16" IsSnapToTickEnabled="True"
                             ToolTip.Tip="Thumbnail size" />
                 </Grid>
+                <TextBlock x:Name="AuthoringInfo" Grid.Row="2" Classes="caption" TextWrapping="Wrap"
+                           IsVisible="False" />
             </Grid>
         </Border>
     </Grid>

@@ -137,6 +137,7 @@ internal sealed class CameraPrefabPlacementSimulation : IDisposable
                 Quaternion inverse = Quaternion.Inverse(rotation);
                 foreach (MapBrush brush in preview.Brushes)
                 {
+                    if (SpatialBrushMaterial.IsToolBrush(brush)) continue;
                     BrushGeometry.Validate(brush);
                     if (BrushContents.ReadForCompilation(brush) is BrushKind.NonColliding or BrushKind.WeaponClip ||
                         brush.Faces.Any(UnsupportedMovingFace))

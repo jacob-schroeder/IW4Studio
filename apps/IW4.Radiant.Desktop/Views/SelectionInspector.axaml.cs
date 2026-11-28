@@ -242,7 +242,7 @@ public partial class SelectionInspector : UserControl
             DestructiblePreviewExpander.IsVisible = destructible;
             if (entityChanged) Destructibles.SetState(destructible && entity is not null ? DestructiblePresets.Find(entity.Properties) : null,
                 new DestructiblePreviewSettings(), false);
-            SelectionText.Text = SelectionSummary(session.Selection);
+            SelectionText.Text = SelectionSummary(session);
             SelectionEmptyHint.IsVisible = session.Selection.Count == 0;
             SelectionEditingFields.IsVisible = session.Selection.Count != 0;
             PropertiesExpander.IsVisible = entity is not null;
@@ -457,10 +457,11 @@ public partial class SelectionInspector : UserControl
         $"{index}: {(entity.ClassName == "fx_origin" ? Describe(entity) : entity.ClassName)}" +
         (entity.Properties.TryGetValue("targetname", out string? name) ? $" · {name}" : "");
 
-    private static string SelectionSummary(EditorSelection selection)
+    private static string SelectionSummary(EditorSession session)
     {
+        EditorSelection selection = session.Selection;
         if (selection.Count == 0) return "No selection";
-        if (selection.Count == 1) return Describe(selection.Active);
+        if (selection.Count == 1) return Describe(selection.Active, session);
         string counts = string.Join(", ", selection.Items.GroupBy(item => item switch
         {
             MapBrush => "brush", MapTerrain => "patch",
@@ -472,12 +473,12 @@ public partial class SelectionInspector : UserControl
         {
             "brush" => "brushes", "patch" => "patches", "entity" => "entities", "vertex" => "vertices", _ => group.Key + "s"
         })));
-        return $"{selection.Count} selected · {counts}\nActive: {Describe(selection.Active)}";
+        return $"{selection.Count} selected · {counts}\nActive: {Describe(selection.Active, session)}";
     }
 
-    private static string Describe(object? selected) => selected switch
+    private static string Describe(object? selected, EditorSession? session = null) => selected switch
     {
-        MapBrush brush => $"Brush · {brush.Faces.Count} planes",
+        MapBrush brush when session is not null => DescribeBrush(brush, session),
         MapTerrain terrain => $"{(terrain.IsCurve ? "Curve" : "Terrain")} · {terrain.Width} × {terrain.Height} {(terrain.IsCurve ? "controls" : "vertices")}\n{terrain.Material}",
         MapEntity entity when entity.ClassName == "fx_origin" &&
                               entity.Properties.GetValueOrDefault("is_sound") == "1" =>
@@ -490,6 +491,19 @@ public partial class SelectionInspector : UserControl
         TerrainVertexSelection vertex => $"Terrain vertex {vertex.Index} · {vertex.Terrain.Material}",
         _ => "No selection"
     };
+
+    private static string DescribeBrush(MapBrush brush, EditorSession session)
+    {
+        bool portal = SpatialBrushMaterial.IsPortal(brush);
+        string? name = portal ? SpatialBrushMaterial.Portal : brush.Faces.FirstOrDefault()?.Material;
+        var owner = session.Visibility.BrushOwner(session.Document, brush);
+        string identity = "Brush";
+        if (name is not null && (portal || brush.Faces.All(face => face.Material == name)) &&
+            MaterialSource.IsEditorOnlyMaterial(name, session.Scene.ResolveMaterial?.Invoke(name)))
+            identity = $"{MaterialSource.ToolLabel(name)} · {name}";
+        if (owner is not null && owner.ClassName != "worldspawn") identity = $"{owner.ClassName} · {identity}";
+        return $"{identity} · {brush.Faces.Count} planes";
+    }
 
     private TextBox[] BoundsBoxes() => [MinX, MinY, MinZ, SizeX, SizeY, SizeZ];
     private bool BoundsInputFocused() => BoundsBoxes().Any(box => box.IsKeyboardFocusWithin);
@@ -575,6 +589,8 @@ public partial class SelectionInspector : UserControl
             if (properties.Count == entity.Properties.Count && properties.All(pair => entity.Properties.GetValueOrDefault(pair.Key) == pair.Value)) return;
             session.Edit(() =>
             {
+                if (entity.ClassName != properties["classname"])
+                    GameplayEntityEditing.ApplyVolumeMaterial(entity.Brushes, properties["classname"]);
                 entity.Properties.Clear();
                 foreach (var pair in properties) entity.Properties.Add(pair.Key, pair.Value);
                 _listedDocument = null;

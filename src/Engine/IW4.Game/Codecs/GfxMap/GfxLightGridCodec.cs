@@ -72,6 +72,123 @@ public static class GfxLightGridCodec
         };
     }
 
+    /// <summary>
+    /// Encodes occupied X/Y columns in row order. Each column contains one vertical
+    /// run; callers include fallback entries for any unoccupied gaps within it.
+    /// </summary>
+    public static GfxLightGrid CreateSparseGrid(IReadOnlyList<ushort> mins, IReadOnlyList<ushort> maxs,
+        IReadOnlyList<(ushort X, ushort Y, ushort BaseZ, byte Depth)> columns,
+        IReadOnlyList<GfxLightGridEntry> entries, IReadOnlyList<GfxLightGridColors> colors,
+        uint sunPrimaryLightIndex)
+    {
+        if (colors.Count < 2 ||
+            colors.Any(color => color.RgbBytes.Count != GfxLightGridColors.SerializedSize) ||
+            entries.Any(entry => entry.ColorsIndex >= colors.Count))
+            throw new ArgumentException("The sparse light-grid colors and entries are inconsistent.");
+        var (starts, data, entryCount) = EncodeSparseRows(mins, maxs, columns);
+        if (entryCount != entries.Count)
+            throw new ArgumentException("Sparse light-grid entries do not match their ordered columns.");
+        return new GfxLightGrid
+        {
+            SunPrimaryLightIndex = sunPrimaryLightIndex,
+            Mins = mins.ToArray(), Maxs = maxs.ToArray(),
+            RowAxis = GfxLightGridHorizontalAxis.X, ColAxis = GfxLightGridHorizontalAxis.Y,
+            RowDataStart = starts, RawRowDataSize = checked((uint)data.Length), RawRowData = data,
+            EntryCount = checked((uint)entries.Count), Entries = entries.ToArray(),
+            ColorCount = checked((uint)colors.Count), Colors = colors.ToArray()
+        };
+    }
+
+    public static int ValidateSparseGridLayout(IReadOnlyList<ushort> mins, IReadOnlyList<ushort> maxs,
+        IReadOnlyList<(ushort X, ushort Y, ushort BaseZ, byte Depth)> columns)
+        => EncodeSparseRows(mins, maxs, columns).EntryCount;
+
+    private static (ushort[] Starts, byte[] Data, int EntryCount) EncodeSparseRows(
+        IReadOnlyList<ushort> mins, IReadOnlyList<ushort> maxs,
+        IReadOnlyList<(ushort X, ushort Y, ushort BaseZ, byte Depth)> columns)
+    {
+        if (mins.Count != 3 || maxs.Count != 3 || Enumerable.Range(0, 3).Any(axis => maxs[axis] < mins[axis]))
+            throw new ArgumentException("A light-grid lattice requires three ordered coordinate bounds.");
+        if (columns.Count == 0)
+            throw new ArgumentException("A sparse light grid requires at least one occupied column.");
+
+        int rows = maxs[0] - mins[0] + 1;
+        var starts = new ushort[rows];
+        Array.Fill(starts, ushort.MaxValue);
+        var data = new List<byte>();
+        Span<byte> header = stackalloc byte[12];
+        int columnIndex = 0;
+        int firstEntry = 0;
+        for (int row = 0; row < rows; row++)
+        {
+            if (columnIndex == columns.Count || columns[columnIndex].X != mins[0] + row)
+                continue;
+            int firstColumn = columnIndex;
+            int firstY = columns[columnIndex].Y;
+            int lastY = firstY;
+            int firstZ = ushort.MaxValue;
+            int lastZ = 0;
+            while (columnIndex < columns.Count && columns[columnIndex].X == mins[0] + row)
+            {
+                var column = columns[columnIndex];
+                if (column.Y < mins[1] || column.Y > maxs[1] || column.Y <= lastY && columnIndex != firstColumn ||
+                    column.Depth == 0 || column.BaseZ < mins[2] || column.BaseZ + column.Depth - 1 > maxs[2])
+                    throw new ArgumentException("Sparse light-grid columns must be ordered, unique, and within bounds.");
+                firstZ = System.Math.Min(firstZ, column.BaseZ);
+                lastZ = System.Math.Max(lastZ, column.BaseZ + column.Depth - 1);
+                lastY = column.Y;
+                columnIndex++;
+            }
+            if ((data.Count & 3) != 0 || data.Count / 4 >= ushort.MaxValue)
+                throw new NotSupportedException("The sparse light-grid row offsets exceed the native 16-bit word range.");
+            starts[row] = checked((ushort)(data.Count / 4));
+            int zCount = lastZ - firstZ + 1;
+            if (zCount > ushort.MaxValue)
+                throw new NotSupportedException("A sparse light-grid row exceeds the native 16-bit vertical span.");
+            int columnCount = lastY - firstY + 1;
+            if (columnCount > ushort.MaxValue)
+                throw new NotSupportedException("A sparse light-grid row exceeds the native 16-bit column span.");
+            BinaryPrimitives.WriteUInt16BigEndian(header, checked((ushort)firstY));
+            BinaryPrimitives.WriteUInt16BigEndian(header[2..], checked((ushort)columnCount));
+            BinaryPrimitives.WriteUInt16BigEndian(header[4..], checked((ushort)firstZ));
+            BinaryPrimitives.WriteUInt16BigEndian(header[6..], checked((ushort)zCount));
+            BinaryPrimitives.WriteUInt32BigEndian(header[8..], checked((uint)firstEntry));
+            foreach (byte value in header) data.Add(value);
+            int y = firstY;
+            for (int index = firstColumn; index < columnIndex;)
+            {
+                var column = columns[index];
+                for (int gap = column.Y - y; gap > 0;)
+                {
+                    int gapWidth = System.Math.Min(gap, byte.MaxValue);
+                    data.Add((byte)gapWidth);
+                    data.Add(0);
+                    gap -= gapWidth;
+                }
+                int runWidth = 1;
+                while (index + runWidth < columnIndex && runWidth < byte.MaxValue &&
+                    columns[index + runWidth].Y == column.Y + runWidth &&
+                    columns[index + runWidth].BaseZ == column.BaseZ &&
+                    columns[index + runWidth].Depth == column.Depth)
+                    runWidth++;
+                data.Add((byte)runWidth);
+                data.Add(column.Depth);
+                int baseZ = column.BaseZ - firstZ;
+                // Runtime run offsets are low-byte first; BSP conversion swaps only row headers.
+                data.Add((byte)baseZ);
+                if (zCount > byte.MaxValue)
+                    data.Add(checked((byte)(baseZ >> 8)));
+                firstEntry = checked(firstEntry + column.Depth * runWidth);
+                y = column.Y + runWidth;
+                index += runWidth;
+            }
+            while ((data.Count & 3) != 0) data.Add(0);
+        }
+        if (columnIndex != columns.Count)
+            throw new ArgumentException("Sparse light-grid columns must be ordered and within bounds.");
+        return (starts, data.ToArray(), firstEntry);
+    }
+
     private static int DenseRowBytes(int columns) => (12 + ((columns + 254) / 255) * 3 + 3) & ~3;
 
     public static GfxLightGridColors CreateDefault()
