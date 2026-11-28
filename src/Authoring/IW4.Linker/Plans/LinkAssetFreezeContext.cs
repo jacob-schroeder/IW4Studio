@@ -423,9 +423,7 @@ internal sealed class LinkAssetFreezeContext
         }
         if (alignment <= 0 || (alignment & (alignment - 1)) != 0)
             throw new ArgumentOutOfRangeException(nameof(alignment));
-        // The requested alignment governs fresh materialization.  An imported
-        // allocation keeps the oracle's physical alignment because one block
-        // can have differently typed views.  Stock patch_mp, for example,
+        // One captured allocation can have differently aligned views. Stock patch_mp
         // shares a 2-byte-aligned Weapon hideTags table with the 4-byte-wide
         // WorldGunModels view of the same 0x40 bytes.
         if (captured.Addend < 0 ||
@@ -901,7 +899,7 @@ internal sealed class LinkAssetFreezeContext
                     capturedStorage,
                     captured.Addend,
                     sourceTemplate.Length);
-                if (capturedView != baseline)
+                if (!EquivalentView(capturedView, baseline))
                 {
                     throw new InvalidDataException(
                         $"{fieldPath} captured pointer does not select its canonical root slice.");
@@ -1078,6 +1076,7 @@ internal sealed class LinkAssetFreezeContext
         {
             (DirectStorageLinkOperation x, DirectStorageLinkOperation y) =>
                 EquivalentView(x.Target, y.Target) &&
+                x.Target.InlineAlignment == y.Target.InlineAlignment &&
                 x.CanMaterializeRoot == y.CanMaterializeRoot,
             (PresenceStorageLinkOperation x, PresenceStorageLinkOperation y) =>
                 EquivalentView(x.Target, y.Target),
@@ -1744,6 +1743,7 @@ internal sealed class LinkAssetFreezeContext
                 (DirectStorageLinkOperation x, DirectStorageLinkOperation y) =>
                     Equivalent(x.Cell, y.Cell, leftRoot, rightRoot) &&
                     Equivalent(x.Target, y.Target, leftRoot, rightRoot) &&
+                    x.Target.InlineAlignment == y.Target.InlineAlignment &&
                     x.CanMaterializeRoot == y.CanMaterializeRoot,
                 (PresenceStorageLinkOperation x, PresenceStorageLinkOperation y) =>
                     Equivalent(x.Cell, y.Cell, leftRoot, rightRoot) &&
@@ -2141,19 +2141,10 @@ internal sealed class LinkAssetFreezeScope
             (captured.Addend != 0 ||
              captured.Symbol.Allocation.Length != sourceTemplate.Length))
         {
-            return _context.FreezeStorage(
-                this,
-                _resolver,
-                captured,
-                sourceTemplate,
-                block,
-                alignment,
-                operations,
-                allowStandaloneDetach: IsAuthoredDetached,
-                fieldPath);
+            allowStandaloneDetach = IsAuthoredDetached;
         }
 
-        return _context.FreezeStorage(
+        LinkStorageTarget target = _context.FreezeStorage(
             this,
             _resolver,
             captured,
@@ -2163,6 +2154,11 @@ internal sealed class LinkAssetFreezeScope
             operations,
             allowStandaloneDetach,
             fieldPath);
+        // A reordered export can turn a packed pointer into the first inline load.
+        // The loader then aligns the shared allocation for this field.
+        if (pointer.Type == PointerType.Offset && target.CanMaterializeRoot)
+            return target with { View = target.View with { InlineAlignment = alignment } };
+        return target;
     }
 
     public LinkStorageTarget ResolveStorage(

@@ -280,12 +280,14 @@ internal readonly record struct LinkStorageView
 
         Addend = addend;
         Length = length;
+        InlineAlignment = storage.Definition.Alignment;
         CompositeRange = compositeRange;
     }
 
     public LinkStorageSymbol Storage { get; }
     public int Addend { get; }
     public int Length { get; }
+    public int InlineAlignment { get; init; }
     internal LinkStorageRange? CompositeRange { get; }
 
     public static LinkStorageView Whole(LinkStorageSymbol storage) =>

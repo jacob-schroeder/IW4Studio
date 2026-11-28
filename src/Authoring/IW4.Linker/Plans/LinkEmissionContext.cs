@@ -76,13 +76,14 @@ internal sealed class LinkStorageEmissionState
 
     private LinkStoragePublication Materialize(
         LinkStorageSymbol storage,
-        Action<AssetDependency, XBlockAddress, int>? emitDependency = null)
+        Action<AssetDependency, XBlockAddress, int>? emitDependency = null,
+        int? inlineAlignment = null)
     {
         LinkStorageDefinition definition = storage.Definition;
         XBlockAddress address = Output.Allocate(
             definition.Block,
             definition.ByteLength,
-            definition.Alignment);
+            inlineAlignment ?? definition.Alignment);
         int? sourceOffset = null;
         switch (definition.Kind)
         {
@@ -186,7 +187,7 @@ internal sealed class LinkStorageEmissionState
 
         RequireFullRootMaterializer(target, canMaterializeRoot, fieldPath);
         Output.PatchInt32(cell.SourceOffset, -1);
-        Materialize(target.Storage, emitDependency);
+        Materialize(target.Storage, emitDependency, target.InlineAlignment);
     }
 
     private void ValidateCompositeRange(
