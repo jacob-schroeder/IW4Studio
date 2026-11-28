@@ -11,7 +11,7 @@ internal sealed class EditorScene(EditorSession session)
     private readonly Dictionary<object, object> _owners = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, MapEntity> _containers = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<MapEntity, (MapEntity Instance, MapEntity Source)> _prefabEntities = [];
-    private readonly Dictionary<MapEntity, MapEntity> _expandedEntities = [];
+    private readonly Dictionary<MapEntity, MapEntity> _visibleEntities = [];
     private readonly Dictionary<string, MapEntity[]> _targets = new(StringComparer.Ordinal);
     private MapDocument? _document;
     private IReadOnlyDictionary<MapEntity, MapEntity>? _physicsPlacementPreview;
@@ -166,26 +166,29 @@ internal sealed class EditorScene(EditorSession session)
             ? entity : null;
     }
 
-    internal bool CanPreviewPointEntityTransform(TransformMode mode) =>
-        mode is (TransformMode.Move or TransformMode.Rotate) &&
-        _physicsPlacementPreview is null && session.Selection.Count > 0 && session.Selection.Items.All(item =>
-            item is MapEntity entity && PointEntityGeometry.IsPointEntity(entity) &&
-            !PrefabLibrary.IsPrefab(entity) && !VehiclePathPreview.IsNode(entity));
+    internal bool CanPreviewTransformRanges() =>
+        _physicsPlacementPreview is null && _shatterSources is null && session.Tool == EditorTool.Select &&
+        session.Selection.Count > 0 && session.Selection.Items.All(item => item switch
+        {
+            MapBrush brush => session.TextureLock || !BrushGlass.IsGlass(brush),
+            MapTerrain => true,
+            MapEntity entity => !PrefabLibrary.IsPrefab(entity) && !VehiclePathPreview.IsNode(entity) &&
+                (session.TextureLock || !entity.Brushes.Any(BrushGlass.IsGlass)),
+            _ => false
+        });
 
-    internal bool UpdatePointEntities(IEnumerable<MapEntity> sources)
+    internal bool UpdateEntityProperties(IEnumerable<MapEntity> sources)
     {
         if (_document is null) return false;
-        var remaining = new HashSet<MapEntity>(sources, ReferenceEqualityComparer.Instance);
-        bool modelsChanged = remaining.Any(XModelGeometry.IsModel);
-        foreach (MapEntity visible in _document.Entities)
+        bool modelsChanged = false;
+        foreach (MapEntity source in sources)
         {
-            if (!_owners.TryGetValue(visible, out object? owner) || owner is not MapEntity source ||
-                !remaining.Remove(source)) continue;
+            if (!_visibleEntities.TryGetValue(source, out MapEntity? visible)) return false;
             visible.Properties.Clear();
             foreach (var property in source.Properties)
                 visible.Properties.Add(property.Key, property.Value);
+            modelsChanged |= XModelGeometry.IsModel(source);
         }
-        if (remaining.Count != 0) return false;
         if (modelsChanged) ModelPreviewRevision++;
         return true;
     }
@@ -211,7 +214,7 @@ internal sealed class EditorScene(EditorSession session)
         {
             IReadOnlyList<MapEntity> matches = session.Prefabs.ResolveTargets(prefab.Instance, session.FilePath, prefab.Source);
             if (matches.Count > 0)
-                return matches.Where(_expandedEntities.ContainsKey).Select(entity => _expandedEntities[entity]).ToArray();
+                return matches.Where(_visibleEntities.ContainsKey).Select(entity => _visibleEntities[entity]).ToArray();
         }
         return _targets.GetValueOrDefault(target) ?? [];
     }
@@ -250,7 +253,7 @@ internal sealed class EditorScene(EditorSession session)
         _owners.Clear();
         _containers.Clear();
         _prefabEntities.Clear();
-        _expandedEntities.Clear();
+        _visibleEntities.Clear();
         _targets.Clear();
         _destructiblePreviewEntity = null;
         _selection = new EditorSelection();
@@ -315,11 +318,9 @@ internal sealed class EditorScene(EditorSession session)
             else
             {
                 visible.Entities.Add(entity);
+                _visibleEntities[original] = entity;
                 if (instance is not null)
-                {
                     _prefabEntities[entity] = (instance, original);
-                    _expandedEntities[original] = entity;
-                }
                 MapOwner(entity, instance ?? source, false);
             }
         }

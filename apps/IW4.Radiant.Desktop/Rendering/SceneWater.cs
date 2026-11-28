@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using IW4.Formats.SourceFormat.Material;
 using IW4.Game.Assets.Material;
+using IW4.Radiant.Desktop.Editing;
 using IW4.Radiant.Desktop.Materials;
 using IW4.Radiant.Desktop.MapSource;
 using Silk.NET.OpenGL;
@@ -27,7 +28,7 @@ internal sealed class SceneWater
     private string[] _lastSimulatedMaterials = [];
     private uint _program, _framebuffer, _vertexArray, _underwaterProgram;
     private int _underwaterTintLocation;
-    private readonly List<(Vector3 Minimum, Vector3 Maximum, Vector4[] Planes, MaterialVec4 Tint)> _volumes = [];
+    private readonly List<(MapBrush Brush, Vector3 Minimum, Vector3 Maximum, Vector4[] Planes, MaterialVec4 Tint)> _volumes = [];
     private bool _submerged;
     private float _underwaterMix;
     private double _lastUnderwaterTime;
@@ -164,13 +165,27 @@ internal sealed class SceneWater
         foreach ((MapBrush brush, MaterialSource? material) in brushes)
         {
             if (material is null) continue;
-            var (minimum, maximum) = brush.GetBounds();
-            _volumes.Add((minimum, maximum, brush.Faces.Select(face =>
-                new Vector4(face.Normal, (float)BrushGeometry.Dot(face.Normal, face.A))).ToArray(),
-                WaterMaterialAuthoring.CreateUnderwaterTint(material.WaterColor.X, material.WaterColor.Y,
-                    material.WaterColor.Z)));
+            _volumes.Add(MeasureVolume(brush, WaterMaterialAuthoring.CreateUnderwaterTint(
+                material.WaterColor.X, material.WaterColor.Y, material.WaterColor.Z)));
         }
         if (_volumes.Count == 0) { _submerged = false; _underwaterMix = 0; }
+    }
+
+    internal void UpdateSelectedVolumes(EditorSelection selection)
+    {
+        for (int i = 0; i < _volumes.Count; i++)
+        {
+            var volume = _volumes[i];
+            if (selection.Contains(volume.Brush)) _volumes[i] = MeasureVolume(volume.Brush, volume.Tint);
+        }
+    }
+
+    private static (MapBrush Brush, Vector3 Minimum, Vector3 Maximum, Vector4[] Planes, MaterialVec4 Tint)
+        MeasureVolume(MapBrush brush, MaterialVec4 tint)
+    {
+        var (minimum, maximum) = brush.GetBounds();
+        return (brush, minimum, maximum, brush.Faces.Select(face =>
+            new Vector4(face.Normal, (float)BrushGeometry.Dot(face.Normal, face.A))).ToArray(), tint);
     }
 
     internal void RenderUnderwater(GL gl, Vector3 eye)

@@ -16,6 +16,19 @@ internal static class SelectionTransforms
         return delta;
     }
 
+    internal static Matrix4x4 AroundPivot(Vector3 pivot, Matrix4x4 operation) =>
+        Matrix4x4.CreateTranslation(-pivot) * operation * Matrix4x4.CreateTranslation(pivot);
+
+    internal static float Snap(float value, float increment)
+    {
+        if (!float.IsFinite(increment) || increment <= 0)
+            throw new ArgumentException("Transform snapping must be positive and finite.");
+        return MathF.Round(value / increment, MidpointRounding.AwayFromZero) * increment;
+    }
+
+    internal static float SnapScale(float change, float increment) =>
+        Math.Max(Math.Min(1, increment), 1 + Snap(change, increment));
+
     internal static void Flip(EditorSession session, int axis)
     {
         if (session.Selection.Items.Any(item => EditorSelection.Owner(item) is MapEntity))
@@ -40,7 +53,7 @@ internal static class SelectionTransforms
         if (!session.CanTransformSelection || session.SelectionBounds is not { } bounds)
             throw new ArgumentException("Select whole objects or editable vertices first.");
         Vector3 pivot = bounds.Min / 2 + bounds.Max / 2;
-        session.Edit(() => Apply(session, Matrix4x4.CreateTranslation(-pivot) * operation * Matrix4x4.CreateTranslation(pivot)));
+        session.Edit(() => Apply(session, AroundPivot(pivot, operation)));
     }
 
     // The caller owns the edit transaction, so drag updates produce a single undo step.

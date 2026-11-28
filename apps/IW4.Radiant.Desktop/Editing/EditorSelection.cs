@@ -66,6 +66,19 @@ internal sealed class EditorSelection
     internal void Restore(MapDocument document, IEnumerable<SelectionPath> paths) =>
         SetRange(paths.Select(path => path.Resolve(document)).OfType<object>());
 
+    internal HashSet<object> WholeObjects()
+    {
+        var objects = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        foreach (object item in Items)
+        {
+            if (item is MapBrush or MapTerrain or MapEntity) objects.Add(item);
+            if (item is not MapEntity entity) continue;
+            objects.UnionWith(entity.Brushes);
+            objects.UnionWith(entity.Terrains);
+        }
+        return objects;
+    }
+
     internal static object Owner(object item) => item switch
     {
         BrushFaceSelection face => face.Brush,

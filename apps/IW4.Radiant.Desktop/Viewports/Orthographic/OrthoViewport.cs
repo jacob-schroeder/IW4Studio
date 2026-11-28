@@ -49,14 +49,14 @@ public sealed class OrthoViewport : Control
             if (Session is { } previous)
             {
                 previous.Changed -= SessionChanged;
-                previous.PointEntityPreviewChanged -= PointEntityPreviewChanged;
+                previous.TransformPreviewChanged -= TransformPreviewChanged;
                 previous.LightInfluencePreviewChanged -= LightInfluencePreviewChanged;
             }
             _gestures.Session = value;
             if (Session is { } current)
             {
                 current.Changed += SessionChanged;
-                current.PointEntityPreviewChanged += PointEntityPreviewChanged;
+                current.TransformPreviewChanged += TransformPreviewChanged;
                 current.LightInfluencePreviewChanged += LightInfluencePreviewChanged;
             }
             InvalidateVisual();
@@ -147,7 +147,7 @@ public sealed class OrthoViewport : Control
         _gestures.SessionChanged();
     }
 
-    private void PointEntityPreviewChanged(Matrix4x4 _) => InvalidateVisual();
+    private void TransformPreviewChanged(Matrix4x4 _) => InvalidateVisual();
     private void LightInfluencePreviewChanged(MapEntity _) => InvalidateVisual();
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

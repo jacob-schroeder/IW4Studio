@@ -14,9 +14,15 @@ internal sealed class MapBrush
 
     public (Vector3 Min, Vector3 Max) GetBounds()
     {
-        Vector3[] vertices = GetPolygons().SelectMany(polygon => polygon.Vertices).ToArray();
-        return vertices.Length == 0 ? (Vector3.Zero, Vector3.Zero) :
-            (vertices.Aggregate(Vector3.Min), vertices.Aggregate(Vector3.Max));
+        Vector3 minimum = default, maximum = default;
+        bool found = false;
+        foreach (MapPolygon polygon in GetPolygons())
+        foreach (Vector3 vertex in polygon.Vertices)
+        {
+            if (!found) { minimum = maximum = vertex; found = true; }
+            else { minimum = Vector3.Min(minimum, vertex); maximum = Vector3.Max(maximum, vertex); }
+        }
+        return found ? (minimum, maximum) : (Vector3.Zero, Vector3.Zero);
     }
 
     public void Transform(Matrix4x4 matrix, bool textureLock)
@@ -47,7 +53,9 @@ internal sealed class MapBrush
             Faces[index].C = candidate.Faces[index].C;
             Faces[index].Projection = candidate.Faces[index].Projection;
         }
-        _polygons = null;
+        // The candidate's validated polygon vertices are already at the new position.
+        // Rebind their face handles to the original brush, which remains selected.
+        _polygons = candidate.GetPolygons().Select((polygon, index) => new MapPolygon(Faces[index], polygon.Vertices)).ToList();
     }
 
     public void Translate(Vector3 offset, bool textureLock = false) =>
@@ -55,15 +63,19 @@ internal sealed class MapBrush
 
     public void Resize(Vector3 minimum, Vector3 maximum, bool textureLock = false)
     {
-        var bounds = GetBounds();
+        Transform(ResizeTransform(GetBounds(), minimum, maximum), textureLock);
+    }
+
+    internal static Matrix4x4 ResizeTransform((Vector3 Min, Vector3 Max) bounds, Vector3 minimum, Vector3 maximum)
+    {
         Vector3 size = bounds.Max - bounds.Min;
         Vector3 targetSize = maximum - minimum;
         if (!BrushGeometry.IsFinite(minimum) || !BrushGeometry.IsFinite(maximum) ||
             size.X <= 0 || size.Y <= 0 || size.Z <= 0 || targetSize.X <= 0 || targetSize.Y <= 0 || targetSize.Z <= 0)
             throw new ArgumentException("Brush bounds must have positive dimensions.");
         Vector3 scale = (maximum - minimum) / size;
-        Transform(Matrix4x4.CreateTranslation(-bounds.Min) * Matrix4x4.CreateScale(scale) *
-            Matrix4x4.CreateTranslation(minimum), textureLock);
+        return Matrix4x4.CreateTranslation(-bounds.Min) * Matrix4x4.CreateScale(scale) *
+            Matrix4x4.CreateTranslation(minimum);
     }
 
     internal void ReplaceFaces(MapBrush validated)

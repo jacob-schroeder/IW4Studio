@@ -20,7 +20,7 @@ internal sealed class CameraTransformGesture
     private readonly float _size;
     private Vector3 _lastRotationDirection;
     private float _rotation;
-    private Matrix4x4 _applied = Matrix4x4.Identity;
+    private readonly SelectionTransformDrag _drag = new();
 
     internal CameraTransformGesture(EditorSession session, CameraNavigation camera, int axis, Point point, Size size)
     {
@@ -50,13 +50,9 @@ internal sealed class CameraTransformGesture
             if (_mode == TransformMode.Rotate && !BrushGeometry.IsFinite(_lastRotationDirection))
                 throw new ArgumentException("Drag a point on the rotation ring.");
         }
-        session.BeginEdit();
-        session.BeginTransformPreview();
     }
 
-    internal bool HasChanges => _applied != Matrix4x4.Identity;
-    internal bool OwnsDocument => ReferenceEquals(_document, _session.Document);
-    internal bool IsCurrent => OwnsDocument && _selection.SequenceEqual(_session.Selection.Items);
+    internal bool IsCurrent => ReferenceEquals(_document, _session.Document) && _selection.SequenceEqual(_session.Selection.Items);
 
     internal string? Update(Point point, Size size)
     {
@@ -72,8 +68,8 @@ internal sealed class CameraTransformGesture
             _rotation += MathF.Atan2(Vector3.Dot(_direction, Vector3.Cross(_lastRotationDirection, direction)),
                 Math.Clamp(Vector3.Dot(_lastRotationDirection, direction), -1, 1));
             _lastRotationDirection = direction;
-            amount = Snap(_rotation * (180 / MathF.PI), _session.AngleSnap);
-            target = AroundPivot(Matrix4x4.CreateFromAxisAngle(_direction, amount * (MathF.PI / 180)));
+            amount = SelectionTransforms.Snap(_rotation * (180 / MathF.PI), _session.AngleSnap);
+            target = SelectionTransforms.AroundPivot(_pivot, Matrix4x4.CreateFromAxisAngle(_direction, amount * (MathF.PI / 180)));
             units = "°";
         }
         else
@@ -92,32 +88,20 @@ internal sealed class CameraTransformGesture
             }
             else
             {
-                amount = Math.Max(Math.Min(1, _session.ScaleSnap), 1 + Snap(_axis == 4 ? distance : distance / _size, _session.ScaleSnap));
+                amount = SelectionTransforms.SnapScale(_axis == 4 ? distance : distance / _size, _session.ScaleSnap);
                 Vector3 scale = _axis == 4 ? new Vector3(amount) : Vector3.One + _direction * (amount - 1);
-                target = AroundPivot(Matrix4x4.CreateScale(scale));
+                target = SelectionTransforms.AroundPivot(_pivot, Matrix4x4.CreateScale(scale));
                 units = "×";
             }
         }
         if (!float.IsFinite(amount))
             throw new ArgumentException("The transform exceeds the supported numeric range.");
-        if (target == _applied) return null;
-        if (!Matrix4x4.Invert(_applied, out Matrix4x4 inverse))
-            throw new ArgumentException("The transform would collapse the selection.");
-        Matrix4x4 delta = inverse * target;
-        SelectionTransforms.Apply(_session, delta);
-        _applied = target;
-        if (!_session.RefreshPointEntityPreview(_mode, delta)) _session.Refresh();
+        if (!_drag.Apply(_session, target)) return null;
         string axisName = _axis == 1 ? "X" : _axis == 2 ? "Y" : _axis == 3 ? "Z" : "uniform";
         return $"{_mode} {axisName}: {amount.ToString("0.###", CultureInfo.InvariantCulture)}{units}";
     }
 
-    internal void Complete(bool cancel)
-    {
-        _session.EndTransformPreview();
-        if (!OwnsDocument) return;
-        if (cancel) _session.CancelEdit();
-        else _session.CompleteEdit(HasChanges);
-    }
+    internal void Complete(bool cancel) => _drag.Complete(_session, cancel);
 
     private Vector3 Intersect(Point point, Size size)
     {
@@ -135,13 +119,4 @@ internal sealed class CameraTransformGesture
         return result;
     }
 
-    private Matrix4x4 AroundPivot(Matrix4x4 transform) =>
-        Matrix4x4.CreateTranslation(-_pivot) * transform * Matrix4x4.CreateTranslation(_pivot);
-
-    private static float Snap(float value, float increment)
-    {
-        if (!float.IsFinite(increment) || increment <= 0)
-            throw new ArgumentException("Transform snapping must be positive and finite.");
-        return MathF.Round(value / increment, MidpointRounding.AwayFromZero) * increment;
-    }
 }

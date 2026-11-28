@@ -92,7 +92,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
             if (_session is not null)
             {
                 _session.StopLightSweepPreview();
-                _session.PointEntityPreviewChanged -= OnPointEntityPreviewChanged;
+                _session.TransformPreviewChanged -= OnTransformPreviewChanged;
                 _session.LightInfluencePreviewChanged -= OnLightInfluencePreviewChanged;
                 _session.LightSweepPlaybackChanged -= OnLightSweepPlaybackChanged;
             }
@@ -101,7 +101,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
             if (_session is not null)
             {
                 _session.LightSweepPreviewAvailable = _previewLighting && CompiledPreview is null;
-                _session.PointEntityPreviewChanged += OnPointEntityPreviewChanged;
+                _session.TransformPreviewChanged += OnTransformPreviewChanged;
                 _session.LightInfluencePreviewChanged += OnLightInfluencePreviewChanged;
                 _session.LightSweepPlaybackChanged += OnLightSweepPlaybackChanged;
             }
@@ -109,14 +109,14 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
         }
     }
 
-    private void OnPointEntityPreviewChanged(Matrix4x4 delta)
+    private void OnTransformPreviewChanged(Matrix4x4 delta)
     {
         StopPhysicsPlacement();
         StopGlassShatter();
         StopWalk();
         if (_session is { DeferPreviewLighting: true })
         {
-            _renderer.PreviewPointEntityTransform(delta);
+            _renderer.PreviewSelectionTransform(delta);
             RequestNextFrameRendering();
         }
         else RefreshScene();

@@ -15,7 +15,7 @@ internal sealed class OrthographicTransform
     private Vector3 _pivot;
     private Point _start;
     private (Vector3 Min, Vector3 Max) _bounds;
-    private Matrix4x4 _applied = Matrix4x4.Identity;
+    internal SelectionTransformDrag Drag { get; } = new();
     private TransformMode _mode;
     private int _axis, _resizeCorner = -1;
 
@@ -63,22 +63,12 @@ internal sealed class OrthographicTransform
         _mode = session.TransformMode;
         _axis = axis;
         _resizeCorner = -1;
-        _applied = Matrix4x4.Identity;
     }
 
-    internal bool Apply(EditorSession session, Point point, Action beginEdit)
+    internal void Apply(EditorSession session, Point point)
     {
-        if (_resizeCorner >= 0) return Resize(session, point, beginEdit);
-        Matrix4x4 transform = GetTransform(session, point);
-        if (transform == _applied) return _applied != Matrix4x4.Identity;
-        if (!Matrix4x4.Invert(_applied, out Matrix4x4 inverse))
-            throw new InvalidOperationException("The previous transform cannot be inverted.");
-        beginEdit();
-        Matrix4x4 delta = inverse * transform;
-        SelectionTransforms.Apply(session, delta);
-        _applied = transform;
-        if (!session.RefreshPointEntityPreview(_mode, delta)) session.Refresh();
-        return transform != Matrix4x4.Identity;
+        Matrix4x4 target = _resizeCorner >= 0 ? GetResizeTransform(session, point) : GetTransform(session, point);
+        Drag.Apply(session, target);
     }
 
     private Matrix4x4 GetTransform(EditorSession session, Point point)
@@ -97,33 +87,27 @@ internal sealed class OrthographicTransform
         {
             Vector2 center = _projection.Project(_pivot);
             Vector2 start = _projection.ToWorld(_start) - center, current = _projection.ToWorld(point) - center;
-            if (current.LengthSquared() < 0.0001f) return _applied;
+            if (current.LengthSquared() < 0.0001f) return Drag.Applied;
             float angle = MathF.Atan2(current.Y, current.X) - MathF.Atan2(start.Y, start.X);
             float degrees = angle * 180 / MathF.PI;
-            if (!float.IsFinite(session.AngleSnap) || session.AngleSnap <= 0)
-                throw new ArgumentException("Angle snapping must be positive and finite.");
-            degrees = MathF.Round(degrees / session.AngleSnap, MidpointRounding.AwayFromZero) * session.AngleSnap;
+            degrees = SelectionTransforms.Snap(degrees, session.AngleSnap);
             Vector3 axis = Vector3.Cross(_projection.Unproject(Vector2.UnitX, 0), _projection.Unproject(Vector2.UnitY, 0));
             linear = Matrix4x4.CreateFromAxisAngle(axis, degrees * MathF.PI / 180);
         }
         else
         {
             Vector delta = point - _start;
-            float factor = 1 + (float)(_axis == 1 ? delta.X : _axis == 2 ? -delta.Y : delta.X - delta.Y) / (float)AxisLength;
-            float snap = session.ScaleSnap;
-            if (!float.IsFinite(snap) || snap <= 0)
-                throw new ArgumentException("Scale snapping must be positive and finite.");
-            factor = Math.Max(Math.Min(1, snap), 1 + MathF.Round((factor - 1) / snap, MidpointRounding.AwayFromZero) * snap);
+            float change = (float)(_axis == 1 ? delta.X : _axis == 2 ? -delta.Y : delta.X - delta.Y) / (float)AxisLength;
+            float factor = SelectionTransforms.SnapScale(change, session.ScaleSnap);
             Vector3 scale = _axis == 0 ? new Vector3(factor) : Vector3.One +
                 _projection.Unproject(_axis == 1 ? Vector2.UnitX : Vector2.UnitY, 0) * (factor - 1);
             linear = Matrix4x4.CreateScale(scale);
         }
-        return Matrix4x4.CreateTranslation(-_pivot) * linear * Matrix4x4.CreateTranslation(_pivot);
+        return SelectionTransforms.AroundPivot(_pivot, linear);
     }
 
-    private bool Resize(EditorSession session, Point point, Action beginEdit)
+    private Matrix4x4 GetResizeTransform(EditorSession session, Point point)
     {
-        if (session.Selection.Active is not MapBrush brush) return false;
         Vector2 cursor = _projection.ToWorld(point);
         cursor = new(session.Snap(cursor.X), session.Snap(cursor.Y));
         Vector2 min = _projection.Project(_bounds.Min), max = _projection.Project(_bounds.Max);
@@ -133,13 +117,7 @@ internal sealed class OrthographicTransform
         else min.Y = Math.Min(cursor.Y, max.Y - session.GridSize);
         Vector3 minimum = _projection.Unproject(min, _projection.MissingAxis(_bounds.Min));
         Vector3 maximum = _projection.Unproject(max, _projection.MissingAxis(_bounds.Max));
-        var current = brush.GetBounds();
-        if (Vector3.DistanceSquared(minimum, current.Min) > 0.00001f || Vector3.DistanceSquared(maximum, current.Max) > 0.00001f)
-        {
-            beginEdit();
-            brush.Resize(minimum, maximum, session.TextureLock);
-            session.Refresh();
-        }
-        return Vector3.DistanceSquared(minimum, _bounds.Min) > 0.00001f || Vector3.DistanceSquared(maximum, _bounds.Max) > 0.00001f;
+        if (minimum == _bounds.Min && maximum == _bounds.Max) return Matrix4x4.Identity;
+        return MapBrush.ResizeTransform(_bounds, minimum, maximum);
     }
 }

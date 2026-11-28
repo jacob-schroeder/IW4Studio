@@ -107,7 +107,9 @@ internal sealed class SceneRenderer
         _outlineStart, _outlineCount, _axesStart, _axesCount, _leakPathStart, _leakPathCount;
     private bool _sceneDirty = true, _texturesDirty = true, _shadowsDirty = true;
     private SceneVertex[] _transformPreviewVertices = [];
-    private readonly List<(int Start, int Count, MapEntity? PointEntity, bool SpawnArrow, Vector3 Origin)> _transformPreviewRanges = [];
+    private readonly List<SceneGeometry.TransformRange> _transformPreviewRanges = [];
+    private (int Start, int Count) _transformGizmoRange;
+    private bool _translationOnlyPreview;
     private readonly List<(MapEntity Source, MapEntity Target, int Start, int Count)> _transformConnectionRanges = [];
     private readonly Dictionary<MapEntity, (int Start, int Count)> _lightInfluenceRanges = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<MapEntity> _lightInfluencePreviewSources = new(ReferenceEqualityComparer.Instance);
@@ -232,8 +234,16 @@ internal sealed class SceneRenderer
         _walkPlayerNotice = null;
         // OpenGL deletion is deferred until Render or ReleaseResources has a current context.
     }
-    internal void PreviewPointEntityTransform(Matrix4x4 delta)
+    internal void PreviewSelectionTransform(Matrix4x4 delta)
     {
+        if (_compiledPreview is not null) return;
+        // A vertex edit reshapes its neighbours. A water rotation can expose new faces.
+        // Coalesce edits requiring new geometry into one upload at the next render.
+        if (_transformGizmoRange.Count == 0 || _translationOnlyPreview && delta != Matrix4x4.CreateTranslation(delta.Translation))
+        {
+            RefreshScene();
+            return;
+        }
         // Pointer events can arrive faster than render frames; apply their deltas in order.
         _transformPreviewDelta *= delta;
         _transformPreviewDirty = true;
@@ -644,7 +654,7 @@ internal sealed class SceneRenderer
                 _shadowsDirty = _reflectionsDirty = true;
                 _worldTextureUploaded = false;
             }
-            if ((_transformPreviewDirty && !UpdatePointEntityTransform(gl, session.Scene)) ||
+            if ((_transformPreviewDirty && !UpdateSelectionTransform(gl, session)) ||
                 (_compiledPreview is null && !UpdateLightInfluence(gl, session.Scene)))
             {
                 _sceneDirty = true;
@@ -1913,10 +1923,11 @@ internal sealed class SceneRenderer
         _destructibleOutlines.Clear();
         _destructibleOutlines.AddRange(scene.DestructibleOutlines);
         _transformPreviewVertices = scene.Vertices;
+        _transformGizmoRange = scene.GizmoPreviewRange;
+        _translationOnlyPreview = scene.TranslationOnlyPreview;
         _transformPreviewRanges.Clear();
-        foreach (var range in scene.TransformPreviewRanges)
-            _transformPreviewRanges.Add((range.Start, range.Count, range.PointEntity, range.SpawnArrow,
-                range.PointEntity is null ? Vector3.Zero : EditorSession.EntityOrigin(range.PointEntity)));
+        _transformPreviewRanges.AddRange(scene.TransformPreviewRanges);
+        _transformPreviewRanges.Sort((a, b) => a.Start.CompareTo(b.Start));
         _transformConnectionRanges.Clear();
         _transformConnectionRanges.AddRange(scene.TransformConnectionRanges);
         _lightInfluenceRanges.Clear();
@@ -1931,9 +1942,9 @@ internal sealed class SceneRenderer
         _surfaceBatches.Clear();
         _surfaceBatches.AddRange(scene.Batches.Where(batch => resolveMaterial?.Invoke(batch.Material)?.IsSky != true));
         CacheSurfaceBatchBounds(scene.Vertices);
+        int movingRange = 0;
         foreach (var batch in _surfaceBatches)
-            if (_transformPreviewRanges.Any(range =>
-                    range.Start >= batch.Start && range.Start < batch.WireStart + batch.WireCount))
+            if (OverlapsMovingRange(batch.Start, batch.WireStart + batch.WireCount, ref movingRange))
                 _surfaceBatchBounds.Remove((batch.Start, batch.Count, batch.WireStart, batch.WireCount));
         _usedSunIndices.Clear();
         _usedSunIndices.Add(1);
@@ -2032,10 +2043,11 @@ internal sealed class SceneRenderer
                     _transparentTriangles.Add((batch.Material, index,
                         data[index].Position / 3 + data[index + 1].Position / 3 + data[index + 2].Position / 3));
         _transformTransparentTriangles.Clear();
+        movingRange = 0;
         for (int index = 0; index < _transparentTriangles.Count; index++)
         {
             int start = _transparentTriangles[index].Start;
-            if (_transformPreviewRanges.Any(range => start >= range.Start && start < range.Start + range.Count))
+            if (OverlapsMovingRange(start, start + 3, ref movingRange))
                 _transformTransparentTriangles.Add(index);
         }
         foreach (var batch in scene.PhysicsBatches)
@@ -2126,12 +2138,25 @@ internal sealed class SceneRenderer
         return true;
     }
 
-    private unsafe bool UpdatePointEntityTransform(GL gl, EditorScene scene)
+    // Material batches and their triangles are emitted in ascending buffer order.
+    private bool OverlapsMovingRange(int start, int end, ref int cursor)
     {
+        while (cursor < _transformPreviewRanges.Count)
+        {
+            var range = _transformPreviewRanges[cursor];
+            if (range.Start + range.Count > start) return range.Start < end;
+            cursor++;
+        }
+        return false;
+    }
+
+    private unsafe bool UpdateSelectionTransform(GL gl, EditorSession session)
+    {
+        EditorScene scene = session.Scene;
         _transformPreviewDirty = false;
         Matrix4x4 delta = _transformPreviewDelta;
         _transformPreviewDelta = Matrix4x4.Identity;
-        if (_transformPreviewRanges.Count == 0 || delta == Matrix4x4.Identity) return true;
+        if (delta == Matrix4x4.Identity) return true;
         Vector3 translation = delta.Translation;
         bool translationOnly = delta == Matrix4x4.CreateTranslation(translation);
         Matrix4x4 normalTransform = Matrix4x4.Identity;
@@ -2140,6 +2165,9 @@ internal sealed class SceneRenderer
             if (!Matrix4x4.Invert(delta, out Matrix4x4 inverse)) return false;
             normalTransform = Matrix4x4.Transpose(inverse);
         }
+        // The water surface moves live. Refresh underwater bounds here and rebuild
+        // shoreline tessellation and probe assignments with the committed scene.
+        if (HasAnimatedWater) _water.UpdateSelectedVolumes(scene.Selection);
         gl.BindBuffer(BufferTargetARB.ArrayBuffer, _vertexBuffer);
         for (int rangeIndex = 0; rangeIndex < _transformPreviewRanges.Count; rangeIndex++)
         {
@@ -2161,9 +2189,11 @@ internal sealed class SceneRenderer
                 Vector3 origin = EditorSession.EntityOrigin(entity);
                 rangeTranslation = origin - range.Origin;
                 translateRange = true;
-                _transformPreviewRanges[rangeIndex] = (start, count, entity, false, origin);
+                _transformPreviewRanges[rangeIndex] = range with { Origin = origin };
                 if (rangeTranslation == Vector3.Zero) continue;
             }
+            (Vector3 U, Vector3 V, Vector2 Offset)? mapping = !session.TextureLock && range.ProjectedFace is { } face
+                ? SurfaceProjection.Parse(face.Projection).GetMapping(face.Normal) : null;
             for (int index = start; index < start + count; index++)
             {
                 SceneVertex vertex = _transformPreviewVertices[index];
@@ -2174,7 +2204,8 @@ internal sealed class SceneRenderer
                     normal = Vector3.TransformNormal(vertex.Normal, normalTransform);
                     if (normal.LengthSquared() > 0.000001f) normal = Vector3.Normalize(normal);
                 }
-                _transformPreviewVertices[index] = new SceneVertex(position, normal, vertex.Uv, vertex.Color, vertex.SunIndex);
+                Vector2 uv = mapping is { } projection ? SceneGeometry.ProjectUv(projection, position) : vertex.Uv;
+                _transformPreviewVertices[index] = new SceneVertex(position, normal, uv, vertex.Color, vertex.SunIndex);
             }
             fixed (SceneVertex* vertices = &_transformPreviewVertices[start])
                 gl.BufferSubData(BufferTargetARB.ArrayBuffer, (nint)(start * sizeof(SceneVertex)),
@@ -2201,6 +2232,14 @@ internal sealed class SceneRenderer
             var vertices = new List<SceneVertex>(connection.Count);
             SceneGeometry.AddEntityConnection(vertices, scene, connection.Source, connection.Target);
             if (!UploadPreviewRange(gl, (connection.Start, connection.Count), vertices)) return false;
+        }
+        if (_transformGizmoRange.Count > 0)
+        {
+            if (scene.Bounds(scene.Selection.Items) is not { } bounds) return false;
+            var vertices = new List<SceneVertex>(_transformGizmoRange.Count);
+            SceneGeometry.AddTransformGizmo(vertices, bounds, session.TransformMode);
+            if (vertices.Count != _transformGizmoRange.Count ||
+                !UploadPreviewRange(gl, _transformGizmoRange, vertices)) return false;
         }
         return true;
     }
@@ -2229,6 +2268,7 @@ internal sealed class SceneRenderer
         UploadCompiledLightmaps(gl, preview);
         _transformPreviewVertices = [];
         _transformPreviewRanges.Clear();
+        _transformGizmoRange = default;
         _transformConnectionRanges.Clear();
         _lightInfluenceRanges.Clear();
         _lightInfluencePreviewSources.Clear();
@@ -2470,6 +2510,7 @@ internal sealed class SceneRenderer
         _sortedTransparentTriangles.Clear();
         _transformPreviewVertices = [];
         _transformPreviewRanges.Clear();
+        _transformGizmoRange = default;
         _transformConnectionRanges.Clear();
         _lightInfluenceRanges.Clear();
         _lightInfluencePreviewSources.Clear();

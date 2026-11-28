@@ -285,12 +285,12 @@ internal sealed class OrthographicGestures
             _changed |= _stroke.Move(session, world, e.KeyModifiers.HasFlag(KeyModifiers.Shift), StartEdit);
         else if (_gesture == Gesture.Sweep && (Dragged || _editStarted))
             UpdateSweep(session, world);
-        else if (Dragged || _editStarted)
+        else if (Dragged || _editStarted || _transform.Drag.IsEditing)
         {
             _currentWorld = Snap(world);
             if (_gesture == Gesture.Transform)
             {
-                _changed = _transform.Apply(session, _cursorScreen, StartEdit);
+                _transform.Apply(session, _cursorScreen);
                 // A changed transform already invalidates the view through the session.
                 // Pointer events inside the same snapped cell need no grid redraw.
                 _lastScreen = _cursorScreen;
@@ -391,7 +391,7 @@ internal sealed class OrthographicGestures
     internal void EndGesture(bool cancel, bool completeEdit = true)
     {
         IPointer? pointer = _pointer;
-        bool transformPreview = _gesture == Gesture.Transform && _editStarted;
+        bool transforming = _gesture == Gesture.Transform;
         bool editing = _editStarted, changed = _changed;
         bool clearSelectionVolume = _selectionVolumeMode != SelectionVolumeMode.None &&
             Session?.SelectionVolumeMode != SelectionVolumeMode.None;
@@ -407,7 +407,7 @@ internal sealed class OrthographicGestures
         _paintVisited.Clear();
         _editStarted = _changed = false;
         _viewport.Cursor = null;
-        if (transformPreview) Session?.EndTransformPreview();
+        if (transforming && Session is { } transformSession) _transform.Drag.Complete(transformSession, cancel);
         if (editing && completeEdit && Session is { } session)
         {
             if (cancel) session.CancelEdit();
@@ -455,7 +455,6 @@ internal sealed class OrthographicGestures
     {
         if (_editStarted || Session is null) return;
         Session.BeginEdit();
-        if (_gesture == Gesture.Transform) Session.BeginTransformPreview();
         _editStarted = true;
     }
 

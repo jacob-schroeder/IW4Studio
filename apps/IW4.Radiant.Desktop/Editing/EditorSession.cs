@@ -91,7 +91,7 @@ internal sealed class EditorSession
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
     public event EventHandler? Changed;
-    internal event Action<Matrix4x4>? PointEntityPreviewChanged;
+    internal event Action<Matrix4x4>? TransformPreviewChanged;
     internal event Action<MapEntity>? LightInfluencePreviewChanged;
     internal event EventHandler? LightSweepPlaybackChanged;
 
@@ -134,16 +134,17 @@ internal sealed class EditorSession
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    internal bool RefreshPointEntityPreview(TransformMode mode, Matrix4x4 delta)
+    internal void RefreshTransformPreview(Matrix4x4 delta)
     {
-        if (!Scene.CanPreviewPointEntityTransform(mode) ||
-            !Scene.UpdatePointEntities(Selection.Items.OfType<MapEntity>())) return false;
-        PointEntityPreviewChanged?.Invoke(delta);
-        return true;
+        // Visible brushes and terrains share their source geometry. Visible entities
+        // have copied properties, and prefab contents must be expanded at the new pose.
+        if (!Scene.UpdateEntityProperties(Selection.Items.OfType<MapEntity>())) Scene.Invalidate();
+        TransformPreviewChanged?.Invoke(delta);
     }
+
     internal void RefreshLightInfluencePreview(MapEntity entity)
     {
-        if (!Scene.UpdatePointEntities([entity]))
+        if (!Scene.UpdateEntityProperties([entity]))
         {
             Refresh();
             return;

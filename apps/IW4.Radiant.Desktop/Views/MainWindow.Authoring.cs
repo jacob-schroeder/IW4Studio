@@ -133,10 +133,11 @@ public partial class MainWindow
         };
         Workspace.Camera.NavigationChanged += () =>
             _mapSoundPreview.UpdateListener(Workspace.Camera.Eye, Workspace.Camera.Right);
-        _session.PointEntityPreviewChanged += _ =>
+        _session.TransformPreviewChanged += _ =>
         {
             RefreshEmitterPreview();
-            if (Workspace.MapFxEnabled) Workspace.Camera.UpdateMapFxPreviewTransforms();
+            if (Workspace.MapFxEnabled && _session.Selection.Items.Any(item => item is MapEntity { ClassName: "fx_origin" }))
+                Workspace.Camera.UpdateMapFxPreviewTransforms();
         };
         _mapSoundPreview.StatusChanged += (message, detail) =>
         {

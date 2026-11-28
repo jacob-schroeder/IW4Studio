@@ -110,7 +110,7 @@ public partial class TransformInspector : UserControl
                     if (values == Vector3.One) return;
                     operation = Matrix4x4.CreateScale(values);
                 }
-                matrix = Matrix4x4.CreateTranslation(-pivot) * operation * Matrix4x4.CreateTranslation(pivot);
+                matrix = SelectionTransforms.AroundPivot(pivot, operation);
             }
             session.Edit(() => SelectionTransforms.Apply(session, matrix));
             ResetValues(mode);
