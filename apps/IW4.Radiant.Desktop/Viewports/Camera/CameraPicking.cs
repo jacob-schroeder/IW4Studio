@@ -22,13 +22,22 @@ internal static class CameraPicking
         EditorScene scene = session.Scene;
         MapDocument document = scene.Document;
         foreach (var brush in document.Brushes)
-        foreach (var polygon in brush.GetPolygons())
-        for (int i = 1; i < polygon.Vertices.Length - 1; i++)
-            Consider(tool == EditorTool.Face ? new BrushFaceSelection(brush, polygon.Face) : brush,
-                polygon.Vertices[0], polygon.Vertices[i], polygon.Vertices[i + 1], polygon.Face.Material);
+        {
+            if (!SurfaceRaycast.RayBounds(origin, direction, brush.GetBounds())) continue;
+            foreach (var polygon in brush.GetPolygons())
+            {
+                object item = tool == EditorTool.Face ? new BrushFaceSelection(brush, polygon.Face) : brush;
+                for (int i = 1; i < polygon.Vertices.Length - 1; i++)
+                    Consider(item, polygon.Vertices[0], polygon.Vertices[i], polygon.Vertices[i + 1], polygon.Face.Material);
+            }
+        }
         foreach (var terrain in document.Terrains)
         {
-            MapTerrain surface = terrain.GetSurface();
+            if (terrain.IsCurve &&
+                !SurfaceRaycast.RayBounds(origin, direction, terrain.GetPickingBounds())) continue;
+            MapTerrain surface = terrain.GetPickingSurface();
+            if (surface.Vertices.Length == 0 ||
+                !SurfaceRaycast.RayBounds(origin, direction, surface.GetBounds())) continue;
             foreach (var (a, b, c) in surface.GetTriangles())
                 Consider(terrain, surface.Vertices[a], surface.Vertices[b], surface.Vertices[c], terrain.Material);
         }
@@ -36,25 +45,36 @@ internal static class CameraPicking
         {
             bool modelEntity = XModelGeometry.IsModel(entity);
             if (modelEntity && scene.ResolveModel?.Invoke(entity.Properties["model"]) is { } model)
+            {
+                if (model.Document.Vertices.Count != 0 &&
+                    !SurfaceRaycast.RayBounds(origin, direction, XModelGeometry.EnclosingBounds(entity, model))) continue;
                 foreach (var triangle in XModelGeometry.GetTriangles(entity, model))
                     Consider(entity, triangle.A.Position, triangle.B.Position, triangle.C.Position);
+            }
             else if (!modelEntity && entity.ClassName == "trigger_radius")
+            {
+                if (!PointEntityGeometry.TryRadiusBounds(entity, out var bounds) ||
+                    !SurfaceRaycast.RayBounds(origin, direction, bounds)) continue;
                 foreach (var triangle in PointEntityGeometry.GetRadiusTriangles(entity))
                     Consider(entity, triangle.A, triangle.B, triangle.C);
+            }
             else
+            {
+                if (!SurfaceRaycast.RayBounds(origin, direction, EditorSession.EntityBounds(entity))) continue;
                 foreach (var polygon in PointEntityGeometry.CreateBrush(entity).GetPolygons())
                     for (int i = 1; i < polygon.Vertices.Length - 1; i++)
                         Consider(entity, polygon.Vertices[0], polygon.Vertices[i], polygon.Vertices[i + 1]);
+            }
         }
         return hits.OrderBy(hit => hit.Value.Distance).Select(hit => (hit.Key, hit.Value.Label)).ToArray();
 
         void Consider(object item, Vector3 a, Vector3 b, Vector3 c, string? material = null)
         {
-            if (!scene.CanSelect(item)) return;
+            if (!SurfaceRaycast.RayTriangle(origin, direction, a, b, c, out float distance) ||
+                distance < camera.NearPlane || !InCubicClip(session, origin + direction * distance, origin) ||
+                !scene.CanSelect(item)) return;
             object owner = scene.Owner(item);
-            if (SurfaceRaycast.RayTriangle(origin, direction, a, b, c, out float distance) &&
-                InCubicClip(session, origin + direction * distance, origin) &&
-                distance >= camera.NearPlane && (!hits.TryGetValue(owner, out var previous) || distance < previous.Distance))
+            if (!hits.TryGetValue(owner, out var previous) || distance < previous.Distance)
             {
                 string label = owner switch
                 {

@@ -146,7 +146,7 @@ public partial class MainWindow
     private (Dictionary<string, MaterialSource> Materials, Dictionary<string, XModelSource> Models)
         ResolveBuildAssets(MapDocument document)
     {
-        document = PrefabLibrary.ExpandForCompilation(document, _session.FilePath);
+        document = PrefabLibrary.ExpandForReading(document, _session.FilePath);
         IReadOnlyDictionary<string, WaterMaterialDefinition> waterDefinitions =
             WaterMaterialAuthoring.ReadDefinitions(document.World.Properties);
         string[] shadowModelNames = document.Entities

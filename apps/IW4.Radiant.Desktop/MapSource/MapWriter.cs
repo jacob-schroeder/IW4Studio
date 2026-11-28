@@ -29,8 +29,8 @@ internal static class MapWriter
                     output.AppendLine(directive);
                 foreach (MapFace face in brush.Faces)
                 {
-                    output.Append(" ( ").Append(Position(face.A)).Append(" ) ( ").Append(Position(face.B))
-                        .Append(" ) ( ").Append(Position(face.C)).Append(" ) ").Append(Name(face.Material))
+                    output.Append(" ( ").AppendPosition(face.A).Append(" ) ( ").AppendPosition(face.B)
+                        .Append(" ) ( ").AppendPosition(face.C).Append(" ) ").Append(Name(face.Material))
                         .Append(' ').AppendLine(face.Projection);
                 }
                 output.AppendLine("}");
@@ -61,7 +61,7 @@ internal static class MapWriter
         if (terrain.Smoothing is not null)
             output.Append("  smoothing ").AppendLine(Name(terrain.Smoothing));
         output.Append("  ").Append(terrain.Width).Append(' ').Append(terrain.Height).Append(' ')
-            .Append(Number(terrain.LightmapSize)).Append(' ').Append(terrain.Subdivision).AppendLine();
+            .AppendNumber(terrain.LightmapSize).Append(' ').Append(terrain.Subdivision).AppendLine();
         for (int column = 0; column < terrain.Width; column++)
         {
             output.AppendLine("  (");
@@ -69,14 +69,14 @@ internal static class MapWriter
             {
                 int index = column * terrain.Height + row;
                 Vector4 color = terrain.Colors[index];
-                output.Append("   v ").Append(Position(terrain.Vertices[index]));
+                output.Append("   v ").AppendPosition(terrain.Vertices[index]);
                 if (color != Vector4.One)
                     output.Append(" c ").Append(ColorByte(color.Z)).Append(' ').Append(ColorByte(color.Y))
                         .Append(' ').Append(ColorByte(color.X)).Append(' ').Append(ColorByte(color.W));
                 Vector2 texture = terrain.TextureCoordinates[index] * 1024;
                 Vector2 lightmap = terrain.LightmapCoordinates[index] * 1024;
-                output.Append(" t ").Append(Number(texture.X)).Append(' ').Append(Number(texture.Y))
-                    .Append(' ').Append(Number(lightmap.X)).Append(' ').Append(Number(lightmap.Y));
+                output.Append(" t ").AppendNumber(texture.X).Append(' ').AppendNumber(texture.Y)
+                    .Append(' ').AppendNumber(lightmap.X).Append(' ').AppendNumber(lightmap.Y);
                 if (terrain.EdgeFlags[index] != 0)
                     output.Append(" f ").Append(terrain.EdgeFlags[index]);
                 output.AppendLine();
@@ -86,13 +86,18 @@ internal static class MapWriter
         output.AppendLine(" }").AppendLine("}");
     }
 
-    private static string Position(Vector3 value) => $"{Number(value.X)} {Number(value.Y)} {Number(value.Z)}";
+    private static StringBuilder AppendPosition(this StringBuilder output, Vector3 value)
+    {
+        if (!BrushGeometry.IsFinite(value))
+            throw new FormatException("Map coordinates and projection values must be finite.");
+        return output.Append(CultureInfo.InvariantCulture, $"{value.X:R} {value.Y:R} {value.Z:R}");
+    }
 
-    private static string Number(float value)
+    private static StringBuilder AppendNumber(this StringBuilder output, float value)
     {
         if (!float.IsFinite(value))
             throw new FormatException("Map coordinates and projection values must be finite.");
-        return value.ToString("R", CultureInfo.InvariantCulture);
+        return output.Append(CultureInfo.InvariantCulture, $"{value:R}");
     }
 
     private static int ColorByte(float value)
@@ -106,9 +111,12 @@ internal static class MapWriter
     {
         if (string.IsNullOrWhiteSpace(value) || value.Contains('\0'))
             throw new FormatException("A material name cannot be empty or contain null characters.");
-        return value.StartsWith("//", StringComparison.Ordinal) || value.StartsWith("/*", StringComparison.Ordinal) ||
-               value.Any(character => char.IsWhiteSpace(character) || "\"{}();".Contains(character))
-            ? Quote(value) : value;
+        if (value.StartsWith("//", StringComparison.Ordinal) || value.StartsWith("/*", StringComparison.Ordinal))
+            return Quote(value);
+        foreach (char character in value)
+            if (char.IsWhiteSpace(character) || character is '"' or '{' or '}' or '(' or ')' or ';')
+                return Quote(value);
+        return value;
     }
 
     internal static string Quote(string value)

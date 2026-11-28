@@ -14,7 +14,8 @@ internal static class OrthographicGeometry
         if (session is null) return null;
         object? best = null;
         double bestScore = double.PositiveInfinity;
-        foreach ((object item, Point[] polygon) in ProjectedPolygons(session, projection, terrainsOnly))
+        Rect query = new Rect(point, default(Size)).Inflate(7);
+        foreach ((object item, Point[] polygon) in ProjectedPolygons(session, projection, query, terrainsOnly))
         {
             double distance = double.PositiveInfinity;
             for (int i = 0; i < polygon.Length; i++)
@@ -32,7 +33,8 @@ internal static class OrthographicGeometry
     internal static IEnumerable<object> HitTestSegment(EditorSession session, OrthographicProjection projection, Point start, Point end)
     {
         var hits = new HashSet<object>();
-        foreach ((object item, Point[] polygon) in ProjectedPolygons(session, projection, terrainsOnly: false))
+        Rect query = Rectangle(start, end).Inflate(7);
+        foreach ((object item, Point[] polygon) in ProjectedPolygons(session, projection, query, terrainsOnly: false))
         {
             if (hits.Contains(item)) continue;
             bool hit = Contains(polygon, start) || Contains(polygon, end);
@@ -58,41 +60,54 @@ internal static class OrthographicGeometry
     }
 
     private static IEnumerable<(object Item, Point[] Polygon)> ProjectedPolygons(EditorSession session,
-        OrthographicProjection projection, bool terrainsOnly)
+        OrthographicProjection projection, Rect query, bool terrainsOnly)
     {
         EditorScene scene = session.Scene;
+        bool Overlaps((Vector3 Min, Vector3 Max) bounds)
+        {
+            Rect box = projection.ScreenBounds(bounds.Min, bounds.Max);
+            return box.Left <= query.Right && box.Right >= query.Left &&
+                box.Top <= query.Bottom && box.Bottom >= query.Top;
+        }
         if (!terrainsOnly)
             foreach (var brush in scene.Document.Brushes)
             {
-                if (!scene.CanSelect(brush)) continue;
+                if (!Overlaps(brush.GetBounds()) || !scene.CanSelect(brush)) continue;
                 yield return (scene.Owner(brush), ConvexHull(brush.GetPolygons()
                     .SelectMany(polygon => polygon.Vertices).Select(projection.ToScreen)));
             }
         foreach (var terrain in scene.Document.Terrains)
         {
-            if (!scene.CanSelect(terrain)) continue;
-            if (terrainsOnly && scene.Owner(terrain) is not MapTerrain) continue;
             if (terrainsOnly && terrain.IsCurve && session.SculptMode is not (TerrainSculptMode.PaintColor or TerrainSculptMode.PaintAlpha)) continue;
-            MapTerrain surface = terrain.GetSurface();
+            if (!scene.CanSelect(terrain)) continue;
+            object owner = scene.Owner(terrain);
+            if (terrainsOnly && owner is not MapTerrain) continue;
+            if (terrain.IsCurve && !Overlaps(terrain.GetPickingBounds())) continue;
+            MapTerrain surface = terrain.GetPickingSurface();
+            if (surface.Vertices.Length == 0 || !Overlaps(surface.GetBounds())) continue;
             // Triangles also pick folded or nonrectangular native terrain correctly.
             foreach (var (a, b, c) in surface.GetTriangles())
-                yield return (scene.Owner(terrain), [projection.ToScreen(surface.Vertices[a]),
+                yield return (owner, [projection.ToScreen(surface.Vertices[a]),
                     projection.ToScreen(surface.Vertices[b]), projection.ToScreen(surface.Vertices[c])]);
         }
         if (!terrainsOnly)
             foreach (var entity in scene.Document.Entities.Where(PointEntityGeometry.IsPointEntity))
             {
                 if (!scene.CanSelect(entity)) continue;
+                object owner = scene.Owner(entity);
                 bool modelEntity = XModelGeometry.IsModel(entity);
                 if (modelEntity && scene.ResolveModel?.Invoke(entity.Properties["model"]) is { } model)
+                {
+                    if (model.Document.Triangles.Count == 0 || !Overlaps(XModelGeometry.EnclosingBounds(entity, model))) continue;
                     foreach (var triangle in XModelGeometry.GetTriangles(entity, model))
-                        yield return (scene.Owner(entity), [projection.ToScreen(triangle.A.Position),
+                        yield return (owner, [projection.ToScreen(triangle.A.Position),
                             projection.ToScreen(triangle.B.Position), projection.ToScreen(triangle.C.Position)]);
+                }
                 else if (!modelEntity && entity.ClassName == "trigger_radius")
-                    yield return (scene.Owner(entity), ConvexHull(PointEntityGeometry.GetRadiusLines(entity)
+                    yield return (owner, ConvexHull(PointEntityGeometry.GetRadiusLines(entity)
                         .SelectMany(line => new[] { projection.ToScreen(line.A), projection.ToScreen(line.B) })));
-                else if (scene.Bounds(entity) is { } bounds)
-                    yield return (scene.Owner(entity), Corners(projection.ScreenBounds(bounds.Min, bounds.Max)));
+                else if (scene.Bounds(entity) is { } bounds && Overlaps(bounds))
+                    yield return (owner, Corners(projection.ScreenBounds(bounds.Min, bounds.Max)));
             }
     }
 

@@ -5,25 +5,38 @@ namespace IW4.Radiant.Desktop.MapSource;
 
 internal static class MapFile
 {
-    public static MapDocument Read(string path)
+    public static MapDocument Read(string path, List<int>? skippedFaceLines = null)
     {
         try
         {
-            return new MapReader(File.ReadAllText(path, new UTF8Encoding(false, true))).Read();
+            return Parse(File.ReadAllText(path, new UTF8Encoding(false, true)), path, skippedFaceLines);
         }
         catch (DecoderFallbackException exception)
         {
             throw new FormatException($"{Path.GetFileName(path)}: The source contains invalid text encoding; convert it to UTF-8 before opening.", exception);
         }
+    }
+
+    private static MapDocument Parse(string contents, string path, List<int>? skippedFaceLines = null)
+    {
+        try { return new MapReader(contents, skippedFaceLines).Read(); }
         catch (FormatException exception)
         {
             throw new FormatException($"{Path.GetFileName(path)}: {exception.Message}", exception);
         }
     }
 
-    public static void Write(MapDocument document, string path)
+    public static void Write(MapDocument document, string path) => Write(MapWriter.Serialize(document), path);
+
+    internal static MapDocument WriteSnapshot(MapDocument document, string path, out string contents)
     {
-        string contents = MapWriter.Serialize(document);
+        contents = MapWriter.Serialize(document);
+        Write(contents, path);
+        return Parse(contents, path);
+    }
+
+    private static void Write(string contents, string path)
+    {
         string destination = Path.GetFullPath(path);
         string temporary = Path.Combine(Path.GetDirectoryName(destination) ?? ".",
             $".{Path.GetFileName(destination)}.{Guid.NewGuid():N}.tmp");

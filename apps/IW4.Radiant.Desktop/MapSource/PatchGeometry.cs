@@ -4,16 +4,28 @@ namespace IW4.Radiant.Desktop.MapSource;
 
 internal static class PatchGeometry
 {
-    internal static MapTerrain Evaluate(MapTerrain patch) => Evaluate(patch, 8);
+    private const int DisplaySamplesPerSpan = 8;
+
+    internal static MapTerrain Evaluate(MapTerrain patch) => Evaluate(patch, DisplaySamplesPerSpan);
+
+    internal static MapTerrain EvaluatePositions(MapTerrain patch)
+        => EvaluateCore(patch, DisplaySamplesPerSpan, positionsOnly: true);
 
     internal static MapTerrain Evaluate(MapTerrain patch, int samplesPerSpan)
+        => EvaluateCore(patch, samplesPerSpan, positionsOnly: false);
+
+    private static MapTerrain EvaluateCore(MapTerrain patch, int samplesPerSpan, bool positionsOnly)
     {
         Validate(patch);
         if (samplesPerSpan is < 1 or > 16)
             throw new ArgumentOutOfRangeException(nameof(samplesPerSpan), "Choose between 1 and 16 samples per curve span.");
         // The default is display sampling; conversion can choose another density before saving ordinary terrain.
         int columns = (patch.Width - 1) / 2, rows = (patch.Height - 1) / 2;
-        MapTerrain surface = Allocate(patch, columns * samplesPerSpan + 1, rows * samplesPerSpan + 1);
+        int width = columns * samplesPerSpan + 1, height = rows * samplesPerSpan + 1;
+        MapTerrain surface = positionsOnly
+            ? new MapTerrain { Width = width, Height = height,
+                Vertices = new Vector3[width * height], EdgeFlags = new int[width * height] }
+            : Allocate(patch, width, height);
         surface.IsCurve = false;
         for (int x = 0; x < surface.Width; x++)
         for (int y = 0; y < surface.Height; y++)
@@ -25,8 +37,14 @@ internal static class PatchGeometry
             int target = x * surface.Height + y;
             for (int a = 0; a < 3; a++)
             for (int b = 0; b < 3; b++)
-                Accumulate(surface, target, patch, (column * 2 + a) * patch.Height + row * 2 + b, u[a] * v[b]);
-            surface.Colors[target] = Vector4.Clamp(surface.Colors[target], Vector4.Zero, Vector4.One);
+            {
+                int source = (column * 2 + a) * patch.Height + row * 2 + b;
+                float weight = u[a] * v[b];
+                if (positionsOnly) surface.Vertices[target] += patch.Vertices[source] * weight;
+                else Accumulate(surface, target, patch, source, weight);
+            }
+            if (!positionsOnly)
+                surface.Colors[target] = Vector4.Clamp(surface.Colors[target], Vector4.Zero, Vector4.One);
             surface.EdgeFlags[target] = 1;
         }
         return surface;

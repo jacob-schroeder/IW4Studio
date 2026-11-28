@@ -17,16 +17,37 @@ internal sealed class PrefabLibrary
     internal static MapDocument ExpandForCompilation(MapDocument document, string? mapPath,
         Dictionary<MapEntity, int>? sourceEntityIndices = null)
     {
-        var library = new PrefabLibrary();
         MapDocument result = document.Clone();
+        ExpandInstances(result, mapPath, sourceEntityIndices);
+        return result;
+    }
+
+    internal static MapDocument ExpandForReading(MapDocument document, string? mapPath,
+        Dictionary<MapEntity, int>? sourceEntityIndices = null)
+    {
+        if (document.Entities.Any(IsPrefab)) return ExpandForCompilation(document, mapPath, sourceEntityIndices);
+        RecordSourceIndices(document, sourceEntityIndices);
+        return document;
+    }
+
+    private static void RecordSourceIndices(MapDocument document, Dictionary<MapEntity, int>? sourceEntityIndices)
+    {
         if (sourceEntityIndices is not null)
-            for (int i = 0; i < result.Entities.Count; i++) sourceEntityIndices.Add(result.Entities[i], i);
+            for (int i = 0; i < document.Entities.Count; i++) sourceEntityIndices.Add(document.Entities[i], i);
+    }
+
+    internal static void ExpandInstances(MapDocument result, string? mapPath, Dictionary<MapEntity, int>? sourceEntityIndices = null)
+    {
+        RecordSourceIndices(result, sourceEntityIndices);
+        MapEntity[] instances = result.Entities.Where(IsPrefab).ToArray();
+        if (instances.Length == 0) return;
+        var library = new PrefabLibrary();
         var targetResolutions = result.Entities.Where(entity => !IsPrefab(entity) && entity.Properties.ContainsKey("target"))
             .ToDictionary(entity => entity, entity => result.ResolveTargets(entity).ToArray());
         var targetNames = result.Entities.Where(entity => !IsPrefab(entity))
             .Select(entity => entity.Properties.GetValueOrDefault("targetname", "")).Where(name => name.Length > 0)
             .ToHashSet(StringComparer.Ordinal);
-        foreach (MapEntity instance in result.Entities.Where(IsPrefab).ToArray())
+        foreach (MapEntity instance in instances)
         {
             ValidateCompilationInstance(instance);
             MapDocument preview = library.GetPreview(instance, mapPath) ?? throw new InvalidDataException(library.Error(instance, mapPath));
@@ -75,7 +96,6 @@ internal sealed class PrefabLibrary
         foreach (var (source, expected) in targetResolutions)
             if (!new HashSet<MapEntity>(expected, ReferenceEqualityComparer.Instance).SetEquals(result.ResolveTargets(source)))
                 throw new NotSupportedException($"Target '{source.Properties["target"]}' changes resolution when prefabs are flattened. Explode the prefab and give scoped destinations unique targetnames before building.");
-        return result;
     }
 
     private static void ValidateCompilationInstance(MapEntity instance)

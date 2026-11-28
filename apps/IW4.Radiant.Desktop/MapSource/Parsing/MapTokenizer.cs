@@ -2,74 +2,85 @@ using System.Text;
 
 namespace IW4.Radiant.Desktop.MapSource.Parsing;
 
-internal static class MapTokenizer
+internal struct MapTokenizer(string source)
 {
-    public static List<MapToken> Tokenize(string source)
+    private int _position;
+    private int _line = 1, _logicalLine = 1;
+
+    public static List<MapToken> Tokenize(string text)
     {
         List<MapToken> tokens = [];
-        int position = 0, line = 1, logicalLine = 1;
-        while (position < source.Length)
+        var scanner = new MapTokenizer(text);
+        while (scanner.TryRead(out MapToken token)) tokens.Add(token);
+        return tokens;
+    }
+
+    internal bool TryRead(out MapToken token)
+    {
+        while (_position < source.Length)
         {
-            char character = source[position];
+            char character = source[_position];
             if (char.IsWhiteSpace(character) || character == '\uFEFF')
             {
-                if (character == '\n' || character == '\r' && (position + 1 == source.Length || source[position + 1] != '\n'))
+                if (character == '\n' || character == '\r' && (_position + 1 == source.Length || source[_position + 1] != '\n'))
                 {
-                    line++;
-                    logicalLine++;
+                    _line++;
+                    _logicalLine++;
                 }
-                position++;
+                _position++;
                 continue;
             }
-            if (character == '/' && position + 1 < source.Length && source[position + 1] == '/')
+            if (character == '/' && _position + 1 < source.Length && source[_position + 1] == '/')
             {
-                position = LineEnd(source, position);
+                _position = LineEnd(source, _position);
                 continue;
             }
-            int start = position, tokenLine = line;
-            if (character == '/' && position + 1 < source.Length && source[position + 1] == '*')
+            int start = _position, tokenLine = _line;
+            if (character == '/' && _position + 1 < source.Length && source[_position + 1] == '*')
             {
-                position += 2;
-                while (position + 1 < source.Length && !(source[position] == '*' && source[position + 1] == '/'))
+                _position += 2;
+                while (_position + 1 < source.Length && !(source[_position] == '*' && source[_position + 1] == '/'))
                 {
-                    if (source[position] == '\n' || source[position] == '\r' && source[position + 1] != '\n') line++;
-                    position++;
+                    if (source[_position] == '\n' || source[_position] == '\r' && source[_position + 1] != '\n') _line++;
+                    _position++;
                 }
-                if (position + 1 >= source.Length)
+                if (_position + 1 >= source.Length)
                     throw new FormatException($"Line {tokenLine}: Unterminated block comment.");
-                position += 2;
+                _position += 2;
                 continue;
             }
             if (character == '"')
             {
-                position++;
+                _position++;
                 var value = new StringBuilder();
-                while (position < source.Length && source[position] != '"')
+                while (_position < source.Length && source[_position] != '"')
                 {
-                    character = source[position++];
+                    character = source[_position++];
                     if (character is '\r' or '\n' or '\0')
                         throw new FormatException($"Line {tokenLine}: Unterminated quoted string.");
-                    if (character == '\\' && position < source.Length && source[position] is '\\' or '"')
-                        character = source[position++];
+                    if (character == '\\' && _position < source.Length && source[_position] is '\\' or '"')
+                        character = source[_position++];
                     value.Append(character);
                 }
-                if (position == source.Length)
+                if (_position == source.Length)
                     throw new FormatException($"Line {tokenLine}: Unterminated quoted string.");
-                tokens.Add(new MapToken(value.ToString(), start, ++position, tokenLine, logicalLine, true));
-                continue;
+                token = new MapToken(value.ToString(), start, ++_position, tokenLine, _logicalLine, true);
+                return true;
             }
             if ("{}();".Contains(character))
-                position++;
+                _position++;
             else
-                while (position < source.Length && !char.IsWhiteSpace(source[position]) && !"{}();\"".Contains(source[position]))
+                while (_position < source.Length && !char.IsWhiteSpace(source[_position]) && !"{}();\"".Contains(source[_position]))
                 {
-                    if (source[position] == '\0')
-                        throw new FormatException($"Line {line}: Unexpected null character.");
-                    position++;
+                    if (source[_position] == '\0')
+                        throw new FormatException($"Line {_line}: Unexpected null character.");
+                    _position++;
                 }
-            tokens.Add(new MapToken(source, start, position, tokenLine, logicalLine));
+            token = new MapToken(source, start, _position, tokenLine, _logicalLine);
+            return true;
         }
-        return tokens;
+        token = default;
+        return false;
     }
 
     private static int LineEnd(string source, int start)

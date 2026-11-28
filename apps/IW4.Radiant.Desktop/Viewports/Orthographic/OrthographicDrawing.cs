@@ -46,6 +46,9 @@ internal sealed class OrthographicDrawing
     private static readonly Pen ZAxisPen = new(Brush("#6B9AC8"), 1.5);
 
     private readonly OrthographicProjection _projection;
+    private readonly List<(MapEntity Entity, Rect Bounds, Point Origin)> _hoverTargets = [];
+    private bool _hoverTargetsReady;
+    private MapEntity? _hovered;
     private MapDocument? _modelWireDocument;
     private long _modelWirePreviewRevision;
     private bool _modelWireTransformPreview;
@@ -55,15 +58,12 @@ internal sealed class OrthographicDrawing
     private Point _modelWireOrigin;
     private StreamGeometry? _modelWires;
     private StreamGeometry? _selectedModelWires;
-    private MapDocument? _curveDocument;
-    private readonly Dictionary<MapTerrain, (int Width, int Height, Vector3[] Controls, TerrainWireframe Wire)>
-        _curveWires = new(ReferenceEqualityComparer.Instance);
-    private MapDocument? _brushPreviewDocument;
-    private OrthoPlane _brushPreviewPlane;
-    private Size _brushPreviewSize;
-    private double _brushPreviewZoom;
-    private Point _brushPreviewOrigin;
-    private readonly Dictionary<MapBrush, List<(Pen Pen, StreamGeometry Geometry)>> _brushPreviewWires =
+    private MapDocument? _brushWireDocument;
+    private OrthoPlane _brushWirePlane;
+    private Size _brushWireSize;
+    private double _brushWireZoom;
+    private Point _brushWireOrigin;
+    private readonly Dictionary<MapBrush, List<(Pen Pen, StreamGeometry Geometry)>> _brushWires =
         new(ReferenceEqualityComparer.Instance);
 
     private readonly record struct TerrainWireframe(int Width, int Height, Vector3[] Vertices);
@@ -72,41 +72,58 @@ internal sealed class OrthographicDrawing
     internal LeakPath? LeakPath { get; set; }
     internal int LeakPointIndex { get; set; }
     internal EntityLabelMode LabelMode { get; set; }
-    internal Point? HoverPosition { get; set; }
+    internal bool HoverChanged(Point point) => LabelMode != EntityLabelMode.Selected &&
+        (!_hoverTargetsReady || !ReferenceEquals(_hovered, HoveredAt(point)));
+
+    private MapEntity? HoveredAt(Point point)
+    {
+        MapEntity? nearest = null;
+        double best = double.PositiveInfinity;
+        foreach (var target in _hoverTargets)
+        {
+            if (!target.Bounds.Contains(point)) continue;
+            Vector offset = target.Origin - point;
+            double distance = offset.SquaredLength;
+            if (distance >= best) continue;
+            best = distance;
+            nearest = target.Entity;
+        }
+        return nearest;
+    }
 
     internal void Draw(DrawingContext context, EditorSession? session, OrthographicGestures gestures, bool focused)
     {
         context.DrawRectangle(BackgroundBrush, null, new Rect(_projection.Size));
         DrawGrid(context, session?.GridSize ?? 16);
+        _hoverTargets.Clear();
+        _hoverTargetsReady = false;
+        _hovered = null;
         if (session is not null)
         {
             EditorScene scene = session.Scene;
             MapDocument document = scene.Document;
-            if (!ReferenceEquals(_curveDocument, document))
-            {
-                _curveDocument = document;
-                _curveWires.Clear();
-            }
             bool transformPreview = session.DeferPreviewLighting;
             Point projectionOrigin = _projection.ToScreen(Vector2.Zero);
-            if (!transformPreview || !ReferenceEquals(_brushPreviewDocument, document) ||
-                _brushPreviewPlane != _projection.Plane || _brushPreviewSize != _projection.Size ||
-                _brushPreviewZoom != _projection.Zoom || _brushPreviewOrigin != projectionOrigin)
+            if (!ReferenceEquals(_brushWireDocument, document) ||
+                _brushWirePlane != _projection.Plane || _brushWireSize != _projection.Size ||
+                _brushWireZoom != _projection.Zoom || _brushWireOrigin != projectionOrigin)
             {
-                _brushPreviewWires.Clear();
-                _brushPreviewDocument = transformPreview ? document : null;
-                _brushPreviewPlane = _projection.Plane;
-                _brushPreviewSize = _projection.Size;
-                _brushPreviewZoom = _projection.Zoom;
-                _brushPreviewOrigin = projectionOrigin;
+                _brushWires.Clear();
+                _brushWireDocument = document;
+                _brushWirePlane = _projection.Plane;
+                _brushWireSize = _projection.Size;
+                _brushWireZoom = _projection.Zoom;
+                _brushWireOrigin = projectionOrigin;
             }
             var selectedObjects = scene.Selection.WholeObjects();
-            var liveBrushes = transformPreview ? scene.Selection.Items.Select(EditorSelection.Owner)
-                .OfType<MapBrush>().ToHashSet() : null;
+            var selectedBrushes = scene.Selection.Items.Select(EditorSelection.Owner).OfType<MapBrush>().ToHashSet();
+            Rect viewport = new(_projection.Size);
             foreach (var brush in document.Brushes)
             {
+                var brushBounds = brush.GetBounds();
+                if (!viewport.Intersects(_projection.ScreenBounds(brushBounds.Min, brushBounds.Max).Inflate(2))) continue;
                 bool selected = selectedObjects.Contains(brush);
-                if (!selected && liveBrushes is not null && !liveBrushes.Contains(brush))
+                if (!selected && !selectedBrushes.Contains(brush))
                 {
                     DrawUnchangedBrush(context, brush);
                     continue;
@@ -124,25 +141,25 @@ internal sealed class OrthographicDrawing
             }
             foreach (var terrain in document.Terrains)
                 DrawTerrain(context, WireframeFor(terrain), selectedObjects.Contains(terrain), !terrain.IsCurve);
-            DrawModelWireframes(context, scene, session.DeferPreviewLighting);
+            DrawModelWireframes(context, scene, transformPreview);
             var labels = new List<(string Text, Point Position, IBrush Brush, bool Priority)>();
-            MapEntity? hovered = null;
-            double hoverDistance = double.PositiveInfinity;
-            if (HoverPosition is { } pointer && !gestures.IsActive)
+            if (gestures.PointerInside && !gestures.IsActive && LabelMode != EntityLabelMode.Selected)
+            {
                 foreach (MapEntity entity in scene.Document.Entities.Where(PointEntityGeometry.IsPointEntity))
                 {
-                    if (!scene.CanSelect(entity) || scene.Bounds(entity) is not { } hoverBounds ||
-                        !_projection.ScreenBounds(hoverBounds.Min, hoverBounds.Max).Inflate(5).Contains(pointer)) continue;
-                    double distance = OrthographicGeometry.Distance(_projection.ToScreen(EditorSession.EntityOrigin(entity)), pointer);
-                    if (distance >= hoverDistance) continue;
-                    hovered = entity;
-                    hoverDistance = distance;
+                    if (!scene.CanSelect(entity) || scene.Bounds(entity) is not { } hoverBounds) continue;
+                    Rect hitBox = _projection.ScreenBounds(hoverBounds.Min, hoverBounds.Max).Inflate(5);
+                    if (viewport.Intersects(hitBox))
+                        _hoverTargets.Add((entity, hitBox, _projection.ToScreen(EditorSession.EntityOrigin(entity))));
                 }
+                _hoverTargetsReady = true;
+                _hovered = HoveredAt(gestures.CursorScreen);
+            }
             foreach (var entity in scene.Document.Entities.Where(PointEntityGeometry.IsPointEntity))
             {
                 Vector3 origin = EditorSession.EntityOrigin(entity);
                 bool selected = scene.Selection.Contains(entity);
-                bool priorityLabel = selected || ReferenceEquals(entity, hovered);
+                bool priorityLabel = selected || ReferenceEquals(entity, _hovered);
                 bool showLabel = LabelMode == EntityLabelMode.All ||
                     (LabelMode == EntityLabelMode.Selected ? selected : priorityLabel || _projection.Zoom >= 0.35);
                 if (MistPainting.IsPainted(entity) && !selected)
@@ -240,8 +257,8 @@ internal sealed class OrthographicDrawing
         }
         else
         {
-            _brushPreviewWires.Clear();
-            _brushPreviewDocument = null;
+            _brushWires.Clear();
+            _brushWireDocument = null;
         }
         if (LeakPath is { } path)
         {
@@ -279,12 +296,14 @@ internal sealed class OrthographicDrawing
             Rect viewport = new(_projection.Size);
             foreach (MapEntity entity in document.Entities.Where(XModelGeometry.IsModel))
             {
-                if (scene.PreviewModelForEntity(entity) is not { } model) continue;
+                bool isSelected = scene.Selection.Contains(entity);
+                if (transformPreview && isSelected) continue;
+                if (scene.PreviewModelForEntity(entity) is not { } model || model.Document.Vertices.Count == 0) continue;
+                var enclosing = XModelGeometry.EnclosingBounds(entity, model);
+                if (!viewport.Intersects(_projection.ScreenBounds(enclosing.Min, enclosing.Max))) continue;
                 var bounds = XModelGeometry.Bounds(entity, model);
                 Rect screenBounds = _projection.ScreenBounds(bounds.Min, bounds.Max);
                 if (!viewport.Intersects(screenBounds)) continue;
-                bool isSelected = scene.Selection.Contains(entity);
-                if (transformPreview && isSelected) continue;
                 StreamGeometryContext path = isSelected ? selected : normal;
                 // At overview scale triangles merge into a dense blot. Draw a selected
                 // model's live footprint below during a drag, then restore its mesh on release.
@@ -346,47 +365,32 @@ internal sealed class OrthographicDrawing
 
     private TerrainWireframe WireframeFor(MapTerrain terrain)
     {
-        if (!terrain.IsCurve) return new(terrain.Width, terrain.Height, terrain.Vertices);
-        // Live drags can move control points in place between scene invalidations.
-        if (_curveWires.TryGetValue(terrain, out var cached) &&
-            cached.Width == terrain.Width && cached.Height == terrain.Height &&
-            cached.Controls.AsSpan().SequenceEqual(terrain.Vertices))
-            return cached.Wire;
-
-        MapTerrain surface = terrain.GetSurface();
-        var wire = new TerrainWireframe(surface.Width, surface.Height, surface.Vertices);
-        _curveWires[terrain] = (terrain.Width, terrain.Height, (Vector3[])terrain.Vertices.Clone(), wire);
-        return wire;
+        MapTerrain surface = terrain.GetPickingSurface();
+        return new(surface.Width, surface.Height, surface.Vertices);
     }
 
     private void DrawUnchangedBrush(DrawingContext context, MapBrush brush)
     {
-        if (!_brushPreviewWires.TryGetValue(brush, out var wires))
+        if (!_brushWires.TryGetValue(brush, out var wires))
         {
             wires = [];
-            var runs = new List<(Pen Pen, List<MapPolygon> Polygons)>();
-            foreach (MapPolygon polygon in brush.GetPolygons())
+            var polygons = brush.GetPolygons();
+            for (int start = 0; start < polygons.Count;)
             {
-                Pen pen = BrushOutlinePen(polygon);
-                if (runs.Count == 0 || !ReferenceEquals(runs[^1].Pen, pen))
-                    runs.Add((pen, []));
-                runs[^1].Polygons.Add(polygon);
-            }
-            foreach (var run in runs)
-            {
+                Pen pen = BrushOutlinePen(polygons[start]);
                 var geometry = new StreamGeometry();
-                using (StreamGeometryContext path = geometry.Open())
-                    foreach (MapPolygon polygon in run.Polygons)
-                    {
-                        if (polygon.Vertices.Length < 2) continue;
-                        path.BeginFigure(_projection.ToScreen(polygon.Vertices[0]), false);
-                        for (int index = 1; index < polygon.Vertices.Length; index++)
-                            path.LineTo(_projection.ToScreen(polygon.Vertices[index]));
-                        path.EndFigure(true);
-                    }
-                wires.Add((run.Pen, geometry));
+                using var path = geometry.Open();
+                do
+                {
+                    Vector3[] vertices = polygons[start++].Vertices;
+                    if (vertices.Length < 2) continue;
+                    path.BeginFigure(_projection.ToScreen(vertices[0]), false);
+                    for (int index = 1; index < vertices.Length; index++) path.LineTo(_projection.ToScreen(vertices[index]));
+                    path.EndFigure(true);
+                } while (start < polygons.Count && ReferenceEquals(pen, BrushOutlinePen(polygons[start])));
+                wires.Add((pen, geometry));
             }
-            _brushPreviewWires.Add(brush, wires);
+            _brushWires.Add(brush, wires);
         }
         foreach (var wire in wires) context.DrawGeometry(null, wire.Pen, wire.Geometry);
     }

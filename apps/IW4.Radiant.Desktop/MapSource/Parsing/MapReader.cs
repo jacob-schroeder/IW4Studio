@@ -6,20 +6,24 @@ namespace IW4.Radiant.Desktop.MapSource.Parsing;
 internal sealed class MapReader
 {
     private readonly string _source;
-    private readonly List<MapToken> _tokens;
+    private readonly List<int>? _skippedFaceLines;
+    private readonly List<MapToken> _tokens = [];
+    private MapTokenizer _scanner;
     private int _position;
+    private int _lastTokenLine = 1;
 
-    public MapReader(string source)
+    public MapReader(string source, List<int>? skippedFaceLines)
     {
         _source = source;
-        _tokens = MapTokenizer.Tokenize(source);
+        _skippedFaceLines = skippedFaceLines;
+        _scanner = new MapTokenizer(source);
     }
 
     public MapDocument Read()
     {
-        Expect("iwmap");
+        MapToken signature = Expect("iwmap");
         MapToken version = Take();
-        if (version.Quoted || version.Span is not "4" || version.LogicalLine != _tokens[0].LogicalLine)
+        if (version.Quoted || version.Span is not "4" || version.LogicalLine != signature.LogicalLine)
             throw Error(version, "Only native iwmap 4 source maps are supported.");
         var document = new MapDocument();
         document.Header.Clear();
@@ -33,7 +37,7 @@ internal sealed class MapReader
             document.Entities.Add(ReadEntity());
         if (document.Entities[0].ClassName != "worldspawn" ||
             document.Entities.Count(entity => entity.ClassName == "worldspawn") != 1)
-            throw Error(_tokens[0], "A map must begin with exactly one worldspawn entity.");
+            throw Error(signature, "A map must begin with exactly one worldspawn entity.");
         return document;
     }
 
@@ -64,6 +68,7 @@ internal sealed class MapReader
             }
         }
         Expect("}");
+        DiscardConsumedTokens();
         return entity;
     }
 
@@ -73,7 +78,7 @@ internal sealed class MapReader
         int begin = _position;
         int depth = 1;
         bool nested = false;
-        while (HasToken && depth != 0)
+        while (depth != 0 && HasToken)
         {
             MapToken token = Take();
             if (!token.Quoted && token.Span is "{")
@@ -105,27 +110,31 @@ internal sealed class MapReader
         else
         {
             var brush = new MapBrush();
+            bool skippedFace = false;
             while (_position < end)
             {
-                if (Current.Span is "(")
-                    brush.Faces.Add(ReadFace());
-                else
+                if (Current.Span is not "(")
                     brush.Directives.Add(ReadLine());
+                else if (ReadFace() is { } face)
+                    brush.Faces.Add(face);
+                else
+                    skippedFace = true;
             }
-            if (brush.Faces.Count < 4)
+            if (brush.Faces.Count >= 4)
+                entity.Brushes.Add(brush);
+            else if (skippedFace)
+                entity.PreservedPrimitives.Add(_source[open.Start.._tokens[end].End]);
+            else
                 throw Error(open, "A convex brush must contain at least four planes.");
-            entity.Brushes.Add(brush);
         }
         _position = resume;
+        DiscardConsumedTokens();
     }
 
-    private MapFace ReadFace()
+    private MapFace? ReadFace()
     {
         MapToken start = Current;
         var face = new MapFace { A = ReadPoint(start), B = ReadPoint(start), C = ReadPoint(start) };
-        Vector3 normal = face.Normal;
-        if (!float.IsFinite(normal.X) || !float.IsFinite(normal.Y) || !float.IsFinite(normal.Z) || normal == Vector3.Zero)
-            throw Error(start, "A brush plane needs three distinct, non-collinear points within the supported coordinate range.");
         MapToken material = TakeOnLine(start);
         RequireName(material);
         face.Material = material.Value;
@@ -141,6 +150,12 @@ internal sealed class MapReader
             if (Current.Span is "{" or "}" or "(" or ")")
                 throw Error(Current, "Unexpected delimiter after a brush plane.");
             Take();
+        }
+        Vector3 normal = face.Normal;
+        if (!BrushGeometry.IsFinite(normal) || normal == Vector3.Zero)
+        {
+            _skippedFaceLines?.Add(start.Line);
+            return null;
         }
         face.Projection = ThroughNextToken(projectionStart);
         return face;
@@ -280,9 +295,26 @@ internal sealed class MapReader
     private string ThroughNextToken(int start) =>
         _source.AsSpan(start..(HasToken ? Current.Start : _source.Length)).TrimEnd().ToString();
 
-    private bool HasToken => _position < _tokens.Count;
+    // Primitive parsing rewinds to its opening token. Reuse that window for the next
+    // primitive instead of retaining tokens for the entire map.
+    private void DiscardConsumedTokens()
+    {
+        _tokens.RemoveRange(0, _position);
+        _position = 0;
+    }
+
+    private bool HasToken => _position < _tokens.Count || BufferNextToken();
+
+    private bool BufferNextToken()
+    {
+        if (!_scanner.TryRead(out MapToken token)) return false;
+        _tokens.Add(token);
+        _lastTokenLine = token.Line;
+        return true;
+    }
+
     private MapToken Current => HasToken ? _tokens[_position] :
-        throw new FormatException($"Line {(_tokens.Count == 0 ? 1 : _tokens[^1].Line)}: Unexpected end of map.");
+        throw new FormatException($"Line {_lastTokenLine}: Unexpected end of map.");
     private MapToken Take()
     {
         MapToken token = Current;

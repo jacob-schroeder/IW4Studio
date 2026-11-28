@@ -136,7 +136,8 @@ internal sealed class SceneGeometry
                 {
                     Vector3 p0 = surface.Vertices[a], p1 = surface.Vertices[b], p2 = surface.Vertices[c];
                     Vector3 cross = Vector3.Cross(p1 - p0, p2 - p0);
-                    if (cross.LengthSquared() <= 0.00000001f)
+                    float lengthSquared = cross.LengthSquared();
+                    if (!float.IsFinite(lengthSquared) || lengthSquared <= 0.00000001f)
                         continue;
                     Vector3 normal = Vector3.Normalize(cross);
                     byte sunIndex = stages?.SunIndexAt((p0 + p1 + p2) / 3) ?? (byte)1;
@@ -159,7 +160,7 @@ internal sealed class SceneGeometry
                         Vector4 color = surface.Colors[index];
                         Vector2 uv = surface.TextureCoordinates[index];
                         geometry.Triangles.Add(new SceneVertex(surface.Vertices[index],
-                            terrainNormals.At(surface, index, normal), uv, color, sunIndex));
+                            terrainNormals.At(surface, index, normal) ?? normal, uv, color, sunIndex));
                     }
                 }
                 if (transformPreview && selectedObjects.Contains(terrain))

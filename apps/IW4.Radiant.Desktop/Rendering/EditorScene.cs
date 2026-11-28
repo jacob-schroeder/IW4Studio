@@ -228,7 +228,7 @@ internal sealed class EditorScene(EditorSession session)
 
     internal (Vector3 Min, Vector3 Max)? Bounds(object item)
     {
-        if (item is MapTerrain terrain) return terrain.GetSurface().GetBounds();
+        if (item is MapTerrain terrain) return terrain.GetPickingSurface().GetBounds();
         if (item is not MapEntity entity) return SelectionGeometry.Bounds(item);
         if (entity.ClassName == "misc_prefab")
         {

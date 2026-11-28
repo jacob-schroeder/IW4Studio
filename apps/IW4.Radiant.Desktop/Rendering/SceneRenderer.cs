@@ -64,7 +64,10 @@ internal sealed class SceneRenderer
     private readonly Dictionary<string, MaterialSurfaceState> _surfaceStates = new(StringComparer.Ordinal);
     private readonly List<(string Material, int Start, Vector3 Center)> _transparentTriangles = [];
     private readonly List<(MapEntity Owner, string Material, int Start, Vector3 Center)> _physicsTransparentTriangles = [];
-    private readonly List<(MapEntity? Owner, string Material, int Start, Vector3 Center)> _sortedTransparentTriangles = [];
+    private readonly List<(MapEntity? Owner, string Material, int Start, int SortKey, float DistanceSquared)> _sortedTransparentTriangles = [];
+    private readonly List<(int Start, int End)> _visibleTransparentRanges = [];
+    private readonly Dictionary<string, uint> _passTextures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MaterialSource?> _passMaterials = new(StringComparer.Ordinal);
     private readonly SceneMaterialTextures _materialTextures = new();
     private readonly SceneLighting _lighting = new();
     private readonly SceneShadows _shadows = new();
@@ -1550,7 +1553,18 @@ internal sealed class SceneRenderer
         bool previewAlpha, Vector3 eye, Matrix4x4 viewProjection, bool transparent, bool capture = false)
     {
         if (previewLighting) _sunlight.Bind(gl, _lineTexture);
-        var textures = new Dictionary<string, uint>(StringComparer.Ordinal);
+        _passTextures.Clear();
+        _passMaterials.Clear();
+        _visibleTransparentRanges.Clear();
+        MaterialSource? SourceFor(string material)
+        {
+            if (!_passMaterials.TryGetValue(material, out MaterialSource? source))
+            {
+                source = resolveMaterial?.Invoke(material);
+                _passMaterials.Add(material, source);
+            }
+            return source;
+        }
         MapEntity? drawnOwner = null;
         void UseOwner(MapEntity? owner)
         {
@@ -1562,11 +1576,11 @@ internal sealed class SceneRenderer
         {
             if (batch.Owner is { } owner && (capture || !_physicsVisible.Contains(owner))) continue;
             MaterialSurfaceState state = _surfaceStates[batch.Material];
-            MaterialSource? source = resolveMaterial?.Invoke(batch.Material);
-            bool water = PreviewWater && source?.IsWater == true &&
-                (_compiledPreview is null || IsSupportedCompiledWater(source));
             bool drawTransparent = previewAlpha && (state.IsBlended || !state.DepthWrite);
             if (drawTransparent != transparent) continue;
+            MaterialSource? source = SourceFor(batch.Material);
+            bool water = PreviewWater && source?.IsWater == true &&
+                (_compiledPreview is null || IsSupportedCompiledWater(source));
             if (capture && water) continue;
             // Water can move beyond its resting bounds. Editable model batches omit cached bounds
             // while their vertices can change; other batches retain normal offscreen culling.
@@ -1586,7 +1600,9 @@ internal sealed class SceneRenderer
             }
             if (transparent)
             {
-                textures.TryAdd(batch.Material, texture);
+                _passTextures.TryAdd(batch.Material, texture);
+                if (batch.Owner is null && batch.Count > 0)
+                    _visibleTransparentRanges.Add((batch.Start, batch.Start + batch.Count));
                 continue;
             }
             SceneMaterialDrawing.Apply(gl, previewAlpha ? state : OpaquePreview(state),
@@ -1623,30 +1639,41 @@ internal sealed class SceneRenderer
             MapEntity? activeOwner = null;
             UseOwner(null);
             _sortedTransparentTriangles.Clear();
-            foreach (var triangle in _transparentTriangles)
-                if (textures.ContainsKey(triangle.Material) && (capture || !IsHiddenDestructibleTriangle(triangle.Start)))
-                    _sortedTransparentTriangles.Add((null, triangle.Material, triangle.Start, triangle.Center));
+            // A visible batch can share its material with offscreen batches; retain only triangles
+            // from batches that survived culling before sorting the transparent draw list.
+            // Both batches and their triangle entries follow the vertex buffer's ascending order.
+            int triangleIndex = 0;
+            foreach (var range in _visibleTransparentRanges)
+            {
+                while (triangleIndex < _transparentTriangles.Count &&
+                       _transparentTriangles[triangleIndex].Start < range.Start) triangleIndex++;
+                while (triangleIndex < _transparentTriangles.Count &&
+                       _transparentTriangles[triangleIndex].Start < range.End)
+                {
+                    var triangle = _transparentTriangles[triangleIndex++];
+                    if (capture || !IsHiddenDestructibleTriangle(triangle.Start))
+                        QueueTriangle(null, triangle.Material, triangle.Start, triangle.Center);
+                }
+            }
             if (!capture && _physicsTransforms is { } transforms)
                 foreach (var triangle in _physicsTransparentTriangles)
                     if (_physicsVisible.Contains(triangle.Owner) && transforms.TryGetValue(triangle.Owner, out Matrix4x4 matrix))
-                        _sortedTransparentTriangles.Add((triangle.Owner, triangle.Material, triangle.Start,
-                            Vector3.Transform(triangle.Center, matrix)));
-            _sortedTransparentTriangles.Sort((a, b) =>
+                        QueueTriangle(triangle.Owner, triangle.Material, triangle.Start, Vector3.Transform(triangle.Center, matrix));
+            _sortedTransparentTriangles.Sort(static (a, b) =>
             {
-                int materialOrder = _surfaceStates[a.Material].SortKey.CompareTo(_surfaceStates[b.Material].SortKey);
-                return materialOrder != 0 ? materialOrder :
-                    Vector3.DistanceSquared(eye, b.Center).CompareTo(Vector3.DistanceSquared(eye, a.Center));
+                int materialOrder = a.SortKey.CompareTo(b.SortKey);
+                return materialOrder != 0 ? materialOrder : b.DistanceSquared.CompareTo(a.DistanceSquared);
             });
             // Respect material sort keys, then order individual translucent triangles back to front.
             foreach (var triangle in _sortedTransparentTriangles)
             {
                 if (!waterDrawn &&
-                    _surfaceStates[triangle.Material].SortKey >= (int)WaterMaterialAuthoring.SurfaceSortKey)
+                    triangle.SortKey >= (int)WaterMaterialAuthoring.SurfaceSortKey)
                 {
                     DrawWater();
                     material = null;
                 }
-                if (!textures.TryGetValue(triangle.Material, out uint texture)) continue;
+                if (!_passTextures.TryGetValue(triangle.Material, out uint texture)) continue;
                 if (!ReferenceEquals(activeOwner, triangle.Owner))
                 {
                     UseOwner(triangle.Owner);
@@ -1654,7 +1681,7 @@ internal sealed class SceneRenderer
                 }
                 if (material != triangle.Material)
                 {
-                    MaterialSource? source = resolveMaterial?.Invoke(triangle.Material);
+                    MaterialSource? source = SourceFor(triangle.Material);
                     bool water = PreviewWater && source?.IsWater == true &&
                         (_compiledPreview is null || IsSupportedCompiledWater(source));
                     SceneMaterialDrawing.Apply(gl, _surfaceStates[triangle.Material], _alphaTestLocation, _premultiplyAlphaLocation, _ignoreVertexColorLocation);
@@ -1677,6 +1704,9 @@ internal sealed class SceneRenderer
             }
             if (!waterDrawn) DrawWater();
 
+            void QueueTriangle(MapEntity? owner, string name, int start, Vector3 center) =>
+                _sortedTransparentTriangles.Add((owner, name, start, _surfaceStates[name].SortKey, Vector3.DistanceSquared(eye, center)));
+
             void DrawWater()
             {
                 waterDrawn = true;
@@ -1686,12 +1716,12 @@ internal sealed class SceneRenderer
                 // Draw cached material/probe ranges after opaque ground and before decals/transparency.
                 foreach (var batch in _compiledPreview is null ? _surfaceBatches : _compiledWaterDrawBatches)
                 {
-                    if (!_waterMaterials.Contains(batch.Material) || !textures.TryGetValue(batch.Material, out uint texture)) continue;
+                    if (!_waterMaterials.Contains(batch.Material) || !_passTextures.TryGetValue(batch.Material, out uint texture)) continue;
                     SceneMaterialDrawing.Apply(gl, _surfaceStates[batch.Material],
                         _alphaTestLocation, _premultiplyAlphaLocation, _ignoreVertexColorLocation);
                     if (_compiledPreview is not null) gl.Uniform1(_ignoreVertexColorLocation, 0);
                     gl.BindTexture(TextureTarget.Texture2D, texture);
-                    BindMaterialPreview(gl, resolveMaterial?.Invoke(batch.Material));
+                    BindMaterialPreview(gl, SourceFor(batch.Material));
                     gl.Uniform1(_waterPreviewLocation, 1);
                     _water.Bind(gl, batch.Material);
                     gl.Uniform1(_litLocation, _compiledPreview is null && previewLighting ? 1 : 0);
@@ -2564,6 +2594,9 @@ internal sealed class SceneRenderer
         _physicsBounds.Clear();
         _physicsVisible.Clear();
         _surfaceStates.Clear();
+        _passMaterials.Clear();
+        _passTextures.Clear();
+        _visibleTransparentRanges.Clear();
         _transparentTriangles.Clear();
         _physicsTransparentTriangles.Clear();
         _sortedTransparentTriangles.Clear();

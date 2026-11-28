@@ -7,6 +7,31 @@ namespace IW4.Radiant.Desktop.Editing;
 
 internal static class SurfaceRaycast
 {
+    internal static bool RayBounds(Vector3 origin, Vector3 direction, (Vector3 Min, Vector3 Max) bounds)
+    {
+        // Leave roundoff around world-space bounds to the exact triangle predicate.
+        double enter = 0, exit = double.PositiveInfinity;
+        return Axis(origin.X, direction.X, bounds.Min.X, bounds.Max.X, ref enter, ref exit) &&
+            Axis(origin.Y, direction.Y, bounds.Min.Y, bounds.Max.Y, ref enter, ref exit) &&
+            Axis(origin.Z, direction.Z, bounds.Min.Z, bounds.Max.Z, ref enter, ref exit);
+
+        static bool Axis(float origin, float direction, float minimum, float maximum,
+            ref double enter, ref double exit)
+        {
+            const double roundoff = 8.0 / 8388608.0;
+            if (!float.IsFinite(origin) || !float.IsFinite(direction) ||
+                !float.IsFinite(minimum) || !float.IsFinite(maximum)) return true;
+            double padding = (Math.Abs((double)origin) +
+                Math.Max(Math.Abs((double)minimum), Math.Abs((double)maximum))) * roundoff;
+            double min = minimum - padding, max = maximum + padding;
+            if (direction == 0) return origin >= min && origin <= max;
+            double first = (min - origin) / direction, second = (max - origin) / direction;
+            enter = Math.Max(enter, Math.BitDecrement(Math.Min(first, second)));
+            exit = Math.Min(exit, Math.BitIncrement(Math.Max(first, second)));
+            return enter <= exit;
+        }
+    }
+
     internal static bool RayTriangle(Vector3 origin, Vector3 direction, Vector3 a, Vector3 b, Vector3 c,
         out float distance)
     {
@@ -52,18 +77,27 @@ internal static class SurfaceRaycast
         {
             if (excluded?.Contains(entity) == true) continue;
             foreach (var brush in entity.Brushes)
-            foreach (var polygon in brush.GetPolygons())
-                for (int index = 1; index < polygon.Vertices.Length - 1; index++)
-                    Consider(polygon.Vertices[0], polygon.Vertices[index], polygon.Vertices[index + 1], polygon.Face.Material);
+            {
+                if (!RayBounds(origin, direction, brush.GetBounds())) continue;
+                foreach (var polygon in brush.GetPolygons())
+                    for (int index = 1; index < polygon.Vertices.Length - 1; index++)
+                        Consider(polygon.Vertices[0], polygon.Vertices[index], polygon.Vertices[index + 1], polygon.Face.Material);
+            }
             foreach (var terrain in entity.Terrains)
             {
-                var surface = terrain.GetSurface();
+                if (terrain.IsCurve && !RayBounds(origin, direction, terrain.GetPickingBounds())) continue;
+                var surface = terrain.GetPickingSurface();
+                if (surface.Vertices.Length == 0 || !RayBounds(origin, direction, surface.GetBounds())) continue;
                 foreach (var (a, b, c) in surface.GetTriangles())
-                    Consider(surface.Vertices[a], surface.Vertices[b], surface.Vertices[c], surface.Material);
+                    Consider(surface.Vertices[a], surface.Vertices[b], surface.Vertices[c], terrain.Material);
             }
             if (includeModels && XModelGeometry.IsModel(entity) && resolveModel(entity.Properties["model"]) is { } model)
+            {
+                if (model.Document.Vertices.Count != 0 &&
+                    !RayBounds(origin, direction, XModelGeometry.EnclosingBounds(entity, model))) continue;
                 foreach (var triangle in XModelGeometry.GetTriangles(entity, model))
                     Consider(triangle.A.Position, triangle.B.Position, triangle.C.Position, triangle.Material);
+            }
         }
         normal = hitNormal;
         point = float.IsFinite(closest) ? origin + direction * closest : Vector3.Zero;
@@ -71,9 +105,9 @@ internal static class SurfaceRaycast
 
         void Consider(Vector3 a, Vector3 b, Vector3 c, string material)
         {
+            if (!RayTriangle(origin, direction, a, b, c, out float distance) || distance >= closest) return;
             if (ClipBrushMaterial.IsCollisionOnly(material)) return;
             if (resolveMaterial?.Invoke(material) is { IsSky: true }) return;
-            if (!RayTriangle(origin, direction, a, b, c, out float distance) || distance >= closest) return;
             Vector3 triangleNormal = Vector3.Normalize(Vector3.Cross(b - a, c - a));
             if (Vector3.Dot(triangleNormal, direction) > 0) triangleNormal = -triangleNormal;
             closest = distance;

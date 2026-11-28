@@ -34,11 +34,9 @@ internal sealed record MapEmitterScripts(
 
 internal static class MapEmitterScriptAuthoring
 {
-    internal static MapEmitterScripts? Create(MapDocument source, string sourcePath, string mapName,
-        List<MapScriptEntitySpan>? entitySpans = null)
+    internal static MapEmitterScripts? Create(MapDocument expanded, string mapName,
+        List<MapScriptEntitySpan>? entitySpans = null, IReadOnlyDictionary<MapEntity, int>? sourceIndices = null)
     {
-        Dictionary<MapEntity, int>? sourceIndices = entitySpans is null ? null : new();
-        MapDocument expanded = PrefabLibrary.ExpandForCompilation(source, sourcePath, sourceIndices);
         MapEntity[] markers = expanded.Entities.Where(entity => entity.ClassName == "fx_origin").ToArray();
         if (markers.Length == 0) return null;
         if (mapName.Length == 0 || mapName.Any(character =>

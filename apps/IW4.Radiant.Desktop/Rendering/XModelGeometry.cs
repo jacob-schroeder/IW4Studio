@@ -29,6 +29,14 @@ internal static class XModelGeometry
     internal static (Vector3 Min, Vector3 Max) Bounds(MapEntity entity, XModelSource source)
     {
         Matrix4x4 transform = Transform(entity);
+        if (transform.M12 == 0 && transform.M13 == 0 && transform.M21 == 0 && transform.M23 == 0 &&
+            transform.M31 == 0 && transform.M32 == 0 && source.Document.Vertices.Count != 0)
+        {
+            // With no axis mixing, the two local extrema give the exact world bounds.
+            var local = source.Bounds;
+            Vector3 a = Vector3.Transform(local.Min, transform), b = Vector3.Transform(local.Max, transform);
+            return (Vector3.Min(a, b), Vector3.Max(a, b));
+        }
         Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
         foreach (var vertex in source.Document.Vertices)
         {
@@ -38,6 +46,9 @@ internal static class XModelGeometry
         }
         return (min, max);
     }
+
+    internal static (Vector3 Min, Vector3 Max) EnclosingBounds(MapEntity entity, XModelSource source) =>
+        SceneRenderer.TransformBounds(source.Bounds, Transform(entity));
 
     internal static IEnumerable<(string Material, SceneVertex A, SceneVertex B, SceneVertex C)> GetTriangles(
         MapEntity entity, XModelSource source)

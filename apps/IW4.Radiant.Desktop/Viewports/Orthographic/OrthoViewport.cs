@@ -173,8 +173,8 @@ public sealed class OrthoViewport : Control
     {
         base.OnPointerMoved(e);
         _gestures.PointerMoved(e);
-        _drawing.HoverPosition = _gestures.IsActive ? null : e.GetPosition(this);
-        InvalidateVisual();
+        if (Session is not null && !_gestures.IsActive && _gestures.PointerInside &&
+            _drawing.HoverChanged(_gestures.CursorScreen)) InvalidateVisual();
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -196,8 +196,6 @@ public sealed class OrthoViewport : Control
     {
         base.OnPointerExited(e);
         _gestures.PointerExited();
-        _drawing.HoverPosition = null;
-        InvalidateVisual();
     }
 
     private void OnModelDragOver(object? sender, DragEventArgs e)

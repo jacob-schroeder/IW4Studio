@@ -5,6 +5,7 @@ namespace IW4.Radiant.Desktop.MapSource;
 internal sealed class MapBrush
 {
     private List<MapPolygon>? _polygons;
+    private (Vector3 Min, Vector3 Max)? _bounds;
     public List<MapFace> Faces { get; } = [];
     public List<string> Directives { get; } = [];
 
@@ -14,6 +15,7 @@ internal sealed class MapBrush
 
     public (Vector3 Min, Vector3 Max) GetBounds()
     {
+        if (_bounds is { } cached) return cached;
         Vector3 minimum = default, maximum = default;
         bool found = false;
         foreach (MapPolygon polygon in GetPolygons())
@@ -22,7 +24,8 @@ internal sealed class MapBrush
             if (!found) { minimum = maximum = vertex; found = true; }
             else { minimum = Vector3.Min(minimum, vertex); maximum = Vector3.Max(maximum, vertex); }
         }
-        return found ? (minimum, maximum) : (Vector3.Zero, Vector3.Zero);
+        _bounds = (minimum, maximum);
+        return (minimum, maximum);
     }
 
     public void Transform(Matrix4x4 matrix, bool textureLock)
@@ -56,6 +59,7 @@ internal sealed class MapBrush
         // The candidate's validated polygon vertices are already at the new position.
         // Rebind their face handles to the original brush, which remains selected.
         _polygons = candidate.GetPolygons().Select((polygon, index) => new MapPolygon(Faces[index], polygon.Vertices)).ToList();
+        _bounds = null;
     }
 
     public void Translate(Vector3 offset, bool textureLock = false) =>
@@ -84,6 +88,7 @@ internal sealed class MapBrush
         Faces.Clear();
         Faces.AddRange(validated.Faces);
         _polygons = null;
+        _bounds = null;
     }
 
     public MapBrush Clone()

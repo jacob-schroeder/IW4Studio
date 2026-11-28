@@ -50,9 +50,6 @@ internal static class MapBuildPipeline
         outputFolder = Path.GetFullPath(outputFolder);
         if (!Directory.Exists(outputFolder)) throw new DirectoryNotFoundException("Choose an existing output folder.");
         string mapName = Path.GetFileNameWithoutExtension(sourcePath);
-        MapEmitterScripts? emitters = MapEmitterScriptAuthoring.Create(document, sourcePath, mapName);
-        MapMovingLightScripts? movingLights = MapMovingLightScripts.Create(document, sourcePath, mapName);
-        MapFogScripts? fog = MapFogScripts.Create(document, mapName);
         if (string.IsNullOrWhiteSpace(emitterAssetDirectory) ||
             !Directory.Exists(emitterAssetDirectory))
             throw new DirectoryNotFoundException(
@@ -68,13 +65,27 @@ internal static class MapBuildPipeline
             progress.Report("Preparing build files…");
             string bspPath = Path.Combine(staging, mapName + ".d3dbsp");
             string fastFilePath = Path.Combine(staging, mapName + ".ff");
+            string savedSource = Path.Combine(staging, mapName + ".map");
+            MapDocument? prefabSnapshot = await Task.Run(() =>
+            {
+                progress.Report("Checking brushes, meshes and entities…");
+                MapCompiler.ValidateNavigableSource(document);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!document.Entities.Any(PrefabLibrary.IsPrefab)) return null;
+                MapDocument snapshot = MapFile.WriteSnapshot(document, savedSource, out _);
+                PrefabLibrary.ExpandInstances(snapshot, sourcePath);
+                return snapshot;
+            }, cancellationToken).ConfigureAwait(false);
+            MapDocument buildInputs = prefabSnapshot ?? document;
+            MapEmitterScripts? emitters = MapEmitterScriptAuthoring.Create(buildInputs, mapName);
+            MapMovingLightScripts? movingLights = MapMovingLightScripts.Create(buildInputs, mapName);
+            MapFogScripts? fog = MapFogScripts.Create(buildInputs, mapName);
             IReadOnlyDictionary<string, string> soundVariantPaths = emitters?.WriteSoundVariants(staging, emitterAssetDirectory)
                 ?? new Dictionary<string, string>(StringComparer.Ordinal);
             var mapRawFiles = new List<(string Name, string Path)>(emitters?.WriteTo(staging) ?? []);
             if (movingLights is not null) mapRawFiles.Add(movingLights.WriteTo(staging));
             if (fog is not null) mapRawFiles.Add(fog.WriteTo(staging));
-            var expanded = PrefabLibrary.ExpandForCompilation(document, sourcePath);
-            DestructiblePreset[] presets = expanded.Entities.Select(entity =>
+            DestructiblePreset[] presets = buildInputs.Entities.Select(entity =>
             {
                 DestructiblePresets.Validate(entity.Properties);
                 return DestructiblePresets.Find(entity.Properties);
@@ -89,20 +100,13 @@ internal static class MapBuildPipeline
                     if (!File.Exists(path)) path = Path.Combine(bootstrap, name);
                     mapRawFiles.Add((name, path));
                 }
-            string[] additionalModels = expanded.Entities
+            string[] additionalModels = buildInputs.Entities
                 .Where(entity => entity.ClassName is "script_model" or "misc_turret")
                 .Select(entity => entity.Properties["model"]).Concat(presets.SelectMany(preset => preset.ModelNames))
                 .Distinct(StringComparer.Ordinal).ToArray();
-            var dependencies = CreateDependencyRequest(expanded, sourcePath, emitterAssetDirectory, bootstrap,
+            var dependencies = CreateDependencyRequest(buildInputs, sourcePath, emitterAssetDirectory, bootstrap,
                 emitters, presets, additionalModels, mapRawFiles, soundVariantPaths, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            string savedSource = Path.Combine(staging, mapName + ".map");
-            await Task.Run(() =>
-            {
-                progress.Report("Checking brushes, meshes and entities…");
-                MapCompiler.ValidateNavigableSource(document);
-                MapFile.Write(document, savedSource);
-            }, cancellationToken);
             using var buildCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             Task<FastFilePreparedSources> preflight = Task.Run(() =>
             {
@@ -115,16 +119,18 @@ internal static class MapBuildPipeline
                 try
                 {
                     progress.Report("Compiling geometry and lighting…");
-                    MapDocument snapshot = MapFile.Read(savedSource);
-                    MapDocument expandedSnapshot = PrefabLibrary.ExpandForCompilation(snapshot, sourcePath);
-                    string? cacheKey = MapBspBuildCache.CreateKey(expandedSnapshot, assetName, materials, models,
-                        buildCancellation.Token);
+                    // With no prefabs, dependency preflight can run while we write and parse the build source.
+                    string? serializedExpandedMap = null;
+                    MapDocument snapshot = prefabSnapshot ?? MapFile.WriteSnapshot(document, savedSource, out serializedExpandedMap);
+                    string? cacheKey = MapBspBuildCache.CreateKey(snapshot, assetName, materials, models,
+                        buildCancellation.Token, serializedExpandedMap);
                     if (cacheKey is not null && MapBspBuildCache.TryRestore(cacheKey, bspPath, buildCancellation.Token))
                         progress.Report("Reused unchanged compiled geometry and lighting.");
                     else
                     {
-                        var bsp = MapCompiler.Compile(snapshot, assetName, materials, models,
-                            buildCancellation.Token, sourcePath, progress);
+                        progress.Report("Preparing materials…");
+                        var bsp = MapCompiler.CompileExpanded(snapshot, assetName, materials, models,
+                            buildCancellation.Token, progress);
                         buildCancellation.Token.ThrowIfCancellationRequested();
                         progress.Report("Writing compiled BSP…");
                         bsp.Write(bspPath);
@@ -205,7 +211,7 @@ internal static class MapBuildPipeline
             XAnimNames = presets.SelectMany(preset => preset.AnimationNames).Distinct(StringComparer.Ordinal).ToArray(),
             RawFilePaths = rawFiles.ToDictionary(file => file.Name, file => Path.GetFullPath(file.Path), StringComparer.Ordinal),
             SoundDefinitionPaths = soundVariants,
-            WorldProperties = document.World.Properties,
+            WorldProperties = new Dictionary<string, string>(document.World.Properties, StringComparer.Ordinal),
             AuthoredWaterNames = materialNames.Where(WaterMaterialAuthoring.IsAuthoredMaterialName).ToArray(),
             TurretWeaponNames = document.Entities.Where(entity => entity.ClassName == "misc_turret")
                 .Select(entity => entity.Properties["weaponinfo"]).Distinct(StringComparer.Ordinal).ToArray(),

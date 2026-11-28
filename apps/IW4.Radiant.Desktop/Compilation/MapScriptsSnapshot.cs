@@ -27,10 +27,11 @@ internal sealed record MapScriptsSnapshot(string MapName, IReadOnlyList<MapScrip
             throw new InvalidDataException("A map with generated scripts needs a filename containing only letters, numbers, and underscores.");
 
         var entitySpans = new List<MapScriptEntitySpan>();
-        MapEmitterScripts? emitters = MapEmitterScriptAuthoring.Create(document, sourcePath, mapName, entitySpans);
-        MapMovingLightScripts? movingLights = MapMovingLightScripts.Create(document, sourcePath, mapName, entitySpans);
+        var sourceIndices = new Dictionary<MapEntity, int>();
+        MapDocument expanded = PrefabLibrary.ExpandForReading(document, sourcePath, sourceIndices);
+        MapEmitterScripts? emitters = MapEmitterScriptAuthoring.Create(expanded, mapName, entitySpans, sourceIndices);
+        MapMovingLightScripts? movingLights = MapMovingLightScripts.Create(expanded, mapName, entitySpans, sourceIndices);
         MapFogScripts? fog = MapFogScripts.Create(document, mapName);
-        MapDocument expanded = PrefabLibrary.ExpandForCompilation(document, sourcePath);
         DestructiblePreset[] destructibles = expanded.Entities.Select(entity =>
         {
             DestructiblePresets.Validate(entity.Properties);

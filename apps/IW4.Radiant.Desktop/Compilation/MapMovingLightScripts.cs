@@ -8,11 +8,9 @@ namespace IW4.Radiant.Desktop.Compilation;
 
 internal sealed record MapMovingLightScripts(string Name, string Source)
 {
-    internal static MapMovingLightScripts? Create(MapDocument source, string sourcePath, string mapName,
-        List<MapScriptEntitySpan>? entitySpans = null)
+    internal static MapMovingLightScripts? Create(MapDocument expanded, string mapName,
+        List<MapScriptEntitySpan>? entitySpans = null, IReadOnlyDictionary<MapEntity, int>? sourceIndices = null)
     {
-        Dictionary<MapEntity, int>? sourceIndices = entitySpans is null ? null : new();
-        MapDocument expanded = PrefabLibrary.ExpandForCompilation(source, sourcePath, sourceIndices);
         MovingLight[] lights = Enumerate(expanded).ToArray();
         if (lights.Length == 0) return null;
         if (mapName.Length == 0 || mapName.Any(character =>

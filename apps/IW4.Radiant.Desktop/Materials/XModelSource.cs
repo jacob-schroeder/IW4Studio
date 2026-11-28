@@ -15,6 +15,7 @@ internal sealed class XModelSource
     private const int MaximumIndexedCollisionVertices = 20_000;
     private const int MaximumCollisionTrianglesPerGroup = 40_000;
     private readonly Lazy<XModelExportDocument> _document;
+    private readonly Lazy<(Vector3 Min, Vector3 Max)> _bounds;
     private readonly string? _sourceRoot;
 
     internal XModelSource(string name, string sourcePath, Action<XModelExportDocument>? loaded = null,
@@ -23,6 +24,7 @@ internal sealed class XModelSource
         Name = name;
         SourcePath = sourcePath;
         _sourceRoot = sourceRoot;
+        _bounds = new(CalculateBounds);
         _document = new Lazy<XModelExportDocument>(() =>
         {
             var document = Read(sourcePath);
@@ -37,6 +39,7 @@ internal sealed class XModelSource
         Name = name;
         SourcePath = string.Empty;
         _document = new Lazy<XModelExportDocument>(() => document);
+        _bounds = new(CalculateBounds);
     }
 
     internal string Name { get; }
@@ -124,14 +127,19 @@ internal sealed class XModelSource
         return parts.ToArray();
     }
 
-    internal (Vector3 Min, Vector3 Max) Bounds
+    internal (Vector3 Min, Vector3 Max) Bounds => _bounds.Value;
+
+    private (Vector3 Min, Vector3 Max) CalculateBounds()
     {
-        get
+        var vertices = Document.Vertices;
+        Vector3 min = vertices.First().Position, max = min;
+        for (int i = 1; i < vertices.Count; i++)
         {
-            var vertices = Document.Vertices;
-            return (vertices.Select(vertex => vertex.Position).Aggregate(Vector3.Min),
-                vertices.Select(vertex => vertex.Position).Aggregate(Vector3.Max));
+            Vector3 position = vertices[i].Position;
+            min = Vector3.Min(min, position);
+            max = Vector3.Max(max, position);
         }
+        return (min, max);
     }
 
     private static XModelExportDocument Read(string path)

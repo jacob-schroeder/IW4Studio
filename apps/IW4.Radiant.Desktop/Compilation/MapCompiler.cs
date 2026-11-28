@@ -81,7 +81,14 @@ internal static class MapCompiler
         CancellationToken cancellationToken = default, string? sourcePath = null, IProgress<string>? progress = null)
     {
         progress?.Report("Preparing prefabs and materials…");
-        document = PrefabLibrary.ExpandForCompilation(document, sourcePath);
+        return CompileExpanded(PrefabLibrary.ExpandForCompilation(document, sourcePath), assetName,
+            materials, models, cancellationToken, progress);
+    }
+
+    internal static D3dbspFile CompileExpanded(MapDocument document, string assetName,
+        IReadOnlyDictionary<string, MaterialSource> materials, IReadOnlyDictionary<string, XModelSource> models,
+        CancellationToken cancellationToken, IProgress<string>? progress)
+    {
         if (!MapFogProperties.TryRead(document.World, out _, out string? fogError))
             throw new InvalidDataException(fogError);
         foreach (MapEntity group in document.Entities.Where(entity => entity.ClassName == "func_group").ToArray())

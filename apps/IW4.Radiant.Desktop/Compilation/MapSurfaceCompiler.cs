@@ -153,7 +153,8 @@ internal static class MapSurfaceCompiler
                 throw new InvalidDataException($"Terrain '{terrain.Material}' has a degenerate texture projection. Give the triangle distinct texture coordinates.");
             Vector3 tangent = (edgeU * uvV.Y - edgeV * uvU.Y) / determinant;
             Vector3 binormal = (edgeV * uvU.X - edgeU * uvV.X) / determinant;
-            Vector3[] normals = indices.Select(index => terrainNormals.At(terrain, index, normal)).ToArray();
+            Vector3[] normals = indices.Select(index => terrainNormals.At(terrain, index, normal)
+                ?? throw new InvalidDataException("Terrain has opposing normals. Split the mesh at the hard edge.")).ToArray();
             surfaces.Add(new(terrain.Material, indices.Select(index => terrain.Vertices[index]).ToArray(), normal, normals,
                 normals.Select(n => Unit(tangent - n * Vector3.Dot(tangent, n))).ToArray(),
                 normals.Select(n => Unit(binormal - n * Vector3.Dot(binormal, n))).ToArray(),

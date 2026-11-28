@@ -4,6 +4,15 @@ namespace IW4.Radiant.Desktop.MapSource;
 
 internal sealed class MapTerrain
 {
+    private PickingCache? _pickingCache;
+
+    private sealed class PickingCache(int width, int height, Vector3[] controls, MapTerrain surface)
+    {
+        internal readonly int Width = width, Height = height;
+        internal readonly Vector3[] Controls = controls;
+        internal readonly MapTerrain Surface = surface;
+    }
+
     // Native iwmap curves share the mesh attributes, but the vertices are quadratic control points.
     public bool IsCurve { get; set; }
     public string Material { get; set; } = "";
@@ -22,6 +31,27 @@ internal sealed class MapTerrain
     public int[] EdgeFlags { get; set; } = [];
 
     public MapTerrain GetSurface() => IsCurve ? PatchGeometry.Evaluate(this) : this;
+
+    // Vertex editing writes directly into the control array during a drag.
+    internal MapTerrain GetPickingSurface()
+    {
+        if (!IsCurve) return this;
+        if (_pickingCache is { } cached && cached.Width == Width && cached.Height == Height &&
+            cached.Controls.AsSpan().SequenceEqual(Vertices)) return cached.Surface;
+        MapTerrain surface = PatchGeometry.EvaluatePositions(this);
+        _pickingCache = new PickingCache(Width, Height, (Vector3[])Vertices.Clone(), surface);
+        return surface;
+    }
+
+    internal (Vector3 Min, Vector3 Max) GetPickingBounds()
+    {
+        var (min, max) = GetBounds();
+        if (!IsCurve) return (min, max);
+        // Quadratic patch points lie in the control hull. Leave room for float
+        // evaluation roundoff before using it to reject a ray or screen query.
+        Vector3 padding = (Vector3.Abs(min) + Vector3.Abs(max) + Vector3.One) * (8f / 8388608f);
+        return (min - padding, max + padding);
+    }
 
     public IEnumerable<(int A, int B, int C)> GetTriangles()
     {
@@ -42,8 +72,16 @@ internal sealed class MapTerrain
         }
     }
 
-    public (Vector3 Min, Vector3 Max) GetBounds() =>
-        (Vertices.Aggregate(Vector3.Min), Vertices.Aggregate(Vector3.Max));
+    public (Vector3 Min, Vector3 Max) GetBounds()
+    {
+        Vector3 min = Vertices.First(), max = min;
+        foreach (Vector3 vertex in Vertices.AsSpan(1))
+        {
+            min = Vector3.Min(min, vertex);
+            max = Vector3.Max(max, vertex);
+        }
+        return (min, max);
+    }
 
     public void Translate(Vector3 offset)
     {

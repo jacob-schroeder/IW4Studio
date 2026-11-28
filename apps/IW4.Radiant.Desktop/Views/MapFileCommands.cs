@@ -58,13 +58,20 @@ internal sealed class MapFileCommands
         try
         {
             _dialogs.SetBusy(true);
-            var document = await Task.Run(() => MapFile.Read(path));
+            var skippedFaceLines = new List<int>();
+            var document = await Task.Run(() => MapFile.Read(path, skippedFaceLines));
             _session.Replace(document, path);
             _clearLeakPath();
             _frameAll();
             int preserved = document.Entities.Sum(entity => entity.PreservedPrimitives.Count);
-            _setStatus($"Opened {Path.GetFileName(path)}." + (preserved > 0
-                ? $" {preserved} unsupported primitives are preserved on save and are not displayed." : ""));
+            string status = $"Opened {Path.GetFileName(path)}.";
+            if (skippedFaceLines.Count == 1)
+                status += $" Skipped a degenerate brush face on line {skippedFaceLines[0]}.";
+            else if (skippedFaceLines.Count > 1)
+                status += $" Skipped {skippedFaceLines.Count} degenerate brush faces, starting on line {skippedFaceLines[0]}.";
+            if (preserved > 0)
+                status += $" {preserved} unsupported primitives are preserved on save and are not displayed.";
+            _setStatus(status);
         }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception)) { _dialogs.SetBusy(false); await _dialogs.MessageAsync("Cannot open map", exception.Message); }
         finally { _dialogs.SetBusy(false); }

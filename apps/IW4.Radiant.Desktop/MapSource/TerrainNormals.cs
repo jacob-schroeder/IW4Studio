@@ -22,12 +22,13 @@ internal sealed class TerrainNormals
         }
     }
 
-    internal Vector3 At(MapTerrain terrain, int index, Vector3 faceNormal)
+    internal Vector3? At(MapTerrain terrain, int index, Vector3 faceNormal)
     {
         if (terrain.Smoothing == "smoothing_hard") return faceNormal;
         Vector3 normal = smoothNormals[(terrain.Vertices[index], terrain.Material, terrain.Smoothing ?? "smoothing_smooth")];
-        return BrushGeometry.IsFinite(normal) && normal.LengthSquared() > 0.00000001f
+        float lengthSquared = normal.LengthSquared();
+        return float.IsFinite(lengthSquared) && lengthSquared > 0.00000001f
             ? Vector3.Normalize(normal)
-            : throw new InvalidDataException("Terrain has opposing normals or a degenerate tangent. Split the mesh at the hard edge.");
+            : null;
     }
 }
