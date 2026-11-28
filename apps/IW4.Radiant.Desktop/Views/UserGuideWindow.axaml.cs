@@ -8,7 +8,7 @@ using IW4.Radiant.Desktop.Views.UserGuide;
 
 namespace IW4.Radiant.Desktop.Views;
 
-public partial class UserGuideWindow : Window
+internal partial class UserGuideWindow : Window
 {
     private readonly GuideLibrary _library;
     private readonly GuideProgress _progress;

@@ -14,7 +14,7 @@ using IW4.Radiant.Desktop.MapSource;
 
 namespace IW4.Radiant.Desktop.Views;
 
-public partial class MapScriptsWindow : Window
+internal partial class MapScriptsWindow : Window
 {
     private static readonly IBrush KeywordBrush = Brush.Parse("#C4A1EE");
     private static readonly IBrush StringBrush = Brush.Parse("#9ACA9E");

@@ -1,7 +1,8 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:guide="clr-namespace:IW4.Radiant.Desktop.Views.UserGuide"
         xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
-        x:Class="IW4.Radiant.Desktop.Views.UserGuideWindow" Title="IW4Radiant · User Guide"
+        x:Class="IW4.Radiant.Desktop.Views.UserGuideWindow" x:ClassModifier="internal"
+        Title="IW4Radiant · User Guide"
         Width="1080" Height="820" MinWidth="780" MinHeight="540"
         Background="#22252A" Foreground="#E6E9EE" FontSize="13" WindowStartupLocation="CenterOwner">
   <Window.Styles>
