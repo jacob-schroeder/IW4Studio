@@ -1,3 +1,4 @@
+using IW4.Formats.SourceFormat.Image;
 using System.Buffers.Binary;
 using IW4.Game.Assets.Image;
 using MapConverter.Game.IW3.PC.Images;
@@ -12,7 +13,7 @@ internal sealed class Iw3Ps3ImageLibrary(string ownedNamePrefix)
         new(StringComparer.Ordinal);
     private readonly Dictionary<(string Path, int RootOffset), (byte[] Root, ReadOnlyMemory<byte> Payload)>
         _sourcesByLocation = [];
-    private readonly Dictionary<string, Iw3Iwi6StreamedImageCompilation> _compiled = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Iwi6NativeImageCompilation> _compiled = new(StringComparer.Ordinal);
     private readonly HashSet<GfxImageAsset> _convertedReflectionProbes = new(ReferenceEqualityComparer.Instance);
 
     internal void AddFastFile(string path, CancellationToken token)
@@ -100,7 +101,7 @@ internal sealed class Iw3Ps3ImageLibrary(string ownedNamePrefix)
         return image.Image;
     }
 
-    internal IReadOnlyList<Iw3Iwi6StreamedImageCompilation> Compiled => _compiled.Values.ToArray();
+    internal IReadOnlyList<Iwi6NativeImageCompilation> Compiled => _compiled.Values.ToArray();
 
     internal void FoldWorldReflectionProbe(GfxImageAsset image)
     {
@@ -114,7 +115,7 @@ internal sealed class Iw3Ps3ImageLibrary(string ownedNamePrefix)
         _convertedReflectionProbes.Add(image);
     }
 
-    internal static Iw3Iwi6StreamedImageCompilation Compile(
+    internal static Iwi6NativeImageCompilation Compile(
         string name, ReadOnlySpan<byte> root, ReadOnlyMemory<byte> payload)
     {
         byte format = root[4];
@@ -124,7 +125,7 @@ internal sealed class Iw3Ps3ImageLibrary(string ownedNamePrefix)
         ushort depth = BinaryPrimitives.ReadUInt16BigEndian(root[16..]);
         if (root[7] == 0 && root[6] == 2 && depth == 1 && root[0x2a] == 3 &&
             remap == 0x0001aae4 && format is 0x85 or 0x86 or 0x87 or 0x88)
-            return Iw3Iwi6StreamedImageCompiler.CompileTopLevelFirstPs3Payload(name, format,
+            return Iwi6NativeImageCompiler.CompileTopLevelFirstPs3Payload(name, format,
                 root[5], width, height, payload, TextureSemantic.TwoDimensional, useSrgbReads: false);
         return new(ImageRules.ResidentImage(name, root, payload, useSrgbReads: false), []);
     }

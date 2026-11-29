@@ -1,3 +1,4 @@
+using IW4.Formats.SourceFormat.Image;
 using IW4.Game.Assets.Image;
 using MapConverter.Game.IW3.PC.Readers;
 
@@ -17,7 +18,7 @@ internal static class Iw3IwdImageCompiler
         StringComparer.OrdinalIgnoreCase;
 
     internal static IReadOnlyList<(
-        Iw3Iwi6StreamedImageCompilation Compilation,
+        Iwi6NativeImageCompilation Compilation,
         IReadOnlyList<string> Sources)> Compile(
         IReadOnlyList<string> iwdPaths,
         IEnumerable<Iw3IwdImageRequest> requests)
@@ -30,7 +31,7 @@ internal static class Iw3IwdImageCompiler
             iwdPaths, orderedRequests.Select(request => request.ImageName));
 
         var compiledImages = new List<(
-            Iw3Iwi6StreamedImageCompilation Compilation,
+            Iwi6NativeImageCompilation Compilation,
             IReadOnlyList<string> Sources)>(resolvedImages.Count);
         foreach (Iw3IwdImageRequest request in orderedRequests)
         {
@@ -39,7 +40,7 @@ internal static class Iw3IwdImageCompiler
 
             try
             {
-                Iw3Iwi6StreamedImageCompilation compilation = Iw3Iwi6StreamedImageCompiler.Compile(
+                Iwi6NativeImageCompilation compilation = Iwi6NativeImageCompiler.Compile(
                     request.ImageName,
                     resolvedImage.Bytes,
                     request.Semantic,

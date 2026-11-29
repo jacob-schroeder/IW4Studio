@@ -16,11 +16,11 @@
       "steps": [
         {
           "title": "Choose output",
-          "text": "Choose Build → Build .d3dbsp and select a local filename ending in .d3dbsp."
+          "text": "Choose Build → Compile BSP (.d3dbsp)… and select a local filename ending in .d3dbsp."
         },
         {
           "title": "Read build progress",
-          "text": "The build window compiles a copy of the current map. Review its log and game-mode summary; if it identifies an object, choose Show in map to select and frame it."
+          "text": "The build window compiles a copy of the current map. If it reports missing map setup or unsupported world materials, close the window and open Problems and output. Use the action beside each issue, then build again."
         },
         {
           "title": "Preview the result",

@@ -1,13 +1,33 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:IW4.Radiant.Desktop.Views"
+        xmlns:themes="using:IW4.Studio.Desktop.Themes"
         xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
         x:Class="IW4.Radiant.Desktop.Views.MainWindow"
-        Title="Iw4Radiant"
+        Title="IW4 Radiant" Classes="radiantWorkspace"
         Width="1500" Height="980" MinWidth="640" MinHeight="720"
-        Background="#202226" FontSize="12">
-    <Grid RowDefinitions="Auto,Auto,*,Auto">
-        <Menu x:Name="EditorMenu" Grid.Row="0" Background="#202225">
+        WindowDecorationsTheme="{StaticResource StudioWindowDecorations}"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="44"
+        Background="{DynamicResource StudioWindowGradientBrush}" FontSize="12">
+    <Grid RowDefinitions="44,Auto,Auto,*" Margin="{Binding $parent[Window].OffScreenMargin}">
+        <Border x:Name="LightGreenWash" Grid.RowSpan="4" Background="{DynamicResource StudioBackgroundBrush}"
+                Opacity="0.28" IsHitTestVisible="False" IsVisible="False" />
+        <Border Classes="studioTitleBar" Background="Transparent" WindowDecorationProperties.ElementRole="TitleBar">
+            <Grid ColumnDefinitions="34,Auto,Auto,*" ColumnSpacing="7" VerticalAlignment="Center" IsHitTestVisible="False">
+                <PathIcon Width="34" Height="14" VerticalAlignment="Center" Foreground="{DynamicResource StudioTextBrush}"
+                          AutomationProperties.Name="IW4"
+                          Data="M18,11 L20,5 Q22,0 27,0 L44,0 L41,6 Q39,11 34,11 Z
+                                M0,50 L14,19 Q16,15 21,15 L37,15 L24,45 Q22,50 18,50 Z
+                                M25,50 L39,20 Q41,15 46,15 L60,15 L48,43 L54,43 L65,20 Q67,15 72,15 L86,15 L74,43 L80,43 L91,20 Q93,15 98,15 L111,15 L98,45 Q96,50 91,50 Z
+                                M103,36 L135,13 L155,13 L145,36 L152,36 L148,44 L141,44 L137,52 L124,52 L128,44 L101,44 Z
+                                M119,36 L131,36 L137,23 Z" />
+                <TextBlock Grid.Column="1" Text="Radiant" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="/" Opacity="0.6" VerticalAlignment="Center" />
+                <TextBlock x:Name="DocumentCaption" Grid.Column="3" FontSize="13" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </Border>
+        <Menu x:Name="EditorMenu" Grid.Row="1" Background="Transparent">
             <MenuItem Header="_File">
                 <MenuItem Header="_New map" Click="New_Click" InputGesture="Ctrl+N" />
                 <MenuItem Header="_Open .map…" Click="Open_Click" InputGesture="Ctrl+O" />
@@ -21,8 +41,8 @@
                 <MenuItem x:Name="UndoMenu" Header="_Undo" Click="Undo_Click" InputGesture="Ctrl+Z" />
                 <MenuItem x:Name="RedoMenu" Header="_Redo" Click="Redo_Click" InputGesture="Ctrl+Y" />
                 <Separator />
-                <MenuItem Header="_Duplicate selection" Click="Duplicate_Click" InputGesture="Space" />
-                <MenuItem Header="_Delete selection" Click="Delete_Click" InputGesture="Delete" />
+                <MenuItem x:Name="DuplicateMenu" Header="_Duplicate selection" Click="Duplicate_Click" InputGesture="Space" />
+                <MenuItem x:Name="DeleteMenu" Header="_Delete selection" Click="Delete_Click" InputGesture="Delete" />
             </MenuItem>
             <MenuItem Header="_Modify">
                 <MenuItem Header="Flip selection">
@@ -64,8 +84,20 @@
                 </MenuItem>
             </MenuItem>
             <MenuItem Header="_View">
-                <MenuItem Header="Two views" Click="TwoViews_Click" />
-                <MenuItem Header="Four views" Click="FourViewsMenu_Click" />
+                <MenuItem Header="_Workspace">
+                    <MenuItem x:Name="SimpleWorkspaceMenu" Header="Simple" Tag="Simple" ToggleType="Radio" GroupName="Workspace" Click="WorkspacePreset_Click" />
+                    <MenuItem x:Name="Cod4WorkspaceMenu" Header="CoD4 Style" Tag="Cod4Style" ToggleType="Radio" GroupName="Workspace" Click="WorkspacePreset_Click" />
+                    <MenuItem x:Name="AdvancedWorkspaceMenu" Header="Advanced" Tag="Advanced" ToggleType="Radio" GroupName="Workspace" Click="WorkspacePreset_Click" />
+                </MenuItem>
+                <MenuItem x:Name="ThemeMenu" Header="_Theme">
+                    <MenuItem Header="Dark Green" Tag="{x:Static themes:ThemeMode.Dark}" ToggleType="Radio" GroupName="Theme" Click="Theme_Click" />
+                    <MenuItem Header="Light Green" Tag="{x:Static themes:ThemeMode.Light}" ToggleType="Radio" GroupName="Theme" Click="Theme_Click" />
+                    <MenuItem Header="Dark Yellow" Tag="{x:Static themes:ThemeMode.DarkYellow}" ToggleType="Radio" GroupName="Theme" Click="Theme_Click" />
+                    <MenuItem Header="Light Yellow" Tag="{x:Static themes:ThemeMode.LightYellow}" ToggleType="Radio" GroupName="Theme" Click="Theme_Click" />
+                </MenuItem>
+                <Separator />
+                <MenuItem x:Name="TwoViewsMenu" Header="Two views" ToggleType="Radio" GroupName="ViewCount" Click="TwoViews_Click" />
+                <MenuItem x:Name="FourViewsMenu" Header="Four views" ToggleType="Radio" GroupName="ViewCount" Click="FourViewsMenu_Click" />
                 <MenuItem Header="Maximize / restore active view" Click="Maximize_Click" InputGesture="Ctrl+Space" />
                 <MenuItem Header="2D plane">
                     <MenuItem Header="Top · XY" Tag="Top" Click="Plane_Click" />
@@ -138,8 +170,9 @@
                 <MenuItem Header="_Controls" Click="Help_Click" />
             </MenuItem>
         </Menu>
-        <Border x:Name="EditorToolbar" Grid.Row="1" BorderBrush="#30343B" BorderThickness="0,0,0,1" Padding="6,4">
+        <Border x:Name="EditorToolbar" Grid.Row="2" Classes="workspaceSeparator" BorderThickness="0,0,0,1" Padding="6,4">
             <StackPanel>
+              <Grid ColumnDefinitions="*,Auto">
               <WrapPanel Orientation="Horizontal">
                <StackPanel Classes="toolbarSection">
                 <TextBlock Text="Map" Classes="toolbarCaption" />
@@ -164,17 +197,44 @@
                 <Button x:Name="RedoToolbar" Classes="toolbarButton" Click="Redo_Click" ToolTip.Tip="Redo (Ctrl/Cmd+Y)" AutomationProperties.Name="Redo">
                     <materialIcons:MaterialIcon Kind="Redo" Width="16" Height="16" />
                 </Button>
-                <Button Classes="toolbarButton" Click="Duplicate_Click" ToolTip.Tip="Duplicate selection (Space)" AutomationProperties.Name="Duplicate selection">
+                <Button x:Name="DuplicateToolbar" Classes="toolbarButton detailedTools" Click="Duplicate_Click" ToolTip.Tip="Duplicate selection (Space)" AutomationProperties.Name="Duplicate selection">
                     <materialIcons:MaterialIcon Kind="ContentDuplicate" Width="16" Height="16" />
                 </Button>
-                <Button Classes="toolbarButton" Click="Delete_Click" ToolTip.Tip="Delete selection (Delete)" AutomationProperties.Name="Delete selection">
+                <Button x:Name="DeleteToolbar" Classes="toolbarButton detailedTools" Click="Delete_Click" ToolTip.Tip="Delete selection (Delete)" AutomationProperties.Name="Delete selection">
                     <materialIcons:MaterialIcon Kind="DeleteOutline" Width="16" Height="16" />
                 </Button>
                </StackPanel>
                </StackPanel>
-               <StackPanel Classes="toolbarSection">
+               <StackPanel x:Name="SimpleTools" Classes="toolbarSection">
+                 <StackPanel Classes="toolbarGroup" Spacing="2">
+                   <ToggleButton x:Name="SimpleSelectTool" Classes="workspaceTool" Click="SelectTool_Click" ToolTip.Tip="Select and transform objects (Esc)" AutomationProperties.Name="Select objects">
+                     <StackPanel Orientation="Horizontal" Spacing="5"><materialIcons:MaterialIcon Kind="CursorDefaultOutline" Width="15" Height="15" /><TextBlock Text="Select" /></StackPanel>
+                   </ToggleButton>
+                   <ToggleButton x:Name="SimpleBrushTool" Classes="workspaceTool" Click="BrushTool_Click" ToolTip.Tip="Draw brushes in a grid (Q)" AutomationProperties.Name="Draw brushes">
+                     <StackPanel Orientation="Horizontal" Spacing="5"><materialIcons:MaterialIcon Kind="CubeOutline" Width="15" Height="15" /><TextBlock Text="Brush" /></StackPanel>
+                   </ToggleButton>
+                   <DropDownButton x:Name="ToolPicker" Classes="workspaceCommand" Margin="4,0,0,0" AutomationProperties.Name="More editing tools" ToolTip.Tip="Face, vertex, clip, terrain and paint tools">
+                     <DropDownButton.Flyout>
+                       <MenuFlyout>
+                         <MenuItem Header="Face" Tag="Face" Click="PickTool_Click" />
+                         <MenuItem Header="Vertex" Tag="Vertex" Click="PickTool_Click" />
+                         <MenuItem Header="Clip" Tag="Clip" Click="PickTool_Click" />
+                         <Separator />
+                         <MenuItem Header="Terrain" Tag="Terrain" Click="PickTool_Click" />
+                         <MenuItem Header="Sculpt" Tag="Sculpt" Click="PickTool_Click" />
+                         <MenuItem Header="Paint models and prefabs" Click="ModelPainter_Click" />
+                         <MenuItem Header="Paint mist" Click="MistPainter_Click" />
+                       </MenuFlyout>
+                     </DropDownButton.Flyout>
+                   </DropDownButton>
+                 </StackPanel>
+               </StackPanel>
+               <StackPanel Classes="toolbarSection detailedTools">
                 <TextBlock Text="Tools" Classes="toolbarCaption" />
                 <StackPanel Classes="toolbarGroup">
+                <ToggleButton x:Name="SelectTool" Classes="toolbarButton" Click="SelectTool_Click" ToolTip.Tip="Select objects (Esc)" AutomationProperties.Name="Select objects">
+                    <materialIcons:MaterialIcon Kind="CursorDefaultOutline" Width="16" Height="16" />
+                </ToggleButton>
                 <ToggleButton x:Name="BrushTool" Classes="toolbarButton" Click="BrushTool_Click" ToolTip.Tip="Create brush (Q)" AutomationProperties.Name="Create brush">
                     <materialIcons:MaterialIcon Kind="Brush" Width="16" Height="16" />
                 </ToggleButton>
@@ -222,13 +282,13 @@
                <StackPanel Classes="toolbarSection">
                 <TextBlock Text="Transform / grid" Classes="toolbarCaption" />
                 <StackPanel Classes="toolbarGroup">
-                <TextBlock Text="Transform" VerticalAlignment="Center" Margin="0,0,6,0" />
-                <ComboBox x:Name="TransformCombo" Classes="toolbarCombo" Width="98" SelectionChanged="TransformMode_Changed" />
+                <TextBlock Text="Transform" Classes="detailedTools" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ComboBox x:Name="TransformCombo" AutomationProperties.Name="Transform mode" Classes="toolbarCombo" Width="98" SelectionChanged="TransformMode_Changed" />
                 <TextBlock Text="Grid" VerticalAlignment="Center" Margin="10,0,0,0" />
-                <ComboBox x:Name="GridCombo" Classes="toolbarCombo" Width="64" Margin="6,0,0,0" SelectionChanged="Grid_Changed" />
+                <ComboBox x:Name="GridCombo" AutomationProperties.Name="Grid spacing" Classes="toolbarCombo" Width="64" Margin="6,0,0,0" SelectionChanged="Grid_Changed" />
                </StackPanel>
                </StackPanel>
-               <StackPanel Classes="toolbarSection">
+               <StackPanel Classes="toolbarSection detailedTools">
                 <TextBlock Text="Frame" Classes="toolbarCaption" />
                 <StackPanel Classes="toolbarGroup">
                 <Button Classes="toolbarButton" Click="FrameAll_Click" ToolTip.Tip="Frame all views" AutomationProperties.Name="Frame all views">
@@ -239,7 +299,7 @@
                 </Button>
                </StackPanel>
                </StackPanel>
-               <StackPanel Classes="toolbarSection">
+               <StackPanel Classes="toolbarSection detailedTools">
                 <TextBlock Text="Panels" Classes="toolbarCaption" />
                 <StackPanel Classes="toolbarGroup">
                 <ToggleButton x:Name="MaterialsButton" Classes="toolbarButton" Click="Materials_Click" ToolTip.Tip="Show / hide asset browser" AutomationProperties.Name="Show asset browser">
@@ -262,7 +322,7 @@
                 </Button>
                </StackPanel>
                </StackPanel>
-               <StackPanel Classes="toolbarSection">
+               <StackPanel Classes="toolbarSection detailedTools">
                 <TextBlock Text="Build" Classes="toolbarCaption" />
                 <StackPanel Classes="toolbarGroup">
                 <Button Classes="toolbarButton" Click="Build_Click" ToolTip.Tip="Build PS3 map (.ff)" AutomationProperties.Name="Build PS3 map">
@@ -270,7 +330,7 @@
                 </Button>
                </StackPanel>
                </StackPanel>
-               <StackPanel Classes="toolbarSection">
+               <StackPanel Classes="toolbarSection detailedTools">
                 <TextBlock Text="Views" Classes="toolbarCaption" />
                 <StackPanel Classes="toolbarGroup">
                 <ToggleButton x:Name="FourViewsButton" Classes="toolbarButton" Click="FourViews_Click" ToolTip.Tip="Toggle two / four views" AutomationProperties.Name="Four views">
@@ -282,7 +342,38 @@
                </StackPanel>
                </StackPanel>
               </WrapPanel>
-              <WrapPanel Orientation="Horizontal">
+               <StackPanel x:Name="SimpleCommands" Grid.Column="1" Classes="toolbarSection">
+                 <StackPanel Classes="toolbarGroup" Spacing="4">
+                   <DropDownButton x:Name="VisibilityPicker" Classes="workspaceCommand" Content="Visibility" ToolTip.Tip="Choose which objects appear in the editor">
+                     <DropDownButton.Flyout>
+                       <MenuFlyout>
+                         <MenuItem x:Name="QuickBrushes" Header="Brushes" Tag="Brushes" ToggleType="CheckBox" Click="VisibilityCategory_Click" />
+                         <MenuItem x:Name="QuickPatches" Header="Terrain and patches" Tag="Patches" ToggleType="CheckBox" Click="VisibilityCategory_Click" />
+                         <MenuItem x:Name="QuickModels" Header="Models and prefabs" Tag="Models" ToggleType="CheckBox" Click="VisibilityCategory_Click" />
+                         <MenuItem x:Name="QuickEntities" Header="Entities" Tag="Entities" ToggleType="CheckBox" Click="VisibilityCategory_Click" />
+                         <Separator />
+                         <MenuItem Header="All filters…" Click="Filters_Click" />
+                         <MenuItem Header="Layers and hidden objects…" Click="Organization_Click" />
+                       </MenuFlyout>
+                     </DropDownButton.Flyout>
+                   </DropDownButton>
+                   <DropDownButton Classes="workspaceCommand" Content="Build">
+                     <DropDownButton.Flyout>
+                       <MenuFlyout>
+                         <MenuItem Header="Compile BSP (.d3dbsp)…" Click="BuildD3dbsp_Click" />
+                         <MenuItem Header="Build PS3 map (.ff)…" Click="Build_Click" />
+                         <Separator />
+                         <MenuItem Header="Preview last built .d3dbsp" Click="PreviewLastBsp_Click" />
+                         <MenuItem Header="Open .d3dbsp preview" Click="OpenBspPreview_Click" />
+                         <MenuItem Header="Problems and output" Click="Console_Click" />
+                       </MenuFlyout>
+                     </DropDownButton.Flyout>
+                   </DropDownButton>
+                   <TextBlock x:Name="AxisLockSummary" Classes="caption" VerticalAlignment="Center" Margin="6,0" ToolTip.Tip="Change movement axis locks in Modify" />
+                 </StackPanel>
+               </StackPanel>
+              </Grid>
+              <WrapPanel x:Name="DetailedCommands" Orientation="Horizontal">
                <StackPanel Classes="toolbarSection">
                 <TextBlock Text="Flip / rotate" Classes="toolbarCaption" />
                 <StackPanel Classes="toolbarGroup">
@@ -353,16 +444,17 @@
                </StackPanel>
               </WrapPanel>
               <Border x:Name="ToolOptions" Classes="toolOptionsBar" BorderThickness="0">
-              <StackPanel Orientation="Horizontal" Spacing="8">
+              <Grid>
                <TextBlock x:Name="PainterOptions" Text="Painter · Drag over camera surfaces to paint · Esc cancels a stroke"
                           Classes="caption" VerticalAlignment="Center" Margin="14,0,0,0" IsVisible="False" />
-               <StackPanel x:Name="CreationOptions" Orientation="Horizontal">
+               <WrapPanel x:Name="CreationOptions" Orientation="Horizontal">
                 <TextBlock Text="Base" VerticalAlignment="Center" Margin="8,0,4,0" />
-                <NumericUpDown x:Name="BaseValue" Width="90" Minimum="-65536" Maximum="65536" Value="0" Increment="16" FormatString="0.##" ValueChanged="ToolSettings_Changed" />
+                <NumericUpDown x:Name="BaseValue" AutomationProperties.Name="Creation base" Width="90" Minimum="-65536" Maximum="65536" Value="0" Increment="16" FormatString="0.##" ValueChanged="ToolSettings_Changed" />
                 <TextBlock Text="Depth" VerticalAlignment="Center" Margin="8,0,4,0" />
-                <NumericUpDown x:Name="DepthValue" Width="90" Minimum="0.25" Maximum="65536" Value="64" Increment="16" FormatString="0.##" ValueChanged="ToolSettings_Changed" />
-                <TextBlock x:Name="CreationHint" Text="Drag to preview · release to create · Esc cancels" Classes="caption" VerticalAlignment="Center" Margin="12,0,0,0" />
-               </StackPanel>
+                <NumericUpDown x:Name="DepthValue" AutomationProperties.Name="Creation depth" Width="90" Minimum="0.25" Maximum="65536" Value="64" Increment="16" FormatString="0.##" ValueChanged="ToolSettings_Changed" />
+                <Button x:Name="ChooseMaterialButton" Content="Choose material…" Click="ChooseMaterial_Click" Classes="panelAction" Margin="12,0,0,0" />
+                <TextBlock x:Name="CreationHint" TextWrapping="Wrap" Classes="caption" VerticalAlignment="Center" Margin="12,0,0,0" />
+               </WrapPanel>
                <StackPanel x:Name="ClipOptions" Orientation="Horizontal" Spacing="8">
                 <TextBlock Text="Clip" VerticalAlignment="Center" Margin="14,0,6,0" />
                 <ComboBox x:Name="ClipCombo" Width="125" MinHeight="30" SelectionChanged="ClipMode_Changed" />
@@ -370,43 +462,42 @@
                 <Button x:Name="CancelClipButton" Content="Cancel" Click="CancelClip_Click" />
                 <TextBlock x:Name="ClipHint" Classes="caption" VerticalAlignment="Center" Margin="8,0,0,0" />
                </StackPanel>
-              </StackPanel>
+              </Grid>
               </Border>
             </StackPanel>
         </Border>
-        <Grid Grid.Row="2" RowDefinitions="Auto,*">
-            <Border x:Name="CompiledPreviewBanner" Background="#283545" BorderBrush="#6588AB"
+        <Grid Grid.Row="3" RowDefinitions="Auto,*">
+            <Border x:Name="CompiledPreviewBanner" Background="{DynamicResource StudioInfoSurfaceBrush}" BorderBrush="{DynamicResource StudioInfoBorderBrush}"
                     BorderThickness="0,0,0,1" Padding="12,8" IsVisible="False">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <StackPanel Spacing="3">
-                        <TextBlock Text="COMPILED .d3dbsp PREVIEW · READ ONLY" FontWeight="Bold" Foreground="#DBECFF" />
-                        <TextBlock x:Name="CompiledPreviewState" TextWrapping="Wrap" Foreground="#FFDBA8" />
-                        <TextBlock x:Name="CompiledPreviewAssets" TextWrapping="Wrap" Foreground="#FFC2A5" />
+                        <TextBlock Text="COMPILED .d3dbsp PREVIEW · READ ONLY" FontWeight="Bold" Foreground="{DynamicResource StudioInfoBrush}" />
+                        <TextBlock x:Name="CompiledPreviewState" TextWrapping="Wrap" Foreground="{DynamicResource StudioWarningBrush}" />
+                        <TextBlock x:Name="CompiledPreviewAssets" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
                         <TextBlock Text="BSP surfaces with Radiant-encoded baked lighting, placed local XModels, local sky cubemaps and baked reflections on supported wc_water surfaces, including animated Radiant-authored ocean. Compiled model lighting, other material reflections and PS3 runtime shaders are not shown."
-                                   TextWrapping="Wrap" Foreground="#BACBDC" FontSize="11" />
+                                   TextWrapping="Wrap" Foreground="{DynamicResource StudioTextMutedBrush}" FontSize="11" />
                     </StackPanel>
                     <Button Grid.Column="1" Content="Return to source map" Click="ReturnToSource_Click"
                             VerticalAlignment="Center" AutomationProperties.Name="Return to editable source map" />
                 </Grid>
             </Border>
-            <Grid x:Name="EditorArea" Grid.Row="1" ColumnDefinitions="*,5,300">
-                <views:ViewportWorkspace x:Name="Workspace" />
-                <GridSplitter x:Name="InspectorSplitter" Grid.Column="1" ResizeDirection="Columns" />
-                <views:SelectionInspector x:Name="Inspector" Grid.Column="2" />
-            </Grid>
+            <views:ViewportWorkspace x:Name="Workspace" Grid.Row="1">
+                <views:ViewportWorkspace.StatusBarContent>
+                    <Grid ColumnDefinitions="3*,Auto,2*">
+                        <TextBlock x:Name="StatusText" FontSize="11" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding #StatusText.Text}" />
+                        <StackPanel x:Name="LeakPathControls" Grid.Column="1" Orientation="Horizontal" Spacing="5" Margin="8,0" IsVisible="False" VerticalAlignment="Center">
+                            <TextBlock x:Name="LeakPathLabel" VerticalAlignment="Center" Foreground="{DynamicResource StudioErrorBrush}" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                            <Button x:Name="LeakPreviousButton" Content="◀" Click="LeakPrevious_Click" Padding="6,1" ToolTip.Tip="Previous leak path point" AutomationProperties.Name="Previous leak path point" />
+                            <Button Content="Current" Click="LeakCurrent_Click" Padding="6,1" ToolTip.Tip="Frame current leak path point" AutomationProperties.Name="Frame current leak path point" />
+                            <Button x:Name="LeakNextButton" Content="▶" Click="LeakNext_Click" Padding="6,1" ToolTip.Tip="Next leak path point" AutomationProperties.Name="Next leak path point" />
+                            <Button Content="Clear" Click="LeakClear_Click" Padding="6,1" ToolTip.Tip="Clear imported leak path" AutomationProperties.Name="Clear imported leak path" />
+                        </StackPanel>
+                        <TextBlock x:Name="CountText" Grid.Column="2" TextAlignment="Right" VerticalAlignment="Center"
+                                   Classes="caption" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding #CountText.Text}" />
+                    </Grid>
+                </views:ViewportWorkspace.StatusBarContent>
+            </views:ViewportWorkspace>
         </Grid>
-        <Border Grid.Row="3" BorderBrush="#30343B" BorderThickness="0,1,0,0" Padding="8,3">
-            <Grid ColumnDefinitions="*,Auto,Auto">
-                <TextBlock x:Name="StatusText" Text="Drag to draw · Shift-click/drag to select · Esc deselects · End frames" TextTrimming="CharacterEllipsis" />
-                <StackPanel x:Name="LeakPathControls" Grid.Column="1" Orientation="Horizontal" Spacing="5" Margin="12,0,0,0" IsVisible="False" VerticalAlignment="Center">
-                    <TextBlock x:Name="LeakPathLabel" VerticalAlignment="Center" Foreground="#FFB5B5" MaxWidth="180" TextTrimming="CharacterEllipsis" />
-                    <Button x:Name="LeakPreviousButton" Content="◀" Click="LeakPrevious_Click" Padding="6,1" ToolTip.Tip="Previous leak path point" AutomationProperties.Name="Previous leak path point" />
-                    <Button Content="Current" Click="LeakCurrent_Click" Padding="6,1" ToolTip.Tip="Frame current leak path point" AutomationProperties.Name="Frame current leak path point" />
-                    <Button x:Name="LeakNextButton" Content="▶" Click="LeakNext_Click" Padding="6,1" ToolTip.Tip="Next leak path point" AutomationProperties.Name="Next leak path point" />
-                    <Button Content="Clear" Click="LeakClear_Click" Padding="6,1" ToolTip.Tip="Clear imported leak path" AutomationProperties.Name="Clear imported leak path" />
-                </StackPanel>
-                <TextBlock x:Name="CountText" Grid.Column="2" Foreground="#A8ABB1" Margin="16,0,0,0" />
-            </Grid>
-        </Border>
     </Grid>
 </Window>

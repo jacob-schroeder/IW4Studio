@@ -26,7 +26,8 @@ internal static class MapCompiler
     internal const string VolumeMaterial = "volume";
     private const int TriggerSurfaceFlags = 0x00040080;
 
-    private static readonly string[] TeamSpawns = ["mp_tdm_spawn", "mp_tdm_spawn_allies_start", "mp_tdm_spawn_axis_start"];
+    internal static IReadOnlyList<string> TeamSpawns { get; } =
+        ["mp_tdm_spawn", "mp_tdm_spawn_allies_start", "mp_tdm_spawn_axis_start"];
 
     internal static void ValidateNavigableSource(MapDocument document)
     {
@@ -124,15 +125,6 @@ internal static class MapCompiler
         return true;
     }
 
-    internal static D3dbspFile Compile(MapDocument document, string assetName,
-        IReadOnlyDictionary<string, MaterialSource> materials, IReadOnlyDictionary<string, XModelSource> models,
-        CancellationToken cancellationToken = default, string? sourcePath = null, IProgress<string>? progress = null)
-    {
-        progress?.Report("Preparing prefabs and materials…");
-        return CompileExpanded(PrefabLibrary.ExpandForCompilation(document, sourcePath), assetName,
-            materials, models, cancellationToken, progress);
-    }
-
     internal static D3dbspFile CompileExpanded(MapDocument document, string assetName,
         IReadOnlyDictionary<string, MaterialSource> materials, IReadOnlyDictionary<string, XModelSource> models,
         CancellationToken cancellationToken, IProgress<string>? progress)
@@ -175,6 +167,7 @@ internal static class MapCompiler
         Vector3[] probeOrigins = Validate(document, assetName, materials);
         MapStageLighting stages = MapStageLighting.Read(document);
         materials = PrepareWaterMaterials(document, materials);
+        materials = UseSourceMaterialNames(document, materials);
         var staticMaterialNames = document.Brushes.Where(brush => !BrushGlass.IsGlass(brush))
             .SelectMany(brush => brush.Faces).Select(face => face.Material)
             .Concat(document.Terrains.Select(terrain => terrain.Material)).ToHashSet(StringComparer.Ordinal);
@@ -201,16 +194,9 @@ internal static class MapCompiler
                 if (!materials.TryGetValue(name, out MaterialSource? material) ||
                     !material.IsWater && !File.Exists(material.ImagePath))
                     throw new InvalidDataException($"Material '{name}' is unavailable. Load its material and image in the asset browser before building.");
-                MaterialSurfaceState state = material.Surface;
-                if (material.IsWater && (material.TechniqueSet is not ("w_water" or "wc_water") ||
-                    material.SurfaceTypeBits != MaterialSurfaceTypeBits.Water ||
-                    material.GameFlags != (MaterialGameFlags.NoMarks | MaterialGameFlags.HasReflection)))
+                if (GetWaterMaterialProfileIssue(material) is not null)
                     throw new NotSupportedException($"Water material '{name}' is outside the proven stock PS3 w_water/wc_water profile.");
-                if (!material.IsSky && (state.TechniqueType != MaterialTechniqueType.Lit ||
-                    !(material.TechniqueSetBasename.StartsWith("w_", StringComparison.Ordinal) || material.UsesVertexColor ||
-                        !staticMaterialNames.Contains(name) && material.TechniqueSet.StartsWith("m_", StringComparison.Ordinal)) ||
-                    state.IsBlended && !state.SupportsAlpha || !state.IsBlended && !state.DepthWrite ||
-                    state.DepthTest is not (GfxDepthTest.Less or GfxDepthTest.LessThanOrEqual) || state.SortKey is < 0 or >= 39))
+                if (GetWorldMaterialProfileIssue(material, staticMaterialNames.Contains(name)) is not null)
                     throw new NotSupportedException($"Material '{name}' is outside the native lit world profile. Use an opaque, alpha-tested or standard alpha-blended world material.");
                 // Native PS3 Rust and Highrise sky brushes use SKY|NOIMPACT|NOMARKS
                 // and CONTENTS_SKY without CONTENTS_SOLID.
@@ -266,6 +252,31 @@ internal static class MapCompiler
         ]), models, primaryLights.PrimaryLights, stages));
     }
 
+    internal static string? GetWaterMaterialProfileIssue(MaterialSource material)
+    {
+        if (!material.IsWater) return null;
+        return (material.TechniqueSet is "w_water" or "wc_water") &&
+            material.SurfaceTypeBits == MaterialSurfaceTypeBits.Water &&
+            material.GameFlags == (MaterialGameFlags.NoMarks | MaterialGameFlags.HasReflection)
+            ? null : "Water needs the stock PS3 w_water/wc_water technique, surface type and flags.";
+    }
+
+    internal static string? GetWorldMaterialProfileIssue(MaterialSource material, bool staticMaterial)
+    {
+        if (material.IsSky) return null;
+        MaterialSurfaceState state = material.Surface;
+        if (state.TechniqueType != MaterialTechniqueType.Lit) return "The material needs a Lit technique.";
+        if (!material.TechniqueSetBasename.StartsWith("w_", StringComparison.Ordinal) && !material.UsesVertexColor &&
+            (staticMaterial || !material.TechniqueSetBasename.StartsWith("m_", StringComparison.Ordinal)))
+            return "Brushes and meshes need a world technique (w_) or vertex-color material.";
+        if (state.IsBlended && !state.SupportsAlpha) return "The blended material needs supported alpha blending.";
+        if (!state.IsBlended && !state.DepthWrite) return "The opaque material needs depth writing.";
+        if (state.DepthTest is not (GfxDepthTest.Less or GfxDepthTest.LessThanOrEqual))
+            return "The material needs a supported depth test.";
+        if (state.SortKey is < 0 or >= 39) return "The material sort key is outside the native world range.";
+        return null;
+    }
+
     private static IReadOnlyDictionary<string, MaterialSource> PrepareWaterMaterials(MapDocument document,
         IReadOnlyDictionary<string, MaterialSource> materials)
     {
@@ -287,6 +298,30 @@ internal static class MapCompiler
         }
         WaterMaterialAuthoring.WriteDefinitions(document.World.Properties, definitions.Values);
         return prepared;
+    }
+
+    private static IReadOnlyDictionary<string, MaterialSource> UseSourceMaterialNames(MapDocument document,
+        IReadOnlyDictionary<string, MaterialSource> materials)
+    {
+        // CompileExpanded owns a build snapshot. Resolve its references before collision,
+        // render surfaces and lighting consume the same names, leaving the saved .map intact.
+        var resolved = new Dictionary<string, MaterialSource>(materials, StringComparer.Ordinal);
+        string SourceName(string name)
+        {
+            if (ClipBrushMaterial.IsCollisionOnly(name) || CaulkMaterial.IsCaulk(name) ||
+                SpatialBrushMaterial.IsSpatial(name) || name is TriggerMaterial or VolumeMaterial)
+                return name;
+            if (!materials.TryGetValue(name, out MaterialSource? source)) return name;
+            if (source.CatalogIssue is { } issue)
+                throw new InvalidDataException($"Material '{name}' cannot compile. {issue}");
+            resolved[source.Name] = source;
+            return source.Name;
+        }
+        foreach (MapFace face in document.Brushes.SelectMany(brush => brush.Faces))
+            face.Material = SourceName(face.Material);
+        foreach (MapTerrain terrain in document.Terrains)
+            terrain.Material = SourceName(terrain.Material);
+        return resolved;
     }
 
     private static Vector3[] Validate(MapDocument document, string assetName, IReadOnlyDictionary<string, MaterialSource> materials)

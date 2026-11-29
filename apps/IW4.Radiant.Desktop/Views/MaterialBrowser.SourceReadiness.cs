@@ -34,8 +34,8 @@ public partial class MaterialBrowser
         ToolTip.SetTip(SourceReadiness, null);
         if (selected.Material.IsBuiltInTool)
         {
-            SourceReadiness.Text = "IW4 built-in · no material source needed";
-            ToolTip.SetTip(SourceReadiness, selected.AuthoringTip);
+            SourceReadiness.Text = selected.WorldMaterialStatus;
+            ToolTip.SetTip(SourceReadiness, $"{selected.WorldMaterialDetail}\n{selected.AuthoringTip}");
             return;
         }
         if (_libraryRoot is not { } root)
@@ -45,12 +45,25 @@ public partial class MaterialBrowser
         }
         if (selected.Material.Cod4SourcePath is { } cod4Path)
         {
-            SourceReadiness.Text = selected.IsAuthoringTool ? "CoD4 tool material" :
-                selected.Material.HasPreviewImage ? "CoD4 authoring source" : "CoD4 source · preview image unavailable";
-            ToolTip.SetTip(SourceReadiness, $"{selected.AuthoringTip}\nCoD4 PC materials do not automatically convert to IW4 build sources.\n{cod4Path}");
+            SourceReadiness.Text = selected.Material.CatalogIssue is null ? selected.WorldMaterialStatus :
+                "CoD4 definition unavailable";
+            ToolTip.SetTip(SourceReadiness, $"{selected.WorldMaterialDetail}\n{cod4Path}");
             _selectedSourcePath = cod4Path;
             ShowSourceButton.IsEnabled = true;
             ToolTip.SetTip(ShowSourceButton, cod4Path);
+            return;
+        }
+        if (!selected.IsPreferredWorldMaterial)
+        {
+            SourceReadiness.Text = selected.WorldMaterialStatus;
+            ToolTip.SetTip(SourceReadiness, selected.WorldMaterialDetail);
+            if (selected.Material.SourceDirectory is not null)
+            {
+                string path = Path.Combine(root, "materials", $"{selected.Name}.json");
+                _selectedSourcePath = path;
+                ShowSourceButton.IsEnabled = true;
+                ToolTip.SetTip(ShowSourceButton, path);
+            }
             return;
         }
 

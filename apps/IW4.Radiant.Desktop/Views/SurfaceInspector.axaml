@@ -83,7 +83,7 @@
             </Grid>
             <Button x:Name="ConvertFaceButton" Content="Create terrain from face" Classes="panelAction" HorizontalAlignment="Stretch" />
         </StackPanel>
-        <TextBlock x:Name="ProjectionInfo" Foreground="#E5B477" TextWrapping="Wrap" IsVisible="False" />
+        <TextBlock x:Name="ProjectionInfo" Foreground="{DynamicResource StudioWarningBrush}" TextWrapping="Wrap" IsVisible="False" />
         <StackPanel x:Name="ProjectionFields" Spacing="8" IsEnabled="False" IsVisible="False">
             <TextBlock Text="Texture alignment" Classes="panelTitle" />
             <Grid ColumnDefinitions="*,28,28" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="4" RowSpacing="5">

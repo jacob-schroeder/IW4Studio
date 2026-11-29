@@ -14,7 +14,7 @@ public sealed class LightColorPicker : UserControl
     private readonly Border _preview = new()
     {
         Width = 38, Height = 24, CornerRadius = new CornerRadius(6),
-        BorderBrush = new SolidColorBrush(Color.Parse("#3B4048")), BorderThickness = new Thickness(1)
+        BorderThickness = new Thickness(1)
     };
     private readonly TextBlock _readout = new()
     {
@@ -28,6 +28,7 @@ public sealed class LightColorPicker : UserControl
 
     public LightColorPicker()
     {
+        _preview.Bind(Border.BorderBrushProperty, _preview.GetResourceObservable("StudioBorderBrush"));
         var content = new StackPanel { Spacing = 4 };
         var previewRow = new Grid { ColumnDefinitions = new ColumnDefinitions("38,*") };
         previewRow.Children.Add(_preview);
@@ -45,8 +46,9 @@ public sealed class LightColorPicker : UserControl
             {
                 Width = 24, Height = 22, MinWidth = 0, MinHeight = 0,
                 Padding = new Thickness(0), Margin = new Thickness(0, 0, 4, 0),
-                Background = new SolidColorBrush(color), BorderBrush = new SolidColorBrush(Color.Parse("#3B4048")), BorderThickness = new Thickness(1)
+                Background = new SolidColorBrush(color), BorderThickness = new Thickness(1)
             };
+            button.Bind(Button.BorderBrushProperty, button.GetResourceObservable("StudioBorderBrush"));
             ToolTip.SetTip(button, color.ToString());
             button.Click += (_, _) =>
             {

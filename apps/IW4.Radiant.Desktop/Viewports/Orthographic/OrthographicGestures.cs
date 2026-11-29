@@ -19,7 +19,7 @@ internal sealed class OrthographicGestures
     private MouseButton _button;
     private Gesture _gesture;
     private MapDocument? _gestureDocument, _clipDocument;
-    private object[] _gestureItems = [], _selectionBefore = [], _marqueeCandidates = [];
+    private object[] _gestureItems = [], _selectionBefore = [];
     private EditorTool _gestureTool;
     private Point _startScreen, _lastScreen, _cursorScreen;
     private Vector2 _startWorld, _currentWorld;
@@ -111,7 +111,7 @@ internal sealed class OrthographicGestures
                 ? "Drag left/right to rotate the sweep plane around the light aim. Escape cancels."
                 : "Drag to adjust the total sweep arc. Shift-drag rotates the sweep plane. Escape cancels.");
         }
-        else if (_toggle && session.Tool is EditorTool.Select or EditorTool.Terrain or EditorTool.Clip)
+        else if (_toggle && session.Tool is (EditorTool.Select or EditorTool.Brush or EditorTool.Terrain or EditorTool.Clip))
         {
             object? hit = OrthographicGeometry.HitTest(session, _projection, _startScreen);
             _gesture = Gesture.PaintSelection;
@@ -122,15 +122,13 @@ internal sealed class OrthographicGestures
                  e.KeyModifiers == KeyModifiers.None)
         {
             _selectionVolumeMode = session.SelectionVolumeMode;
-            _marqueeCandidates = OrthographicSelection.MarqueeCandidates(session);
             _gesture = Gesture.Marquee;
         }
-        else if (session.Tool == EditorTool.Terrain || session.Tool == EditorTool.Select &&
-                 session.Selection.Count == 0 && e.KeyModifiers == KeyModifiers.None)
+        else if (session.Tool is (EditorTool.Terrain or EditorTool.Brush) && e.KeyModifiers == KeyModifiers.None)
         {
             if (string.IsNullOrWhiteSpace(session.Material))
             {
-                CursorStatusChanged?.Invoke("Browse an asset folder and choose a material before creating geometry.");
+                CursorStatusChanged?.Invoke("Choose a material in the Materials browser before drawing in the grid.");
                 e.Handled = true;
                 return;
             }
@@ -199,11 +197,17 @@ internal sealed class OrthographicGestures
                 Select(hit);
                 return;
             }
+            if (session.Tool == EditorTool.Select && hit is not null && !session.Selection.Contains(hit))
+                Select(hit);
             if (hit is not null && session.Selection.Contains(hit) && session.CanTransformSelection &&
                 session.TransformMode == TransformMode.Move && session.Tool is EditorTool.Select or EditorTool.Vertex)
             {
                 _transform.Begin(session, _startScreen);
                 _gesture = Gesture.Transform;
+            }
+            else if (hit is null && session.Tool == EditorTool.Select)
+            {
+                _gesture = Gesture.Marquee;
             }
             return;
         }
@@ -218,7 +222,6 @@ internal sealed class OrthographicGestures
         }
         if (hit is null)
         {
-            _marqueeCandidates = OrthographicSelection.MarqueeCandidates(session);
             _gesture = Gesture.Marquee;
             return;
         }
@@ -329,15 +332,15 @@ internal sealed class OrthographicGestures
                         _changed = true;
                     }
                 }
-                else if (_gesture == Gesture.Marquee)
+                else if (_gesture == Gesture.Marquee && Dragged)
                 {
                     object[] hits = MarqueeBounds is { } rectangle ?
-                        OrthographicSelection.InRectangle(session, _marqueeCandidates, _projection, rectangle,
+                        OrthographicSelection.InRectangle(session, OrthographicSelection.MarqueeCandidates(session), _projection, rectangle,
                             _selectionVolumeMode == SelectionVolumeMode.None ? SelectionVolumeMode.PartialTall : _selectionVolumeMode).ToArray() : [];
                     _changingSelection = true;
                     try
                     {
-                        if (_selectionVolumeMode == SelectionVolumeMode.None)
+                        if (_toggle && _selectionVolumeMode == SelectionVolumeMode.None)
                         {
                             session.Selection.SetRange(_selectionBefore);
                             foreach (object hit in hits) session.Selection.Set(hit, additive: true, toggle: true);
@@ -348,6 +351,9 @@ internal sealed class OrthographicGestures
                     }
                     finally { _changingSelection = false; }
                 }
+                else if (_gesture == Gesture.Marquee && session.Tool == EditorTool.Select && !_toggle &&
+                         _selectionVolumeMode == SelectionVolumeMode.None && session.Selection.Count > 0)
+                    Select(null);
                 else if (_gesture == Gesture.Clip && ClipStart == ClipEnd) ClearClipPreview();
             }
             EndGesture(cancel: false);
@@ -402,7 +408,7 @@ internal sealed class OrthographicGestures
         _gesture = Gesture.None;
         _sweepEntity = null;
         _gestureDocument = null;
-        _gestureItems = _selectionBefore = _marqueeCandidates = [];
+        _gestureItems = _selectionBefore = [];
         _selectionVolumeMode = SelectionVolumeMode.None;
         _paintVisited.Clear();
         _editStarted = _changed = false;

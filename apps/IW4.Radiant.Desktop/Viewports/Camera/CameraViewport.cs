@@ -762,18 +762,19 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
                 e.Pointer.Capture(this);
                 InteractionStatusChanged?.Invoke("Drag the handle to transform. Escape cancels.");
             }
-            else if (additive || session.Tool == EditorTool.Face)
+            else if (session.Tool == EditorTool.Select || additive || session.Tool == EditorTool.Face)
             {
                 object? picked = vertex ?? CameraPicking.Pick(session, _navigation, point, Bounds.Size, session.Tool,
                     PreviewGameMaterials ? VisibleGameMaterial : null);
-                if (session.Tool == EditorTool.Select)
+                if (additive && session.Tool is (EditorTool.Select or EditorTool.Brush))
                 {
                     _dragPointer = e.Pointer;
                     _dragButton = MouseButton.Left;
                     e.Pointer.Capture(this);
                     PaintSelection(session, picked);
                 }
-                else if (picked is not null) session.Select(picked, additive: additive, toggle: additive);
+                else if (picked is not null || session.Tool == EditorTool.Select && session.Selection.Count > 0)
+                    session.Select(picked, additive: additive, toggle: additive);
                 if (session.Tool == EditorTool.Vertex && picked is not null)
                     InteractionStatusChanged?.Invoke(picked is BrushVertexSelection or TerrainVertexSelection
                         ? "Drag a transform handle; Shift-click toggles vertices."
@@ -925,7 +926,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
 
     private void UpdateSelectionPaint(Point point)
     {
-        if (_session is not { Tool: EditorTool.Select } session) return;
+        if (_session is not { Tool: EditorTool.Select or EditorTool.Brush } session) return;
         try
         {
             PaintSelection(session, CameraPicking.Pick(session, _navigation, point, Bounds.Size, session.Tool,

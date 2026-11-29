@@ -1,12 +1,20 @@
 using System.Text.Json;
+using IW4.Studio.Desktop.Themes;
 
 namespace IW4.Radiant.Desktop;
 
+internal enum WorkspacePreset { Simple, Cod4Style, Advanced }
+
 internal sealed class RadiantSettings
 {
+    public WorkspacePreset Workspace { get; set; }
+    public string Theme { get; set; } = nameof(ThemeMode.Dark);
+    internal ThemeMode SelectedTheme => Enum.TryParse<ThemeMode>(Theme, true, out var mode) && Enum.IsDefined(mode)
+        ? mode : ThemeMode.Dark;
     public string? MaterialFolder { get; set; }
     public string? XModelFolder { get; set; }
     public List<MaterialFavoriteCollection> MaterialFavorites { get; set; } = [];
+    public List<MaterialResolutionChoice> MaterialResolutionChoices { get; set; } = [];
     public List<FoliagePainterPreset> FoliagePresets { get; set; } = [];
     public UserGuide.GuideProgress UserGuide { get; set; } = new();
 
@@ -20,9 +28,14 @@ internal sealed class RadiantSettings
         {
             string path = File.Exists(FilePath) ? FilePath : PreviousFilePath;
             var settings = JsonSerializer.Deserialize<RadiantSettings>(File.ReadAllText(path)) ?? new RadiantSettings();
+            if (!Enum.IsDefined(settings.Workspace)) settings.Workspace = WorkspacePreset.Simple;
             settings.UserGuide ??= new();
             settings.UserGuide.Normalize();
             settings.MaterialFavorites ??= [];
+            settings.MaterialResolutionChoices ??= [];
+            settings.MaterialResolutionChoices.RemoveAll(choice => choice is null ||
+                string.IsNullOrWhiteSpace(choice.MapPath) || string.IsNullOrWhiteSpace(choice.LibraryRoot) ||
+                string.IsNullOrWhiteSpace(choice.AuthoredName) || string.IsNullOrWhiteSpace(choice.CanonicalName));
             settings.MaterialFavorites.RemoveAll(collection => collection is null);
             foreach (MaterialFavoriteCollection collection in settings.MaterialFavorites)
             {
@@ -60,6 +73,14 @@ internal sealed class MaterialFavoriteCollection
 {
     public string Name { get; set; } = "";
     public List<string> Materials { get; set; } = [];
+}
+
+internal sealed class MaterialResolutionChoice
+{
+    public string MapPath { get; set; } = "";
+    public string LibraryRoot { get; set; } = "";
+    public string AuthoredName { get; set; } = "";
+    public string CanonicalName { get; set; } = "";
 }
 
 internal sealed class FoliagePainterPreset

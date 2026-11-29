@@ -22,7 +22,7 @@ env:
 
 jobs:
   version:
-    name: Resolve Iw4Radiant version
+    name: Resolve IW4 Radiant version
     runs-on: ubuntu-latest
     outputs:
       public_version: ${{ steps.version.outputs.public_version }}
@@ -113,7 +113,7 @@ jobs:
         shell: bash
         run: |
           bundle_root="$RUNNER_TEMP/iw4radiant-macos"
-          app_dir="$bundle_root/Iw4Radiant.app"
+          app_dir="$bundle_root/IW4 Radiant.app"
           mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
           cp -R publish/. "$app_dir/Contents/MacOS/"
           cp Resources/iw4radiant_logo.icns "$app_dir/Contents/Resources/"
@@ -127,7 +127,7 @@ jobs:
               <key>CFBundleIdentifier</key>
               <string>io.github.jacob-schroeder.iw4radiant</string>
               <key>CFBundleName</key>
-              <string>IW4Radiant</string>
+              <string>IW4 Radiant</string>
               <key>CFBundleIconFile</key>
               <string>iw4radiant_logo.icns</string>
               <key>CFBundleInfoDictionaryVersion</key>
@@ -144,7 +144,7 @@ jobs:
           </plist>
           PLIST
           mkdir -p "artifact/release/iw4radiant/${{ matrix.platform }}"
-          tar -czf "artifact/release/iw4radiant/${{ matrix.platform }}/${{ matrix.asset }}" -C "$bundle_root" Iw4Radiant.app
+          tar -czf "artifact/release/iw4radiant/${{ matrix.platform }}/${{ matrix.asset }}" -C "$bundle_root" "IW4 Radiant.app"
 
       - name: Package Linux build
         if: runner.os == 'Linux'
@@ -161,7 +161,7 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: Release Iw4Radiant
+    name: Release IW4 Radiant
     needs:
       - version
       - publish
@@ -193,16 +193,16 @@ jobs:
             gh release upload "$release_tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$release_tag" \
               --target "$GITHUB_SHA" \
-              --title "Iw4Radiant ${PUBLIC_VERSION}" \
-              --notes "Automated Iw4Radiant build from commit ${GITHUB_SHA}." \
+              --title "IW4 Radiant ${PUBLIC_VERSION}" \
+              --notes "Automated IW4 Radiant build from commit ${GITHUB_SHA}." \
               --prerelease \
               --latest=false \
               --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$release_tag" "${assets[@]}" \
               --target "$GITHUB_SHA" \
-              --title "Iw4Radiant ${PUBLIC_VERSION}" \
-              --notes "Automated Iw4Radiant build from commit ${GITHUB_SHA}." \
+              --title "IW4 Radiant ${PUBLIC_VERSION}" \
+              --notes "Automated IW4 Radiant build from commit ${GITHUB_SHA}." \
               --prerelease \
               --latest=false \
               --repo "$GITHUB_REPOSITORY"

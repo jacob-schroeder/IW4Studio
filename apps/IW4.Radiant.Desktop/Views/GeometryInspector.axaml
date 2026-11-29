@@ -2,7 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="IW4.Radiant.Desktop.Views.GeometryInspector">
     <StackPanel Spacing="10">
-        <Border x:Name="BrushExtendGuide" Background="#292D32" BorderBrush="#464B53"
+        <Border x:Name="BrushExtendGuide" Background="{DynamicResource StudioSurfaceBrush}" BorderBrush="{DynamicResource StudioBorderStrongBrush}"
                 BorderThickness="1" CornerRadius="6" Padding="10" IsVisible="False">
             <StackPanel Spacing="5">
                 <TextBlock Text="Extend brush to face" Classes="panelTitle" />

@@ -34,11 +34,11 @@ public partial class GuideWorkspaceView : UserControl
         {
             int index = i;
             var button = new Button { Content = (i + 1).ToString(), Width = 34, Height = 34,
+                Classes = { "guideHotspot" },
                 Padding = new Thickness(0), CornerRadius = new CornerRadius(17),
                 HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
                 VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
-                Background = Brush.Parse("#344962"), Foreground = Brush.Parse("#D7E6FA"),
-                BorderBrush = Brush.Parse("#91A9CA"), BorderThickness = new Thickness(1) };
+                BorderThickness = new Thickness(1) };
             AutomationProperties.SetName(button, $"{i + 1}. {tour.Hotspots[i].Title}");
             ToolTip.SetTip(button, tour.Hotspots[i].Title);
             button.Click += (_, _) => { Select(index); HotspotSelected?.Invoke(index); };
@@ -58,8 +58,7 @@ public partial class GuideWorkspaceView : UserControl
         for (int i = 0; i < Hotspots.Children.Count; i++)
         {
             if (Hotspots.Children[i] is not Button button) continue;
-            button.Background = Brush.Parse(i == index ? "#B4D3FF" : "#344962");
-            button.Foreground = Brush.Parse(i == index ? "#202A37" : "#D7E6FA");
+            button.Classes.Set("active", i == index);
         }
     }
 

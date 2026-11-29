@@ -1409,7 +1409,11 @@ public static class D3dbspAssetLinker
             // $default asset is the 2D engine/UI fallback.
             "$default" or "$default3d" => "w/$default3d",
             _ when name[0] == '$' || name.StartsWith("w/", StringComparison.Ordinal) ||
-                   name.StartsWith("wc/", StringComparison.Ordinal) => name,
+                   name.StartsWith("wc/", StringComparison.Ordinal) ||
+                   name.StartsWith("m/", StringComparison.Ordinal) ||
+                   name.Contains("/w/", StringComparison.Ordinal) ||
+                   name.Contains("/wc/", StringComparison.Ordinal) ||
+                   name.Contains("/m/", StringComparison.Ordinal) => name,
             _ => "w/" + name
         };
         return new MaterialAsset

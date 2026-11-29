@@ -64,7 +64,8 @@ public static partial class D3dbspFastFileBuilder
     {
         ArgumentNullException.ThrowIfNull(request);
         Ps3MapBootstrap bootstrap = Ps3MapBootstrap.Load(request.BootstrapDirectory);
-        var materials = new MaterialSourceCompiler(request.AssetLibraryDirectory, request.BootstrapDirectory);
+        var materials = new MaterialSourceCompiler(request.AssetLibraryDirectory, request.BootstrapDirectory,
+            request.MaterialSourceOverrides);
         var models = new ModelSourceCompiler(request.AssetLibraryDirectory, materials, request.BootstrapDirectory);
         var bootstrapMaterials = new MaterialSourceCompiler(request.BootstrapDirectory);
         var bootstrapModels = new ModelSourceCompiler(request.BootstrapDirectory, bootstrapMaterials);

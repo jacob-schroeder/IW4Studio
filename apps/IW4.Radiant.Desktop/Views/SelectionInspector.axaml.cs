@@ -16,7 +16,42 @@ public partial class SelectionInspector : UserControl
     private MapEntity? _shownEntity;
     private bool _updating;
 
-    public SelectionInspector() => InitializeComponent();
+    public SelectionInspector()
+    {
+        InitializeComponent();
+        SectionPicker.ItemsSource = InspectorTabs.Items.OfType<TabItem>()
+            .Select(Avalonia.Automation.AutomationProperties.GetName).ToArray();
+        SectionPicker.Bind(ComboBox.SelectedIndexProperty, new Avalonia.Data.Binding(nameof(TabControl.SelectedIndex))
+        {
+            Source = InspectorTabs,
+            Mode = Avalonia.Data.BindingMode.TwoWay
+        });
+        BrushType.ItemsSource = Enum.GetValues<BrushKind>().Select(kind => new ComboBoxItem
+        {
+            Content = kind switch
+            {
+                BrushKind.NonColliding => "Non Collide",
+                BrushKind.PlayerClip => "Player Clip",
+                BrushKind.WeaponClip => "Weapon Clip",
+                BrushKind.BreakableGlass => "Breakable Glass",
+                _ => kind.ToString()
+            },
+            Tag = kind
+        }).ToArray();
+    }
+
+    internal void UseNamedSections(bool enabled, EditorSession session)
+    {
+        SectionPicker.IsVisible = enabled;
+        InspectorTabs.Classes.Set("namedSections", enabled);
+        BoundsTitle.Text = enabled ? "Position & size" : "Bounds";
+        BoundsOriginLabel.Text = enabled ? "Position" : "Min";
+        AdvancedSelectionFields.IsExpanded = !enabled;
+        if (enabled && session.Tool == EditorTool.Select) ShowSelectionSection(session.Selection.Active);
+        _updating = true;
+        try { ShowSimpleBrushFields(session); }
+        finally { _updating = false; }
+    }
     internal DestructiblePreviewPanel Destructibles => DestructiblePreview;
     internal event Action<string>? PlacementRequested;
     internal event Action? ModelBrowserRequested;
@@ -27,6 +62,9 @@ public partial class SelectionInspector : UserControl
     internal event Action? CompleteWaterVolumeRequested;
     internal event Action? FogSettingsRequested;
     internal event Action? FilmSettingsRequested;
+    internal event Action? MaterialBrowserRequested;
+    internal event Action<BrushKind>? BrushKindRequested;
+    internal event Action<string, IReadOnlyList<MapBrush>, BrushFaceSelection?>? BrushToolMaterialRequested;
 
     private void FogSettings_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         FogSettingsRequested?.Invoke();
@@ -202,6 +240,31 @@ public partial class SelectionInspector : UserControl
         };
         EntityList.SelectionChanged += (_, _) => SelectEntity(session, dialogs, finishGestures);
         ApplyBoundsButton.Click += async (_, _) => await ApplyBoundsAsync(session, dialogs, finishGestures);
+        BrowseBrushMaterialButton.Click += (_, _) =>
+        {
+            if (!dialogs.BlocksInput && SelectedBrushes(session).Length != 0)
+                MaterialBrowserRequested?.Invoke();
+        };
+        BrushType.SelectionChanged += (_, _) =>
+        {
+            if (_updating || dialogs.BlocksInput ||
+                BrushType.SelectedItem is not ComboBoxItem { Tag: BrushKind kind }) return;
+            MapBrush[] brushes = SelectedBrushes(session);
+            if (brushes.Length == 0) return;
+            // The glass command can be cancelled. Display the authored value until the edit completes.
+            _updating = true;
+            try { ShowSimpleBrushFields(session); }
+            finally { _updating = false; }
+            string? toolMaterial = kind switch
+            {
+                BrushKind.PlayerClip => ClipBrushMaterial.PlayerClip,
+                BrushKind.WeaponClip => ClipBrushMaterial.WeaponClip,
+                BrushKind.Ladder => ClipBrushMaterial.Ladder,
+                _ => null
+            };
+            if (toolMaterial is not null) BrushToolMaterialRequested?.Invoke(toolMaterial, brushes, null);
+            else BrushKindRequested?.Invoke(kind);
+        };
         BrushLightingValue.SelectionChanged += (_, _) =>
         {
             if (_updating || dialogs.BlocksInput || BrushLightingValue.SelectedIndex is not (0 or 1)) return;
@@ -235,6 +298,8 @@ public partial class SelectionInspector : UserControl
             _shownSelection = session.Selection.Items.ToArray();
             MapEntity? entity = session.Selection.Active as MapEntity;
             bool entityChanged = !ReferenceEquals(entity, _shownEntity);
+            if (SectionPicker.IsVisible && changed && !IsKeyboardFocusWithin)
+                ShowSelectionSection(session.Selection.Active);
             bool destructible = session.Selection.Count == 1 && entity is not null &&
                 session.Document.Entities.Contains(entity) &&
                 DestructiblePresets.Find(entity.Properties) is not null &&
@@ -253,6 +318,7 @@ public partial class SelectionInspector : UserControl
             foreach (TextBox box in BoundsBoxes()) box.IsReadOnly = !wholeBrush;
             var selectionBounds = session.SelectionBounds;
             if (selectionBounds is null || changed || !BoundsInputFocused()) ShowBounds(selectionBounds);
+            ShowSimpleBrushFields(session);
             ShowBrushLighting(session);
             ApplyPropertiesButton.IsEnabled = RevertPropertiesButton.IsEnabled = entity is not null;
             PropertiesBox.IsReadOnly = entity is null;
@@ -331,10 +397,43 @@ public partial class SelectionInspector : UserControl
         finally { _updating = false; }
     }
 
+    private void ShowSelectionSection(object? item) =>
+        InspectorTabs.SelectedItem = item switch
+        {
+            MapEntity => EntityTab,
+            BrushFaceSelection => SurfaceTab,
+            MapTerrain or TerrainVertexSelection => TerrainTab,
+            _ => SelectionTab
+        };
+
     private static MapBrush[] SelectedBrushes(EditorSession session) =>
         session.Selection.Count == 0 || session.Selection.Items.Any(item => EditorSelection.Owner(item) is not MapBrush)
             ? []
             : session.Selection.Items.Select(EditorSelection.Owner).OfType<MapBrush>().Distinct().ToArray();
+
+    private void ShowSimpleBrushFields(EditorSession session)
+    {
+        SimpleBrushFields.IsVisible = SectionPicker.IsVisible && session.Selection.Count > 0 &&
+            session.Selection.Items.All(item => item is MapBrush);
+        if (!SimpleBrushFields.IsVisible) return;
+        var brushes = session.Selection.Items.Cast<MapBrush>();
+
+        string[] materials = brushes.SelectMany(brush => brush.Faces.Select(face => face.Material))
+            .Distinct(StringComparer.Ordinal).Take(2).ToArray();
+        BrushMaterialName.Text = materials.Length switch
+        {
+            0 => "No material",
+            1 => materials[0],
+            _ => "Mixed materials"
+        };
+        ToolTip.SetTip(BrushMaterialName, materials.Length == 1 ? materials[0] : BrushMaterialName.Text);
+
+        BrushKind[] kinds = brushes.Select(BrushContents.Read).Distinct().Take(2).ToArray();
+        BrushType.SelectedItem = kinds.Length == 1
+            ? BrushType.ItemsSource?.OfType<ComboBoxItem>().First(item => item.Tag is BrushKind kind && kind == kinds[0])
+            : null;
+        BrushTypeMixedHint.IsVisible = kinds.Length > 1;
+    }
 
     private static bool? ReadBrushLighting(MapBrush brush)
     {

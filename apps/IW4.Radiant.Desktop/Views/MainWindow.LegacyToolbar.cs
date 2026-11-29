@@ -180,16 +180,21 @@ public partial class MainWindow
         SetEnabled(_session.CubicClipDistance < 65536, CubicClipFarMenu, CubicClipFarToolbar);
         SetChecked(_session.AlphaPreviewEnabled, AlphaPreviewMenu, AlphaPreviewToolbar);
 
-        SetVisibilityCheck("Brushes", BrushesVisibleMenu, BrushesVisibleToolbar);
-        SetVisibilityCheck("Patches", PatchesVisibleMenu, PatchesVisibleToolbar);
-        SetVisibilityCheck("Models", ModelsVisibleMenu, ModelsVisibleToolbar);
-        SetVisibilityCheck("Entities", EntitiesVisibleMenu, EntitiesVisibleToolbar);
+        AxisLockSummary.IsVisible = _session.AxisLock != AxisLock.None;
+        AxisLockSummary.Text = $"Locked: {_session.AxisLock}";
+        VisibilityPicker.Content = _session.Visibility.ExcludedKinds != EditorFilter.None || _session.Visibility.IsActive
+            ? "Visibility · filtered" : "Visibility";
+        SetVisibilityCheck("Brushes", BrushesVisibleMenu, BrushesVisibleToolbar, QuickBrushes);
+        SetVisibilityCheck("Patches", PatchesVisibleMenu, PatchesVisibleToolbar, QuickPatches);
+        SetVisibilityCheck("Models", ModelsVisibleMenu, ModelsVisibleToolbar, QuickModels);
+        SetVisibilityCheck("Entities", EntitiesVisibleMenu, EntitiesVisibleToolbar, QuickEntities);
     }
 
-    private void SetVisibilityCheck(string category, MenuItem menu, ToggleButton button)
+    private void SetVisibilityCheck(string category, MenuItem menu, ToggleButton button, MenuItem quickMenu)
     {
         EditorFilter mask = VisibilityMask(category);
-        SetChecked((_session.Visibility.ExcludedKinds & mask) == 0, menu, button);
+        quickMenu.IsChecked = (_session.Visibility.ExcludedKinds & mask) == 0;
+        SetChecked(quickMenu.IsChecked, menu, button);
     }
 
     private static EditorFilter VisibilityMask(string category) => category switch

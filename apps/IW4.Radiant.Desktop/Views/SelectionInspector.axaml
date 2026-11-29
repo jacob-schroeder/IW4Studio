@@ -10,18 +10,37 @@
             <Setter Property="Padding" Value="8,0" />
             <Setter Property="FontSize" Value="12" />
         </Style>
+        <Style Selector="TabControl.namedSections /template/ ItemsPresenter">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
         <Style Selector="Expander">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
+        <Style Selector="Border.inspectorHeader">
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+        </Style>
+        <Style Selector="StackPanel.selectionEditingFields">
+            <Setter Property="Spacing" Value="10" />
+        </Style>
+        <Style Selector=":is(Window).simpleWorkspace Border.inspectorHeader">
+            <Setter Property="Padding" Value="12,10,12,4" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector=":is(Window).simpleWorkspace StackPanel.selectionEditingFields">
+            <Setter Property="Spacing" Value="4" />
+        </Style>
     </UserControl.Styles>
-    <Grid RowDefinitions="Auto,*" Background="#292B2F">
-        <Border Padding="12,10" BorderBrush="#30343B" BorderThickness="0,0,0,1">
+    <Grid RowDefinitions="Auto,*" Background="Transparent">
+        <Border Classes="inspectorHeader" BorderBrush="{DynamicResource StudioBorderBrush}">
             <StackPanel Spacing="5">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
                     <materialIcons:MaterialIcon Kind="TuneVariant" Width="15" Height="15" />
-                    <TextBlock Text="Inspector" Classes="panelTitle" />
-                </StackPanel>
+                    <TextBlock Grid.Column="1" Text="Inspector" Classes="panelTitle" VerticalAlignment="Center" />
+                    <ComboBox Grid.Column="2" x:Name="SectionPicker" Classes="toolbarCombo" MinWidth="112" IsVisible="False"
+                              AutomationProperties.Name="Inspector section" />
+                </Grid>
                 <TextBlock x:Name="SelectionText" Text="No selection" TextWrapping="Wrap" Classes="caption" />
             </StackPanel>
         </Border>
@@ -31,14 +50,15 @@
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="12" Spacing="16">
                         <TextBlock x:Name="SelectionEmptyHint" Text="Select a brush, entity, surface, or vertex to inspect its bounds and transform." Classes="caption" TextWrapping="Wrap" />
-                        <StackPanel x:Name="SelectionEditingFields" Spacing="10" IsVisible="False">
-                            <TextBlock Text="Bounds" Classes="panelTitle"
+                        <StackPanel x:Name="SelectionEditingFields" Classes="selectionEditingFields" IsVisible="False">
+                            <TextBlock x:Name="BoundsTitle" Text="Bounds" Classes="panelTitle"
                                        ToolTip.Tip="Bounds describe the current selection. Select one whole brush to resize it." />
                             <Grid ColumnDefinitions="48,*,*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="4" RowSpacing="4">
                                 <TextBlock Grid.Column="1" Text="X" Classes="caption" />
                                 <TextBlock Grid.Column="2" Text="Y" Classes="caption" />
                                 <TextBlock Grid.Column="3" Text="Z" Classes="caption" />
-                                <TextBlock Grid.Row="1" Text="Min" Classes="fieldLabel" />
+                                <TextBlock x:Name="BoundsOriginLabel" Grid.Row="1" Text="Min" Classes="fieldLabel"
+                                           ToolTip.Tip="Position of the minimum corner of the selection bounds" />
                                 <TextBox x:Name="MinX" Grid.Row="1" Grid.Column="1" ToolTip.Tip="Minimum X" />
                                 <TextBox x:Name="MinY" Grid.Row="1" Grid.Column="2" ToolTip.Tip="Minimum Y" />
                                 <TextBox x:Name="MinZ" Grid.Row="1" Grid.Column="3" ToolTip.Tip="Minimum Z" />
@@ -54,20 +74,42 @@
                                         ToolTip.Tip="Restore the current selection bounds without editing the map." />
                             </Grid>
                         </StackPanel>
-                        <StackPanel x:Name="BrushLightingFields" Spacing="5" IsVisible="False">
-                            <Grid ColumnDefinitions="*,80" ColumnSpacing="8">
-                                <TextBlock Text="Lighting" Classes="fieldLabel" VerticalAlignment="Center" />
-                                <ComboBox x:Name="BrushLightingValue" Grid.Column="1" HorizontalAlignment="Stretch"
-                                          AutomationProperties.Name="Brush lighting"
-                                          ToolTip.Tip="0 excludes this brush from baked light-grid bounds. Rendering and reflections are unaffected.">
-                                    <ComboBoxItem Content="0" />
-                                    <ComboBoxItem Content="1" />
-                                </ComboBox>
-                            </Grid>
-                            <TextBlock x:Name="BrushLightingMixedHint" Text="Mixed values · choose 0 or 1 to apply to all selected brushes."
-                                       Classes="caption" TextWrapping="Wrap" IsVisible="False" />
+                        <StackPanel x:Name="SimpleBrushFields" Spacing="16" IsVisible="False">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Material" Classes="fieldLabel" />
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5">
+                                    <TextBlock x:Name="BrushMaterialName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="Material on the selected brush faces" />
+                                    <Button x:Name="BrowseBrushMaterialButton" Grid.Column="1" Content="Choose…"
+                                            ToolTip.Tip="Open Materials to apply a material to the selection." />
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Brush type" Classes="fieldLabel" />
+                                <ComboBox x:Name="BrushType" HorizontalAlignment="Stretch"
+                                          AutomationProperties.Name="Brush type" />
+                                <TextBlock x:Name="BrushTypeMixedHint" Text="Mixed brush types · choosing a type applies it to the selected brushes."
+                                           Classes="caption" TextWrapping="Wrap" IsVisible="False" />
+                            </StackPanel>
                         </StackPanel>
-                        <views:TransformInspector x:Name="Transforms" />
+                        <Expander x:Name="AdvancedSelectionFields" Header="Advanced · transform and lighting" IsExpanded="True">
+                            <StackPanel Spacing="16">
+                                <StackPanel x:Name="BrushLightingFields" Spacing="5" IsVisible="False">
+                                    <Grid ColumnDefinitions="*,80" ColumnSpacing="8">
+                                        <TextBlock Text="Lighting" Classes="fieldLabel" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="BrushLightingValue" Grid.Column="1" HorizontalAlignment="Stretch"
+                                                  AutomationProperties.Name="Brush lighting"
+                                                  ToolTip.Tip="0 excludes this brush from baked light-grid bounds. Rendering and reflections are unaffected.">
+                                            <ComboBoxItem Content="0" />
+                                            <ComboBoxItem Content="1" />
+                                        </ComboBox>
+                                    </Grid>
+                                    <TextBlock x:Name="BrushLightingMixedHint" Text="Mixed values · choose 0 or 1 to apply to all selected brushes."
+                                               Classes="caption" TextWrapping="Wrap" IsVisible="False" />
+                                </StackPanel>
+                                <views:TransformInspector x:Name="Transforms" />
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
@@ -96,7 +138,7 @@
                         </Grid>
                         <TextBlock x:Name="EntityEmptyHint" Text="Select a gameplay entity to edit its fields, or create one below." Classes="caption" TextWrapping="Wrap" />
                         <TextBlock x:Name="EntitySelectionInfo" Text="Edits apply to the active entity only."
-                                   Foreground="#E5B477" TextWrapping="Wrap" IsVisible="False" />
+                                   Foreground="{DynamicResource StudioWarningBrush}" TextWrapping="Wrap" IsVisible="False" />
                         <Expander x:Name="DestructiblePreviewExpander" Header="Destructible preview" IsVisible="False"
                                   IsExpanded="True">
                             <views:DestructiblePreviewPanel x:Name="DestructiblePreview" />
@@ -135,7 +177,7 @@
                                 </StackPanel>
                                 <StackPanel x:Name="SoundSettingsPanel" Spacing="7" IsVisible="False">
                                     <TextBlock Text="In-game playback" Classes="caption" />
-                                    <TextBlock x:Name="SoundSettingsError" Foreground="#E5B477" TextWrapping="Wrap" IsVisible="False" />
+                                    <TextBlock x:Name="SoundSettingsError" Foreground="{DynamicResource StudioWarningBrush}" TextWrapping="Wrap" IsVisible="False" />
                                     <ComboBox x:Name="SoundPlaybackMode" SelectedIndex="0">
                                         <ComboBoxItem Content="Loop" />
                                         <ComboBoxItem Content="Play once at map start" />

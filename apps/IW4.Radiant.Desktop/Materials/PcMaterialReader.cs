@@ -66,6 +66,10 @@ internal static class PcMaterialReader
         string referenceImage = U32(4) == 0 ? "" : String(U32(4));
         byte gameFlags = data[8];
         byte sortKey = data[9];
+        var settings = new Cod4RawSettings(data[0x0a], data[0x0b],
+            BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(0x0c, 4)), data[0x10], data[0x11],
+            U16(0x12), U32(0x14), U16(0x18), U16(0x1a),
+            BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(0x1c, 4)), U32(0x20), U32(0x24));
         int surfaceIndex = (int)((U32(0x20) >> 20) & 0x1f);
         if (surfaceIndex > 30)
             throw Invalid("surface type is out of range");
@@ -78,6 +82,7 @@ internal static class PcMaterialReader
         int constantOffset = Table(U32(0x3c), constantCount, 20);
 
         string? colorImage = null, normalImage = null, specularImage = null, detailImage = null;
+        var textureBindings = new List<Cod4TextureBinding>(textureCount);
         MaterialSamplerState colorSampler = MaterialSamplerState.FilterLinear | MaterialSamplerState.MipMapLinear;
         MaterialSamplerState normalSampler = colorSampler, specularSampler = colorSampler, detailSampler = colorSampler;
         for (int index = 0; index < textureCount; index++)
@@ -87,10 +92,22 @@ internal static class PcMaterialReader
             MaterialSamplerState sampler = (MaterialSamplerState)data[row + 4];
             byte semantic = data[row + 5];
             // A waterMap row points to a WaterDef, not an image name.
-            if (semantic == 11) continue;
+            if (semantic == 11)
+            {
+                textureBindings.Add(new Cod4TextureBinding(role, semantic, null, sampler, null));
+                continue;
+            }
             uint imageOffset = U32(row + 8);
-            if (imageOffset == 0) continue;
+            if (imageOffset == 0)
+            {
+                textureBindings.Add(new Cod4TextureBinding(role, semantic, null, sampler, null));
+                continue;
+            }
             string image = String(imageOffset);
+            (string ImagePath, string? IwdPath)? imageFile = resolveImage(image);
+            MaterialSource? imageSource = imageFile is null ? null : new MaterialSource(name + "\0" + role,
+                imageFile.Value.ImagePath, false, sampler) { IwdPath = imageFile.Value.IwdPath };
+            textureBindings.Add(new Cod4TextureBinding(role, semantic, image, sampler, imageSource));
             if (role == "colorMap" || semantic == 2 && colorImage is null)
             {
                 colorImage = image;
@@ -103,6 +120,7 @@ internal static class PcMaterialReader
 
         Vector3 tint = Vector3.One;
         Vector2 detailScale = Vector2.One;
+        var constantBindings = new List<Cod4ConstantBinding>(constantCount);
         for (int index = 0; index < constantCount; index++)
         {
             int row = constantOffset + index * 20;
@@ -110,6 +128,8 @@ internal static class PcMaterialReader
             float x = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(row + 4, 4));
             float y = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(row + 8, 4));
             float z = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(row + 12, 4));
+            float w = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(row + 16, 4));
+            constantBindings.Add(new Cod4ConstantBinding(constant, new Vector4(x, y, z, w)));
             if (constant == "colorTint" && float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z))
                 tint = new Vector3(x, y, z);
             else if (constant == "detailScale" && float.IsFinite(x) && float.IsFinite(y))
@@ -130,6 +150,10 @@ internal static class PcMaterialReader
             (gameFlags & (byte)MaterialGameFlags.Sky) != 0, colorSampler)
         {
             Cod4SourcePath = path,
+            Cod4Textures = textureBindings,
+            Cod4Constants = constantBindings,
+            Cod4StoredName = storedName,
+            Cod4Settings = settings,
             UsesBuiltInWhiteImage = builtInWhite,
             IwdPath = previewImage?.IwdPath,
             TechniqueSet = techniqueSet,

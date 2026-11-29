@@ -2,7 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="using:IW4.Radiant.Desktop.Views"
              x:Class="IW4.Radiant.Desktop.Views.FxSoundBrowser">
-    <Grid RowDefinitions="Auto,*,Auto" Background="#222427" RowSpacing="4">
+    <Grid RowDefinitions="Auto,*,Auto" Background="Transparent" RowSpacing="4">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="12,5,12,0">
             <TextBox x:Name="SearchBox" Classes="compact" PlaceholderText="Search assets" />
             <Button x:Name="ChooseSourceButton" Grid.Column="1" Content="Choose library…" Classes="panelAction" />
@@ -21,7 +21,7 @@
             <TextBlock x:Name="EmptyState" Classes="caption" Text="Choose a library to browse assets."
                        Margin="12" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center"
                        IsHitTestVisible="False" />
-            <Border Grid.Column="1" Background="#292C31" CornerRadius="7" Padding="8">
+            <Border Grid.Column="1" Background="{DynamicResource StudioSurfaceBrush}" CornerRadius="7" Padding="8">
             <ScrollViewer HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
               <StackPanel Spacing="4">

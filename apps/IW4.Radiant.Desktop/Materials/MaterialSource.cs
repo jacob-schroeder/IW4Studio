@@ -14,6 +14,10 @@ internal sealed record MaterialSource(
     internal const string BuiltInWhiteImage = "$white";
     internal string? SourceDirectory { get; init; }
     internal string? Cod4SourcePath { get; init; }
+    internal IReadOnlyList<Cod4TextureBinding> Cod4Textures { get; init; } = [];
+    internal IReadOnlyList<Cod4ConstantBinding> Cod4Constants { get; init; } = [];
+    internal string? Cod4StoredName { get; init; }
+    internal Cod4RawSettings? Cod4Settings { get; init; }
     internal string? IwdPath { get; init; }
     internal (string Root, string Name)? SourceImage { get; init; }
     internal bool UsesBuiltInWhiteImage { get; init; }
@@ -22,6 +26,7 @@ internal sealed record MaterialSource(
     internal bool HasPreviewImage => UsesBuiltInWhiteImage || UsesBuiltInToolArtwork ||
         SourceImage is not null || IwdPath is not null || File.Exists(ImagePath);
     internal bool PreviewDefinitionAvailable { get; init; } = true;
+    internal string? CatalogIssue { get; init; }
     internal string TechniqueSet { get; init; } = "";
     internal MaterialSource? GameMaterial { get; init; }
     internal Vector3 ColorTint { get; init; } = Vector3.One;

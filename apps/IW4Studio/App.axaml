@@ -4,17 +4,9 @@
              xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
              x:Class="IW4.Studio.Desktop.App"
              Name="IW4 Studio">
-  <Application.Resources>
-    <ControlTheme x:Key="StudioWindowDecorations" TargetType="WindowDrawnDecorations"
-                  BasedOn="{StaticResource {x:Type WindowDrawnDecorations}}">
-      <!-- Studio windows draw their title beside the native caption buttons. -->
-      <Style Selector="^ /template/ Panel#PART_TitleTextPanel">
-        <Setter Property="Opacity" Value="0" />
-      </Style>
-    </ControlTheme>
-  </Application.Resources>
   <Application.Styles>
     <FluentTheme />
+    <StyleInclude Source="Themes/StudioWindowStyles.axaml" />
     <StyleInclude Source="avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml" />
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
     <materialIcons:MaterialIconStyles />
@@ -32,13 +24,6 @@
       <Setter Property="Background" Value="{DynamicResource StudioBackgroundBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
       <Setter Property="FontFamily" Value="{DynamicResource StudioFontFamily}" />
-    </Style>
-
-    <Style Selector="Border.studioTitleBar">
-      <Setter Property="Padding" Value="12,0" />
-    </Style>
-    <Style Selector=":is(Window)[IsExtendedIntoWindowDecorations=True]:not(Window[WindowState=FullScreen]) Border.studioTitleBar">
-      <Setter Property="Padding" Value="{OnPlatform Default='12,0,198,0', macOS='82,0,12,0', x:TypeArguments=Thickness}" />
     </Style>
 
     <Style Selector="ContentPresenter.platformBadge">

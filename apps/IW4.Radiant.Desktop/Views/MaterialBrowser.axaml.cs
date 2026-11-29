@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using IW4.Radiant.Desktop.Compilation;
 using IW4.Radiant.Desktop.Editing;
 using IW4.Radiant.Desktop.MapSource;
 using IW4.Radiant.Desktop.Materials;
@@ -15,9 +16,11 @@ namespace IW4.Radiant.Desktop.Views;
 
 public partial class MaterialBrowser : UserControl
 {
+    private const int MaterialPageSize = 2000;
     private readonly Dictionary<string, MaterialThumbnail> _materials = new(StringComparer.Ordinal);
     private readonly AvaloniaList<MaterialThumbnail> _visibleMaterials = [];
     private HashSet<string> _usedMaterials = new(StringComparer.Ordinal);
+    private HashSet<string> _authoredUsedMaterials = new(StringComparer.Ordinal);
     private bool _filtering;
     private Bitmap? _preview;
     private EditorDialogs? _dialogs;
@@ -31,21 +34,62 @@ public partial class MaterialBrowser : UserControl
     private readonly Queue<MaterialThumbnail> _decodedTiles = new();
     private Task<MaterialSource[]>? _availableSkies;
     private string? _libraryRoot;
+    private WorldMaterialLookup? _worldMaterials;
+    private string? _mapPath;
+    private readonly Dictionary<string, string> _unsavedMaterialChoices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MaterialThumbnail> _missingMaterials = new(StringComparer.Ordinal);
     private string[]? _toolMaterialNames;
+    private int _materialPage;
 
     public MaterialBrowser()
     {
         InitializeComponent();
         AddBuiltInTools();
+        BrowserHeader.SizeChanged += (_, change) =>
+        {
+            bool wide = change.NewSize.Width >= 960;
+            if ((Grid.GetRow(FilterControls) == 0) != wide)
+            {
+                Grid.SetColumnSpan(SearchControls, wide ? 1 : 2);
+                Grid.SetRow(FilterControls, wide ? 0 : 1);
+                Grid.SetColumn(FilterControls, wide ? 1 : 0);
+                Grid.SetColumnSpan(FilterControls, wide ? 1 : 2);
+                FavoriteCollection.MaxWidth = wide ? 220 : double.PositiveInfinity;
+                FilterControls.Margin = wide ? new Thickness(8, 0, 0, 0) : new Thickness(0, 4, 0, 0);
+            }
+            bool narrow = change.NewSize.Width < 820;
+            bool veryNarrow = change.NewSize.Width < 430;
+            if ((Grid.GetRow(ShelfSummary) == 1) == narrow &&
+                (ActiveMaterialLabel.Text == "Active") == veryNarrow) return;
+            ShelfFooter.ColumnDefinitions = new ColumnDefinitions(narrow ? "*,Auto,Auto,Auto,Auto" : "Auto,*,Auto,Auto,Auto");
+            ShelfFooter.ColumnSpacing = veryNarrow ? 4 : 8;
+            ActiveMaterialLabel.Text = veryNarrow ? "Active" : "Active material";
+            ThumbnailSize.Width = veryNarrow ? 48 : 64;
+            Grid.SetColumnSpan(ActiveMaterialIndicator, narrow ? 3 : 1);
+            Grid.SetRow(ShelfSummary, narrow ? 1 : 0);
+            Grid.SetColumn(ShelfSummary, narrow ? 0 : 1);
+            Grid.SetColumnSpan(ShelfSummary, narrow ? 4 : 1);
+            Grid.SetRow(ResolveVariantsButton, narrow ? 1 : 0);
+            Grid.SetColumn(ResolveVariantsButton, narrow ? 4 : 2);
+            Grid.SetRow(AuthoringInfo, narrow ? 2 : 1);
+        };
     }
 
     private void AddBuiltInTools()
     {
         _toolMaterialNames = null;
         foreach (string name in MaterialSource.StockToolNames)
-            _materials.TryAdd(name, new MaterialThumbnail(new MaterialSource(name, "", false,
-                IW4.Game.Assets.Material.MaterialSamplerState.None) { PreviewDefinitionAvailable = false }));
+        {
+            var source = new MaterialSource(name, "", false,
+                IW4.Game.Assets.Material.MaterialSamplerState.None) { PreviewDefinitionAvailable = false };
+            var assessment = AssessWorldMaterial(source);
+            _materials.TryAdd(name, new MaterialThumbnail(source)
+            {
+                IsPreferredWorldMaterial = assessment.Preferred,
+                WorldMaterialStatus = assessment.Status,
+                WorldMaterialDetail = assessment.Detail
+            });
+        }
     }
 
     internal IEnumerable<string> ToolMaterialNames => _toolMaterialNames ??= _materials.Values
@@ -63,6 +107,19 @@ public partial class MaterialBrowser : UserControl
         RefreshSourceButton.Click += async (_, _) => await RefreshSourceReadinessAsync();
         BrowseButton.Click += async (_, _) => await BrowseAsync(owner, session, dialogs, finishGestures, setStatus);
         MaterialFilter.TextChanged += (_, _) => FilterMaterials();
+        PreviousMaterialsButton.Click += (_, _) => { _materialPage--; FilterMaterials(preservePage: true); };
+        NextMaterialsButton.Click += (_, _) => { _materialPage++; FilterMaterials(preservePage: true); };
+        ResolveVariantsButton.Click += async (_, _) =>
+        {
+            if (dialogs.BlocksInput) return;
+            string[] names = AmbiguousUsedNames();
+            if (names.Length == 0) return;
+            string? authoredName = names.Length == 1 ? names[0] :
+                await dialogs.ShowModalAsync(() => MaterialPickerDialog.ShowAsync(owner,
+                    "Choose a map material name", names.Select(name =>
+                        new MaterialPickerOption(name, ResolveMaterial(name), null)).ToArray(), null));
+            if (authoredName is not null) await PromptForMaterialVariantAsync(authoredName, dialogs);
+        };
         AuthoringToolsToggle.IsCheckedChanged += (_, _) => FilterMaterials();
         InUseToggle.IsCheckedChanged += (_, _) =>
         {
@@ -71,6 +128,20 @@ public partial class MaterialBrowser : UserControl
         };
         session.Changed += (_, _) =>
         {
+            if (!string.Equals(_mapPath, session.FilePath, StringComparison.Ordinal))
+            {
+                if (_mapPath is null && session.FilePath is not null && _settings is { } settings &&
+                    _libraryRoot is { } root)
+                {
+                    foreach (var choice in _unsavedMaterialChoices)
+                        SaveMaterialChoice(settings, session.FilePath, root, choice.Key, choice.Value);
+                    if (_unsavedMaterialChoices.Count > 0) settings.Save();
+                }
+                _unsavedMaterialChoices.Clear();
+                _mapPath = session.FilePath;
+                RebuildWorldMaterials();
+            }
+            MaterialName.Text = session.Material.Length == 0 ? "None" : session.Material;
             if (InUseToggle.IsChecked == true && RefreshUsedMaterials(session)) FilterMaterials();
         };
         ThumbnailSize.ValueChanged += (_, _) => LoadVisibleThumbnails();
@@ -117,15 +188,20 @@ public partial class MaterialBrowser : UserControl
     internal event Action? CatalogChanged;
     internal event Func<string, bool, Task>? FolderLoaded;
     internal string? LibraryRoot => _libraryRoot;
+    internal void FocusMaterialSearch() => MaterialFilter.Focus();
     internal MaterialPickerOption[] AvailableMaterialOptions =>
-        _materials.Values.Where(item => item.Material.IsBuiltInTool || item.Material.UsesBuiltInToolArtwork ||
+        _materials.Values.Where(IsResolvedDefinition).Where(item => item.Material.IsBuiltInTool || item.Material.UsesBuiltInToolArtwork ||
                 _libraryRoot is { } root && Directory.Exists(Path.Combine(root, "materials")) &&
                 item.Material.PreviewDefinitionAvailable)
             .Select(item => new MaterialPickerOption(item.Name, item.Material, null)).ToArray();
     internal MaterialSource? ResolveMaterial(string name) =>
-        _materials.GetValueOrDefault(name) is { Material: { PreviewDefinitionAvailable: true } or
-            { IsEditorOnly: true } or { IsBuiltInTool: true } or { UsesBuiltInToolArtwork: true } } thumbnail
-            ? thumbnail.Material : null;
+        _worldMaterials is { } lookup && lookup.Materials.TryGetValue(name, out MaterialSource? source) &&
+        (source.PreviewDefinitionAvailable || source.IsEditorOnly || source.IsBuiltInTool ||
+         source.UsesBuiltInToolArtwork || source.CatalogIssue is not null)
+            ? source : null;
+
+    private bool IsResolvedDefinition(MaterialThumbnail item) => _worldMaterials is null ||
+        ReferenceEquals(_worldMaterials.Materials.GetValueOrDefault(item.Name), item.Material);
     internal Task<MaterialSource[]> GetAvailableSkiesAsync()
     {
         if (_availableSkies is not null) return _availableSkies;
@@ -142,11 +218,48 @@ public partial class MaterialBrowser : UserControl
     internal void InitializeFavorites(RadiantSettings settings)
     {
         _settings = settings;
+        _mapPath = _session?.FilePath;
+        RebuildWorldMaterials();
         FavoriteCollection.SelectionChanged += (_, _) =>
         {
             if (!_updatingCollections) FilterMaterials();
         };
         RefreshCollectionChoices(null);
+    }
+
+    private void RebuildWorldMaterials()
+    {
+        _missingMaterials.Clear();
+        var choices = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (_mapPath is not null && _libraryRoot is not null && _settings is { } settings)
+            foreach (MaterialResolutionChoice choice in settings.MaterialResolutionChoices.Where(choice =>
+                         string.Equals(choice.MapPath, _mapPath, StringComparison.Ordinal) &&
+                         string.Equals(choice.LibraryRoot, _libraryRoot, StringComparison.Ordinal)))
+                choices[choice.AuthoredName] = choice.CanonicalName;
+        if (_mapPath is null)
+            foreach (var choice in _unsavedMaterialChoices)
+                choices[choice.Key] = choice.Value;
+        var catalog = _materials.ToDictionary(pair => pair.Key, pair => pair.Value.Material, StringComparer.Ordinal);
+        _worldMaterials = WorldMaterialLookup.Create(catalog,
+            _mapPath is null ? null : Path.GetFileNameWithoutExtension(_mapPath), choices);
+        if (_session is { } session && InUseToggle.IsChecked == true)
+            RefreshUsedMaterials(session);
+        FilterMaterials();
+        CatalogChanged?.Invoke();
+    }
+
+    private static void SaveMaterialChoice(RadiantSettings settings, string mapPath, string libraryRoot,
+        string authoredName, string canonicalName)
+    {
+        settings.MaterialResolutionChoices.RemoveAll(choice =>
+            string.Equals(choice.MapPath, mapPath, StringComparison.Ordinal) &&
+            string.Equals(choice.LibraryRoot, libraryRoot, StringComparison.Ordinal) &&
+            string.Equals(choice.AuthoredName, authoredName, StringComparison.Ordinal));
+        settings.MaterialResolutionChoices.Add(new MaterialResolutionChoice
+        {
+            MapPath = mapPath, LibraryRoot = libraryRoot,
+            AuthoredName = authoredName, CanonicalName = canonicalName
+        });
     }
 
     private MaterialFavoriteCollection? ActiveFavoriteCollection()
@@ -355,8 +468,7 @@ public partial class MaterialBrowser : UserControl
             Orientation = Orientation.Horizontal, Spacing = 10,
             Children =
             {
-                new Border { Width = 72, Height = 72, Background = new SolidColorBrush(Color.Parse("#303237")),
-                    BorderBrush = new SolidColorBrush(Color.Parse("#45484E")), BorderThickness = new Thickness(1),
+                new Border { Width = 72, Height = 72, Classes = { "assetPreview" }, BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(4), Child = image },
                 info
             }
@@ -511,6 +623,9 @@ public partial class MaterialBrowser : UserControl
         _missingMaterials.Clear();
         _availableSkies = null;
         _libraryRoot = null;
+        _worldMaterials = null;
+        _unsavedMaterialChoices.Clear();
+        _materialPage = 0;
         ClearSourceReadiness();
         AuthoringInfo.IsVisible = false;
         AddBuiltInTools();
@@ -544,20 +659,33 @@ public partial class MaterialBrowser : UserControl
         {
             if (nonBlocking) setStatus("Loading saved material previews…");
             else dialogs.SetBusy(true);
-            var (catalog, unsupportedMaterials) = await Task.Run(() => MaterialCatalog.Read(root, includeUnavailable: true));
+            var (catalog, unsupportedMaterials, assessments) = await Task.Run(() =>
+            {
+                var (materials, unsupported) = MaterialCatalog.Read(root, includeUnavailable: true);
+                var compatibility = materials.Values.ToDictionary(material => material.Name,
+                    AssessWorldMaterial, StringComparer.Ordinal);
+                return (materials, unsupported, compatibility);
+            });
             if (revision != _loadRevision)
                 return false;
             ReleaseImages(invalidateLoad: false);
             _libraryRoot = MaterialCatalog.NormalizeRoot(root);
             foreach (MaterialSource source in catalog.Values)
-                _materials[source.Name] = new MaterialThumbnail(source);
+            {
+                var assessment = assessments[source.Name];
+                _materials[source.Name] = new MaterialThumbnail(source)
+                {
+                    IsPreferredWorldMaterial = assessment.Preferred,
+                    WorldMaterialStatus = assessment.Status,
+                    WorldMaterialDetail = assessment.Detail
+                };
+            }
             _toolMaterialNames = null;
             catalogInstalled = true;
             session.Material = "";
-            MaterialName.Text = "";
+            MaterialName.Text = "None";
             MaterialFilter.Text = "";
-            FilterMaterials();
-            CatalogChanged?.Invoke();
+            RebuildWorldMaterials();
             loaded = true;
             setStatus($"Loaded {catalog.Count} material definitions from {root}." +
                 (unsupportedMaterials > 0 ? $" {unsupportedMaterials} material definitions have no editor preview." : ""));
@@ -668,36 +796,117 @@ public partial class MaterialBrowser : UserControl
     private bool RefreshUsedMaterials(EditorSession session)
     {
         var used = new HashSet<string>(StringComparer.Ordinal);
+        var authored = new HashSet<string>(StringComparer.Ordinal);
         Add(session.Document);
         foreach (var instance in session.Document.Entities.Where(PrefabLibrary.IsPrefab))
             if (session.Prefabs.GetPreview(instance, session.FilePath) is { } preview) Add(preview);
-        if (_usedMaterials.SetEquals(used)) return false;
+        if (_usedMaterials.SetEquals(used) && _authoredUsedMaterials.SetEquals(authored)) return false;
         _usedMaterials = used;
+        _authoredUsedMaterials = authored;
         return true;
 
         void Add(MapDocument document)
         {
-            used.UnionWith(document.Brushes.SelectMany(brush => brush.Faces).Select(face => face.Material));
-            used.UnionWith(document.Terrains.Select(terrain => terrain.Material));
+            foreach (string name in document.Brushes.SelectMany(brush => brush.Faces).Select(face => face.Material)
+                         .Concat(document.Terrains.Select(terrain => terrain.Material)))
+            {
+                authored.Add(name);
+                if (_worldMaterials is { } lookup && lookup.Materials.TryGetValue(name, out MaterialSource? source) &&
+                    source.CatalogIssue is null)
+                    used.Add(source.Name);
+                else
+                    used.Add(name);
+            }
         }
     }
 
-    private void FilterMaterials()
+    private string[] AmbiguousUsedNames() => _worldMaterials is not { } lookup ? [] :
+        _authoredUsedMaterials.Where(name => lookup.Candidates(name).Count > 1)
+            .Order(StringComparer.Ordinal).ToArray();
+
+    private async Task PromptForMaterialVariantAsync(string authoredName, EditorDialogs dialogs)
     {
+        if (_worldMaterials is not { } lookup || TopLevel.GetTopLevel(this) is not Window owner)
+            return;
+        IReadOnlyList<string> candidates = lookup.Candidates(authoredName);
+        if (candidates.Count < 2) return;
+        var options = candidates.Select(name => new MaterialPickerOption(name,
+            _materials.GetValueOrDefault(name)?.Material, null)).ToArray();
+        string? initial = lookup.Materials.TryGetValue(authoredName, out MaterialSource? current) &&
+            current.CatalogIssue is null ? current.Name : null;
+        string? chosen = await dialogs.ShowModalAsync(() => MaterialPickerDialog.ShowAsync(owner,
+            $"Choose source for {authoredName}", options, initial));
+        if (chosen is null || _settings is not { } settings || _libraryRoot is not { } root) return;
+        if (_mapPath is { } mapPath)
+        {
+            SaveMaterialChoice(settings, mapPath, root, authoredName, chosen);
+            settings.Save();
+        }
+        else _unsavedMaterialChoices[authoredName] = chosen;
+        RebuildWorldMaterials();
+        _setStatus?.Invoke($"{authoredName} resolves to {chosen} in this map and library.");
+    }
+
+    private static (bool Preferred, string Status, string Detail) AssessWorldMaterial(MaterialSource material)
+    {
+        string name = material.Name;
+        if (ClipBrushMaterial.IsCollisionOnly(name) || CaulkMaterial.IsCaulk(name))
+            return (false, "IW4 built-in world brush tool", "The compiler handles this exact IW4 tool name on world brushes. Follow its brush usage guidance.");
+        if (SpatialBrushMaterial.IsSpatial(name))
+            return (false, "IW4 special brush tool", "The compiler accepts this exact tool name only in a valid portal or light-grid world brush.");
+        if (name == MapCompiler.TriggerMaterial)
+            return (false, "IW4 trigger brush tool", "The compiler accepts trigger only on every face of a trigger_* entity brush, not a world brush.");
+        if (name == MapCompiler.VolumeMaterial)
+            return (false, "IW4 volume brush tool", "The compiler accepts volume only on every face of a non-glass info_volume entity brush, not a world brush.");
+        if (material.CatalogIssue is { } catalogIssue)
+            return (false, "Material definition unavailable", catalogIssue);
+        if (material.Cod4SourcePath is not null)
+        {
+            var game = material.GameMaterial ?? material;
+            return game.TechniqueSet == Cod4MaterialConversion.SourceTechnique
+                ? (false, "CoD4 SDK material", "Build checks this opaque world material and converts its textures for PS3.")
+                : (false, "Preview only", $"PS3 conversion does not support CoD4 technique '{game.TechniqueSet}'.");
+        }
+        if (material.SourceDirectory is null)
+            return (false, "Preview only · IW4 source needed", MaterialSource.IsStockTool(name)
+                ? "This stock tool name has no built-in compiler rule. Supply an IW4 material source if it should render in a built map."
+                : "The loaded image has no IW4 material source. It can be previewed and assigned, but cannot build as a world surface.");
+        string? issue = MapCompiler.GetWaterMaterialProfileIssue(material) ??
+            MapCompiler.GetWorldMaterialProfileIssue(material, staticMaterial: true);
+        if (issue is not null)
+            return (false, "Outside IW4 world profile", issue);
+        if (!material.IsWater && !File.Exists(material.ImagePath))
+            return (false, "IW4 material image unavailable", "The compiler requires an available material image for this world surface.");
+        return (true, "IW4 world profile · source check on selection",
+            "The parsed IW4 material matches the compiler's world surface profile. Select it to check its source dependencies.");
+    }
+
+    private void FilterMaterials(bool preservePage = false)
+    {
+        if (!preservePage) _materialPage = 0;
         string filter = MaterialFilter.Text ?? "";
         bool inUse = InUseToggle.IsChecked == true;
+        ResolveVariantsButton.IsVisible = inUse && AmbiguousUsedNames().Length > 0;
         bool authoringTools = AuthoringToolsToggle.IsChecked == true;
         MaterialFavoriteCollection? collection = ActiveFavoriteCollection();
         HashSet<string>? favorites = collection is null ? null : new(collection.Materials, StringComparer.Ordinal);
         // Keep referenced but absent definitions discoverable without adding them to the renderer's catalog.
-        var candidates = _materials.Values.AsEnumerable();
+        var candidates = _materials.Values.Where(IsResolvedDefinition);
         if (inUse)
         {
-            foreach (string name in _usedMaterials.Where(name => !_materials.ContainsKey(name)))
-                _missingMaterials.TryAdd(name, new MaterialThumbnail(new MaterialSource(name, "", false,
-                    IW4.Game.Assets.Material.MaterialSamplerState.None) { PreviewDefinitionAvailable = false }));
-            candidates = candidates.Concat(_missingMaterials.Values.Where(material =>
-                _usedMaterials.Contains(material.Name) && !_materials.ContainsKey(material.Name)));
+            foreach (string name in _usedMaterials.Where(name => !_materials.TryGetValue(name, out var item) ||
+                                                                 !IsResolvedDefinition(item)))
+            {
+                MaterialSource source = _worldMaterials is { } lookup && lookup.Materials.TryGetValue(name, out MaterialSource? unresolved)
+                    ? unresolved : new MaterialSource(name, "", false,
+                        IW4.Game.Assets.Material.MaterialSamplerState.None) { PreviewDefinitionAvailable = false };
+                _missingMaterials.TryAdd(name, new MaterialThumbnail(source)
+                {
+                    WorldMaterialStatus = source.CatalogIssue is null ? "Material definition unavailable" : "Choose material source",
+                    WorldMaterialDetail = source.CatalogIssue ?? "No material definition was found for this authored name."
+                });
+            }
+            candidates = candidates.Concat(_missingMaterials.Values.Where(material => _usedMaterials.Contains(material.Name)));
         }
         int available = _materials.Count;
         MaterialThumbnail[] matches = candidates.Where(material =>
@@ -707,7 +916,18 @@ public partial class MaterialBrowser : UserControl
                 material.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(material => material.Name.Equals(filter, StringComparison.OrdinalIgnoreCase))
             .ThenBy(material => material.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-        var shown = matches.Take(2000).ToArray();
+        int pageCount = Math.Max(1, (matches.Length + MaterialPageSize - 1) / MaterialPageSize);
+        _materialPage = Math.Clamp(_materialPage, 0, pageCount - 1);
+        int first = _materialPage * MaterialPageSize;
+        var shown = matches.Skip(first).Take(MaterialPageSize).ToArray();
+        bool paged = matches.Length > MaterialPageSize;
+        MaterialPager.IsVisible = paged;
+        PreviousMaterialsButton.IsEnabled = _materialPage > 0;
+        NextMaterialsButton.IsEnabled = _materialPage + 1 < pageCount;
+        MaterialPageInfo.Text = paged ? $"{_materialPage + 1:N0} / {pageCount:N0}" : "";
+        ToolTip.SetTip(MaterialPageInfo, paged
+            ? $"Materials {first + 1:N0}–{first + shown.Length:N0} of {matches.Length:N0}"
+            : null);
         EmptyState.IsVisible = shown.Length == 0;
         EmptyState.Text = available == 0 ? "Choose an asset library to browse materials." :
             "No materials match the current filters.";
@@ -716,17 +936,20 @@ public partial class MaterialBrowser : UserControl
         try
         {
             if (!ReferenceEquals(MaterialList.ItemsSource, _visibleMaterials)) MaterialList.ItemsSource = _visibleMaterials;
-            for (int index = 0; index < shown.Length; index++)
-            {
-                if (index < _visibleMaterials.Count && ReferenceEquals(_visibleMaterials[index], shown[index])) continue;
-                int currentIndex = _visibleMaterials.IndexOf(shown[index]);
-                if (currentIndex >= index) _visibleMaterials.RemoveAt(currentIndex);
-                _visibleMaterials.Insert(index, shown[index]);
-            }
-            while (_visibleMaterials.Count > shown.Length) _visibleMaterials.RemoveAt(_visibleMaterials.Count - 1);
+            // Keep unchanged tiles and send at most two collection notifications when a page or ranking changes.
+            int shared = Math.Min(_visibleMaterials.Count, shown.Length);
+            int prefix = 0;
+            while (prefix < shared && ReferenceEquals(_visibleMaterials[prefix], shown[prefix])) prefix++;
+            int suffix = 0;
+            while (suffix < shared - prefix && ReferenceEquals(_visibleMaterials[^(suffix + 1)], shown[^(suffix + 1)])) suffix++;
+            int removed = _visibleMaterials.Count - prefix - suffix;
+            if (removed > 0) _visibleMaterials.RemoveRange(prefix, removed);
+            int added = shown.Length - prefix - suffix;
+            if (added > 0) _visibleMaterials.InsertRange(prefix, new ArraySegment<MaterialThumbnail>(shown, prefix, added));
             MaterialList.SelectedItem = selected is not null && shown.Contains(selected) ? selected : null;
         }
         finally { _filtering = false; }
+        if (preservePage && shown.Length > 0) MaterialList.ScrollIntoView(0);
         LoadVisibleThumbnails();
         if (selected is not null && MaterialList.SelectedItem is null)
         {
@@ -735,12 +958,12 @@ public partial class MaterialBrowser : UserControl
             PreviewInfo.Text = "Choose a material to preview.";
             AuthoringInfo.IsVisible = false;
         }
-        MaterialInfo.Text = (inUse ? $"{matches.Length} materials" : matches.Length == available
-            ? $"{available} materials"
-            : $"{matches.Length} of {available} materials") + (inUse ? " · in use" : "") +
+        string count = inUse || matches.Length == available
+            ? $"{matches.Length:N0} {(matches.Length == 1 ? "material" : "materials")}"
+            : $"{matches.Length:N0} of {available:N0} materials";
+        MaterialInfo.Text = count + (inUse ? " · in use" : "") +
             (collection is null ? "" : $" · {collection.Name}") +
-            (authoringTools ? " · tool materials" : "") +
-            (matches.Length > 2000 ? " · first 2,000 shown; narrow search" : "");
+            (authoringTools ? " · tool materials" : "");
     }
     internal bool UseMaterial(EditorSession session, MaterialSource material)
     {
@@ -760,10 +983,15 @@ public partial class MaterialBrowser : UserControl
         ToolTip.SetTip(PreviewInfo, null);
         _ = RefreshSourceReadinessAsync();
         if (material is null) return;
-        MaterialName.Text = material.Name;
         var thumbnail = _materials.GetValueOrDefault(material.Name) ?? new MaterialThumbnail(material);
         AuthoringInfo.IsVisible = thumbnail.IsAuthoringTool;
         AuthoringInfo.Text = thumbnail.IsAuthoringTool ? thumbnail.AuthoringTip : "";
+        if (material.CatalogIssue is { } issue)
+        {
+            PreviewInfo.Text = issue;
+            ToolTip.SetTip(PreviewInfo, issue);
+            return;
+        }
         session.Material = "";
         if (material.IsBuiltInTool && !material.HasPreviewImage)
         {
@@ -792,21 +1020,37 @@ public partial class MaterialBrowser : UserControl
     private async Task ApplyMaterialAsync(EditorSession session, EditorDialogs dialogs, Action finishGestures,
         MaterialThumbnail material)
     {
-        if (dialogs.BlocksInput || !material.Material.PreviewDefinitionAvailable && !material.Material.HasPreviewImage) return;
+        if (dialogs.BlocksInput) return;
+        if (_worldMaterials is { } lookup && lookup.Materials.TryGetValue(material.Name, out MaterialSource? unresolved) &&
+            unresolved.CatalogIssue is not null)
+        {
+            if (lookup.Candidates(material.Name).Count > 1)
+                await PromptForMaterialVariantAsync(material.Name, dialogs);
+            else _setStatus?.Invoke(unresolved.CatalogIssue);
+            return;
+        }
+        if (!material.Material.PreviewDefinitionAvailable && !material.Material.HasPreviewImage) return;
         finishGestures();
         try
         {
             string name = material.Name;
             if (!material.Material.IsWater && !material.Material.HasPreviewImage)
                 throw new ArgumentException("Choose a material with an available image or recognized native water profile from the browser.");
-            bool hasSurfaceSelection = SurfaceEditing.GetFaces(session).Any() ||
-                session.Selection.Items.Select(EditorSelection.Owner).OfType<MapTerrain>().Any() ||
-                session.Selection.Items.OfType<MapEntity>().Any(entity => entity.Terrains.Count > 0);
             // Selection already decoded the full preview, even if the tile is still queued.
             if ((_preview is null || session.Material != name) && (!material.Material.IsBuiltInTool || material.Material.HasPreviewImage))
             {
                 using var image = MaterialImages.Load(material.Material, 256);
             }
+            if (session.Tool == EditorTool.Brush)
+            {
+                session.Material = name;
+                session.Refresh();
+                _setStatus?.Invoke($"Draw the next brush with {name}.");
+                return;
+            }
+            bool hasSurfaceSelection = SurfaceEditing.GetFaces(session).Any() ||
+                session.Selection.Items.Select(EditorSelection.Owner).OfType<MapTerrain>().Any() ||
+                session.Selection.Items.OfType<MapEntity>().Any(entity => entity.Terrains.Count > 0);
             if (material.IsSky && hasSurfaceSelection) SkyEditing.Apply(session, material.Material);
             else SelectionEditing.ApplyMaterial(session, name);
         }

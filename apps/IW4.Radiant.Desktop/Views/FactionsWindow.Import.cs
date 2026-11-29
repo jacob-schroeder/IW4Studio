@@ -26,7 +26,7 @@ public partial class FactionsWindow
         }
         if (_bootstrapRoot is null)
         {
-            ImportStatus.Text = "The bundled player assets are unavailable. Reinstall Iw4Radiant to import a character.";
+            ImportStatus.Text = "The bundled player assets are unavailable. Reinstall IW4 Radiant to import a character.";
             return;
         }
         bool targetAxis = _axis;

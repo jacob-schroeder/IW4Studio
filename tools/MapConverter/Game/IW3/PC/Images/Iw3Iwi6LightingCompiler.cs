@@ -1,4 +1,4 @@
-using MapConverter.Game.IW3.PC.Assets;
+using IW4.Formats.SourceFormat.Image;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Assets.Image;
 

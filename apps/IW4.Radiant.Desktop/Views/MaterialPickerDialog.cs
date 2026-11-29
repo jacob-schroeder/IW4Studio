@@ -34,7 +34,8 @@ internal static class MaterialPickerDialog
 
         var search = new TextBox { Text = initialQuery ?? "", PlaceholderText = waterAppearances ? "Search water appearances" : "Search materials by name",
             HorizontalAlignment = HorizontalAlignment.Stretch };
-        var count = new TextBlock { Foreground = Brush("#AEB6C2"), VerticalAlignment = VerticalAlignment.Center };
+        var count = Theme(new TextBlock { VerticalAlignment = VerticalAlignment.Center },
+            TextBlock.ForegroundProperty, "StudioTextMutedBrush");
         var gallery = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(5) };
         var scroll = new ScrollViewer
         {
@@ -44,19 +45,21 @@ internal static class MaterialPickerDialog
         };
         var previous = new Button { Content = "Previous", MinWidth = 86 };
         var next = new Button { Content = "Next", MinWidth = 70 };
-        var pageInfo = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("#AEB6C2") };
+        var pageInfo = Theme(new TextBlock { VerticalAlignment = VerticalAlignment.Center },
+            TextBlock.ForegroundProperty, "StudioTextMutedBrush");
         var detailImage = new Image { Stretch = Stretch.Uniform };
         var detailPlaceholder = new TextBlock
         {
             Text = waterAppearances ? "Select an appearance" : "Select a material",
-            Foreground = Brush("#AEB6C2"),
             TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap
         };
+        Theme(detailPlaceholder, TextBlock.ForegroundProperty, "StudioTextMutedBrush");
         var detailName = new TextBlock { FontSize = 17, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
-        var detailUsage = new TextBlock { Foreground = Brush("#AEB6C2"), TextWrapping = TextWrapping.Wrap };
+        var detailUsage = Theme(new TextBlock { TextWrapping = TextWrapping.Wrap },
+            TextBlock.ForegroundProperty, "StudioTextMutedBrush");
         var cancel = new Button { Content = "Cancel", MinWidth = 86 };
         var choose = new Button { Content = waterAppearances ? "Use appearance" : "Choose material", MinWidth = 132, IsEnabled = selected is not null };
         var dialog = new Window
@@ -71,11 +74,13 @@ internal static class MaterialPickerDialog
         header.Children.Add(count);
 
         var galleryPanel = new Grid { RowDefinitions = RowDefinitions.Parse("*,Auto"), RowSpacing = 8 };
-        galleryPanel.Children.Add(new Border
+        var galleryFrame = new Border
         {
-            Background = Brush("#222427"), BorderBrush = Brush("#45484E"),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = scroll
-        });
+        };
+        Theme(galleryFrame, Border.BackgroundProperty, "StudioSurfaceSunkenBrush");
+        Theme(galleryFrame, Border.BorderBrushProperty, "StudioBorderBrush");
+        galleryPanel.Children.Add(galleryFrame);
         var pager = new StackPanel
         {
             Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
@@ -87,24 +92,28 @@ internal static class MaterialPickerDialog
         var detailPreview = new Grid { Height = 278 };
         detailPreview.Children.Add(detailImage);
         detailPreview.Children.Add(detailPlaceholder);
+        var previewLabel = Theme(new TextBlock { Text = "PREVIEW", FontSize = 11, FontWeight = FontWeight.SemiBold },
+            TextBlock.ForegroundProperty, "StudioTextMutedBrush");
+        var previewFrame = new Border { CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1), Padding = new Thickness(8), Child = detailPreview };
+        Theme(previewFrame, Border.BackgroundProperty, "StudioSurfaceRaisedBrush");
+        Theme(previewFrame, Border.BorderBrushProperty, "StudioBorderBrush");
         var detail = new StackPanel
         {
             Spacing = 12,
             Children =
             {
-                new TextBlock { Text = "PREVIEW", FontSize = 11, FontWeight = FontWeight.SemiBold,
-                    Foreground = Brush("#AEB6C2") },
-                new Border { Background = Brush("#303237"), CornerRadius = new CornerRadius(6),
-                    BorderBrush = Brush("#45484E"), BorderThickness = new Thickness(1),
-                    Padding = new Thickness(8), Child = detailPreview },
+                previewLabel,
+                previewFrame,
                 detailName, detailUsage
             }
         };
         var detailPanel = new Border
         {
-            Background = Brush("#292C31"), CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(16), Child = detail
         };
+        Theme(detailPanel, Border.BackgroundProperty, "StudioSurfaceBrush");
         var body = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,300"), ColumnSpacing = 14 };
         body.Children.Add(galleryPanel);
         Grid.SetColumn(detailPanel, 1);
@@ -170,11 +179,7 @@ internal static class MaterialPickerDialog
             selected = option;
             choose.IsEnabled = option is not null;
             foreach (var card in cards)
-            {
-                bool isSelected = ReferenceEquals(card.Option, option);
-                card.Button.BorderBrush = Brush(isSelected ? "#8BB8E8" : "#45484E");
-                card.Button.BorderThickness = new Thickness(isSelected ? 2 : 1);
-            }
+                card.Button.Classes.Set("selected", ReferenceEquals(card.Option, option));
             UpdateDetail();
         }
 
@@ -247,12 +252,14 @@ internal static class MaterialPickerDialog
                 var placeholder = new TextBlock
                 {
                     Text = option.Material is null ? "Unavailable" : "Loading…",
-                    FontSize = 11, Foreground = Brush("#AEB6C2"),
+                    FontSize = 11,
                     TextAlignment = TextAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                var picture = new Grid { Width = 96, Height = 96, Background = Brush("#222427") };
+                Theme(placeholder, TextBlock.ForegroundProperty, "StudioTextMutedBrush");
+                var picture = Theme(new Grid { Width = 96, Height = 96 },
+                    Grid.BackgroundProperty, "StudioSurfaceSunkenBrush");
                 picture.Children.Add(image);
                 picture.Children.Add(placeholder);
                 var label = new TextBlock
@@ -267,11 +274,10 @@ internal static class MaterialPickerDialog
                 {
                     Content = content, Width = 122, Height = 139, Padding = new Thickness(8),
                     Margin = new Thickness(4), VerticalContentAlignment = VerticalAlignment.Top,
-                    Background = Brush("#303237"),
-                    BorderBrush = Brush(ReferenceEquals(option, selected) ? "#8BB8E8" : "#45484E"),
-                    BorderThickness = new Thickness(ReferenceEquals(option, selected) ? 2 : 1),
+                    Classes = { "materialCard" },
                     CornerRadius = new CornerRadius(6)
                 };
+                card.Classes.Set("selected", ReferenceEquals(option, selected));
                 card.Click += (_, _) => Select(option);
                 gallery.Children.Add(card);
                 cards.Add((option, card, image, placeholder));
@@ -325,5 +331,9 @@ internal static class MaterialPickerDialog
         }
     }
 
-    private static SolidColorBrush Brush(string color) => new(Color.Parse(color));
+    private static T Theme<T>(T control, AvaloniaProperty property, string key) where T : Control
+    {
+        control.Bind(property, control.GetResourceObservable(key));
+        return control;
+    }
 }

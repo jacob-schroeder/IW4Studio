@@ -6,6 +6,38 @@ namespace IW4.Formats.SourceFormat.Image;
 
 public sealed partial class ImageExchange
 {
+    /// <summary>
+    /// Imports a CoD4 SDK IWI6 from a seekable loose or IWD entry stream as
+    /// native PS3 source and a decoded top-mip DDS for authoring previews.
+    /// Leaves the source stream open.
+    /// </summary>
+    public IReadOnlyList<string> ImportIwi6Native(string sourceDirectory, string imageName,
+        Stream source, TextureSemantic semantic, bool usesSrgbReads)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (!source.CanRead || !source.CanSeek)
+            throw new ArgumentException("IWI6 import requires a readable, seekable stream.", nameof(source));
+        if (source.Length > 256L * 1024 * 1024)
+            throw new NotSupportedException($"IWI6 image '{imageName}' exceeds the 256 MiB import limit.");
+        if (semantic == TextureSemantic.NormalMap && usesSrgbReads)
+            throw new NotSupportedException($"IWI6 normal map '{imageName}' requires linear sampling to preserve its packed channels.");
+
+        source.Position = 0;
+        var bytes = new byte[checked((int)source.Length)];
+        source.ReadExactly(bytes);
+        Iwi6NativeImageCompilation compiled = Iwi6NativeImageCompiler.Compile(
+            imageName, bytes, semantic, usesSrgbReads);
+        // CoD4 DXT5 normals encode components in alpha and green. The native
+        // compiler retains BC blocks; the preview decoder retains both channels.
+        using var previewSource = new MemoryStream(bytes, writable: false);
+        ImageSourceMipLevel preview = ImageFileReader.ReadIwi6Mip(previewSource,
+            bytes.Length, int.MaxValue, ImageFileShape.TwoDimensional);
+        IReadOnlyList<string> native = UnlinkNative(sourceDirectory, compiled.Image,
+            compiled.StreamPartPayloads.Select(part => part.ToArray()).ToArray());
+        IReadOnlyList<string> dds = UnlinkPreview(sourceDirectory, compiled.Image, [preview]);
+        return native.Concat(dds).ToArray();
+    }
+
     /// <summary>Writes the retained PS3 descriptor and exact inline or streamed pixel bytes.</summary>
     public IReadOnlyList<string> UnlinkNative(
         string sourceDirectory,

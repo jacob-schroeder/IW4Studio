@@ -22,7 +22,12 @@ internal static class MapBuildPipeline
         cancellationToken.ThrowIfCancellationRequested();
         progress?.Report("Checking brushes, meshes and entities…");
         MapCompiler.ValidateNavigableSource(document);
-        var bsp = MapCompiler.Compile(document, assetName, materials, models, cancellationToken, sourcePath, progress);
+        cancellationToken.ThrowIfCancellationRequested();
+        progress?.Report("Preparing prefabs and checking map build prerequisites…");
+        MapDocument expanded = PrefabLibrary.ExpandForCompilation(document, sourcePath);
+        materials = Cod4BuildMaterials.Prepare(materials, cancellationToken);
+        MapBuildReadiness.RequireReady(document, expanded, materials);
+        var bsp = MapCompiler.CompileExpanded(expanded, assetName, materials, models, cancellationToken, progress);
         string temporary = Path.Combine(directory,
             $".{Path.GetFileName(destination)}.{Guid.NewGuid():N}.tmp");
         try
@@ -63,6 +68,7 @@ internal static class MapBuildPipeline
         try
         {
             progress.Report("Preparing build files…");
+            var materialRoots = new Dictionary<string, string>(StringComparer.Ordinal);
             string bspPath = Path.Combine(staging, mapName + ".d3dbsp");
             string fastFilePath = Path.Combine(staging, mapName + ".ff");
             string savedSource = Path.Combine(staging, mapName + ".map");
@@ -71,9 +77,20 @@ internal static class MapBuildPipeline
                 progress.Report("Checking brushes, meshes and entities…");
                 MapCompiler.ValidateNavigableSource(document);
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!document.Entities.Any(PrefabLibrary.IsPrefab)) return null;
-                MapDocument snapshot = MapFile.WriteSnapshot(document, savedSource, out _);
-                PrefabLibrary.ExpandInstances(snapshot, sourcePath);
+                MapDocument? snapshot = null;
+                if (document.Entities.Any(PrefabLibrary.IsPrefab))
+                {
+                    snapshot = MapFile.WriteSnapshot(document, savedSource, out _);
+                    PrefabLibrary.ExpandInstances(snapshot, sourcePath);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                progress.Report("Checking map build prerequisites…");
+                materials = Cod4BuildMaterials.Prepare(materials, cancellationToken, materialRoots);
+                foreach (var material in materials.Values)
+                    if (material.Cod4SourcePath is null && material.SourceDirectory is { } root &&
+                        !WaterMaterialAuthoring.IsAuthoredMaterialName(material.Name))
+                        materialRoots[$"materials/{material.Name}.json"] = root;
+                MapBuildReadiness.RequireReady(document, snapshot ?? document, materials);
                 return snapshot;
             }, cancellationToken).ConfigureAwait(false);
             MapDocument buildInputs = prefabSnapshot ?? document;
@@ -105,7 +122,8 @@ internal static class MapBuildPipeline
                 .Select(entity => entity.Properties["model"]).Concat(presets.SelectMany(preset => preset.ModelNames))
                 .Distinct(StringComparer.Ordinal).ToArray();
             var dependencies = CreateDependencyRequest(buildInputs, sourcePath, emitterAssetDirectory, bootstrap,
-                emitters, presets, additionalModels, mapRawFiles, soundVariantPaths, cancellationToken);
+                emitters, presets, additionalModels, mapRawFiles, soundVariantPaths, materials, cancellationToken)
+                with { MaterialSourceOverrides = materialRoots };
             cancellationToken.ThrowIfCancellationRequested();
             using var buildCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             Task<FastFilePreparedSources> preflight = Task.Run(() =>
@@ -180,6 +198,7 @@ internal static class MapBuildPipeline
         string sourcePath, string assetDirectory, string bootstrapDirectory, MapEmitterScripts? emitters,
         IReadOnlyList<DestructiblePreset> presets, IReadOnlyCollection<string> additionalModels,
         IReadOnlyList<(string Name, string Path)> rawFiles, IReadOnlyDictionary<string, string> soundVariants,
+        IReadOnlyDictionary<string, MaterialSource> materials,
         CancellationToken cancellationToken)
     {
         MapCompiler.ValidateVolumeMaterialUse(document);
@@ -195,12 +214,19 @@ internal static class MapBuildPipeline
             .Where(name => !CaulkMaterial.IsCaulk(name) && !ClipBrushMaterial.IsCollisionOnly(name) &&
                 name != MapCompiler.TriggerMaterial)
             .Distinct(StringComparer.Ordinal).ToArray();
+        string SourceName(string name)
+        {
+            if (!materials.TryGetValue(name, out MaterialSource? source)) return name;
+            if (source.CatalogIssue is { } issue)
+                throw new InvalidDataException($"Material '{name}' cannot compile. {issue}");
+            return source.Name;
+        }
         MapFactionSettings factions = MapFactionAuthoring.Read(document.World.Properties);
         return new FastFileDependencyPreflightRequest
         {
             AssetLibraryDirectory = Path.GetFullPath(assetDirectory),
             BootstrapDirectory = bootstrapDirectory,
-            MaterialNames = materialNames,
+            MaterialNames = materialNames.Select(SourceName).Distinct(StringComparer.Ordinal).ToArray(),
             ModelNames = document.Entities.Where(entity => entity.ClassName is "misc_model" or RuntimePhysicsAuthoring.ClassName)
                 .Select(entity => entity.Properties["model"]).Concat(additionalModels)
                 .Distinct(StringComparer.Ordinal).ToArray(),

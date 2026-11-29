@@ -27,7 +27,7 @@ public sealed partial class App : Application
         _settingsStore = new AppSettingsStore(
             Path.Combine(AppContext.BaseDirectory, "appsettings.json"));
         LivePreviewDebugDump.Configure(_settingsStore.LoadDebug());
-        _themeService = new ThemeService(this, _settingsStore);
+        _themeService = new ThemeService(this, _settingsStore.LoadTheme());
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -126,6 +126,7 @@ public sealed partial class App : Application
         if (_themeService is null)
             return;
 
+        _settingsStore?.SaveTheme(mode);
         _themeService.SelectTheme(mode);
 
         switch (_desktop?.MainWindow)

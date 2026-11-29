@@ -7,7 +7,7 @@
             <TextBlock x:Name="SunTitle" Text="Sunlight" Classes="panelTitle" VerticalAlignment="Center" />
             <CheckBox x:Name="SunEnabled" Grid.Column="1" Content="Enabled" ToolTip.Tip="Apply to author sunlight in worldspawn. Disabling removes only the three direct sunlight properties." />
         </Grid>
-        <TextBlock x:Name="SourceError" Foreground="#E5B477" TextWrapping="Wrap" IsVisible="False" />
+        <TextBlock x:Name="SourceError" Foreground="{DynamicResource StudioWarningBrush}" TextWrapping="Wrap" IsVisible="False" />
         <Grid x:Name="StageOrder" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5" IsVisible="False">
             <TextBlock x:Name="StagePriority" Classes="caption" VerticalAlignment="Center" />
             <Button x:Name="EarlierStage" Grid.Column="1" Content="↑" AutomationProperties.Name="Earlier stage" ToolTip.Tip="Give this Stage priority over the preceding Stage where they overlap." />

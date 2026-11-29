@@ -46,6 +46,9 @@ internal sealed class BreakableGlassWindow : Window
             IsChecked = physicsName is not null && physicsName != standardPhysics };
         var physics = new ComboBox { MinWidth = 260 };
         foreach (string name in physicsPresets)
+        {
+            var nameDetail = new TextBlock { Text = name, FontSize = 11 };
+            nameDetail.Bind(TextBlock.ForegroundProperty, nameDetail.GetResourceObservable("StudioTextMutedBrush"));
             physics.Items.Add(new ComboBoxItem
             {
                 Tag = name,
@@ -54,10 +57,11 @@ internal sealed class BreakableGlassWindow : Window
                     Children =
                     {
                         new TextBlock { Text = name == standardPhysics ? "Standard glass" : FriendlyName(name) },
-                        new TextBlock { Text = name, FontSize = 11, Foreground = Brushes.Gray }
+                        nameDetail
                     }
                 }
             });
+        }
         physics.SelectedItem = physics.Items.OfType<ComboBoxItem>()
             .FirstOrDefault(item => (string?)item.Tag == physicsName);
         var physicsInfo = new TextBlock { TextWrapping = TextWrapping.Wrap };

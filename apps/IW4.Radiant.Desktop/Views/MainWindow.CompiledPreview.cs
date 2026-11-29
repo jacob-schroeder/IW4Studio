@@ -81,6 +81,7 @@ public partial class MainWindow
                 (preview.LightmapDataError is null ? "" : $" Lightmap data: {preview.LightmapDataError}") +
                 (preview.SunDataError is null ? "" : $" Direct primary light: {preview.SunDataError}");
             _previewBspPath = Path.GetFullPath(path);
+            RefreshWindowTitle();
             Workspace.SetCompiledPreview(preview);
             CompiledPreviewBanner.IsVisible = true;
             EditorMenu.IsEnabled = EditorToolbar.IsEnabled = false;
@@ -134,7 +135,6 @@ public partial class MainWindow
         }
         else relation = "Opened BSP file; its relationship to the current source map is unknown.";
         CompiledPreviewState.Text = $"{Path.GetFileName(path)} · {relation}";
-        Title = $"{(_session.IsDirty ? "*" : "")}{Path.GetFileName(_session.FilePath ?? "Untitled.map")} — compiled BSP preview — Iw4Radiant";
     }
 
     private void UpdateCompiledPreviewRenderStatus()

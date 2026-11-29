@@ -20,9 +20,8 @@ public partial class MainWindow
             if (!Workspace.Materials.UseMaterial(_session, material))
                 throw new InvalidOperationException("This water appearance could not be loaded. Choose another appearance.");
             _session.SelectionVolumeMode = SelectionVolumeMode.None;
-            SetTool(EditorTool.Select);
+            SetTool(EditorTool.Brush, OrthoPlane.Top);
             _session.Select(null);
-            Workspace.ShowGrid(OrthoPlane.Top);
             SetStatus("Drag in the top view to draw water · Base sets the bottom; Depth sets the water level above it.");
             Workspace.FocusActiveView();
         }

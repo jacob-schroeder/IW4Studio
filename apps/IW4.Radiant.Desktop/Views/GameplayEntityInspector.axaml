@@ -7,7 +7,7 @@
             <StackPanel Spacing="6">
                 <TextBlock x:Name="VehiclePathSummary" TextWrapping="Wrap" />
                 <TextBlock x:Name="VehiclePathMetrics" Classes="caption" TextWrapping="Wrap" />
-                <TextBlock x:Name="VehiclePathIssues" Foreground="#EA7774" TextWrapping="Wrap" IsVisible="False" />
+                <TextBlock x:Name="VehiclePathIssues" Foreground="{DynamicResource StudioErrorBrush}" TextWrapping="Wrap" IsVisible="False" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="Select a vehicle node to inspect its route in the views. Edit Name, Target and Angles below; speed and lookahead remain native Entity properties." />
             </StackPanel>
         </Expander>

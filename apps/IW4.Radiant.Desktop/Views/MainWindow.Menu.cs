@@ -2,12 +2,29 @@ using Avalonia.Controls;
 using Avalonia.Controls.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using IW4.Studio.Desktop.Themes;
 
 namespace IW4.Radiant.Desktop.Views;
 
 public partial class MainWindow
 {
     private readonly List<(MenuItem Source, NativeMenuItem Native)> _nativeMenuItems = [];
+
+    private void Theme_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_dialogs.BlocksInput || sender is not MenuItem { Tag: ThemeMode mode }) return;
+        _themes.SelectTheme(mode);
+        _settings.Theme = mode.ToString();
+        RefreshThemeMenu();
+        if (!_settings.Save()) SetStatus("Theme applied. Radiant could not save this preference.");
+    }
+
+    private void RefreshThemeMenu()
+    {
+        LightGreenWash.IsVisible = _themes.CurrentTheme.Mode == ThemeMode.Light;
+        foreach (var item in ThemeMenu.Items.OfType<MenuItem>())
+            item.IsChecked = Equals(item.Tag, _themes.CurrentTheme.Mode);
+    }
 
     private void InitializePlatformMenu()
     {

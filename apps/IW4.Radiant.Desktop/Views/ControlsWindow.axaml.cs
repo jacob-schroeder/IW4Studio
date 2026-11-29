@@ -19,20 +19,21 @@ public partial class ControlsWindow : Window
             [
                 ("Save map", [modifier, "S"]),
                 ("Undo", [modifier, "Z"]),
-                ("Redo", [modifier, "Y"]),
+                ("Redo", OperatingSystem.IsMacOS() ? [modifier, "Shift", "Z"] : [modifier, "Y"]),
                 ("Duplicate", ["Space"]),
                 ("Delete", ["Delete"]),
                 ("Frame selection", ["End"])
             ],
             [
-                ("Select / deselect", ["Shift", "Click"]),
+                ("Select object", ["Click"]),
+                ("Toggle object", ["Shift", "Click"]),
                 ("Select across objects", ["Shift", "Drag"]),
-                ("Draw brush / move", ["Left drag"]),
+                ("Draw in Brush mode", ["Left drag"]),
                 ("Orbit camera", ["Right drag"]),
                 ("Pan camera", ["Middle drag"]),
                 ("Zoom", ["Scroll"])
             ],
-            "With nothing selected, left-drag in a grid draws a brush. Otherwise, it moves the selection.",
+            "Press Q and drag in a grid to draw each brush. Press Esc to return to Select, then drag an object to move it or drag in empty grid space to select an area.",
             ToolReference());
 
         FlyContent.Content = ModeContent(
@@ -85,12 +86,14 @@ public partial class ControlsWindow : Window
         Grid.SetColumn(mouseReference, 1);
         columns.Children.Add(mouseReference);
         content.Children.Add(columns);
-        content.Children.Add(new Border
+        var noteBorder = new Border
         {
-            BorderBrush = Brush.Parse("#B4D3FF"), BorderThickness = new Thickness(2, 0, 0, 0),
+            BorderThickness = new Thickness(2, 0, 0, 0),
             Padding = new Thickness(10, 0, 0, 0), Margin = new Thickness(0, 20, 0, 0),
             Child = new TextBlock { Text = note, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap }
-        });
+        };
+        noteBorder.Bind(Border.BorderBrushProperty, noteBorder.GetResourceObservable("StudioAccentBrush"));
+        content.Children.Add(noteBorder);
         return content;
     }
 
@@ -152,11 +155,13 @@ public partial class ControlsWindow : Window
             Grid.SetColumn(keys, 1);
             row.Children.Add(keys);
             if (controls[i].Label == "Pan camera") ToolTip.SetTip(row, "You can also pan with Shift + right-drag.");
-            reference.Children.Add(new Border
+            var divider = new Border
             {
-                Padding = new Thickness(0, 11), BorderBrush = Brush.Parse("#3D444E"),
+                Padding = new Thickness(0, 11),
                 BorderThickness = new Thickness(0, 0, 0, i < controls.Length - 1 ? 1 : 0), Child = row
-            });
+            };
+            divider.Bind(Border.BorderBrushProperty, divider.GetResourceObservable("StudioBorderBrush"));
+            reference.Children.Add(divider);
         }
         return reference;
     }

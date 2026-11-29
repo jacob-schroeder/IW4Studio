@@ -80,6 +80,7 @@ public partial class MapBuildWindow : Window
     internal bool BuildAttempted { get; private set; }
     internal string BuildOutput => ProgressOutput.Text ?? "";
     internal string? BuildProblem { get; private set; }
+    internal IReadOnlyList<MapBuildIssue> BuildIssues { get; private set; } = [];
     internal SelectionPath? BuildErrorLocation => _errorLocation;
     internal string EmitterAssetDirectory => EmitterAssetDirectoryBox.Text?.Trim() ?? "";
     internal string OutputFolder => OutputFolderBox.Text?.Trim() ?? "";
@@ -111,6 +112,7 @@ public partial class MapBuildWindow : Window
         _buildCancellation = cancellation;
         BuildAttempted = true;
         BuildProblem = null;
+        BuildIssues = [];
         BuildInputs.IsEnabled = BuildButton.IsEnabled = false;
         CloseButton.Content = "Cancel build";
         BuildStatus.Text = "Building…";
@@ -146,6 +148,7 @@ public partial class MapBuildWindow : Window
         {
             BuildStatus.Text = "Build failed";
             BuildProblem = exception.Message;
+            if (exception is MapBuildReadinessException readiness) BuildIssues = readiness.Issues;
             AppendProgress(exception.Message);
             if (exception is MapBuildLocationException located &&
                 ReferenceEquals(located.Document, _document) && _navigate is not null)

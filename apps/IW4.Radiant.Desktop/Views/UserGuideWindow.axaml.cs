@@ -32,7 +32,7 @@ internal partial class UserGuideWindow : Window
         _progress.Bookmarks.RemoveAll(id => !library.Articles.ContainsKey(id));
         InitializeComponent();
         Version? version = typeof(UserGuideWindow).Assembly.GetName().Version;
-        VersionText.Text = $"IW4Radiant {version?.Major}.{version?.Minor} · Offline guide";
+        VersionText.Text = $"IW4 Radiant {version?.Major}.{version?.Minor} · Offline guide";
         ArticleView.NavigateRequested += OpenArticle;
         WorkspaceView.NavigateRequested += OpenArticle;
         PathView.LessonSelected += Lesson_Selected;

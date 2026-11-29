@@ -1,3 +1,4 @@
+using IW4.Formats.SourceFormat.Image;
 using System.Buffers.Binary;
 using System.Text;
 using IW4.Game.Assets.Image;
@@ -29,7 +30,7 @@ internal static class Iw3Ps3FastFileImageCompiler
         StringComparer.OrdinalIgnoreCase;
 
     internal static IReadOnlyList<(
-        Iw3Iwi6StreamedImageCompilation Compilation,
+        Iwi6NativeImageCompilation Compilation,
         string SourceFastFilePath)> Compile(
         string sourceDirectory,
         IEnumerable<Iw3IwdImageRequest> requests)
@@ -42,7 +43,7 @@ internal static class Iw3Ps3FastFileImageCompiler
             request => request.ImageName,
             ImageNameComparer);
         var compiledImages = new List<(
-            Iw3Iwi6StreamedImageCompilation Compilation,
+            Iwi6NativeImageCompilation Compilation,
             string SourceFastFilePath)>();
         long retainedPayloadByteCount = 0;
 
@@ -153,7 +154,7 @@ internal static class Iw3Ps3FastFileImageCompiler
         string fastFilePath,
         IDictionary<string, Iw3IwdImageRequest> unresolved,
         ICollection<(
-            Iw3Iwi6StreamedImageCompilation Compilation,
+            Iwi6NativeImageCompilation Compilation,
             string SourceFastFilePath)> compiledImages,
         long retainedPayloadBudget)
     {
@@ -186,7 +187,7 @@ internal static class Iw3Ps3FastFileImageCompiler
                 try
                 {
                     compiledImages.Add((
-                        Iw3Iwi6StreamedImageCompiler.CompileTopLevelFirstPs3Payload(
+                        Iwi6NativeImageCompiler.CompileTopLevelFirstPs3Payload(
                             capture.Request.ImageName,
                             capture.Header.Format,
                             capture.Header.MipCount,

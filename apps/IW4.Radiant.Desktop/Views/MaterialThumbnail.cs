@@ -6,6 +6,10 @@ namespace IW4.Radiant.Desktop.Views;
 
 internal sealed class MaterialThumbnail(MaterialSource material) : INotifyPropertyChanged
 {
+    internal bool IsPreferredWorldMaterial { get; init; }
+    internal string WorldMaterialStatus { get; init; } = "Preview only · IW4 world material source needed";
+    internal string WorldMaterialDetail { get; init; } = "No compiler-ready IW4 world material source is loaded for this preview.";
+    public string TileTip => IsAuthoringTool ? $"{WorldMaterialDetail}\n{AuthoringTip}" : WorldMaterialDetail;
     public string Name => material.Name;
     public bool IsSky => material.IsSky;
     public bool IsAuthoringTool => MaterialSource.IsEditorOnlyMaterial(Name, material);

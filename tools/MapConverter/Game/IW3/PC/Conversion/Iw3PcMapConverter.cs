@@ -1,3 +1,4 @@
+using IW4.Formats.SourceFormat.Image;
 using MapConverter.Game.IW3.PC.Assets;
 using MapConverter.Game.IW3.PC.Assets.Materials;
 using MapConverter.Game.IW3.PC.World;
@@ -1567,9 +1568,9 @@ internal static class Iw3PcMapConverter
             .ToArray();
         var fullImagesByName = new Dictionary<
             string,
-            Iw3Iwi6StreamedImageCompilation>(StringComparer.OrdinalIgnoreCase);
+            Iwi6NativeImageCompilation>(StringComparer.OrdinalIgnoreCase);
 
-        string AddCompilation(Iw3Iwi6StreamedImageCompilation compilation)
+        string AddCompilation(Iwi6NativeImageCompilation compilation)
         {
             string name = compilation.Image.Name ??
                 throw new InvalidDataException("A compiled image has no name.");
@@ -1599,7 +1600,7 @@ internal static class Iw3PcMapConverter
                     sources.Select(source => source.AssetDirectory));
                 if (iwi is null)
                     continue;
-                AddCompilation(Iw3Iwi6StreamedImageCompiler.Compile(
+                AddCompilation(Iwi6NativeImageCompiler.Compile(
                     request.ImageName,
                     iwi,
                     request.Semantic,
@@ -1665,7 +1666,7 @@ internal static class Iw3PcMapConverter
 
         var assetsBySourceName = new Dictionary<string, GfxImageAsset>(
             StringComparer.OrdinalIgnoreCase);
-        Iw3Iwi6StreamedImageCompilation[] sortedFullImages = fullImagesByName
+        Iwi6NativeImageCompilation[] sortedFullImages = fullImagesByName
             .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .ThenBy(pair => pair.Key, StringComparer.Ordinal)
             .Select(pair =>
@@ -1697,7 +1698,7 @@ internal static class Iw3PcMapConverter
                     "image used by this conversion.");
             }
 
-            Iw3Iwi6StreamedImageCompilation[] streamedImages = sortedFullImages
+            Iwi6NativeImageCompilation[] streamedImages = sortedFullImages
                 .Where(compilation => compilation.Image.StreamData.Any(part => part.HasStreamingData))
                 .ToArray();
             if (streamedImages.Length != 0 || nativeImages.Length != 0)
@@ -1769,7 +1770,7 @@ internal static class Iw3PcMapConverter
             loadImageName is null ? null : fullImagesByName.GetValueOrDefault(loadImageName));
     }
 
-    private static Iw3Iwi6StreamedImageCompilation CompileFallbackImage(
+    private static Iwi6NativeImageCompilation CompileFallbackImage(
         Iw3IwdImageRequest request)
     {
         const ushort size = 4;
@@ -1797,7 +1798,7 @@ internal static class Iw3PcMapConverter
                     $"'{request.Semantic}' has no neutral fallback.");
         }
 
-        return Iw3Iwi6StreamedImageCompiler.CompileTopLevelFirstPs3Payload(
+        return Iwi6NativeImageCompiler.CompileTopLevelFirstPs3Payload(
             request.ImageName,
             (byte)GfxImageBaseFormat.CompressedDxt1,
             1,
@@ -2840,7 +2841,7 @@ internal static class Iw3PcMapConverter
         ImageFilePackage? Package,
         int OwnedImageCount,
         IReadOnlyList<string> FallbackImageNames,
-        Iw3Iwi6StreamedImageCompilation? LoadImage);
+        Iwi6NativeImageCompilation? LoadImage);
 
     private sealed record TechniqueCompilationGraph(
         IReadOnlyDictionary<string, MaterialTechniqueSetAsset> AssetsByName,

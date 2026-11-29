@@ -63,14 +63,14 @@
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
-            <TextBlock x:Name="UnavailableAssets" Classes="caption" Foreground="#E5B567" IsVisible="False" TextWrapping="Wrap" />
+            <TextBlock x:Name="UnavailableAssets" Classes="caption" Foreground="{DynamicResource StudioWarningBrush}" IsVisible="False" TextWrapping="Wrap" />
             <ToggleButton x:Name="PaintButton" Classes="panelAction" Content="Paint brush" HorizontalAlignment="Left" IsEnabled="False" />
             <TextBlock x:Name="BrushStatus" Classes="caption" Text="Choose an asset to begin." TextWrapping="Wrap" />
             <TextBlock Text="Weights are relative. Zero or blank skips an asset; if all are zero, nothing is painted."
                        Classes="caption" TextWrapping="Wrap" />
             <Button x:Name="RemoveModelButton" Classes="panelAction" Content="Remove selected asset" HorizontalAlignment="Left" IsEnabled="False" />
-            <Border x:Name="SelectedModelSettings" IsVisible="False" Background="#292D32"
-                    BorderBrush="#464B53" BorderThickness="1" CornerRadius="6" Padding="10">
+            <Border x:Name="SelectedModelSettings" IsVisible="False" Background="{DynamicResource StudioSurfaceBrush}"
+                    BorderBrush="{DynamicResource StudioBorderStrongBrush}" BorderThickness="1" CornerRadius="6" Padding="10">
                 <StackPanel Spacing="8">
                     <TextBlock x:Name="SelectedModelType" Text="Selected model" Classes="caption" />
                     <TextBlock x:Name="SelectedModelName" FontWeight="SemiBold" TextWrapping="Wrap" />

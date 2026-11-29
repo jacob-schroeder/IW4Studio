@@ -60,14 +60,15 @@ internal static class MaterialCatalog
                 MaterialSamplerState samplerState, MaterialSurfaceState surface, MaterialGameFlags gameFlags,
                 MaterialSurfaceTypeBits surfaceTypeBits, string techniqueSet) material;
             MaterialSource? waterFallback;
-            try { material = ReadMaterial(path, name, imageRoot, out waterFallback); }
+            (MaterialSource? Normal, MaterialSource? Specular, MaterialSource? Detail, Vector2 DetailScale) previewMaps;
+            try { material = ReadMaterial(path, name, imageRoot, out waterFallback, out previewMaps); }
             catch (Exception exception) when (exception is NotSupportedException ||
                 includeUnavailable && exception is IOException or InvalidDataException or JsonException)
             {
                 unsupported++;
                 if (includeUnavailable)
                     materials[name] = new MaterialSource(name, "", false, ImagePreviewSampler)
-                        { PreviewDefinitionAvailable = false };
+                        { PreviewDefinitionAvailable = false, SourceDirectory = root, CatalogIssue = exception.Message };
                 continue;
             }
             var (colorMap, isSky, water, waterColor, envMapParms, colorTint, samplerState, surface, gameFlags, surfaceTypeBits, techniqueSet) = material;
@@ -75,7 +76,6 @@ internal static class MaterialCatalog
             string? image = colorMap is null ? null : ResolveImage(colorMap, out hasSource);
             if (image is not null || hasSource || isSky || water is not null || includeUnavailable)
             {
-                var previewMaps = ReadPreviewMaps(path, name, imageRoot, techniqueSet);
                 materials[name] = new MaterialSource(name, image ?? "", isSky, samplerState)
                 {
                     SourceDirectory = root,
@@ -111,7 +111,7 @@ internal static class MaterialCatalog
                 MaterialSource material = PcMaterialReader.Read(path, name,
                     imageName => ResolvePcImage(imageName, pcImages), editorPath);
                 if (material.PreviewDefinitionAvailable || includeUnavailable)
-                    materials[name] = material;
+                    materials[name] = material with { SourceDirectory = root };
             }
             catch (Exception exception) when (exception is NotSupportedException ||
                 includeUnavailable && exception is IOException or InvalidDataException)
@@ -119,7 +119,7 @@ internal static class MaterialCatalog
                 unsupported++;
                 if (includeUnavailable)
                     materials[name] = new MaterialSource(name, "", false, ImagePreviewSampler)
-                        { PreviewDefinitionAvailable = false, Cod4SourcePath = path };
+                        { PreviewDefinitionAvailable = false, SourceDirectory = root, Cod4SourcePath = path, CatalogIssue = exception.Message };
             }
         }
         return (Ordered(materials), unsupported);
@@ -168,22 +168,16 @@ internal static class MaterialCatalog
             string pcPath = Path.Combine(root, "materials", name);
             if (!File.Exists(pcPath)) return null;
             string editorPath = pcPath + EditorSuffix;
-            var pcImages = IndexPcImages(root, new EnumerationOptions
-            {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
-            });
             MaterialSource pcMaterial = PcMaterialReader.Read(pcPath, name,
-                imageName => ResolvePcImage(imageName, pcImages), File.Exists(editorPath) ? editorPath : null);
-            return pcMaterial.PreviewDefinitionAvailable ? pcMaterial : null;
+                CreatePcImageResolver(root), File.Exists(editorPath) ? editorPath : null);
+            return pcMaterial.PreviewDefinitionAvailable ? pcMaterial with { SourceDirectory = root } : null;
         }
         var (colorMap, isSky, water, waterColor, envMapParms, colorTint, samplerState, surface, gameFlags,
-            surfaceTypeBits, techniqueSet) = ReadMaterial(materialPath, name, Path.Combine(root, "images"), out var waterFallback);
+            surfaceTypeBits, techniqueSet) = ReadMaterial(materialPath, name, Path.Combine(root, "images"),
+            out var waterFallback, out var previewMaps);
         bool hasSource = false;
         string? imagePath = colorMap is null ? null : ResolveImage(colorMap, out hasSource);
         if (imagePath is null && !hasSource && !isSky && water is null) return null;
-        var previewMaps = ReadPreviewMaps(materialPath, name, Path.Combine(root, "images"), techniqueSet);
         return new MaterialSource(name, imagePath ?? "", isSky, samplerState)
         {
             SourceDirectory = root,
@@ -210,6 +204,17 @@ internal static class MaterialCatalog
     private static Dictionary<string, MaterialSource> Ordered(Dictionary<string, MaterialSource> values) =>
         values.OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+
+    internal static Func<string, (string ImagePath, string? IwdPath)?> CreatePcImageResolver(string root)
+    {
+        var images = IndexPcImages(root, new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
+        });
+        return name => ResolvePcImage(name, images);
+    }
 
     private static Dictionary<string, (string ImagePath, string? IwdPath)> IndexPcImages(
         string root, EnumerationOptions options,
@@ -259,13 +264,11 @@ internal static class MaterialCatalog
     }
 
     private static (MaterialSource? Normal, MaterialSource? Specular, MaterialSource? Detail, Vector2 DetailScale)
-        ReadPreviewMaps(string materialPath, string materialName, string imageRoot, string techniqueSet)
+        ReadPreviewMaps(JsonElement root, string materialName, string imageRoot, string techniqueSet)
     {
         if (Path.GetFileName(techniqueSet) is not ("wc_l_sm_r0c0n0sf0" or "wc_l_sm_r0c0q0n0s0p0" or
             "wc_l_sm_r0c0n0s0" or "wc_l_sm_b0c0n0s0"))
             return (null, null, null, Vector2.One);
-        using var document = JsonDocument.Parse(File.ReadAllText(materialPath));
-        JsonElement root = document.RootElement;
         if (!root.TryGetProperty("textures", out JsonElement textures) || textures.ValueKind != JsonValueKind.Array)
             return (null, null, null, Vector2.One);
 
@@ -344,9 +347,12 @@ internal static class MaterialCatalog
 
     private static (string? Image, bool IsSky, MaterialWater? Water, Vector4 WaterColor, Vector4 EnvMapParms, Vector3 ColorTint, MaterialSamplerState SamplerState,
         MaterialSurfaceState Surface, MaterialGameFlags GameFlags, MaterialSurfaceTypeBits SurfaceTypeBits,
-        string TechniqueSet) ReadMaterial(string path, string materialName, string imageRoot, out MaterialSource? waterFallback)
+        string TechniqueSet) ReadMaterial(string path, string materialName, string imageRoot,
+        out MaterialSource? waterFallback,
+        out (MaterialSource? Normal, MaterialSource? Specular, MaterialSource? Detail, Vector2 DetailScale) previewMaps)
     {
         waterFallback = null;
+        previewMaps = default;
         try
         {
             using var stream = File.OpenRead(path);
@@ -378,6 +384,7 @@ internal static class MaterialCatalog
                 }
             }
             bool hasSkyFlag = (gameFlags & MaterialGameFlags.Sky) != 0;
+            previewMaps = ReadPreviewMaps(root, materialName, imageRoot, techniqueSet);
             if (!root.TryGetProperty("textures", out var textures))
             {
                 if (hasSkyFlag) throw Invalid("A sky requires a color-map texture");

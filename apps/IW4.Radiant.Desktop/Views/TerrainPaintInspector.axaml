@@ -10,7 +10,7 @@
             <NumericUpDown x:Name="RedValue" Grid.Row="1" Minimum="0" Maximum="255" Value="255" FormatString="0" />
             <NumericUpDown x:Name="GreenValue" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="255" Value="255" FormatString="0" />
             <NumericUpDown x:Name="BlueValue" Grid.Row="1" Grid.Column="2" Minimum="0" Maximum="255" Value="255" FormatString="0" />
-            <Border x:Name="ColorPreview" Grid.Row="1" Grid.Column="3" Background="White" CornerRadius="3" BorderBrush="#626875" BorderThickness="1" />
+            <Border x:Name="ColorPreview" Grid.Row="1" Grid.Column="3" Background="White" CornerRadius="3" BorderBrush="{DynamicResource StudioBorderStrongBrush}" BorderThickness="1" />
         </Grid>
         <Grid ColumnDefinitions="*,100" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="5" RowSpacing="5">
             <TextBlock Text="Alpha (%)" Classes="fieldLabel" />

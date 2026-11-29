@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using IW4.Gsc.Syntax;
 using IW4.Radiant.Desktop.Compilation;
@@ -16,11 +17,11 @@ namespace IW4.Radiant.Desktop.Views;
 
 internal partial class MapScriptsWindow : Window
 {
-    private static readonly IBrush KeywordBrush = Brush.Parse("#C4A1EE");
-    private static readonly IBrush StringBrush = Brush.Parse("#9ACA9E");
-    private static readonly IBrush FunctionBrush = Brush.Parse("#9FC4EE");
-    private static readonly IBrush NumberBrush = Brush.Parse("#DEC492");
-    private static readonly IBrush CommentBrush = Brush.Parse("#A4AAB6");
+    private readonly SolidColorBrush _keywordBrush = new();
+    private readonly SolidColorBrush _stringBrush = new();
+    private readonly SolidColorBrush _functionBrush = new();
+    private readonly SolidColorBrush _numberBrush = new();
+    private readonly SolidColorBrush _commentBrush = new();
     private readonly EditorSession _session;
     private readonly Func<string?> _findAssets;
     private readonly Func<string?> _findBootstrap;
@@ -46,6 +47,8 @@ internal partial class MapScriptsWindow : Window
         _findBootstrap = findBootstrap;
         _showInMap = showInMap;
         InitializeComponent();
+        UpdateSyntaxBrushes();
+        ActualThemeVariantChanged += (_, _) => UpdateSyntaxBrushes();
         SourceText.PropertyChanged += (_, e) =>
         {
             if (e.Property == SelectableTextBlock.SelectionStartProperty ||
@@ -251,20 +254,31 @@ internal partial class MapScriptsWindow : Window
         for (int index = 0; index < tokens.Count; index++)
         {
             GscToken token = tokens[index];
-            AddRun(source[position..token.Span.Start], CommentBrush);
+            AddRun(source[position..token.Span.Start], _commentBrush);
             IBrush? brush = token.Kind switch
             {
-                GscTokenKind.String or GscTokenKind.LocalizedString => StringBrush,
-                GscTokenKind.Integer or GscTokenKind.Float => NumberBrush,
-                GscTokenKind.IncludeDirective or GscTokenKind.UsingAnimTreeDirective or GscTokenKind.AnimTreeDirective => KeywordBrush,
-                GscTokenKind.Identifier when index + 1 < tokens.Count && tokens[index + 1].Kind == GscTokenKind.OpenParenthesis => FunctionBrush,
-                _ when token.Kind.ToString().EndsWith("Keyword", StringComparison.Ordinal) => KeywordBrush,
+                GscTokenKind.String or GscTokenKind.LocalizedString => _stringBrush,
+                GscTokenKind.Integer or GscTokenKind.Float => _numberBrush,
+                GscTokenKind.IncludeDirective or GscTokenKind.UsingAnimTreeDirective or GscTokenKind.AnimTreeDirective => _keywordBrush,
+                GscTokenKind.Identifier when index + 1 < tokens.Count && tokens[index + 1].Kind == GscTokenKind.OpenParenthesis => _functionBrush,
+                _ when token.Kind.ToString().EndsWith("Keyword", StringComparison.Ordinal) => _keywordBrush,
                 _ => null
             };
             AddRun(source[token.Span.Start..token.Span.End], brush);
             position = token.Span.End;
         }
         AddRun(source[position..], null);
+    }
+
+    private void UpdateSyntaxBrushes()
+    {
+        // Match the GSC editor's semantic colors for each base theme.
+        bool dark = ActualThemeVariant == ThemeVariant.Dark;
+        _keywordBrush.Color = Color.Parse(dark ? "#F3AE76" : "#984713");
+        _stringBrush.Color = Color.Parse(dark ? "#A9CB85" : "#3F6D26");
+        _functionBrush.Color = Color.Parse(dark ? "#C8B2F2" : "#69419A");
+        _numberBrush.Color = Color.Parse(dark ? "#9ACCFD" : "#245C96");
+        _commentBrush.Color = Color.Parse(dark ? "#A4A9B2" : "#626972");
     }
 
     internal async Task ShowEntityAsync(MapEntity entity)

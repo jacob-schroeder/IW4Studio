@@ -6,7 +6,7 @@
               AutomationProperties.Name="Learning path" />
     <TextBlock Grid.Row="2" x:Name="PathSummary" TextWrapping="Wrap" Classes="guideMuted" Margin="8,12" />
     <StackPanel Grid.Row="3" Spacing="7" Margin="8,0,8,14">
-      <ProgressBar x:Name="Progress" Height="4" Minimum="0" Foreground="#8CAEDB" Background="#3A414B" />
+      <ProgressBar x:Name="Progress" Height="4" Minimum="0" Foreground="{DynamicResource StudioAccentBrush}" Background="{DynamicResource StudioControlBrush}" />
       <TextBlock x:Name="ProgressLabel" Classes="guideMuted" FontSize="11" />
     </StackPanel>
     <ListBox Grid.Row="4" x:Name="Steps" Classes="guideList" SelectionChanged="Step_Changed"

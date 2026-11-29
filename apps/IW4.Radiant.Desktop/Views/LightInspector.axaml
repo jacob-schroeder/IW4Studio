@@ -13,7 +13,7 @@
             <materialIcons:MaterialIcon Kind="LightbulbOutline" Width="15" Height="15" />
             <TextBlock Text="Light" Classes="panelTitle" />
         </StackPanel>
-        <TextBlock x:Name="LightError" Foreground="#E5B477" TextWrapping="Wrap" />
+        <TextBlock x:Name="LightError" Foreground="{DynamicResource StudioWarningBrush}" TextWrapping="Wrap" />
         <StackPanel x:Name="LightFields" Spacing="8">
             <views:LightColorPicker x:Name="ColorPicker" ToolTip.Tip="Adjust RGB channels or choose a color swatch." />
             <Grid ColumnDefinitions="*,100" RowDefinitions="Auto,Auto" ColumnSpacing="5" RowSpacing="5">

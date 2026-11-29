@@ -4,6 +4,16 @@
         x:Class="IW4.Radiant.Desktop.Views.FactionsWindow" x:CompileBindings="False"
         Title="Factions" Width="1080" Height="880" MinWidth="900" MinHeight="740"
         WindowStartupLocation="CenterOwner">
+    <Window.Styles>
+        <Style Selector="Border.factionCard">
+            <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Border.factionCard.active">
+            <Setter Property="BorderBrush" Value="{DynamicResource StudioAccentStrongBrush}" />
+            <Setter Property="Background" Value="{DynamicResource StudioAccentSurfaceBrush}" />
+        </Style>
+    </Window.Styles>
     <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="24" RowSpacing="18">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
             <StackPanel Spacing="5">
@@ -18,14 +28,14 @@
             </StackPanel>
         </Grid>
         <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="12">
-            <Border x:Name="AlliesCard" BorderThickness="1" CornerRadius="8" Padding="14">
+            <Border x:Name="AlliesCard" Classes="factionCard" BorderThickness="1" CornerRadius="8" Padding="14">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                     <Button x:Name="AlliesButton" Content="Allies" MinWidth="86" Click="Allies_Click" />
                     <ComboBox x:Name="AlliesFaction" Grid.Column="1" HorizontalAlignment="Stretch"
                               SelectionChanged="Faction_Changed" AutomationProperties.Name="Allies faction" />
                 </Grid>
             </Border>
-            <Border x:Name="AxisCard" Grid.Column="1" BorderThickness="1" CornerRadius="8" Padding="14">
+            <Border x:Name="AxisCard" Classes="factionCard" Grid.Column="1" BorderThickness="1" CornerRadius="8" Padding="14">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                     <Button x:Name="AxisButton" Content="Axis" MinWidth="86" Click="Axis_Click" />
                     <ComboBox x:Name="AxisFaction" Grid.Column="1" HorizontalAlignment="Stretch"
@@ -50,7 +60,7 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
             </Grid>
-            <Border Grid.Column="1" Background="#191B1F" CornerRadius="8" Padding="16">
+            <Border Grid.Column="1" Background="{DynamicResource StudioSurfaceSunkenBrush}" CornerRadius="8" Padding="16">
                 <Grid RowDefinitions="Auto,*,Auto,Auto,Auto,Auto" RowSpacing="10">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                         <StackPanel Spacing="3">
@@ -86,7 +96,7 @@
                         <TextBlock x:Name="PreviewGeometry" Grid.Column="2" VerticalAlignment="Center"
                                    HorizontalAlignment="Right" Opacity="0.7" FontSize="11" />
                     </Grid>
-                    <Border Grid.Row="4" MaxHeight="190" BorderBrush="#505861" BorderThickness="1" CornerRadius="6" Padding="12">
+                    <Border Grid.Row="4" MaxHeight="190" BorderBrush="{DynamicResource StudioBorderStrongBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
                         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                         <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">

@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Themes.Fluent;
-using IW4.Studio.Desktop.Persistence;
 using IW4.Studio.Desktop.Themes.Design;
 
 namespace IW4.Studio.Desktop.Themes;
@@ -17,19 +16,16 @@ internal sealed class ThemeService
     private static readonly ITheme LightYellowThemeInstance = new LightYellowTheme();
 
     private readonly Application _application;
-    private readonly AppSettingsStore _settingsStore;
     private readonly FluentTheme? _fluentTheme;
 
-    public ThemeService(Application application, AppSettingsStore settingsStore)
+    public ThemeService(Application application, ThemeMode initialMode)
     {
         ArgumentNullException.ThrowIfNull(application);
-        ArgumentNullException.ThrowIfNull(settingsStore);
 
         _application = application;
-        _settingsStore = settingsStore;
         _fluentTheme = application.Styles.OfType<FluentTheme>().SingleOrDefault();
 
-        CurrentTheme = Resolve(settingsStore.LoadTheme());
+        CurrentTheme = Resolve(initialMode);
         Apply(CurrentTheme);
     }
 
@@ -37,8 +33,6 @@ internal sealed class ThemeService
 
     public void SelectTheme(ThemeMode mode)
     {
-        _settingsStore.SaveTheme(mode);
-
         if (CurrentTheme.Mode == mode)
             return;
 

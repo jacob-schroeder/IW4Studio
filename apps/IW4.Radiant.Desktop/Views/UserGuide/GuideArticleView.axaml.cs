@@ -50,13 +50,17 @@ public partial class GuideArticleView : UserControl
             {
                 GuideInstruction step = section.Steps[i];
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*"), ColumnSpacing = 10, Margin = new Thickness(0, 4) };
-                row.Children.Add(new Border
+                var stepNumber = new Border
                 {
                     Width = 24, Height = 24, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
-                    BorderBrush = Brush.Parse("#566A85"), VerticalAlignment = VerticalAlignment.Top,
-                    Child = new TextBlock { Text = (i + 1).ToString(), Foreground = Brush.Parse("#B4D3FF"), FontSize = 11,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Child = new TextBlock { Text = (i + 1).ToString(), FontSize = 11,
                         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
-                });
+                };
+                stepNumber.Bind(Border.BorderBrushProperty, stepNumber.GetResourceObservable("StudioAccentStrongBrush"));
+                var numberText = (TextBlock)stepNumber.Child;
+                numberText.Bind(TextBlock.ForegroundProperty, numberText.GetResourceObservable("StudioAccentBrush"));
+                row.Children.Add(stepNumber);
                 var body = new StackPanel { Spacing = 5 };
                 Grid.SetColumn(body, 1);
                 body.Children.Add(new TextBlock { Text = GuideLibrary.Display(step.Title), FontWeight = FontWeight.Medium, TextWrapping = TextWrapping.Wrap });

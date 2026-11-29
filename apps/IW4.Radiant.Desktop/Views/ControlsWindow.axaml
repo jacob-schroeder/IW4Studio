@@ -3,20 +3,20 @@
         xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
         x:Class="IW4.Radiant.Desktop.Views.ControlsWindow"
         Title="Controls" Width="704" Height="710" MinWidth="680" MinHeight="460"
-        Background="#22252A" Foreground="#E6E9EE" FontSize="12"
+        Background="{DynamicResource StudioBackgroundBrush}" Foreground="{DynamicResource StudioTextBrush}" FontSize="12"
         WindowStartupLocation="CenterOwner" KeyDown="Window_KeyDown">
     <Window.Styles>
         <Style Selector="TextBlock.muted">
-            <Setter Property="Foreground" Value="#AFB7C2" />
+            <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
         </Style>
         <Style Selector="TextBlock.sectionTitle">
-            <Setter Property="Foreground" Value="#AFB7C2" />
+            <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Margin" Value="0,0,0,11" />
         </Style>
         <Style Selector="Border.keycap">
-            <Setter Property="Background" Value="#353C46" />
-            <Setter Property="BorderBrush" Value="#3D444E" />
+            <Setter Property="Background" Value="{DynamicResource StudioControlBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
             <Setter Property="BorderThickness" Value="1,1,1,2" />
             <Setter Property="CornerRadius" Value="5" />
             <Setter Property="Padding" Value="6,4" />
@@ -33,7 +33,7 @@
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Padding" Value="13,8" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#E6E9EE" />
+            <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="6" />
@@ -53,21 +53,21 @@
             </Setter>
         </Style>
         <Style Selector="TabItem.controlMode:pointerover">
-            <Setter Property="Background" Value="#363E49" />
+            <Setter Property="Background" Value="{DynamicResource StudioControlHoverBrush}" />
         </Style>
         <Style Selector="TabItem.controlMode:selected">
-            <Setter Property="Background" Value="#344962" />
-            <Setter Property="Foreground" Value="#B4D3FF" />
+            <Setter Property="Background" Value="{DynamicResource StudioAccentSurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource StudioAccentBrush}" />
             <Setter Property="FontWeight" Value="Medium" />
         </Style>
         <Style Selector="TabItem.controlMode:focus-visible">
-            <Setter Property="BorderBrush" Value="#B4D3FF" />
+            <Setter Property="BorderBrush" Value="{DynamicResource StudioAccentBrush}" />
         </Style>
     </Window.Styles>
     <Grid RowDefinitions="Auto,*,Auto">
-        <Border BorderBrush="#3D444E" BorderThickness="0,0,0,1" Padding="24,20,24,17">
+        <Border BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,0,0,1" Padding="24,20,24,17">
             <StackPanel Orientation="Horizontal" Spacing="12">
-                <Border Width="34" Height="34" CornerRadius="8" Background="#292E35"
+                <Border Width="34" Height="34" CornerRadius="8" Background="{DynamicResource StudioSurfaceRaisedBrush}"
                         VerticalAlignment="Center">
                     <materialIcons:MaterialIcon Kind="KeyboardOutline" Width="20" Height="20" />
                 </Border>
@@ -105,7 +105,7 @@
                     </StackPanel>
                 </TabItem.Header>
                 <ScrollViewer x:Name="EditorContent" HorizontalScrollBarVisibility="Disabled"
-                              Foreground="#E6E9EE" FontSize="12" FontWeight="Normal"
+                              Foreground="{DynamicResource StudioTextBrush}" FontSize="12" FontWeight="Normal"
                               VerticalScrollBarVisibility="Auto" />
             </TabItem>
             <TabItem Classes="controlMode" AutomationProperties.Name="Fly">
@@ -116,7 +116,7 @@
                     </StackPanel>
                 </TabItem.Header>
                 <ScrollViewer x:Name="FlyContent" HorizontalScrollBarVisibility="Disabled"
-                              Foreground="#E6E9EE" FontSize="12" FontWeight="Normal"
+                              Foreground="{DynamicResource StudioTextBrush}" FontSize="12" FontWeight="Normal"
                               VerticalScrollBarVisibility="Auto" />
             </TabItem>
             <TabItem Classes="controlMode" AutomationProperties.Name="Walk">
@@ -127,11 +127,11 @@
                     </StackPanel>
                 </TabItem.Header>
                 <ScrollViewer x:Name="WalkContent" HorizontalScrollBarVisibility="Disabled"
-                              Foreground="#E6E9EE" FontSize="12" FontWeight="Normal"
+                              Foreground="{DynamicResource StudioTextBrush}" FontSize="12" FontWeight="Normal"
                               VerticalScrollBarVisibility="Auto" />
             </TabItem>
         </TabControl>
-        <Border Grid.Row="2" BorderBrush="#3D444E" BorderThickness="0,1,0,0" Padding="24,12">
+        <Border Grid.Row="2" BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,1,0,0" Padding="24,12">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="15">
                 <TextBlock Text="Shortcuts follow the active view." Classes="muted" />
                 <TextBlock x:Name="PlatformLabel" Grid.Column="1" Classes="muted" />

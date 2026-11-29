@@ -198,7 +198,7 @@ internal sealed class EditorScene(EditorSession session)
         EnsureCurrent();
         object owner = EditorSelection.Owner(item);
         if (_owners.TryGetValue(owner, out object? source) && !ReferenceEquals(owner, source)) return source;
-        if (session.Tool == EditorTool.Select && item is MapBrush or MapTerrain &&
+        if (session.Tool is (EditorTool.Select or EditorTool.Brush) && item is (MapBrush or MapTerrain) &&
             _containers.TryGetValue(item, out MapEntity? container)) return container;
         return item;
     }

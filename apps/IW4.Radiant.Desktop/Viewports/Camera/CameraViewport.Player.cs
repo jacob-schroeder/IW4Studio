@@ -45,7 +45,7 @@ public sealed partial class CameraViewport
         try
         {
             string root = ResolvePlayerAssets?.Invoke() ??
-                throw new DirectoryNotFoundException("The bundled player assets could not be found. Restore the bootstrap folder beside IW4Radiant.");
+                throw new DirectoryNotFoundException("The bundled player assets could not be found. Restore the bootstrap folder beside IW4 Radiant.");
             if (_session is not { } session)
                 throw new InvalidOperationException("Open a map before loading the Walk player.");
             MapFactionSettings settings = MapFactionAuthoring.Read(session.Document.World.Properties);

@@ -20,7 +20,9 @@ internal static class BrushGlassCompiler
 
     private static string ModelMaterialName(string name) =>
         name.StartsWith("w/", StringComparison.Ordinal) ? "m/" + name[2..] :
-        name.StartsWith("wc/", StringComparison.Ordinal) ? "m/" + name[3..] : name;
+        name.StartsWith("wc/", StringComparison.Ordinal) ? "m/" + name[3..] :
+        name.Contains("/w/", StringComparison.Ordinal) ? name.Replace("/w/", "/m/", StringComparison.Ordinal) :
+        name.Contains("/wc/", StringComparison.Ordinal) ? name.Replace("/wc/", "/m/", StringComparison.Ordinal) : name;
 
     internal static FxGlassSystem Compile(MapDocument document,
         IReadOnlyDictionary<string, MaterialSource> materials, int renderCellCount)
@@ -149,7 +151,7 @@ internal static class BrushGlassCompiler
         if (!materials.TryGetValue(modelName, out MaterialSource? material) ||
             !material.PreviewDefinitionAvailable || !File.Exists(material.ImagePath))
             throw new InvalidDataException($"Breakable glass needs material '{modelName}' in the asset library. Load its native material and image before building.");
-        if (material.IsSky || material.IsWater || !material.TechniqueSet.StartsWith("m_", StringComparison.Ordinal))
+        if (material.IsSky || material.IsWater || !material.TechniqueSetBasename.StartsWith("m_", StringComparison.Ordinal))
             throw new NotSupportedException($"Material '{modelName}' is not a supported native model material for breakable glass.");
         return material;
     }

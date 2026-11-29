@@ -139,10 +139,8 @@ public partial class FactionsWindow : Window
         _updating = true;
         try
         {
-            AlliesCard.BorderBrush = _axis ? Brushes.DimGray : Brushes.LightSlateGray;
-            AxisCard.BorderBrush = _axis ? Brushes.LightSlateGray : Brushes.DimGray;
-            AlliesCard.Background = _axis ? Brushes.Transparent : new SolidColorBrush(Color.Parse("#2D333C"));
-            AxisCard.Background = _axis ? new SolidColorBrush(Color.Parse("#2D333C")) : Brushes.Transparent;
+            AlliesCard.Classes.Set("active", !_axis);
+            AxisCard.Classes.Set("active", _axis);
             RosterTitle.Text = $"{ActiveFaction.Name} player models";
             ImportStatus.Text = "";
             Search.Text = "";

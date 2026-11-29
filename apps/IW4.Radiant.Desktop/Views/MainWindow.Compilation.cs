@@ -42,8 +42,9 @@ public partial class MainWindow
             var dialog = new MapBuildWindow(document, path, materials, models, _session.FilePath, navigate);
             await _dialogs.ShowModalAsync(() => dialog.ShowDialog<object?>(this));
             if (dialog.BuildAttempted)
-                Workspace.SetBuildResult(dialog.BuildOutput, dialog.BuildProblem, dialog.BuildErrorLocation,
-                    navigate, dialog.CompletedBspPath is { } previewPath ? () => ShowBspPreviewAsync(previewPath) : null);
+                Workspace.SetBuildResult(dialog.BuildOutput, dialog.BuildProblem, dialog.BuildIssues,
+                    dialog.BuildErrorLocation, _session, navigate, HandleBuildIssue,
+                    dialog.CompletedBspPath is { } previewPath ? () => ShowBspPreviewAsync(previewPath) : null);
             if (dialog.CompletedBspPath is { } completedPath)
             {
                 RememberBuiltBsp(completedPath, sourceDocument);
@@ -77,7 +78,7 @@ public partial class MainWindow
             string buildFolder = Path.Combine(sourceFolder, "map_build");
             Func<SelectionPath, bool> navigate = CreateBuildNavigator(sourceDocument);
             var dialog = new MapBuildWindow(document, sourcePath, materials, models,
-                _buildEmitterAssetsPath ?? FindEmitterAssetDirectory(sourcePath) ?? "",
+                _buildEmitterAssetsPath ?? Workspace.Materials.LibraryRoot ?? FindEmitterAssetDirectory(sourcePath) ?? "",
                 _buildOutputFolder ?? (Directory.Exists(buildFolder) ? buildFolder : sourceFolder),
                 navigate);
             await _dialogs.ShowModalAsync(() => dialog.ShowDialog<object?>(this));
@@ -85,8 +86,9 @@ public partial class MainWindow
             {
                 string? compiledPath = dialog.CompletedDirectory is { } directory
                     ? Path.Combine(directory, Path.GetFileNameWithoutExtension(sourcePath) + ".d3dbsp") : null;
-                Workspace.SetBuildResult(dialog.BuildOutput, dialog.BuildProblem, dialog.BuildErrorLocation,
-                    navigate, compiledPath is not null ? () => ShowBspPreviewAsync(compiledPath) : null);
+                Workspace.SetBuildResult(dialog.BuildOutput, dialog.BuildProblem, dialog.BuildIssues,
+                    dialog.BuildErrorLocation, _session, navigate, HandleBuildIssue,
+                    compiledPath is not null ? () => ShowBspPreviewAsync(compiledPath) : null);
             }
             if (dialog.CompletedDirectory is not { } completedDirectory) return;
             _buildEmitterAssetsPath = dialog.EmitterAssetDirectory;
@@ -101,6 +103,23 @@ public partial class MainWindow
         {
             await _dialogs.MessageAsync("Cannot build map", exception.Message);
         }
+    }
+
+    private void HandleBuildIssue(MapBuildIssue issue)
+    {
+        if (_dialogs.BlocksInput) return;
+        if (issue.EntityClass is { } className)
+        {
+            FinishGestures();
+            BeginPlacement(className, (position, _) => GameplayEntityEditing.Place(_session, className, position));
+            return;
+        }
+        if (issue.Kind == MapBuildIssueKind.WorldBrush)
+        {
+            SetTool(EditorTool.Brush);
+            _session.Select(null);
+        }
+        else if (issue.Kind == MapBuildIssueKind.Sunlight) ShowInspectorSection(Inspector.ShowEnvironment);
     }
 
     private static string? FindEmitterAssetDirectory(string mapPath)
@@ -167,16 +186,18 @@ public partial class MainWindow
             models.Add(name, Workspace.Models.ResolveModel(name) ??
                 throw new InvalidDataException($"Model '{name}' is unavailable. Load it in the model browser before building."));
         var materials = new Dictionary<string, MaterialSource>(StringComparer.Ordinal);
-        foreach (string name in document.Brushes.SelectMany(brush => brush.Faces)
-                     .Select(face => face.Material).Where(name => !SpatialBrushMaterial.IsSpatial(name))
-                     .Concat(document.Terrains.Select(terrain => terrain.Material))
-                     .Concat(shadowModelNames.SelectMany(name => models[name].Document.Materials).Select(material => material.Name))
-                     .Concat(document.Brushes.Where(BrushGlass.IsGlass).SelectMany(BrushGlassCompiler.RequiredMaterialNames))
-                     .Distinct(StringComparer.Ordinal))
+        // Missing surface sources are reported together with map prerequisites by build readiness.
+        var surfaceNames = document.Brushes.SelectMany(brush => brush.Faces).Select(face => face.Material)
+            .Concat(document.Terrains.Select(terrain => terrain.Material)).ToHashSet(StringComparer.Ordinal);
+        var dependencies = shadowModelNames.SelectMany(name => models[name].Document.Materials).Select(material => material.Name)
+            .Concat(document.Brushes.Where(BrushGlass.IsGlass).SelectMany(BrushGlassCompiler.RequiredMaterialNames))
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (string name in surfaceNames.Union(dependencies, StringComparer.Ordinal))
         {
-            if (ClipBrushMaterial.IsCollisionOnly(name) || CaulkMaterial.IsCaulk(name)) continue;
-            materials.Add(name, ResolveMaterial(name, waterDefinitions) ??
-                throw new InvalidDataException($"Material '{name}' is unavailable. Load it in the asset browser before building."));
+            if (SpatialBrushMaterial.IsSpatial(name) || ClipBrushMaterial.IsCollisionOnly(name) || CaulkMaterial.IsCaulk(name)) continue;
+            if (ResolveMaterial(name, waterDefinitions) is { } material) materials.Add(name, material);
+            else if (dependencies.Contains(name))
+                throw new InvalidDataException($"Material '{name}' is unavailable. Load it in the asset browser before building.");
         }
         return (materials, models);
     }

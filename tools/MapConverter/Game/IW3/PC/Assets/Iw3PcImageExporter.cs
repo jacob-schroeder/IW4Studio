@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using IW4.Formats.SourceFormat.Image;
 using MapConverter.Game.IW3.PC.Readers;
 
 namespace MapConverter.Game.IW3.PC.Assets;

@@ -33,6 +33,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../IW4Studio/Themes/ITheme.cs;../IW4Studio/Themes/ThemeMode.cs;../IW4Studio/Themes/ThemePalette.cs;../IW4Studio/Themes/ThemeService.cs" Link="Themes/%(Filename)%(Extension)" />
+    <Compile Include="../IW4Studio/Themes/Design/*.cs" Link="Themes/Design/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../IW4Studio/Themes/StudioWindowStyles.axaml" Link="Themes/StudioWindowStyles.axaml" />
     <AvaloniaResource Include="../../Resources/iw4radiant_logo.png" Link="Resources/iw4radiant_logo.png" />
     <AvaloniaResource Include="UserGuide/Content/**/*" />
     <None Update="Shaders/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

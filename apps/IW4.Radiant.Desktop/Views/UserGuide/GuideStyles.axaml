@@ -1,6 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Style Selector="TextBlock.guideMuted, SelectableTextBlock.guideMuted">
-    <Setter Property="Foreground" Value="#AFB7C2" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
   </Style>
   <Style Selector="TextBlock.guideHeading">
     <Setter Property="FontSize" Value="24" /><Setter Property="FontWeight" Value="Medium" />
@@ -11,14 +11,14 @@
     <Setter Property="Margin" Value="0,18,0,4" /><Setter Property="TextWrapping" Value="Wrap" />
   </Style>
   <Style Selector="Button.guideButton">
-    <Setter Property="Background" Value="#303238" /><Setter Property="BorderBrush" Value="#454850" />
+    <Setter Property="Background" Value="{DynamicResource StudioControlBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
     <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="4" />
     <Setter Property="Padding" Value="10,6" /><Setter Property="MinHeight" Value="30" />
-    <Setter Property="Foreground" Value="#E6E9EE" /><Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" /><Setter Property="FontSize" Value="12" />
   </Style>
   <Style Selector="Button.guideNav, Button.guideMode">
     <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
-    <Setter Property="CornerRadius" Value="4" /><Setter Property="Foreground" Value="#E6E9EE" />
+    <Setter Property="CornerRadius" Value="4" /><Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
     <Setter Property="Padding" Value="10,8" /><Setter Property="MinHeight" Value="34" />
     <Setter Property="HorizontalContentAlignment" Value="Left" />
   </Style>
@@ -26,18 +26,18 @@
     <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
   <Style Selector="Button.guideNav:pointerover, Button.guideMode:pointerover">
-    <Setter Property="Background" Value="#363E49" />
+    <Setter Property="Background" Value="{DynamicResource StudioControlHoverBrush}" />
   </Style>
   <Style Selector="Button.guidePrimary, Button.guideNav.active, Button.guideMode.active">
-    <Setter Property="Background" Value="#344962" /><Setter Property="Foreground" Value="#B4D3FF" />
+    <Setter Property="Background" Value="{DynamicResource StudioAccentSurfaceBrush}" /><Setter Property="Foreground" Value="{DynamicResource StudioAccentBrush}" />
   </Style>
   <Style Selector="Border.guideCallout">
-    <Setter Property="Background" Value="#2B333D" /><Setter Property="BorderBrush" Value="#7898C0" />
+    <Setter Property="Background" Value="{DynamicResource StudioInfoSurfaceBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource StudioInfoBorderBrush}" />
     <Setter Property="BorderThickness" Value="2,0,0,0" /><Setter Property="Padding" Value="12" />
     <Setter Property="CornerRadius" Value="0,4,4,0" /><Setter Property="Margin" Value="0,5,0,5" />
   </Style>
   <Style Selector="Border.guideKeycap">
-    <Setter Property="Background" Value="#353C46" /><Setter Property="BorderBrush" Value="#3D444E" />
+    <Setter Property="Background" Value="{DynamicResource StudioControlBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
     <Setter Property="BorderThickness" Value="1,1,1,2" /><Setter Property="CornerRadius" Value="5" />
     <Setter Property="Padding" Value="6,4" /><Setter Property="Margin" Value="0,0,5,3" />
   </Style>
@@ -57,6 +57,15 @@
     <Setter Property="CornerRadius" Value="4" />
   </Style>
   <Style Selector="ListBox.guideList ListBoxItem:selected">
-    <Setter Property="Background" Value="#344962" /><Setter Property="Foreground" Value="#B4D3FF" />
+    <Setter Property="Background" Value="{DynamicResource StudioAccentSurfaceBrush}" /><Setter Property="Foreground" Value="{DynamicResource StudioAccentBrush}" />
+  </Style>
+  <Style Selector="Button.guideHotspot">
+    <Setter Property="Background" Value="{DynamicResource StudioAccentSurfaceBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioAccentBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StudioAccentStrongBrush}" />
+  </Style>
+  <Style Selector="Button.guideHotspot.active">
+    <Setter Property="Background" Value="{DynamicResource StudioAccentStrongBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
   </Style>
 </Styles>

@@ -9,7 +9,7 @@ internal static class MapCommandProcess
     internal static ProcessStartInfo CreateStartInfo()
     {
         string host = Environment.ProcessPath ??
-            throw new InvalidOperationException("Cannot locate Iw4Radiant to run a map command.");
+            throw new InvalidOperationException("Cannot locate IW4 Radiant to run a map command.");
         var start = new ProcessStartInfo
         {
             FileName = host,

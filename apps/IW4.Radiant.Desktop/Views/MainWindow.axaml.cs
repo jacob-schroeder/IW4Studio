@@ -1,4 +1,5 @@
 using System.Globalization;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -6,6 +7,7 @@ using Avalonia.Interactivity;
 using IW4.Radiant.Desktop.Editing;
 using IW4.Radiant.Desktop.MapSource;
 using IW4.Radiant.Desktop.Viewports.Orthographic;
+using IW4.Studio.Desktop.Themes;
 
 namespace IW4.Radiant.Desktop.Views;
 
@@ -13,17 +15,21 @@ public partial class MainWindow : Window
 {
     private readonly EditorSession _session = new();
     private readonly RadiantSettings _settings = RadiantSettings.Load();
+    private readonly ThemeService _themes;
     private readonly EditorDialogs _dialogs;
     private readonly MapFileCommands _files;
     private bool _ready;
     private bool _updatingControls;
     private bool _inspectorVisible = true;
-    private GridLength _inspectorWidth = new(300);
+    private readonly Dictionary<WorkspacePreset, bool> _inspectorByWorkspace = [];
+    private SelectionInspector Inspector => Workspace.Inspector;
     private EditorTool _shownTool;
     private bool _activatingFoliage;
 
     public MainWindow()
     {
+        var application = Application.Current ?? throw new InvalidOperationException("Radiant requires an initialized application.");
+        _themes = new ThemeService(application, _settings.SelectedTheme);
         _soundAudition = new(_previewAudio);
         _mapSoundPreview = new(_previewAudio);
         _destructibleAudio = new(_previewAudio);
@@ -35,6 +41,13 @@ public partial class MainWindow : Window
             name => ResolveMaterial(name)?.UsesVertexColor == true, SetStatus,
             () => Workspace.Camera.CompiledPreview is null, Workspace.EnablePreviewLights);
         Inspector.WaterAppearanceRequested += ApplyWaterVolume;
+        Inspector.MaterialBrowserRequested += () =>
+        {
+            if (_session.Tool == EditorTool.Brush) SetTool(EditorTool.Select);
+            ShowMaterialPicker();
+        };
+        Inspector.BrushKindRequested += ApplyBrushKind;
+        Inspector.BrushToolMaterialRequested += ApplyContextToolMaterial;
         Inspector.CompleteWaterVolumeRequested += CompleteWaterVolume;
         Inspector.FogSettingsRequested += Workspace.ShowFogSettings;
         Inspector.FilmSettingsRequested += Workspace.ShowFilmSettings;
@@ -105,10 +118,16 @@ public partial class MainWindow : Window
         ClipCombo.ItemsSource = new[] { "Split both", "Keep left", "Keep right" };
         ClipCombo.SelectedIndex = 0;
         _ready = true;
-        RefreshLayoutControls();
+        ApplyWorkspace(_settings.Workspace);
         RefreshEditor();
+        if (OperatingSystem.IsMacOS())
+        {
+            RedoMenu.InputGesture = new KeyGesture(Key.Z, KeyModifiers.Control | KeyModifiers.Shift);
+            ToolTip.SetTip(RedoToolbar, "Redo (⌘⇧Z)");
+        }
+        RefreshThemeMenu();
         InitializePlatformMenu();
-        SetStatus("Browse an asset folder and choose a material, then draw a brush or terrain in a grid view.");
+        SetStatus("Click an object to select it. Choose Brush (Q) to draw in a grid.");
         Closed += (_, _) => { _userGuideWindow?.Close(); _mapScriptsWindow?.Close(); Workspace.Camera.StopPhysicsPlacement(); Workspace.Camera.StopGlassShatter(); Inspector.ReleaseImages(); Workspace.Materials.ReleaseImages(); Workspace.Models.ReleaseImages(); _previewAudio.Dispose(); };
         Deactivated += (_, _) => { Workspace.FinishFogEdit(); Workspace.Camera.PausePhysicsPlacement(); Workspace.Camera.FinishGesture(cancel: true); };
         AddHandler(KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
@@ -123,12 +142,15 @@ public partial class MainWindow : Window
             _shownTool = _session.Tool;
             if (_shownTool is EditorTool.Terrain or EditorTool.Sculpt) Workspace.ShowGrid(OrthoPlane.Top);
         }
-        Title = $"{(_session.IsDirty ? "*" : "")}{Path.GetFileName(_session.FilePath ?? "Untitled.map")} — Iw4Radiant";
+        RefreshWindowTitle();
         Inspector.Painter.UpdateMapContext(_session.FilePath, _session.Prefabs);
         Workspace.RefreshFog(_session);
         Workspace.Camera.RefreshScene();
         UndoMenu.IsEnabled = UndoToolbar.IsEnabled = _session.CanUndo;
         RedoMenu.IsEnabled = RedoToolbar.IsEnabled = _session.CanRedo;
+        DuplicateToolbar.IsEnabled = DuplicateMenu.IsEnabled = DeleteToolbar.IsEnabled = DeleteMenu.IsEnabled =
+            _session.Selection.Count > 0 && _session.Selection.Items.All(item => item is MapBrush or MapEntity or MapTerrain) &&
+            _session.Selection.Items.Any(SelectionGeometry.CanTransform);
         ApplyPlayerClipMenu.IsEnabled = PlayerClipEditing.CanApply(_session);
         CreateModelPlayerClipMenu.IsEnabled = PlayerClipEditing.CanGenerateFromModels(_session);
         ShowScriptMenu.IsEnabled = SelectedScriptEntity() is not null;
@@ -151,34 +173,62 @@ public partial class MainWindow : Window
         TransformCombo.SelectedIndex = (int)_session.TransformMode;
         ClipCombo.SelectedIndex = (int)_session.ClipMode;
         _updatingControls = false;
-        int preserved = _session.Document.Entities.Sum(entity => entity.PreservedPrimitives.Count);
-        CountText.Text = $"{_session.Document.Brushes.Count()} brushes · {_session.Document.Terrains.Count(t => !t.IsCurve)} terrain · " +
-            $"{_session.Document.Terrains.Count(t => t.IsCurve)} curves · " +
-            $"{_session.Document.Entities.Count} entities · {_session.Selection.Count} selected" +
-            (preserved > 0 ? $" · {preserved} preserved primitives" : "");
+        int brushes = 0, terrains = 0, curves = 0, preserved = 0;
+        foreach (MapEntity entity in _session.Document.Entities)
+        {
+            brushes += entity.Brushes.Count;
+            terrains += entity.Terrains.Count;
+            curves += entity.Terrains.Count(terrain => terrain.IsCurve);
+            preserved += entity.PreservedPrimitives.Count;
+        }
+        int entities = _session.Document.Entities.Count;
+        CountText.Text = $"{brushes} {(brushes == 1 ? "brush" : "brushes")} · {terrains - curves} terrain · " +
+            $"{curves} {(curves == 1 ? "curve" : "curves")} · {entities} {(entities == 1 ? "entity" : "entities")} · " +
+            $"{_session.Selection.Count} selected" +
+            (preserved > 0 ? $" · {preserved} preserved {(preserved == 1 ? "primitive" : "primitives")}" : "");
+    }
+
+    private void RefreshWindowTitle()
+    {
+        string fileName = Path.GetFileName(_session.FilePath ?? "Untitled.map");
+        string caption = (_session.IsDirty ? "*" : "") + fileName;
+        if (_previewBspPath is not null) caption += " — compiled BSP preview";
+        DocumentCaption.Text = caption;
+        Title = $"{caption} — IW4 Radiant";
     }
 
     private void RefreshToolOptions()
     {
         bool painting = Inspector.Painter.IsPainting || Workspace.Camera.MistPaintingEnabled;
-        BrushTool.IsChecked = !painting && !_session.HasPlacement && _session.Tool == EditorTool.Select &&
-            _session.SelectionVolumeMode == SelectionVolumeMode.None;
+        bool placing = _session.HasPlacement;
+        bool volume = _session.SelectionVolumeMode != SelectionVolumeMode.None;
+        bool editing = !painting && !placing && !volume;
+        SimpleSelectTool.IsChecked = SelectTool.IsChecked = editing && _session.Tool == EditorTool.Select;
+        SimpleBrushTool.IsChecked = BrushTool.IsChecked = editing && _session.Tool == EditorTool.Brush;
         PainterOptions.IsVisible = painting;
         PainterOptions.Text = Workspace.Camera.MistPaintingEnabled
             ? Inspector.MistPainter.IsErasing
                 ? "Mist · Drag to erase painted patches · Esc cancels a stroke"
                 : "Mist · Click for one patch, drag for spaced patches · Esc cancels a stroke"
             : "Painter · Drag over camera surfaces to paint · Esc cancels a stroke";
-        CreationOptions.IsVisible = !painting && (_session.Tool is EditorTool.Terrain or EditorTool.Select);
-        CreationOptions.IsEnabled = _session.Tool == EditorTool.Terrain ||
-            _session.SelectionVolumeMode != SelectionVolumeMode.None || _session.Selection.Count == 0;
+        bool drawing = editing && _session.Tool is EditorTool.Terrain or EditorTool.Brush;
+        bool needsMaterial = drawing && string.IsNullOrWhiteSpace(_session.Material);
+        ToolPicker.Content = painting ? Workspace.Camera.MistPaintingEnabled ? "Paint mist" : "Paint models" :
+            placing ? "Place " + _session.PlacementLabel : volume ? "Select volume" :
+            _session.Tool is EditorTool.Select or EditorTool.Brush ? "More tools" : _session.Tool.ToString();
+        CreationOptions.IsVisible = drawing || volume;
+        BaseValue.IsEnabled = DepthValue.IsEnabled = drawing || volume;
+        ChooseMaterialButton.IsVisible = needsMaterial;
         CreationHint.Text = _session.SelectionVolumeMode switch
         {
             SelectionVolumeMode.CompleteTall => "Drag to select objects fully inside the projected rectangle · Esc cancels",
             SelectionVolumeMode.PartialTall => "Drag to select objects touching the projected rectangle · Esc cancels",
             SelectionVolumeMode.Touching => "Base and Depth define the finite volume · drag to select touching objects",
             SelectionVolumeMode.Inside => "Base and Depth define the finite volume · drag to select contained objects",
-            _ => "Drag to preview · release to create · Esc cancels"
+            _ when needsMaterial => _session.Tool == EditorTool.Terrain
+                ? "Choose a material, then drag in the Top grid." : "Choose a material, then drag in a grid.",
+            _ when _session.Tool == EditorTool.Terrain => "Drag in the Top grid to draw terrain. Release to create.",
+            _ => "Drag in a grid to draw each brush. Esc returns to Select."
         };
         ClipOptions.IsVisible = _session.Tool == EditorTool.Clip;
         ToolOptions.IsVisible = PainterOptions.IsVisible || CreationOptions.IsVisible || ClipOptions.IsVisible;
@@ -199,7 +249,7 @@ public partial class MainWindow : Window
             _session.Refresh();
         }
     }
-    private void SetTool(EditorTool tool)
+    private void SetTool(EditorTool tool, OrthoPlane? gridPlane = null)
     {
         if (!_activatingFoliage) StopPainters();
         FinishGestures();
@@ -209,7 +259,7 @@ public partial class MainWindow : Window
             _session.Selection.SetRange(_session.Selection.Items.Select(EditorSelection.Owner).Distinct().ToArray());
         _session.Tool = tool;
         if (tool is EditorTool.Terrain or EditorTool.Sculpt) Workspace.ShowGrid(OrthoPlane.Top);
-        else if (tool == EditorTool.Clip) Workspace.ShowGrid(Workspace.ActivePlane);
+        else if (tool is EditorTool.Brush or EditorTool.Clip) Workspace.ShowGrid(gridPlane ?? Workspace.ActivePlane);
         else if (tool == EditorTool.Face) Workspace.ShowCamera();
         _session.Refresh();
         Inspector.ShowTool(tool);
@@ -220,10 +270,12 @@ public partial class MainWindow : Window
             EditorTool.Face => "Click a face to select it; Shift-click toggles more faces. Apply materials in the browser and adjust UVs in Surfaces.",
             EditorTool.Vertex => "Drag projected corner or edge handles to reshape brushes; Shift-click toggles handle vertices.",
             EditorTool.Clip => "Select brushes, drag a clip line in a grid view, then choose Apply clip or press Enter. Left/right follows the line direction; Escape cancels.",
-            _ => "Drag in a grid to create a brush when nothing is selected. Shift-click or Shift-drag to select/deselect; Esc clears selection."
+            EditorTool.Brush => "Drag in a grid to draw each brush. Esc returns to Select.",
+            _ => "Click to select an object. Shift-click to toggle it. Drag in empty grid space to select an area."
         });
     }
-    private void BrushTool_Click(object? sender, RoutedEventArgs e) => SetTool(EditorTool.Select);
+    private void SelectTool_Click(object? sender, RoutedEventArgs e) => SetTool(EditorTool.Select);
+    private void BrushTool_Click(object? sender, RoutedEventArgs e) => SetTool(EditorTool.Brush);
     private void TerrainTool_Click(object? sender, RoutedEventArgs e) => ToggleTool(EditorTool.Terrain);
     private void SculptTool_Click(object? sender, RoutedEventArgs e) => ToggleTool(EditorTool.Sculpt);
     private void FaceTool_Click(object? sender, RoutedEventArgs e) => ToggleTool(EditorTool.Face);
@@ -313,16 +365,52 @@ public partial class MainWindow : Window
     private void RefreshLayoutControls()
     {
         if (!_ready) return;
-        bool showInspector = _previewBspPath is null && _inspectorVisible && !Workspace.IsMaximized;
-        if (Inspector.IsVisible) _inspectorWidth = EditorArea.ColumnDefinitions[2].Width;
-        Inspector.IsVisible = InspectorSplitter.IsVisible = showInspector;
-        EditorArea.ColumnDefinitions[1].Width = new GridLength(showInspector ? 5 : 0);
-        EditorArea.ColumnDefinitions[2].MinWidth = showInspector ? 280 : 0;
-        EditorArea.ColumnDefinitions[2].Width = showInspector ? _inspectorWidth : new GridLength(0);
+        Workspace.SetInspectorVisible(_inspectorVisible);
+        FourViewsMenu.IsChecked = Workspace.FourViews;
+        TwoViewsMenu.IsChecked = !Workspace.FourViews;
         FourViewsButton.IsChecked = Workspace.FourViews;
         MaximizeButton.IsChecked = Workspace.IsMaximized;
         MaterialsButton.IsChecked = Workspace.MaterialsVisible && !Workspace.IsMaximized;
-        InspectorButton.IsChecked = showInspector;
+        InspectorButton.IsChecked = Inspector.IsVisible;
+    }
+
+    private void WorkspacePreset_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_dialogs.BlocksInput || sender is not MenuItem { Tag: string name } ||
+            !Enum.TryParse(name, out WorkspacePreset preset) || preset == _settings.Workspace) return;
+        _inspectorByWorkspace[_settings.Workspace] = _inspectorVisible;
+        _settings.Workspace = preset;
+        ApplyWorkspace(preset);
+        Workspace.FocusActiveView();
+        if (!_settings.Save()) SetStatus("Workspace switched. Radiant could not save this preference.");
+    }
+
+    private void ApplyWorkspace(WorkspacePreset preset)
+    {
+        bool simple = preset == WorkspacePreset.Simple;
+        SimpleWorkspaceMenu.IsChecked = simple;
+        Cod4WorkspaceMenu.IsChecked = preset == WorkspacePreset.Cod4Style;
+        AdvancedWorkspaceMenu.IsChecked = preset == WorkspacePreset.Advanced;
+        Classes.Set("simpleWorkspace", simple);
+        SimpleTools.IsVisible = SimpleCommands.IsVisible = simple;
+        DetailedCommands.IsVisible = !simple;
+        Inspector.UseNamedSections(simple, _session);
+        _inspectorVisible = _inspectorByWorkspace.GetValueOrDefault(preset, preset != WorkspacePreset.Cod4Style);
+        Workspace.SetWorkspace(preset);
+        RefreshLayoutControls();
+    }
+
+    private void ChooseMaterial_Click(object? sender, RoutedEventArgs e) => ShowMaterialPicker();
+
+    private void ShowMaterialPicker()
+    {
+        Workspace.ShowMaterials();
+        Workspace.Materials.FocusMaterialSearch();
+    }
+
+    private void PickTool_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string name } && Enum.TryParse(name, out EditorTool tool)) SetTool(tool);
     }
 
     private void FourViews_Click(object? sender, RoutedEventArgs e) => Workspace.SetFourViews(FourViewsButton.IsChecked == true);
@@ -516,12 +604,12 @@ public partial class MainWindow : Window
         if (command && e.Key == Key.Space) { Workspace.ToggleMaximize(); e.Handled = true; return; }
         if (command && e.Key == Key.Tab) { Workspace.CyclePlane(); e.Handled = true; return; }
         if (command && !shift && e.Key == Key.Z) { Undo_Click(this, e); e.Handled = true; return; }
-        if (command && !shift && e.Key == Key.Y) { Redo_Click(this, e); e.Handled = true; return; }
+        if (command && (shift && e.Key == Key.Z || !shift && e.Key == Key.Y)) { Redo_Click(this, e); e.Handled = true; return; }
         if (command || e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
         if (e.Key == Key.Space && e.Source is Control source && IsButtonInput(source)) return;
         switch (e.Key)
         {
-            case Key.Q: ActivateTool(EditorTool.Select); break;
+            case Key.Q: ActivateTool(EditorTool.Brush); break;
             case Key.T: ActivateTool(EditorTool.Terrain); break;
             case Key.V: ActivateTool(EditorTool.Sculpt); break;
             case Key.S: ActivateTool(EditorTool.Face); break;
@@ -543,7 +631,8 @@ public partial class MainWindow : Window
             case Key.D9: GridCombo.SelectedItem = "512"; break;
             case Key.Escape:
                 if (Workspace.Camera.HasPointerGesture || Workspace.GridViews.Any(view => view.HasActiveGesture)) return;
-                _session.Select(null);
+                if (_session.Tool == EditorTool.Select && _session.SelectionVolumeMode == SelectionVolumeMode.None)
+                    _session.Select(null);
                 SetTool(EditorTool.Select);
                 break;
             case Key.Delete: case Key.Back: Delete_Click(this, e); break;

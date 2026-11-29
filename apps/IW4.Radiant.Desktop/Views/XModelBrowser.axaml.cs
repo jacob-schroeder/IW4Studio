@@ -320,7 +320,7 @@ public partial class XModelBrowser : UserControl
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var dialog = new Window { Title = model.Name, Width = 640, Height = 690, MinWidth = 400, MinHeight = 480, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var grid = new Grid { RowDefinitions = RowDefinitions.Parse("*,Auto,Auto,Auto,Auto"), Margin = new Thickness(12), RowSpacing = 8 };
-        grid.Children.Add(new Border { Background = new SolidColorBrush(Color.Parse("#303237")), Child = image });
+        grid.Children.Add(new Border { Classes = { "assetPreview" }, Child = image });
         AddSlider("Orbit", yaw, 1); AddSlider("Elevation", pitch, 2); AddSlider("Zoom", zoom, 3);
         Grid.SetRow(status, 4); grid.Children.Add(status);
         dialog.Content = grid;

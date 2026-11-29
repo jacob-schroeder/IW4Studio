@@ -21,6 +21,21 @@ public partial class ViewportWorkspace : UserControl
     private EditorDialogs? _dialogs;
     private Action? _finishGestures;
     private bool _fourViews, _maximized, _materialsVisible = true;
+    private WorkspacePreset _preset;
+    private readonly Dictionary<WorkspacePreset, bool> _viewCounts = new()
+    {
+        [WorkspacePreset.Simple] = false,
+        [WorkspacePreset.Cod4Style] = true,
+        [WorkspacePreset.Advanced] = true
+    };
+    private bool ClassicLayout => _preset == WorkspacePreset.Cod4Style && _fourViews;
+    private bool SimpleLayout => _preset == WorkspacePreset.Simple;
+    private GridLength[] _simpleColumns = [new(1, GridUnitType.Star), new(5), new(2.2, GridUnitType.Star)];
+    private GridLength[] _simpleRows = [new(1, GridUnitType.Star), new(5), new(235)];
+    private GridLength _inspectorWidth = new(280);
+    private bool _inspectorVisible = true;
+    private GridLength[] _classicColumns = [new(1, GridUnitType.Star), new(5), new(2, GridUnitType.Star)];
+    private GridLength[] _classicRows = [new(1, GridUnitType.Star), new(5), new(1, GridUnitType.Star), new(5), new(1, GridUnitType.Star)];
     private bool _updatingFilm;
     private bool _updatingFog;
     private bool _editingFog;
@@ -121,6 +136,7 @@ public partial class ViewportWorkspace : UserControl
     internal bool FourViews => _fourViews;
     internal bool IsMaximized => _maximized;
     internal bool MaterialsVisible => _materialsVisible;
+    internal SelectionInspector Inspector => SelectionPanel;
     internal OrthoPlane ActivePlane => _activeGrid.Plane;
     internal event Action? LayoutChanged;
     internal event Action? BrowserTabChanged;
@@ -207,12 +223,22 @@ public partial class ViewportWorkspace : UserControl
         _fogSession?.CompleteEdit(true);
     }
 
+    internal void SetWorkspace(WorkspacePreset preset)
+    {
+        if (_preset == preset) return;
+        SaveLayout();
+        _preset = preset;
+        _fourViews = _viewCounts[preset];
+        _maximized = false;
+        ApplyLayout();
+    }
+
     internal void SetFourViews(bool enabled)
     {
         if (_dialogs?.BlocksInput == true) return;
         _finishGestures?.Invoke();
         SaveLayout();
-        _fourViews = enabled;
+        _viewCounts[_preset] = _fourViews = enabled;
         _maximized = false;
         ApplyLayout();
         FocusActiveView();
@@ -239,6 +265,7 @@ public partial class ViewportWorkspace : UserControl
         FocusActiveView();
     }
 
+    internal void ShowMaterials() => ShowBrowser(0);
     internal void ShowModels() => ShowBrowser(1);
     internal void ShowPrefabs() => ShowBrowser(2);
     internal void ShowFxSounds(bool isSound) => ShowBrowser(isSound ? 4 : 3);
@@ -317,31 +344,41 @@ public partial class ViewportWorkspace : UserControl
 
     private void SaveLayout()
     {
-        if (_maximized) return;
-        GridLength[] columns = LayoutGrid.ColumnDefinitions.Select(column => column.Width).ToArray();
+        if (_maximized || _compiledPreviewVisible) return;
+        GridLength[] columns = LayoutGrid.ColumnDefinitions.Take(3).Select(column => column.Width).ToArray();
         GridLength[] rows = LayoutGrid.RowDefinitions.Select(row => row.Height).ToArray();
-        GridLength[] previousRows = _fourViews ? _fourRows : _twoRows;
+        if (ClassicLayout)
+        {
+            _classicRows = rows;
+            _classicColumns = columns;
+            return;
+        }
+        GridLength[] previousRows = _fourViews ? _fourRows : SimpleLayout ? _simpleRows : _twoRows;
         if (!_materialsVisible)
         {
             rows[^1] = previousRows[^1];
             rows[^2] = previousRows[^2];
         }
         if (_fourViews) { _fourColumns = columns; _fourRows = rows; }
+        else if (SimpleLayout) { _simpleColumns = columns; _simpleRows = rows; }
         else { _twoColumns = columns; _twoRows = rows; }
     }
 
     private void ApplyLayout()
     {
         // Keep every view attached: layout changes preserve navigation and GL resources.
+        if (SelectionPanel.IsVisible && LayoutGrid.ColumnDefinitions.Count == 5)
+            _inspectorWidth = LayoutGrid.ColumnDefinitions[4].Width;
         foreach (var entry in _views)
         {
             entry.Panel.IsVisible = false;
             Place(entry.Panel, 0, 0);
         }
+        ClassicRowSplitter.IsVisible = false;
         if (_compiledPreviewVisible)
         {
             ColumnSplitter.IsVisible = ViewRowSplitter.IsVisible = MaterialSplitter.IsVisible =
-                AssetBrowserTabs.IsVisible = false;
+                AssetBrowserTabs.IsVisible = SelectionPanel.IsVisible = InspectorSplitter.IsVisible = false;
             LayoutGrid.ColumnDefinitions.Clear();
             LayoutGrid.RowDefinitions.Clear();
             LayoutGrid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
@@ -357,17 +394,42 @@ public partial class ViewportWorkspace : UserControl
         MaterialSplitter.IsVisible = AssetBrowserTabs.IsVisible = !_maximized && _materialsVisible;
         LayoutGrid.ColumnDefinitions.Clear();
         LayoutGrid.RowDefinitions.Clear();
-        foreach (GridLength width in _maximized ? [new GridLength(1, GridUnitType.Star)] : _fourViews ? _fourColumns : _twoColumns)
+        GridLength[] widths = ClassicLayout ? _classicColumns : _fourViews ? _fourColumns : SimpleLayout ? _simpleColumns : _twoColumns;
+        foreach (GridLength width in _maximized ? [new GridLength(1, GridUnitType.Star)] : widths)
             LayoutGrid.ColumnDefinitions.Add(new ColumnDefinition(width) { MinWidth = width.IsStar ? 160 : 0 });
-        GridLength[] heights = _maximized ? [new(1, GridUnitType.Star)] : (_fourViews ? _fourRows : _twoRows).ToArray();
-        if (!_maximized && !_materialsVisible) heights[^1] = heights[^2] = new GridLength(0);
+        GridLength[] heights = _maximized ? [new(1, GridUnitType.Star)] :
+            (ClassicLayout ? _classicRows : _fourViews ? _fourRows : SimpleLayout ? _simpleRows : _twoRows).ToArray();
+        if (!_maximized && !ClassicLayout && !_materialsVisible) heights[^1] = heights[^2] = new GridLength(0);
         for (int i = 0; i < heights.Length; i++)
             LayoutGrid.RowDefinitions.Add(new RowDefinition(heights[i])
             {
                 MinHeight = heights[i].IsStar ? 120 : !_maximized && _materialsVisible && i == heights.Length - 1 ? 220 : 0
             });
+        if (!_maximized)
+        {
+            LayoutGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            LayoutGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            int inspectorRows = SimpleLayout ? heights.Length - 2 : heights.Length;
+            Place(InspectorSplitter, 3, 0, rowSpan: inspectorRows);
+            Place(SelectionPanel, 4, 0, rowSpan: inspectorRows);
+        }
+        ApplyInspectorVisibility();
         if (_maximized)
             _views.First(entry => ReferenceEquals(entry.View, _activeView)).Panel.IsVisible = true;
+        else if (ClassicLayout)
+        {
+            Place(TopPanel, 0, 0);
+            Place(FrontPanel, 0, 2);
+            Place(SidePanel, 0, 4);
+            Place(CameraPanel, 2, 0, rowSpan: _materialsVisible ? 3 : 5);
+            Place(AssetBrowserTabs, 2, 4);
+            Place(ColumnSplitter, 1, 0, rowSpan: 5);
+            Place(ViewRowSplitter, 0, 1);
+            Place(ClassicRowSplitter, 0, 3, columnSpan: _materialsVisible ? 3 : 1);
+            ClassicRowSplitter.IsVisible = true;
+            MaterialSplitter.IsVisible = false;
+            foreach (var entry in _views) entry.Panel.IsVisible = true;
+        }
         else if (_fourViews)
         {
             Place(TopPanel, 0, 0); Place(CameraPanel, 2, 0);
@@ -375,22 +437,41 @@ public partial class ViewportWorkspace : UserControl
             foreach (var entry in _views) entry.Panel.IsVisible = true;
             Place(ColumnSplitter, 1, 0, rowSpan: 3);
             Place(ViewRowSplitter, 0, 1, columnSpan: 3);
-            Place(MaterialSplitter, 0, 3, columnSpan: 3);
-            Place(AssetBrowserTabs, 0, 4, columnSpan: 3);
+            Place(MaterialSplitter, 0, 3, columnSpan: SimpleLayout ? 5 : 3);
+            Place(AssetBrowserTabs, 0, 4, columnSpan: SimpleLayout ? 5 : 3);
         }
         else
         {
             var gridPanel = _views.First(entry => ReferenceEquals(entry.View, _activeGrid)).Panel;
-            Place(gridPanel, 0, 0, rowSpan: 3); gridPanel.IsVisible = true;
+            Place(gridPanel, 0, 0, rowSpan: SimpleLayout ? 1 : 3); gridPanel.IsVisible = true;
             Place(CameraPanel, 2, 0); CameraPanel.IsVisible = true;
-            Place(ColumnSplitter, 1, 0, rowSpan: 3);
-            Place(MaterialSplitter, 2, 1);
-            Place(AssetBrowserTabs, 2, 2);
+            Place(ColumnSplitter, 1, 0, rowSpan: SimpleLayout ? 1 : 3);
+            Place(MaterialSplitter, SimpleLayout ? 0 : 2, 1, columnSpan: SimpleLayout ? 5 : 1);
+            Place(AssetBrowserTabs, SimpleLayout ? 0 : 2, 2, columnSpan: SimpleLayout ? 5 : 1);
         }
         foreach (var entry in _views)
             if (!entry.Panel.IsVisible && entry.View is OrthoViewport grid) grid.CancelGesture();
         Activate(_activeView);
         LayoutChanged?.Invoke();
+    }
+
+    internal void SetInspectorVisible(bool visible)
+    {
+        if (_inspectorVisible == visible) return;
+        if (SelectionPanel.IsVisible && LayoutGrid.ColumnDefinitions.Count == 5)
+            _inspectorWidth = LayoutGrid.ColumnDefinitions[4].Width;
+        _inspectorVisible = visible;
+        ApplyInspectorVisibility();
+    }
+
+    private void ApplyInspectorVisibility()
+    {
+        bool visible = _inspectorVisible && !_maximized && !_compiledPreviewVisible;
+        InspectorSplitter.IsVisible = SelectionPanel.IsVisible = visible;
+        if (LayoutGrid.ColumnDefinitions.Count != 5) return;
+        LayoutGrid.ColumnDefinitions[3].Width = new GridLength(visible ? 5 : 0);
+        LayoutGrid.ColumnDefinitions[4].MinWidth = visible ? 260 : 0;
+        LayoutGrid.ColumnDefinitions[4].Width = visible ? _inspectorWidth : new GridLength(0);
     }
 
     private static void Place(Control control, int column, int row, int columnSpan = 1, int rowSpan = 1)
@@ -702,6 +783,9 @@ public partial class ViewportWorkspace : UserControl
             WalkPlayerControls.IsVisible = CameraView.WalkMode;
             ShowWalkPlayer.IsChecked = CameraView.ShowWalkPlayer;
             WalkPlayerStatus.Text = CameraView.WalkPlayerStatus;
+            WalkPauseStatus.Text = CameraView.WalkMode && CameraView.WalkNeedsReset ? "Walk paused · Reset to recover or Esc to exit" :
+                CameraView.WalkMode && CameraView.WalkPaused ? "Walk paused · Click camera to resume · Reset to recover" : null;
+            WalkPauseNotice.IsVisible = WalkPauseStatus.Text is not null;
         }
         finally { _updatingCameraControls = false; }
         RefreshConsoleOutput();
@@ -713,8 +797,7 @@ public partial class ViewportWorkspace : UserControl
             : CameraView.PhysicsPlacementActive
             ? "Physics placement · Right-drag orbit · Middle-drag pan · Scroll zoom\nRight-click for physics controls · Escape cancels the preview"
             : CameraView.WalkMode
-            ? (CameraView.WalkNeedsReset ? "Walk paused · Reset to recover or Esc to exit" :
-               CameraView.WalkPaused ? "Walk paused · Click camera to resume · Reset to recover" : "Walk · WASD move · Hold Shift run · Space jump · Right-drag look") +
+            ? (WalkPauseStatus.Text ?? "Walk · WASD move · Hold Shift run · Space jump · Right-drag look") +
               "\nR reset · Esc restore camera · Approximate standing traversal" +
               "\nHidden geometry collides · Models need player clips · No swimming"
             : CameraView.FlyMode

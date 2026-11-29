@@ -4,6 +4,7 @@ public sealed record FastFileDependencyPreflightRequest
 {
     public required string AssetLibraryDirectory { get; init; }
     public required string BootstrapDirectory { get; init; }
+    public IReadOnlyDictionary<string, string>? MaterialSourceOverrides { get; init; }
     public IReadOnlyCollection<string> MaterialNames { get; init; } = [];
     public IReadOnlyCollection<string> ModelNames { get; init; } = [];
     public IReadOnlyCollection<string> PhysPresetNames { get; init; } = [];

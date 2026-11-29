@@ -1,9 +1,8 @@
-using MapConverter.Game.IW3.PC.Assets;
 using IW4.Game.Assets.Image;
 
-namespace MapConverter.Game.IW3.PC.Images;
+namespace IW4.Formats.SourceFormat.Image;
 
-internal sealed record Iw3Iwi6StreamedImageCompilation(
+public sealed record Iwi6NativeImageCompilation(
     GfxImageAsset Image,
     IReadOnlyList<ReadOnlyMemory<byte>> StreamPartPayloads)
 {
@@ -29,7 +28,7 @@ internal sealed record Iw3Iwi6StreamedImageCompilation(
             offset += partByteCounts[part];
         }
         GfxImageStreamData topPart = Image.StreamData[activePartCount - 1];
-        return Iw3Iwi6StreamedImageCompiler.CreateResidentImage(
+        return Iwi6NativeImageCompiler.CreateResidentImage(
             Image.Name ?? throw new InvalidDataException("Compiled image has no name."),
             Image.Format, checked((byte)topPart.LevelMarker), topPart.Width, topPart.Height,
             false, payload, Image.TextureSemantic, Image.UseSrgbReads != 0);
@@ -43,11 +42,11 @@ internal sealed record Iw3Iwi6StreamedImageCompilation(
 /// IWI stores mips smallest-first; PS3 payloads use top-level-first order,
 /// retaining BC blocks or converting bitmap pixels to native swizzled ARGB storage.
 /// </summary>
-internal static class Iw3Iwi6StreamedImageCompiler
+public static class Iwi6NativeImageCompiler
 {
     private const uint TextureControl1 = 0x0001aae4;
 
-    internal static Iw3Iwi6StreamedImageCompilation Compile(
+    public static Iwi6NativeImageCompilation Compile(
         string imageName,
         ReadOnlySpan<byte> iwiBytes,
         TextureSemantic semantic,
@@ -222,7 +221,7 @@ internal static class Iw3Iwi6StreamedImageCompiler
             // preserves the source resolution without stream quality reduction.
             GfxImageAsset image = CreateResidentImage(imageName, format, checked((byte)mipCount),
                 width, height, isCubemap, payload, semantic, useSrgbReads);
-            return new Iw3Iwi6StreamedImageCompilation(
+            return new Iwi6NativeImageCompilation(
                 image,
                 Array.AsReadOnly(new ReadOnlyMemory<byte>[GfxImageStreamData.EntryCount]));
         }
@@ -242,7 +241,7 @@ internal static class Iw3Iwi6StreamedImageCompiler
     /// Authors the IW4 streamed-image wrapper around an already-native PS3
     /// DXT or swizzled ARGB payload. The payload remains in top-level-first mip order.
     /// </summary>
-    internal static Iw3Iwi6StreamedImageCompilation
+    public static Iwi6NativeImageCompilation
         CompileTopLevelFirstPs3Payload(
             string imageName,
             byte format,
@@ -336,12 +335,12 @@ internal static class Iw3Iwi6StreamedImageCompiler
             PayloadBytes = [],
             Name = imageName
         };
-        return new Iw3Iwi6StreamedImageCompilation(
+        return new Iwi6NativeImageCompilation(
             image,
             Array.AsReadOnly(streamPartPayloads));
     }
 
-    internal static GfxImageAsset CreateResidentImage(
+    public static GfxImageAsset CreateResidentImage(
         string imageName, byte format, byte mipCount, ushort width, ushort height,
         bool isCubemap, byte[] payload, TextureSemantic semantic,
         bool useSrgbReads)

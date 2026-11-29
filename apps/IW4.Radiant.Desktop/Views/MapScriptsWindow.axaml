@@ -3,13 +3,13 @@
         xmlns:compilation="clr-namespace:IW4.Radiant.Desktop.Compilation"
         xmlns:local="clr-namespace:IW4.Radiant.Desktop.Views"
         x:Class="IW4.Radiant.Desktop.Views.MapScriptsWindow" x:ClassModifier="internal"
-        Title="IW4Radiant · Map Scripts" Width="840" Height="550"
+        Title="IW4 Radiant · Map Scripts" Width="840" Height="550"
         MinWidth="640" MinHeight="380" WindowStartupLocation="CenterOwner"
-        Background="#23252A" Foreground="#E6E7EB" FontSize="13">
+        Background="{DynamicResource StudioBackgroundBrush}" Foreground="{DynamicResource StudioTextBrush}" FontSize="13">
     <Window.Styles>
         <Style Selector="TextBlock.scriptCaption">
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground" Value="#A4AAB6" />
+            <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
         </Style>
         <Style Selector="ListBox.scriptFiles">
             <Setter Property="Background" Value="Transparent" />
@@ -21,22 +21,22 @@
             <Setter Property="Margin" Value="0,0,0,2" />
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="CornerRadius" Value="4" />
-            <Setter Property="Foreground" Value="#E6E7EB" />
+            <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
         </Style>
         <Style Selector="ListBox.scriptFiles ListBoxItem:selected /template/ Border#PART_LayoutRoot">
-            <Setter Property="Background" Value="#354B67" />
+            <Setter Property="Background" Value="{DynamicResource StudioSelectionBrush}" />
         </Style>
         <Style Selector="Button.scriptAction">
-            <Setter Property="Background" Value="#303238" />
-            <Setter Property="BorderBrush" Value="#454850" />
+            <Setter Property="Background" Value="{DynamicResource StudioSurfaceRaisedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Padding" Value="9,4" />
-            <Setter Property="Foreground" Value="#E6E7EB" />
+            <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
         </Style>
     </Window.Styles>
     <Grid RowDefinitions="Auto,*,Auto">
-        <Border Background="#303238" BorderBrush="#454850" BorderThickness="0,0,0,1" Padding="15,10">
+        <Border Background="{DynamicResource StudioSurfaceRaisedBrush}" BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,0,0,1" Padding="15,10">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
                     <TextBlock x:Name="MapNameText" Text="Untitled map" FontWeight="Medium" MaxWidth="180" TextTrimming="CharacterEllipsis" />
@@ -50,7 +50,7 @@
             </Grid>
         </Border>
         <Grid Grid.Row="1" ColumnDefinitions="190,*">
-            <Border BorderBrush="#454850" BorderThickness="0,0,1,0">
+            <Border BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,0,1,0">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="8,12">
                         <TextBlock Text="Generated files" Classes="scriptCaption" Margin="7,5,7,8" />
@@ -60,7 +60,7 @@
                                 <DataTemplate x:DataType="compilation:MapScriptSource"><TextBlock Text="{Binding Role}" TextWrapping="Wrap" ToolTip.Tip="{Binding Name}" /></DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
-                        <Border Height="1" Background="#454850" Margin="7,14,7,8" />
+                        <Border Height="1" Background="{DynamicResource StudioBorderBrush}" Margin="7,14,7,8" />
                         <Expander x:Name="AnimationGroup" Header="Animation helpers" IsExpanded="False">
                             <StackPanel>
                                 <TextBlock x:Name="NoAnimationsText" Text="No animation helpers for this map."
@@ -76,8 +76,8 @@
                     </StackPanel>
                 </ScrollViewer>
             </Border>
-            <Grid Grid.Column="1" Background="#1C1E23" RowDefinitions="Auto,Auto,Auto,*">
-                <Border BorderBrush="#454850" BorderThickness="0,0,0,1" Padding="15,12">
+            <Grid Grid.Column="1" Background="{DynamicResource StudioSurfaceSunkenBrush}" RowDefinitions="Auto,Auto,Auto,*">
+                <Border BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,0,0,1" Padding="15,12">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                         <StackPanel VerticalAlignment="Center" Spacing="3">
                             <TextBlock x:Name="AssetPathText" Text="Map source" FontFamily="Menlo,Consolas,monospace"
@@ -88,8 +88,8 @@
                                 VerticalAlignment="Center" IsEnabled="False" Click="ShowInMap_Click" />
                     </Grid>
                 </Border>
-                <Border x:Name="NoticePanel" Grid.Row="1" IsVisible="False" Background="#303238" Padding="15,9">
-                    <TextBlock x:Name="NoticeText" Foreground="#DEC492" FontSize="12" TextWrapping="Wrap" />
+                <Border x:Name="NoticePanel" Grid.Row="1" IsVisible="False" Background="{DynamicResource StudioSurfaceRaisedBrush}" Padding="15,9">
+                    <TextBlock x:Name="NoticeText" Foreground="{DynamicResource StudioWarningBrush}" FontSize="12" TextWrapping="Wrap" />
                 </Border>
                 <StackPanel Grid.Row="2">
                     <Grid x:Name="SourceLocationsPanel" IsVisible="False" ColumnDefinitions="Auto,*" Margin="12,8" ColumnSpacing="8">
@@ -111,12 +111,12 @@
                 </StackPanel>
                 <ScrollViewer x:Name="SourceScroll" Grid.Row="3" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                     <Grid ColumnDefinitions="Auto,*" Margin="8,16,15,26" ColumnSpacing="12" VerticalAlignment="Top">
-                        <TextBlock x:Name="LineNumbers" Foreground="#A4AAB6" FontFamily="Menlo,Consolas,monospace"
+                        <TextBlock x:Name="LineNumbers" Foreground="{DynamicResource StudioTextMutedBrush}" FontFamily="Menlo,Consolas,monospace"
                                    FontSize="12" LineHeight="22" TextAlignment="Right" MinWidth="28" />
-                        <local:MapScriptTextBlock x:Name="SourceText" Grid.Column="1" Foreground="#E6E7EB"
+                        <local:MapScriptTextBlock x:Name="SourceText" Grid.Column="1" Foreground="{DynamicResource StudioTextBrush}"
                                              FontFamily="Menlo,Consolas,monospace" FontSize="12" LineHeight="22"
-                                             TextWrapping="NoWrap" SelectionBrush="#354B67"
-                                             SelectionForegroundBrush="#E6E7EB" AutomationProperties.Name="Read-only GSC source">
+                                             TextWrapping="NoWrap" SelectionBrush="{DynamicResource StudioSelectionBrush}"
+                                             SelectionForegroundBrush="{DynamicResource StudioTextBrush}" AutomationProperties.Name="Read-only GSC source">
                             <local:MapScriptTextBlock.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem x:Name="ShowInMapMenu" Header="Show in map" IsEnabled="False" Click="ShowInMap_Click" />
@@ -133,7 +133,7 @@
                 </ScrollViewer>
             </Grid>
         </Grid>
-        <Border Grid.Row="2" Background="#303238" BorderBrush="#454850" BorderThickness="0,1,0,0" Padding="15,8">
+        <Border Grid.Row="2" Background="{DynamicResource StudioSurfaceRaisedBrush}" BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,1,0,0" Padding="15,8">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <TextBlock x:Name="FooterText" Text="Read-only source · Ctrl+F to find · Ctrl+G to go to line"
                            Classes="scriptCaption" TextTrimming="CharacterEllipsis" />
