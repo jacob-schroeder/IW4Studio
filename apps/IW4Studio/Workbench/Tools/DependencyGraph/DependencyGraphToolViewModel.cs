@@ -27,7 +27,7 @@ public sealed class DependencyGraphToolViewModel
 
         Summary = Nodes.Count == 0
             ? "No fastfiles loaded"
-            : $"{Nodes.Count(node => node.IsLoaded)} loaded · {Nodes.Count(node => node.IsSkippedOptional)} optional";
+            : $"{Nodes.Count(node => node.IsLoaded)} loaded - {Nodes.Count(node => node.IsSkippedOptional)} optional";
     }
 
     public string LoadProfile { get; }

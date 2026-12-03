@@ -130,7 +130,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
         _ => "UNKNOWN ACCESS"
     };
     public string SummaryText =>
-        $"{_workingDraft.Definitions.Count:N0} {Pluralize(_workingDraft.Definitions.Count, "definition", "definitions")} · " +
+        $"{_workingDraft.Definitions.Count:N0} {Pluralize(_workingDraft.Definitions.Count, "definition", "definitions")} - " +
         $"{TotalNodeCount():N0} schema nodes";
 
     public IReadOnlyList<StructuredDataNavigationNodeViewModel> NavigationRoots
@@ -259,8 +259,8 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
             if (errors != 0)
                 return $"{errors:N0} {Pluralize(errors, "error", "errors")} must be resolved";
             if (warnings != 0)
-                return $"Schema valid · {warnings:N0} {Pluralize(warnings, "warning", "warnings")}";
-            return $"Schema valid · {ReferenceCount():N0} indexed references resolved";
+                return $"Schema valid - {warnings:N0} {Pluralize(warnings, "warning", "warnings")}";
+            return $"Schema valid - {ReferenceCount():N0} indexed references resolved";
         }
     }
 
@@ -807,7 +807,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
 
     private static string FormatEnumCardinality(StructuredDataEnumDraft value) =>
         value.ReservedEntryCount > value.Entries.Count
-            ? $"{value.Entries.Count:N0} values · capacity {value.ReservedEntryCount:N0}"
+            ? $"{value.Entries.Count:N0} values - capacity {value.ReservedEntryCount:N0}"
             : $"{value.Entries.Count:N0} values";
 
     private static IEnumerable<StructuredDataMemberRowViewModel> BuildStructRows(
@@ -959,7 +959,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
                 definition.IndexedArrays[value.IndexedArrayIndex];
             string cardinality = $"Fixed [{array.ArraySize:N0}]";
             if (IsBitPackedBoolean(array.ElementType, array.ElementSize))
-                cardinality += " · bit-packed";
+                cardinality += " - bit-packed";
             return JoinCardinality(
                 cardinality,
                 FormatSemanticCardinality(
@@ -979,7 +979,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
                 StructuredDataTypeCategory.DataEnum,
                 array.EnumIndex)}";
             if (IsBitPackedBoolean(array.ElementType, array.ElementSize))
-                cardinality += " · bit-packed";
+                cardinality += " - bit-packed";
             return JoinCardinality(
                 cardinality,
                 FormatSemanticCardinality(
@@ -997,7 +997,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
     {
         string cardinality = $"Fixed [{value.ArraySize:N0}]";
         if (IsBitPackedBoolean(value.ElementType, value.ElementSize))
-            cardinality += " · bit-packed";
+            cardinality += " - bit-packed";
         return JoinCardinality(
             cardinality,
             FormatSemanticCardinality(definition, value.ElementType));
@@ -1012,7 +1012,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
             StructuredDataTypeCategory.DataEnum,
             value.EnumIndex)}";
         if (IsBitPackedBoolean(value.ElementType, value.ElementSize))
-            cardinality += " · bit-packed";
+            cardinality += " - bit-packed";
         return JoinCardinality(
             cardinality,
             FormatSemanticCardinality(definition, value.ElementType));
@@ -1021,7 +1021,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
     private static string JoinCardinality(string current, string nested) =>
         string.Equals(nested, "Single", StringComparison.Ordinal)
             ? current
-            : $"{current} · {nested}";
+            : $"{current} - {nested}";
 
     internal static string ReferenceDisplayName(
         StructuredDataDefinitionDraft definition,
@@ -1042,7 +1042,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
                 ReferenceDisplayCandidate(definition, category, otherIndex),
                 candidate,
                 StringComparison.Ordinal)) > 1;
-        return isAmbiguous ? $"{candidate} · #{index}" : candidate;
+        return isAmbiguous ? $"{candidate} - #{index}" : candidate;
     }
 
     private static string ReferenceDisplayCandidate(
@@ -1252,13 +1252,13 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
         if (category == StructuredDataTypeCategory.DataStruct &&
             IsRootStruct(definition, index))
         {
-            return $"{identity} · Root";
+            return $"{identity} - Root";
         }
 
         string? alias = BestReferenceAlias(definition, category, index);
         return alias is null
             ? identity
-            : $"{identity} · shown as {alias}";
+            : $"{identity} - shown as {alias}";
     }
 
     internal static string FormatReferenceDescription(
@@ -1304,7 +1304,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
                 category)
             : value.UnionValue == 0
                 ? category
-                : $"{category} · raw {value.UnionValue}";
+                : $"{category} - raw {value.UnionValue}";
     }
 
     private static string FormatDisplayName(string value)

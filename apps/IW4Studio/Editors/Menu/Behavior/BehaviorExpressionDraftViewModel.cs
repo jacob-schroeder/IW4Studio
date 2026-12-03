@@ -491,8 +491,8 @@ public sealed record BehaviorExpressionOperationOption(
     string Template)
 {
     public string Label =>
-        $"{Operation.FormulaName}({ArityText}) · " +
-        $"{ResultText} · " +
+        $"{Operation.FormulaName}({ArityText}) - " +
+        $"{ResultText} - " +
         (Operation.IsGuided
             ? $"observed {Operation.ObservedCount:N0}"
             : "advanced / unverified");

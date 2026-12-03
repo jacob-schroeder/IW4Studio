@@ -57,13 +57,13 @@
             <TextBlock Text="{Binding ElementCountText}"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextMutedBrush}" />
-            <TextBlock Text="·"
+            <TextBlock Text="-"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextSubtleBrush}" />
             <TextBlock Text="{Binding GroupCountText}"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <TextBlock Text="·"
+            <TextBlock Text="-"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextSubtleBrush}" />
             <TextBlock Text="{Binding LoopingLifeText, StringFormat='looping life {0}'}"
@@ -211,7 +211,7 @@
                         Background="#C816191F"
                         BorderBrush="#506D7683"
                         BorderThickness="1">
-                  <TextBlock Text="DRAG · ORBIT   SCROLL · ZOOM"
+                  <TextBlock Text="DRAG - ORBIT   SCROLL - ZOOM"
                              FontSize="8"
                              FontWeight="SemiBold"
                              LetterSpacing="0.35"
@@ -543,7 +543,7 @@
                         Background="#C816191F"
                         BorderBrush="#506D7683"
                         BorderThickness="1">
-                  <TextBlock Text="DEPENDENCY PREVIEW · DRAG TO ORBIT · SCROLL TO ZOOM"
+                  <TextBlock Text="DEPENDENCY PREVIEW - DRAG TO ORBIT - SCROLL TO ZOOM"
                              FontSize="8"
                              FontWeight="SemiBold"
                              LetterSpacing="0.3"

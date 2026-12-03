@@ -41,7 +41,7 @@ public sealed class VehicleEditorViewModel : ObservableObject, IAssetEditorStagi
     public bool CanApply => IsEditable && HasUnappliedChanges && Fields.All(item => item.Error is null);
     public bool CanRevert => IsEditable && (HasUnappliedChanges || _session.HasUnsavedChanges);
     public string Status => Fields.FirstOrDefault(item => item.Error is not null) is { } invalid
-        ? $"{invalid.Label} · {invalid.Error}" : _message ?? (!IsEditable ? "Read only" :
+        ? $"{invalid.Label} - {invalid.Error}" : _message ?? (!IsEditable ? "Read only" :
             HasUnappliedChanges ? "Unapplied changes" : _session.HasUnsavedChanges ? "Applied to fastfile" : "Up to date");
     public bool LinkAxles { get => _linkAxles; set => SetProperty(ref _linkAxles, value); }
     public IReadOnlyList<string> ModelNames { get; private set; } = [];

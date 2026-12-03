@@ -2,7 +2,7 @@
         xmlns:guide="clr-namespace:IW4.Radiant.Desktop.Views.UserGuide"
         xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
         x:Class="IW4.Radiant.Desktop.Views.UserGuideWindow" x:ClassModifier="internal"
-        Title="IW4 Radiant · User Guide"
+        Title="IW4 Radiant - User Guide"
         Width="1080" Height="820" MinWidth="780" MinHeight="540"
         Background="{DynamicResource StudioBackgroundBrush}" Foreground="{DynamicResource StudioTextBrush}" FontSize="13" WindowStartupLocation="CenterOwner">
   <Window.Styles>

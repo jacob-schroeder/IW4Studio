@@ -52,8 +52,8 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
         {
             if (_usages.FirstOrDefault() is not { } usage) return "Model surfaces";
             int users = _usages.Select(row => row.Model).Distinct().Count();
-            string shared = users > 1 ? $"  ·  Shared by {users} models" : "";
-            return $"Model surfaces  ·  LOD {usage.LodIndex}{shared}";
+            string shared = users > 1 ? $"  -  Shared by {users} models" : "";
+            return $"Model surfaces  -  LOD {usage.LodIndex}{shared}";
         }
     }
     public bool IsEditable => _session.CanEdit;
@@ -80,7 +80,7 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
     public bool CanPreview => IsEditable && _gesture is null && DonorIndex >= 0 &&
         (SelectedIndex < 0 || _donor is not null || SelectedIndex != DonorIndex);
     public string SurfaceInfo => SelectedIndex < 0 ? "" :
-        $"{Scene[SelectedIndex].Positions.Count:N0} vertices  ·  {Scene[SelectedIndex].TriangleIndices.Count / 3:N0} triangles";
+        $"{Scene[SelectedIndex].Positions.Count:N0} vertices  -  {Scene[SelectedIndex].TriangleIndices.Count / 3:N0} triangles";
 
     public void SelectSurface(int index)
     {

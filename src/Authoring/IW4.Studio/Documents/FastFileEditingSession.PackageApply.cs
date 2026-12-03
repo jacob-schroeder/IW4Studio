@@ -152,8 +152,7 @@ public sealed partial class FastFileEditingSession
                     updates.Add((local, draft, direct));
                 }
                 var authored = _authoredAssets.WithoutProviders(install.Keys).WithHighestPrecedencePool(selected);
-                Publish(authored, roots, publishedProviderKeys: install.Keys, validatePackageOrder: true);
-                _hasPackageImport = true;
+                Publish(authored, roots, publishedProviderKeys: install.Keys, validateRootOrder: true);
                 SetNativeStreamPackageBase(streams);
                 foreach (var (entry, draft, direct) in updates)
                 {

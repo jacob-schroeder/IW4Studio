@@ -7,6 +7,36 @@ namespace IW4.Studio.Desktop.Workbench.Tools.FastFileAssets;
 
 public sealed partial class FastFileContentsView
 {
+    private bool _isBlenderModelImportInProgress;
+
+    private async void ImportBlenderModelMenuItem_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_isBlenderModelImportInProgress ||
+            DataContext is not FastFileAssetsNavigatorViewModel viewModel ||
+            !viewModel.IsThisFastFileScope ||
+            TopLevel.GetTopLevel(this) is not Window owner)
+            return;
+
+        e.Handled = true;
+        _isBlenderModelImportInProgress = true;
+        try
+        {
+            await ImportBlenderModelDialogWindow.ShowImportAsync(owner, viewModel);
+        }
+        catch (OperationCanceledException)
+        {
+            // The picker was dismissed or its owner closed.
+        }
+        catch (Exception exception) when (IsAssetActionError(exception))
+        {
+            viewModel.ReportAssetSourceExport($"Blender model import failed: {exception.Message}");
+        }
+        finally
+        {
+            _isBlenderModelImportInProgress = false;
+        }
+    }
+
     private void SelectedAssetActions_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button button || DataContext is not FastFileAssetsNavigatorViewModel viewModel ||

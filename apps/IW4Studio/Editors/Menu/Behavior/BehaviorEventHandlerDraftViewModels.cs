@@ -44,7 +44,7 @@ public sealed class BehaviorEventHandlerSetDraftViewModel : ObservableObject
 
     public string Summary => Handlers.Count == 0
         ? "No handlers"
-        : $"{Handlers.Count} handler{Plural(Handlers.Count)} · {Describe(Handlers[0])}";
+        : $"{Handlers.Count} handler{Plural(Handlers.Count)} - {Describe(Handlers[0])}";
 
     public ViewModelCommand AddScriptCommand { get; }
 
@@ -206,9 +206,9 @@ public sealed class BehaviorEventHandlerSetDraftViewModel : ObservableObject
         handler switch
         {
             BehaviorScriptEventHandlerDraftViewModel script =>
-                $"Script · {FirstLine(script.Script, "empty script")}",
+                $"Script - {FirstLine(script.Script, "empty script")}",
             BehaviorConditionalEventHandlerDraftViewModel conditional =>
-                $"If · {FirstLine(conditional.Condition.FormulaSummary, "Not set")}",
+                $"If - {FirstLine(conditional.Condition.FormulaSummary, "Not set")}",
             BehaviorSetLocalEventHandlerDraftViewModel local =>
                 $"Set {local.ValueType} {FirstLine(local.Name, "local variable")} = " +
                 FirstLine(local.Expression.FormulaSummary, "Not set"),

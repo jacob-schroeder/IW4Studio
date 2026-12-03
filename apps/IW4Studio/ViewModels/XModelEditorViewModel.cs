@@ -20,6 +20,7 @@ using IW4.Runtime.Assets;
 using IW4.Studio.Desktop.Editors;
 using IW4.Studio.Desktop.Editors.Inspector;
 using IW4.Studio.Desktop.Editors.AssetReferences;
+using IW4.Studio.Desktop.Editors.XModel;
 using IW4.Studio.Desktop.Rendering;
 using IW4.Studio.Documents;
 
@@ -152,8 +153,8 @@ public sealed class XModelEditorViewModel
     public string ImportedLodNotice => !IsImportedLodSelected
         ? string.Empty
         : _compiledCandidate?.IsSuccess == true
-            ? "IMPORTED GEOMETRY · READY TO APPLY"
-            : "IMPORTED GEOMETRY · REVIEW ISSUES BEFORE APPLY";
+            ? "IMPORTED GEOMETRY - READY TO APPLY"
+            : "IMPORTED GEOMETRY - REVIEW ISSUES BEFORE APPLY";
 
     public XModelLodItemViewModel? SelectedLod
     {
@@ -221,6 +222,12 @@ public sealed class XModelEditorViewModel
 
     public bool CanApply => IsEditable && _workingDraft is not null && HasUnappliedChanges && _compiledCandidate?.IsSuccess == true;
 
+    public bool IsEmptyModel => IsEditable && _workingDraft?.Model is { NumBones: 0, NumLods: 0, NumSurfs: 0 } &&
+        !_workingDraft.LodAssembly.Any(lod => lod.IsOccupied);
+
+    internal Func<Avalonia.Controls.Window, Task>? ImportNewModel { get; init; }
+    public bool CanImportNewModel => ImportNewModel is not null && !IsEmptyModel;
+
     public IReadOnlyList<XModelImportedMaterialMappingItemViewModel> ImportedMaterialMappings => _importedMaterialMappings;
 
     public bool CanExportXModel => !IsImportedLodSelected && _model is not null && SelectedLod is not null;
@@ -229,7 +236,7 @@ public sealed class XModelEditorViewModel
         ? "Apply the imported geometry before exporting this LOD."
         : SelectedLod is null
         ? "No loaded LOD selected"
-        : $"LOD {SelectedLod.LodIndex} · {SelectedLod.VertexCount:N0} vertices · {SelectedLod.TriangleCount:N0} triangles";
+        : $"LOD {SelectedLod.LodIndex} - {SelectedLod.VertexCount:N0} vertices - {SelectedLod.TriangleCount:N0} triangles";
 
     public bool HasUnappliedChanges => _workingDraft is not null && !_session.CandidateMatchesCurrent(_workingDraft);
 
@@ -241,8 +248,8 @@ public sealed class XModelEditorViewModel
         {
             if (IsImportedLodSelected)
                 return _compiledCandidate?.IsSuccess == true
-                    ? "IMPORTED GEOMETRY · READY TO APPLY"
-                    : "IMPORTED GEOMETRY · REVIEW ISSUES";
+                    ? "IMPORTED GEOMETRY - READY TO APPLY"
+                    : "IMPORTED GEOMETRY - REVIEW ISSUES";
 
             LodAuthoredMaterialSummary summary =
                 SummarizeAuthoredMaterials(SelectedLod?.Lod);
@@ -254,15 +261,15 @@ public sealed class XModelEditorViewModel
                 ? $"SLOT {summary.TechniqueSlots[0]}"
                 : $"SLOTS {string.Join("/", summary.TechniqueSlots)}";
             if (_rendererFailure is not null)
-                return $"AUTHORED PASS · {slot} · OPENGL BLOCKED";
+                return $"AUTHORED PASS - {slot} - OPENGL BLOCKED";
             if (_rendererUploadResult is { } upload)
             {
                 int total = upload.ExecutableGroupCount +
                     upload.BlockedGroupCount;
-                return $"AUTHORED PASS · {slot} · " +
+                return $"AUTHORED PASS - {slot} - " +
                     $"{upload.ExecutableGroupCount}/{total} EXECUTABLE";
             }
-            return $"AUTHORED PASS · {slot} · " +
+            return $"AUTHORED PASS - {slot} - " +
                 $"{summary.ReadyGroupCount}/{summary.GroupCount} PREPARED";
         }
     }
@@ -275,14 +282,14 @@ public sealed class XModelEditorViewModel
                 ? "Unavailable"
                 : $"{_model.NumBones:N0} " +
                   (_model.NumBones == 1 ? "bone" : "bones") +
-                  " · read-only";
+                  " - read-only";
             if (SelectedAssemblyLod is { IsImported: true } imported)
             {
                 return
                 [
                     new("Source", imported.SourceDisplay),
-                    new("Selected LOD", $"LOD {imported.LodIndex} · staged import"),
-                    new("Geometry", $"{imported.VertexCount:N0} vertices · {imported.TriangleCount:N0} triangles"),
+                    new("Selected LOD", $"LOD {imported.LodIndex} - staged import"),
+                    new("Geometry", $"{imported.VertexCount:N0} vertices - {imported.TriangleCount:N0} triangles"),
                     new("Materials", imported.MaterialCount.ToString("N0")),
                     new("Skeleton", skeleton),
                     new("Status", _compiledCandidate?.IsSuccess == true ? "Ready to apply" : "Review issues before applying")
@@ -294,7 +301,7 @@ public sealed class XModelEditorViewModel
             return
             [
                 new("Selected LOD", SelectedLod is null ? "None" : $"LOD {SelectedLod.LodIndex}"),
-                new("Geometry", SelectedLod is null ? "No loaded geometry" : $"{SelectedLod.VertexCount:N0} vertices · {SelectedLod.TriangleCount:N0} triangles"),
+                new("Geometry", SelectedLod is null ? "No loaded geometry" : $"{SelectedLod.VertexCount:N0} vertices - {SelectedLod.TriangleCount:N0} triangles"),
                 new("Materials", summary.GroupCount == 0 ? "No authored render groups" : $"{summary.ReadyGroupCount:N0} of {summary.GroupCount:N0} render groups ready"),
                 new("Skeleton", skeleton)
             ];
@@ -354,19 +361,19 @@ public sealed class XModelEditorViewModel
         bool reverted = _session.Revert();
         CaptureAndBuild();
         StatusMessage = reverted
-            ? $"Reverted the XModel, its surfaces, materials, and images. {StatusMessage}"
+            ? $"Reverted the XModel to its last saved definition. {StatusMessage}"
             : $"No changes to revert. {StatusMessage}";
     }
 
     public bool ApplyCompiledDraft()
     {
-        if (!CanApply || _workingDraft is null)
+        if (!CanApply || _compiledCandidate is null)
             return false;
         bool applied;
         IReadOnlyList<AssetValidationIssue> issues;
         try
         {
-            applied = _session.ApplyCompiledXModel(_workingDraft, out issues);
+            applied = _session.ApplyCompiledXModel(_compiledCandidate, out issues);
         }
         catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or ArgumentException)
         {
@@ -380,7 +387,7 @@ public sealed class XModelEditorViewModel
         if (applied)
         {
             CaptureAndBuild();
-            StatusMessage = "Applied the XModel, its surfaces, imported Materials, and Images.";
+            StatusMessage = "Applied the XModel, surfaces, materials, and images. Choose Save As to write the fastfile.";
         }
         else
         {
@@ -454,6 +461,28 @@ public sealed class XModelEditorViewModel
         }
     }
 
+    internal async Task StageBlenderModelAsync(XModelExportDocument document, string source,
+        Func<IReadOnlyList<string>, Task<bool>> confirmRisks)
+    {
+        if (_disposed || !IsEmptyModel) return;
+        XModelDraft? original = _workingDraft;
+        var (draft, compiled) = await BlenderModelImport.PrepareAsync(Name, document, source);
+        if (_disposed || !ReferenceEquals(original, _workingDraft)) return;
+        if (compiled.IsSuccess && !await confirmRisks(compiled.ImportRisksFor(null))) return;
+        if (_disposed || !ReferenceEquals(original, _workingDraft)) return;
+        _workingDraft = draft;
+        RefreshAssemblyProjection(0, compiled);
+        if (compiled.IsSuccess)
+        {
+            string animations = document.SourceAnimationCount == 0 ? string.Empty : " Animation clips require separate XAnim assets.";
+            ReportXModelExportSuccess($"Previewing {Path.GetFileName(source)}. Apply to add the model, surfaces, materials, and textures to this fastfile.{animations}");
+        }
+        else
+            ReportXModelExportStatus(string.Join(Environment.NewLine, compiled.Issues
+                .Where(issue => issue.Severity == AssetValidationSeverity.Error).Select(issue => issue.Message).Distinct().Take(3)),
+                AssetValidationSeverity.Error);
+    }
+
     public void RemoveSelectedAssemblyLod()
     {
         if (!IsEditable || _workingDraft is null || SelectedAssemblyLod is not { IsOccupied: true } selected) return;
@@ -461,7 +490,7 @@ public sealed class XModelEditorViewModel
         RefreshAssemblyProjection(Math.Min(selected.LodIndex, _workingDraft.LodAssembly.Count - 1));
     }
 
-    public bool CanAddAssemblyLod => IsEditable && _workingDraft?.LodAssembly.Any(lod => !lod.IsOccupied) == true;
+    public bool CanAddAssemblyLod => IsEditable && !IsEmptyModel && _workingDraft?.LodAssembly.Any(lod => !lod.IsOccupied) == true;
     public bool CanReplaceAssemblyLod => IsEditable && SelectedAssemblyLod?.IsOccupied == true;
     public bool CanRemoveAssemblyLod => IsEditable && SelectedAssemblyLod?.IsOccupied == true;
 
@@ -505,8 +534,10 @@ public sealed class XModelEditorViewModel
 
         try
         {
-            XAssetPool pool = _session.Workspace.LoadedZone.Context.AssetPool;
-            long revision = pool.Revision;
+            XAssetPool? pool = _session.Workspace.IsBlank ? null : _session.Workspace.LoadedZone.Context.AssetPool;
+            long? revision = pool?.Revision;
+            var applied = _session.CaptureAppliedXModelProviders()
+                .ToDictionary(asset => (asset.SerializedAssetType, asset.SerializedAssetName));
             var textures = new XModelGlbMaterialTexture?[document.Materials.Count];
             for (int materialIndex = 0;
                  materialIndex < document.Materials.Count;
@@ -514,20 +545,17 @@ public sealed class XModelEditorViewModel
             {
                 XModelExportMaterial exportedMaterial =
                     document.Materials[materialIndex];
-                if (!pool.TryResolve(
-                        XAssetType.Material,
-                        exportedMaterial.Name,
-                        out MaterialAsset? material) ||
-                    material is null)
-                {
-                    continue;
-                }
+                var material = applied.GetValueOrDefault((XAssetType.Material, exportedMaterial.Name)) as MaterialAsset;
+                if (material is null && pool is not null)
+                    pool.TryResolve(XAssetType.Material, exportedMaterial.Name, out material);
+                if (material is null) continue;
 
                 EditorMaterialTexturePlan texturePlan =
                     EditorMaterialTexturePlanner.Plan(
                         material.Textures,
                         (_, row) => new EditorMaterialTextureResolution(
-                            TryResolveCurrentImage(pool, row),
+                            applied.GetValueOrDefault((XAssetType.Image, (row.Water?.Image ?? row.Image)?.Name)) as GfxImageAsset
+                                ?? TryResolveCurrentImage(pool, row),
                             null));
                 if (!texturePlan.TryGetUniqueBinding(
                         EditorMaterialTextureRole.BaseColor,
@@ -553,7 +581,7 @@ public sealed class XModelEditorViewModel
                 texturedMaterialCount++;
             }
 
-            if (pool.Revision != revision)
+            if (pool?.Revision != revision)
             {
                 blockers = ["The active asset provider revision changed while GLB materials were being resolved."];
                 return false;
@@ -578,7 +606,7 @@ public sealed class XModelEditorViewModel
     }
 
     private static GfxImageAsset? TryResolveCurrentImage(
-        XAssetPool pool,
+        XAssetPool? pool,
         MaterialTextureDef row)
     {
         GfxImageAsset? loadedImage = row.Water?.Image ?? row.Image;
@@ -586,7 +614,7 @@ public sealed class XModelEditorViewModel
             return null;
         try
         {
-            return pool.ResolveCurrent(loadedImage);
+            return pool?.ResolveCurrent(loadedImage);
         }
         catch (InvalidOperationException)
         {
@@ -974,6 +1002,8 @@ public sealed class XModelEditorViewModel
 
     private void NotifyProjectionChanged()
     {
+        OnPropertyChanged(nameof(IsEmptyModel));
+        OnPropertyChanged(nameof(CanImportNewModel));
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(Scene));
         OnPropertyChanged(nameof(Lods));
@@ -1028,13 +1058,13 @@ public sealed class XModelEditorViewModel
         if (SelectedLod?.Lod is not { } lod)
         {
             StatusMessage =
-                $"{AccessText(Mode)} · No renderable LOD geometry is available.";
+                $"{AccessText(Mode)} - No renderable LOD geometry is available.";
             return;
         }
 
         LodAuthoredMaterialSummary summary = SummarizeAuthoredMaterials(lod);
         string authoredStatus =
-            $"{AccessText(Mode)} · {summary.TechniqueDisplay}; " +
+            $"{AccessText(Mode)} - {summary.TechniqueDisplay}; " +
             $"{summary.PassCount:N0} authored pass" +
             (summary.PassCount == 1 ? string.Empty : "es") +
             $", {summary.ReadyGroupCount:N0} of {summary.GroupCount:N0} " +
@@ -1146,7 +1176,7 @@ public sealed class XModelEditorViewModel
                     $"Slot {selection.Slot}" +
                     (string.IsNullOrWhiteSpace(selection.Name)
                         ? string.Empty
-                        : $" · {selection.Name}")));
+                        : $" - {selection.Name}")));
         return new LodAuthoredMaterialSummary(
             groups.Length,
             ready,
@@ -1241,16 +1271,16 @@ public sealed class XModelEditorViewModel
 
             var authoredMaterialRows = selectedLod.Surfaces
                 .Select(surface => (InspectorPropertyRowViewModel)ReadOnly(
-                    $"Surface {surface.GeometrySurfaceIndex} · material {surface.ParentMaterialIndex}",
+                    $"Surface {surface.GeometrySurfaceIndex} - material {surface.ParentMaterialIndex}",
                     AuthoredMaterialPath(surface),
                     surface.SelectedTechniqueSlot >= 0
-                        ? $"Slot {surface.SelectedTechniqueSlot} · " +
-                          $"{surface.SelectedTechniqueName} · " +
+                        ? $"Slot {surface.SelectedTechniqueSlot} - " +
+                          $"{surface.SelectedTechniqueName} - " +
                           $"{surface.AuthoredPassCount:N0} pass" +
                           (surface.AuthoredPassCount == 1
                               ? string.Empty
                               : "es") +
-                          $" · {(surface.AuthoredGroupReady ? "scene-ready" : "blocked")}"
+                          $" - {(surface.AuthoredGroupReady ? "scene-ready" : "blocked")}"
                         : surface.AuthoredMaterialStatus))
                 .ToArray();
             sections.Add(new InspectorSectionViewModel(
@@ -1352,7 +1382,7 @@ public sealed class XModelEditorViewModel
                         .Order());
             string value = string.IsNullOrEmpty(usage)
                 ? name
-                : $"{name} · surface {usage}";
+                : $"{name} - surface {usage}";
             materialRows.Add(ReadOnly(
                 $"Slot {index}",
                 $"xmodel.materials[{index}]",
@@ -1383,13 +1413,13 @@ public sealed class XModelEditorViewModel
                 "None"));
         }
         sections.Add(new InspectorSectionViewModel(
-            "Skeleton · read-only",
+            "Skeleton - read-only",
             boneRows,
             isExpanded: false));
 
         string selectionName = selectedAssembly is null
             ? Name
-            : $"{Name} · LOD {selectedAssembly.LodIndex}";
+            : $"{Name} - LOD {selectedAssembly.LodIndex}";
         return new InspectorSelectionViewModel(
             selectionName,
             "XMODEL",
@@ -1466,7 +1496,7 @@ public sealed class XModelLodItemViewModel
     public int VertexCount => Lod.VertexCount;
 
     public string DisplayName =>
-        $"LOD {LodIndex} · {TriangleCount:N0} tris";
+        $"LOD {LodIndex} - {TriangleCount:N0} tris";
 
     public override string ToString() => DisplayName;
 }
@@ -1505,7 +1535,7 @@ public sealed class XModelLodAssemblyItemViewModel
     public string SourceDisplay { get; }
     public string Title => $"LOD {LodIndex}";
     public string Detail => IsOccupied ? $"{TriangleCount:N0} tris" : "Empty";
-    public string DisplayName => !IsOccupied ? $"LOD {LodIndex} · Empty" : $"LOD {LodIndex} · {TriangleCount:N0} tris · {SourceDisplay}";
+    public string DisplayName => !IsOccupied ? $"LOD {LodIndex} - Empty" : $"LOD {LodIndex} - {TriangleCount:N0} tris - {SourceDisplay}";
     public override string ToString() => DisplayName;
 }
 
@@ -1566,11 +1596,11 @@ public sealed class XModelImportedMaterialMappingItemViewModel
         ? "Existing material mapping"
         : _compilationIssues.FirstOrDefault(issue =>
             issue.Severity == AssetValidationSeverity.Error) is { } error
-            ? $"Blocked · {error.Message}"
+            ? $"Blocked - {error.Message}"
         : _mapping is null
-            ? "Blocked · no compatible IW4 render template found"
+            ? "Blocked - no compatible IW4 render template found"
             : _source.ImportMaterial.Warnings.Count == 0
-                ? "Ready · owned Material + Image"
+                ? "Ready - owned Material + Image"
                 : $"Ready with {_source.ImportMaterial.Warnings.Count} warning(s)";
     public string WarningsText => string.Join(
         " ",

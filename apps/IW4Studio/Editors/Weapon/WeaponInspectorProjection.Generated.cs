@@ -700,7 +700,7 @@ internal static class WeaponInspectorProjection
     private static void AddFloat(WeaponEditorViewModel vm, List<InspectorPropertyRowViewModel> rows, string label, string path, float value, Action<float>? apply, float? sliderMinimum = null, float? sliderMaximum = null, float sliderTickFrequency = 0.01f)
     {
         if (float.IsFinite(value)) { rows.Add(new InspectorFloatPropertyRowViewModel(label, path, value, apply, sliderMinimum: sliderMinimum, sliderMaximum: sliderMaximum, sliderTickFrequency: sliderTickFrequency)); return; }
-        rows.Add(ReadOnly($"{label} · imported", path + ".raw", $"{value:R} · 0x{BitConverter.SingleToInt32Bits(value):X8}"));
+        rows.Add(ReadOnly($"{label} - imported", path + ".raw", $"{value:R} - 0x{BitConverter.SingleToInt32Bits(value):X8}"));
         rows.Add(new InspectorTextPropertyRowViewModel($"{label} replacement", path, string.Empty, apply is null ? null : text => apply(float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)), ValidateFinite));
     }
     private static void AddVec2(WeaponEditorViewModel vm, List<InspectorPropertyRowViewModel> rows, string label, string path, Vec2 value, Action<Vec2>? apply)

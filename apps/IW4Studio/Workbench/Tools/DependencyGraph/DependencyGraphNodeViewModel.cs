@@ -40,8 +40,8 @@ public sealed class DependencyGraphNodeViewModel
 
     public string StatusText => Status switch
     {
-        DbDependencyRequestLoadStatus.Loaded => IsTarget ? "Target · loaded" : "Loaded",
-        DbDependencyRequestLoadStatus.SkippedOptional => "Optional · skipped",
+        DbDependencyRequestLoadStatus.Loaded => IsTarget ? "Target - loaded" : "Loaded",
+        DbDependencyRequestLoadStatus.SkippedOptional => "Optional - skipped",
         _ => throw new ArgumentOutOfRangeException()
     };
 }

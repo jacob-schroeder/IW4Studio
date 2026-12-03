@@ -37,7 +37,7 @@ public partial class TransformInspector : UserControl
             _shownSelection = session.Selection.Items.ToArray();
             TransformCaption.Text = session.TransformMode switch
             {
-                TransformMode.Move => $"Move offset · grid {session.GridSize:G6}",
+                TransformMode.Move => $"Move offset - grid {session.GridSize:G6}",
                 TransformMode.Rotate => "Rotation (°)",
                 _ => "Scale multipliers"
             };

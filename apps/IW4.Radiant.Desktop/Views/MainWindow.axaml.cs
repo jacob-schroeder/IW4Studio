@@ -182,10 +182,10 @@ public partial class MainWindow : Window
             preserved += entity.PreservedPrimitives.Count;
         }
         int entities = _session.Document.Entities.Count;
-        CountText.Text = $"{brushes} {(brushes == 1 ? "brush" : "brushes")} · {terrains - curves} terrain · " +
-            $"{curves} {(curves == 1 ? "curve" : "curves")} · {entities} {(entities == 1 ? "entity" : "entities")} · " +
+        CountText.Text = $"{brushes} {(brushes == 1 ? "brush" : "brushes")} - {terrains - curves} terrain - " +
+            $"{curves} {(curves == 1 ? "curve" : "curves")} - {entities} {(entities == 1 ? "entity" : "entities")} - " +
             $"{_session.Selection.Count} selected" +
-            (preserved > 0 ? $" · {preserved} preserved {(preserved == 1 ? "primitive" : "primitives")}" : "");
+            (preserved > 0 ? $" - {preserved} preserved {(preserved == 1 ? "primitive" : "primitives")}" : "");
     }
 
     private void RefreshWindowTitle()
@@ -208,9 +208,9 @@ public partial class MainWindow : Window
         PainterOptions.IsVisible = painting;
         PainterOptions.Text = Workspace.Camera.MistPaintingEnabled
             ? Inspector.MistPainter.IsErasing
-                ? "Mist · Drag to erase painted patches · Esc cancels a stroke"
-                : "Mist · Click for one patch, drag for spaced patches · Esc cancels a stroke"
-            : "Painter · Drag over camera surfaces to paint · Esc cancels a stroke";
+                ? "Mist - Drag to erase painted patches - Esc cancels a stroke"
+                : "Mist - Click for one patch, drag for spaced patches - Esc cancels a stroke"
+            : "Painter - Drag over camera surfaces to paint - Esc cancels a stroke";
         bool drawing = editing && _session.Tool is EditorTool.Terrain or EditorTool.Brush;
         bool needsMaterial = drawing && string.IsNullOrWhiteSpace(_session.Material);
         ToolPicker.Content = painting ? Workspace.Camera.MistPaintingEnabled ? "Paint mist" : "Paint models" :
@@ -221,10 +221,10 @@ public partial class MainWindow : Window
         ChooseMaterialButton.IsVisible = needsMaterial;
         CreationHint.Text = _session.SelectionVolumeMode switch
         {
-            SelectionVolumeMode.CompleteTall => "Drag to select objects fully inside the projected rectangle · Esc cancels",
-            SelectionVolumeMode.PartialTall => "Drag to select objects touching the projected rectangle · Esc cancels",
-            SelectionVolumeMode.Touching => "Base and Depth define the finite volume · drag to select touching objects",
-            SelectionVolumeMode.Inside => "Base and Depth define the finite volume · drag to select contained objects",
+            SelectionVolumeMode.CompleteTall => "Drag to select objects fully inside the projected rectangle - Esc cancels",
+            SelectionVolumeMode.PartialTall => "Drag to select objects touching the projected rectangle - Esc cancels",
+            SelectionVolumeMode.Touching => "Base and Depth define the finite volume - drag to select touching objects",
+            SelectionVolumeMode.Inside => "Base and Depth define the finite volume - drag to select contained objects",
             _ when needsMaterial => _session.Tool == EditorTool.Terrain
                 ? "Choose a material, then drag in the Top grid." : "Choose a material, then drag in a grid.",
             _ when _session.Tool == EditorTool.Terrain => "Drag in the Top grid to draw terrain. Release to create.",
@@ -353,7 +353,7 @@ public partial class MainWindow : Window
         if (!_ready) return;
         bool ready = Workspace.GridViews.Any(view => view.HasClipPreview);
         ApplyClipButton.IsEnabled = CancelClipButton.IsEnabled = ready;
-        ClipHint.Text = ready ? "Preview ready · Enter applies · Esc cancels" : "Drag a clip line in a grid view";
+        ClipHint.Text = ready ? "Preview ready - Enter applies - Esc cancels" : "Drag a clip line in a grid view";
     }
     private void FrameAll()
     {
@@ -483,7 +483,7 @@ public partial class MainWindow : Window
         _session.GridSize = float.Parse(value, CultureInfo.InvariantCulture);
         BaseValue.Increment = DepthValue.Increment = (decimal)_session.GridSize;
         _session.Refresh();
-        SetStatus($"Grid: {value} · [ decreases · ] increases");
+        SetStatus($"Grid: {value} - [ decreases - ] increases");
     }
     private void ToolSettings_Changed(object? sender, NumericUpDownValueChangedEventArgs e)
     {

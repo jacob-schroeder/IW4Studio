@@ -160,10 +160,17 @@ public static class XModelExportLodCompiler
             float determinant = duv1.X * duv2.Y - duv1.Y * duv2.X;
             if (HasUvDegenerateMapping(first.Uv, second.Uv, third.Uv))
             {
-                if (sourceBasis is null ||
-                    !AppendSource(triangle.First, first, sourceBasis, corners) ||
-                    !AppendSource(triangle.Second, second, sourceBasis, corners) ||
-                    !AppendSource(triangle.Third, third, sourceBasis, corners))
+                if (document.IsNewModelGlbImport)
+                {
+                    if (!AppendFallback(first, corners) ||
+                        !AppendFallback(second, corners) ||
+                        !AppendFallback(third, corners))
+                        errors.Add($"{prefix} triangle {triangleIndex}: cannot derive a tangent from its authored normal.");
+                }
+                else if (sourceBasis is null ||
+                         !AppendSource(triangle.First, first, sourceBasis, corners) ||
+                         !AppendSource(triangle.Second, second, sourceBasis, corners) ||
+                         !AppendSource(triangle.Third, third, sourceBasis, corners))
                     errors.Add($"{prefix} triangle {triangleIndex}: has UV-degenerate mapping without a valid source tangent basis.");
                 continue;
             }
@@ -235,6 +242,14 @@ public static class XModelExportLodCompiler
         destination.Add(corner with { Tangent = tangent, BinormalSign = binormalSign, Serial = destination.Count });
         return true;
     }
+    private static bool AppendFallback(CompiledCorner corner, List<CompiledCorner> destination)
+    {
+        Vector3 axis = MathF.Abs(corner.Normal.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitY;
+        Vector3 tangent = Vector3.Cross(axis, corner.Normal);
+        if (!Normalize(tangent, out tangent)) return false;
+        destination.Add(corner with { Tangent = tangent, BinormalSign = 1f, Serial = destination.Count });
+        return true;
+    }
     private static bool AppendSource(XModelExportCorner sourceCorner, CompiledCorner corner,
         IReadOnlyList<XModelSourceVertexBasis> sourceBasis, List<CompiledCorner> destination)
     {
@@ -257,13 +272,15 @@ public static class XModelExportLodCompiler
         if (vertex.Weights.Count is < 1 or > 4 || vertex.Weights.Select(w => w.BoneIndex).Distinct().Count() != vertex.Weights.Count) { error = $"{prefix}: vertex has duplicate or unsupported bone influences."; return false; }
         if (vertex.Weights.Any(w => w.BoneIndex < 0 || w.BoneIndex >= boneCount || !float.IsFinite(w.Weight) || w.Weight <= 0f)) { error = $"{prefix}: vertex has invalid bone index or weight."; return false; }
         if (MathF.Abs(vertex.Weights.Sum(w => w.Weight) - 1f) > UnitTolerance) { error = $"{prefix}: vertex weights must sum to one."; return false; }
-        Weight[] weights = Quantize(vertex.Weights, prefix, out error); if (error is not null) return false;
+        Weight[] weights = Quantize(vertex.Weights, prefix, document.IsNewModelGlbImport, out error); if (error is not null) return false;
         result = new CompiledCorner(vertex.Position, corner.Uv0, corner.Color, normal, default, 1f, weights, -1); return true;
     }
-    private static Weight[] Quantize(IReadOnlyList<XModelExportBoneWeight> values, string prefix, out string? error)
+    private static Weight[] Quantize(IReadOnlyList<XModelExportBoneWeight> values, string prefix, bool dropSubquantizationWeights, out string? error)
     {
         error = null;
         XModelExportBoneWeight[] sorted = values.OrderByDescending(v => v.Weight).ThenBy(v => v.BoneIndex).ToArray();
+        if (dropSubquantizationWeights)
+            sorted = sorted.Where((value, index) => index == 0 || value.Weight * ushort.MaxValue >= 0.5f).ToArray();
         var result = new Weight[sorted.Length]; int secondaryTotal = 0;
         for (int i = 1; i < sorted.Length; i++) { int quantized = (int)MathF.Round(sorted[i].Weight * ushort.MaxValue, MidpointRounding.AwayFromZero); if (quantized <= 0 || quantized > ushort.MaxValue) { error = $"{prefix}: secondary weight cannot be represented as UInt16."; return []; } secondaryTotal += quantized; result[i] = new Weight(sorted[i].BoneIndex, (ushort)quantized); }
         if (secondaryTotal >= ushort.MaxValue) { error = $"{prefix}: primary weight has no representable nonnegative remainder."; return []; }

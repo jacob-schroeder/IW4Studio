@@ -46,7 +46,7 @@ public sealed class MaterialTechsetViewerViewModel : ObservableObject
 
     public string SelectedTechniqueSummary => SelectedTechnique is { } selected
         ? selected.IsPopulated
-            ? $"{selected.PassCount} {(selected.PassCount == 1 ? "pass" : "passes")} · {selected.FlagsText}"
+            ? $"{selected.PassCount} {(selected.PassCount == 1 ? "pass" : "passes")} - {selected.FlagsText}"
             : "This technique slot is not populated."
         : "No technique slot is selected.";
 

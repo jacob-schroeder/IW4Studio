@@ -336,7 +336,7 @@ public partial class MaterialBrowser : UserControl
             MaterialFavoriteCollection? collection = SelectedCollection();
             shownNames = collection?.Materials.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
             materials.ItemsSource = shownNames.Select(value => _materials.TryGetValue(value, out var thumbnail) &&
-                thumbnail.Preview is not null ? value : $"{value} · unavailable").ToArray();
+                thumbnail.Preview is not null ? value : $"{value} - unavailable").ToArray();
             string[] missing = shownNames.Where(value => !_materials.TryGetValue(value, out var thumbnail) ||
                 thumbnail.Preview is null).ToArray();
             unavailable.Text = missing.Length == 0 ? "" : $"{missing.Length} unavailable names are marked above.";
@@ -586,7 +586,7 @@ public partial class MaterialBrowser : UserControl
         {
             Bitmap preview = MaterialImages.Load(material, 96);
             image.Source = preview;
-            info.Text = material.IsSky ? "Sky cube · +X face" : material.IsWater ? "Water tint" : "Loaded material preview";
+            info.Text = material.IsSky ? "Sky cube - +X face" : material.IsWater ? "Water tint" : "Loaded material preview";
             return preview;
         }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception))
@@ -868,7 +868,7 @@ public partial class MaterialBrowser : UserControl
                 : (false, "Preview only", $"PS3 conversion does not support CoD4 technique '{game.TechniqueSet}'.");
         }
         if (material.SourceDirectory is null)
-            return (false, "Preview only · IW4 source needed", MaterialSource.IsStockTool(name)
+            return (false, "Preview only - IW4 source needed", MaterialSource.IsStockTool(name)
                 ? "This stock tool name has no built-in compiler rule. Supply an IW4 material source if it should render in a built map."
                 : "The loaded image has no IW4 material source. It can be previewed and assigned, but cannot build as a world surface.");
         string? issue = MapCompiler.GetWaterMaterialProfileIssue(material) ??
@@ -877,7 +877,7 @@ public partial class MaterialBrowser : UserControl
             return (false, "Outside IW4 world profile", issue);
         if (!material.IsWater && !File.Exists(material.ImagePath))
             return (false, "IW4 material image unavailable", "The compiler requires an available material image for this world surface.");
-        return (true, "IW4 world profile · source check on selection",
+        return (true, "IW4 world profile - source check on selection",
             "The parsed IW4 material matches the compiler's world surface profile. Select it to check its source dependencies.");
     }
 
@@ -961,9 +961,9 @@ public partial class MaterialBrowser : UserControl
         string count = inUse || matches.Length == available
             ? $"{matches.Length:N0} {(matches.Length == 1 ? "material" : "materials")}"
             : $"{matches.Length:N0} of {available:N0} materials";
-        MaterialInfo.Text = count + (inUse ? " · in use" : "") +
-            (collection is null ? "" : $" · {collection.Name}") +
-            (authoringTools ? " · tool materials" : "");
+        MaterialInfo.Text = count + (inUse ? " - in use" : "") +
+            (collection is null ? "" : $" - {collection.Name}") +
+            (authoringTools ? " - tool materials" : "");
     }
     internal bool UseMaterial(EditorSession session, MaterialSource material)
     {
@@ -995,7 +995,7 @@ public partial class MaterialBrowser : UserControl
         session.Material = "";
         if (material.IsBuiltInTool && !material.HasPreviewImage)
         {
-            PreviewInfo.Text = "Built-in IW4 authoring surface · no image needed.";
+            PreviewInfo.Text = "Built-in IW4 authoring surface - no image needed.";
             session.Material = material.Name;
             session.Refresh();
             return;
@@ -1004,10 +1004,10 @@ public partial class MaterialBrowser : UserControl
         {
             _preview = MaterialImages.Load(material, 256);
             MaterialPreview.Source = _preview;
-            PreviewInfo.Text = material.UsesBuiltInToolArtwork ? "Editor tool artwork · source readiness varies" :
+            PreviewInfo.Text = material.UsesBuiltInToolArtwork ? "Editor tool artwork - source readiness varies" :
                 material.UsesBuiltInWhiteImage ? MaterialSource.BuiltInWhiteImage : material.IsWater
-                ? "Water · appearance and motion are editable in the inspector."
-                : Path.GetFileName(material.ImagePath) + (material.IsSky ? " · Sky cube, +X face" : "");
+                ? "Water - appearance and motion are editable in the inspector."
+                : Path.GetFileName(material.ImagePath) + (material.IsSky ? " - Sky cube, +X face" : "");
             session.Material = material.Name;
         }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception))

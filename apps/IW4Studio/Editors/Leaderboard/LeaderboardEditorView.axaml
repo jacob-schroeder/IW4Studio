@@ -139,7 +139,7 @@
               </Grid>
               <Border Margin="0,4,0,0" Padding="0,10,0,0" BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,1,0,0">
                 <StackPanel Spacing="4">
-                  <TextBlock Text="Atlas · four sample results" Classes="lbMuted" />
+                  <TextBlock Text="Atlas - four sample results" Classes="lbMuted" />
                   <TextBlock x:Name="SampleHistoryText" FontWeight="Medium" TextWrapping="Wrap" />
                   <TextBlock x:Name="SampleResultText" Classes="lbMuted" />
                 </StackPanel>

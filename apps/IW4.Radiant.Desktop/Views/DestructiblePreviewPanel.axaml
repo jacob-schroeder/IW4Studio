@@ -4,7 +4,7 @@
     <StackPanel Spacing="8">
         <StackPanel Spacing="2">
             <TextBlock x:Name="PresetTitle" FontWeight="SemiBold" />
-            <TextBlock Text="Map unchanged · Stock animation and physics are not simulated" Classes="caption"
+            <TextBlock Text="Map unchanged - Stock animation and physics are not simulated" Classes="caption"
                        TextWrapping="Wrap" />
             <TextBlock x:Name="PreviewAvailabilityHint" Text="Only the intact model can be previewed for this preset."
                        Classes="caption" TextWrapping="Wrap" IsVisible="False" />

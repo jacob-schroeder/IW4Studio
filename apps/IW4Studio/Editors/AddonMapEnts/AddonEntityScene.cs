@@ -257,9 +257,9 @@ public sealed class AddonEntityScene : Control
                 : _ghost.Origin with { X = point.X, Z = point.Y };
             DrawObject(context, _ghost with { Origin = origin }, true, ghost: true);
         }
-        string label = _plane == AddonEntityScenePlane.Top ? "TOP · X / Y" : "SIDE · X / Z";
+        string label = _plane == AddonEntityScenePlane.Top ? "TOP - X / Y" : "SIDE - X / Z";
         double grid = GridUnits();
-        DrawText(context, $"{label}    ·    Grid {grid:G} units", new Point(10, 8), Muted, 11);
+        DrawText(context, $"{label}    -    Grid {grid:G} units", new Point(10, 8), Muted, 11);
     }
 
     private double GridUnits() => Math.Pow(2, Math.Round(Math.Log2(55 / Math.Max(0.001, _scale))));

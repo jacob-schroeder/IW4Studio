@@ -134,7 +134,7 @@ public partial class MainWindow
                 : "Last successful build of the current source map.";
         }
         else relation = "Opened BSP file; its relationship to the current source map is unknown.";
-        CompiledPreviewState.Text = $"{Path.GetFileName(path)} · {relation}";
+        CompiledPreviewState.Text = $"{Path.GetFileName(path)} - {relation}";
     }
 
     private void UpdateCompiledPreviewRenderStatus()

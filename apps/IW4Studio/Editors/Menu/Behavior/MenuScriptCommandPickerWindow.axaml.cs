@@ -89,7 +89,7 @@ public sealed partial class MenuScriptCommandPickerWindow : Window
             StockExamplePanel.IsVisible = command.StockExample.HasValue;
             if (command.StockExample is { } example)
             {
-                StockExampleSource.Text = $"Stock example · {example.Zone} / {example.Menu}";
+                StockExampleSource.Text = $"Stock example - {example.Zone} / {example.Menu}";
                 StockExampleScript.Text = example.Script;
             }
 

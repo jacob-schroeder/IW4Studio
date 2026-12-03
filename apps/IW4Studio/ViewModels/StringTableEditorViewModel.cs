@@ -288,7 +288,7 @@ public sealed class StringTableCellEditorViewModel : ObservableObject
         return configStringValues is not null &&
                configStringValues.TryGetValue(index - 200, out string? name) &&
                !string.IsNullOrWhiteSpace(name)
-            ? $"{name} · {indexedMeaning}"
+            ? $"{name} - {indexedMeaning}"
             : indexedMeaning;
     }
 
@@ -415,7 +415,7 @@ public sealed class StringTableEditorViewModel
     public int CellCount =>
         _draft?.Cells.Count ?? _readOnlySnapshot?.Cells.Count ?? 0;
     public string DimensionText =>
-        $"{RowCount:N0} rows × {ColumnCount:N0} columns · {CellCount:N0} cells";
+        $"{RowCount:N0} rows × {ColumnCount:N0} columns - {CellCount:N0} cells";
     public string ModeText =>
         IsGeneratedConfigStringBaseline &&
         Mode != WorkspaceAssetAccess.ContentUnavailable

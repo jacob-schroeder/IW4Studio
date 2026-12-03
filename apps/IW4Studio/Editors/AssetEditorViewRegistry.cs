@@ -89,7 +89,8 @@ public sealed class AssetEditorViewRegistry
         AssetReferencePickerService? assetReferencePicker = null,
         FastFileWorkspace? workspace = null,
         Action<PhysPresetAsset>? openPhysPreset = null,
-        Action<XAssetType, string>? openAssetReference = null)
+        Action<XAssetType, string>? openAssetReference = null,
+        Func<Window, Task>? importBlenderModel = null)
     {
         var registry = new AssetEditorViewRegistry();
         registry.Register(new RawFileViewFactory(
@@ -119,7 +120,7 @@ public sealed class AssetEditorViewRegistry
         registry.Register(new ImageViewFactory());
         registry.Register(new MaterialTechsetViewFactory());
         registry.Register(new XAnimViewFactory(workspace));
-        registry.Register(new XModelViewFactory(assetReferencePicker, openPhysPreset));
+        registry.Register(new XModelViewFactory(assetReferencePicker, openPhysPreset, importBlenderModel));
         registry.Register(new XModelSurfsViewFactory(assetReferencePicker));
         registry.Register(new WeaponViewFactory(assetReferencePicker));
         registry.Register(new VehicleViewFactory(assetReferencePicker, openAssetReference));

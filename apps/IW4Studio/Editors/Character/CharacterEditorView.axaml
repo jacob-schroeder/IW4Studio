@@ -334,7 +334,7 @@
                   <StackPanel Grid.Column="1" Spacing="3">
                     <TextBlock Text="{Binding BodyModel}" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding BodyModel}" />
-                    <TextBlock Text="Body · XModel" Classes="characterMuted" />
+                    <TextBlock Text="Body - XModel" Classes="characterMuted" />
                   </StackPanel>
                 </Grid>
               </Button>
@@ -345,7 +345,7 @@
                   <StackPanel Grid.Column="1" Spacing="3">
                     <TextBlock Text="{Binding HeadAlias}" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding HeadAlias}" />
-                    <TextBlock Text="Head · Model alias" Classes="characterMuted" />
+                    <TextBlock Text="Head - Model alias" Classes="characterMuted" />
                   </StackPanel>
                 </Grid>
               </Button>
@@ -356,7 +356,7 @@
                   <StackPanel Grid.Column="1" Spacing="3">
                     <TextBlock Text="{Binding ViewHands}" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ViewHands}" />
-                    <TextBlock Text="View hands · XModel" Classes="characterMuted" />
+                    <TextBlock Text="View hands - XModel" Classes="characterMuted" />
                   </StackPanel>
                 </Grid>
               </Button>

@@ -79,7 +79,7 @@ internal sealed class FxPreviewWindow : Window
                 Spacing = 3,
                 Children = { _status, new TextBlock
                 {
-                    Text = "Right-drag to orbit · scroll to zoom",
+                    Text = "Right-drag to orbit - scroll to zoom",
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                     Opacity = 0.7
                 } }
@@ -157,10 +157,10 @@ internal sealed class FxPreviewWindow : Window
         }
         else
         {
-            _status.Text = finished ? "Finished · Replay to watch again" :
+            _status.Text = finished ? "Finished - Replay to watch again" :
                 _camera.IsFxPreviewPaused ? "Paused" : _camera.IsFxPreviewLooping ? "Looping" :
                 _camera.IsFxPreviewRepeating ? "Repeating" : "Playing once";
-            if (!string.IsNullOrWhiteSpace(notice)) _status.Text += " · Preview limited";
+            if (!string.IsNullOrWhiteSpace(notice)) _status.Text += " - Preview limited";
             ToolTip.SetTip(_status, notice);
         }
     }

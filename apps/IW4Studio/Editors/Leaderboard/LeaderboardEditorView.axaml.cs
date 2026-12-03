@@ -300,7 +300,7 @@ public sealed partial class LeaderboardEditorView : UserControl
         AggregationPicker.IsEnabled = editable;
         SampleHistoryText.Text = selected ? _editor.SampleHistory : "—";
         SampleResultText.Text = selected
-            ? $"{column!.Aggregation} across these results · {_editor.SampleResult}"
+            ? $"{column!.Aggregation} across these results - {_editor.SampleResult}"
             : "Select a column to see sample results.";
         PrecisionPanel.IsVisible = column?.Type is LbColType.Number or LbColType.Time or LbColType.Percent;
         PrecisionInput.Text = column?.Precision.ToString(CultureInfo.CurrentCulture) ?? string.Empty;
@@ -672,7 +672,7 @@ public sealed partial class LeaderboardEditorView : UserControl
             new(LbColType.BigNumber, "Big number"), new(LbColType.Percent, "Percent")
         };
         if (current is { } value && choices.All(choice => choice.Value != value))
-            choices.Add(new Choice<LbColType>(value, $"Current asset · {(int)value}"));
+            choices.Add(new Choice<LbColType>(value, $"Current asset - {(int)value}"));
         return choices;
     }
 
@@ -684,7 +684,7 @@ public sealed partial class LeaderboardEditorView : UserControl
             new(LbAggType.Sum, "Sum"), new(LbAggType.Last, "Last")
         };
         if (current is { } value && choices.All(choice => choice.Value != value))
-            choices.Add(new Choice<LbAggType>(value, $"Current asset · {(int)value}"));
+            choices.Add(new Choice<LbAggType>(value, $"Current asset - {(int)value}"));
         return choices;
     }
 

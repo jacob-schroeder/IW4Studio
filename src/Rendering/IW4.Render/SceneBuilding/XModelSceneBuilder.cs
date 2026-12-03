@@ -220,12 +220,12 @@ public sealed class XModelSceneBuilder
                         $"surface {surfaceOffset} has no parent material at index {parentMaterialIndex}");
                 }
 
-                if ((!lookup.TryResolveCanonicalMaterialTechniqueBinding(
-                         loadedMaterialName,
+                if ((!lookup.TryResolveStagedMaterialTechniqueBinding(
+                         loadedMaterial,
                          poolRevision,
                          out MaterialTechniqueBinding? binding) &&
-                     !lookup.TryResolveStagedMaterialTechniqueBinding(
-                         loadedMaterial,
+                     !lookup.TryResolveCanonicalMaterialTechniqueBinding(
+                         loadedMaterialName,
                          poolRevision,
                          out binding)) ||
                     binding is null)

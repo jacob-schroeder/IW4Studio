@@ -23,7 +23,7 @@ internal sealed class FoliagePaletteModel
     internal bool IsAvailable => IsPrefab ? PrefabReference is not null : Model is not null;
     public bool IsPrefab { get; }
     public string Name { get; }
-    public string DisplayName => (IsAvailable ? "" : "Unavailable · ") +
+    public string DisplayName => (IsAvailable ? "" : "Unavailable - ") +
         (IsPrefab ? Path.GetFileNameWithoutExtension(Name) : Name);
     public string AssetType => IsPrefab ? "PREFAB" : "MODEL";
     internal bool UsesCustomPlacement { get; private set; }

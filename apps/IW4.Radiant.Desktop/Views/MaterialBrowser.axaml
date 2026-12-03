@@ -62,7 +62,7 @@
                             </Border>
                             <Border Background="{DynamicResource StudioSurfaceOverlayBrush}" HorizontalAlignment="Left" VerticalAlignment="Top"
                                     Padding="3,1" IsVisible="{CompiledBinding IsSky}">
-                                <TextBlock Text="Sky · +X" FontSize="10" Foreground="{DynamicResource StudioTextBrush}" ToolTip.Tip="The cubemap's actual +X face" />
+                                <TextBlock Text="Sky - +X" FontSize="10" Foreground="{DynamicResource StudioTextBrush}" ToolTip.Tip="The cubemap's actual +X face" />
                             </Border>
                             <TextBlock Grid.Row="1" Text="{CompiledBinding Name}" FontSize="11" Margin="0,3,0,0"
                                        TextAlignment="Center" TextTrimming="PrefixCharacterEllipsis" TextWrapping="NoWrap"

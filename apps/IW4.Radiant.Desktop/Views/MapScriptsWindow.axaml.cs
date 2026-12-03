@@ -76,7 +76,7 @@ internal partial class MapScriptsWindow : Window
             _displayPath = null;
             ClearSource();
             MapNameText.Text = "Untitled map";
-            FreshnessText.Text = "· Read only";
+            FreshnessText.Text = "- Read only";
             ShowNotice("Save the map once to give its generated scripts an exact filename, then refresh.");
             return;
         }
@@ -86,7 +86,7 @@ internal partial class MapScriptsWindow : Window
         UpdateMapNavigation();
         _displayPath = path;
         RefreshButton.IsEnabled = false;
-        FreshnessText.Text = "· Refreshing · Read only";
+        FreshnessText.Text = "- Refreshing - Read only";
         MapNameText.Text = Path.GetFileNameWithoutExtension(path);
         string? selectedName = _selected?.Name;
         int selectionStart = SourceText.SelectionStart, selectionEnd = SourceText.SelectionEnd;
@@ -135,7 +135,7 @@ internal partial class MapScriptsWindow : Window
         {
             if (_closed || _session.FilePath != path) return;
             ClearSource();
-            FreshnessText.Text = "· Source unavailable · Read only";
+            FreshnessText.Text = "- Source unavailable - Read only";
             ShowNotice(exception.Message);
         }
         finally
@@ -157,7 +157,7 @@ internal partial class MapScriptsWindow : Window
             _displayPath = _session.FilePath;
             ClearSource();
             MapNameText.Text = _session.FilePath is { } path ? Path.GetFileNameWithoutExtension(path) : "Untitled map";
-            FreshnessText.Text = "· Refresh needed · Read only";
+            FreshnessText.Text = "- Refresh needed - Read only";
             ShowNotice("The active map or its filename changed. Refresh to view its scripts.");
             return;
         }
@@ -169,8 +169,8 @@ internal partial class MapScriptsWindow : Window
         UpdateMapNavigation();
         if (_snapshot is null) return;
         FreshnessText.Text = IsSnapshotCurrent
-            ? (_session.IsDirty ? "· Current map · Unsaved edits · Read only" : "· Current map · Read only")
-            : "· Out of date · Read only";
+            ? (_session.IsDirty ? "- Current map - Unsaved edits - Read only" : "- Current map - Read only")
+            : "- Out of date - Read only";
     }
 
     private bool IsSnapshotCurrent => _snapshot is not null && ReferenceEquals(_snapshotDocument, _session.Document) &&
@@ -195,7 +195,7 @@ internal partial class MapScriptsWindow : Window
         ToolTip.SetTip(AssetPathText, null);
         SourceKindText.Text = "Generated GSC";
         CopySourceButton.IsEnabled = false;
-        FooterText.Text = "Read-only source · Ctrl+F to find · Ctrl+G to go to line";
+        FooterText.Text = "Read-only source - Ctrl+F to find - Ctrl+G to go to line";
         ToolTip.SetTip(FooterText, null);
         _lineOffsets = [0];
         FindBar.IsVisible = GoToBar.IsVisible = false;
@@ -231,7 +231,7 @@ internal partial class MapScriptsWindow : Window
         SourceKindText.Text = _snapshot?.AnimationHelpers.Contains(file) == true
             ? (file.Name.EndsWith(".atr", StringComparison.Ordinal) ? "Animation tree" : "Animation helper")
             : "Generated GSC";
-        FooterText.Text = file.Origin ?? "Read-only source · Ctrl+F to find · Ctrl+G to go to line";
+        FooterText.Text = file.Origin ?? "Read-only source - Ctrl+F to find - Ctrl+G to go to line";
         ToolTip.SetTip(FooterText, file.Origin);
         ShowNotice(file.Error ?? _snapshot?.Warning);
         SourceText.ClearSelection();
@@ -312,7 +312,7 @@ internal partial class MapScriptsWindow : Window
             {
                 MapScriptSource file = _snapshot.Generated.First(file => file.Name == span.ScriptName);
                 int line = file.Source is { } source ? 1 + source.AsSpan(0, span.Start).Count('\n') : 1;
-                return new ComboBoxItem { Content = $"{file.Role} · line {line}", Tag = span };
+                return new ComboBoxItem { Content = $"{file.Role} - line {line}", Tag = span };
             }).ToArray();
             SourceLocationsPanel.IsVisible = true;
             SourceLocations.SelectedIndex = 0;

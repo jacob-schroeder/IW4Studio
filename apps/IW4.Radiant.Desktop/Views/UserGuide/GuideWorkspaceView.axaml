@@ -9,7 +9,7 @@
         <Image x:Name="Diagram" Stretch="Fill" />
         <Canvas x:Name="Hotspots" />
       </Grid>
-      <TextBlock Text="Workspace schematic · choose a numbered area or use the list" Classes="guideMuted" FontSize="11" />
+      <TextBlock Text="Workspace schematic - choose a numbered area or use the list" Classes="guideMuted" FontSize="11" />
       <TextBlock x:Name="AreaTitle" Classes="guideSection" />
       <TextBlock x:Name="AreaDescription" TextWrapping="Wrap" LineHeight="21" />
       <Button x:Name="ReadGuide" Content="Read this guide →" Classes="guideButton guidePrimary"

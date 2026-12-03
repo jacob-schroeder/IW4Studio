@@ -13,7 +13,7 @@ public enum MenuKeyGroup
 /// <summary>PS3 input names for the signed key stored in a menu or item key handler.</summary>
 public sealed record MenuKeyChoice(int Code, string Name, MenuKeyGroup Group)
 {
-    public string Label => $"{Name} · {Code}";
+    public string Label => $"{Name} - {Code}";
     public override string ToString() => Label;
 
     public static IReadOnlyList<MenuKeyChoice> Options { get; } = BuildOptions();
@@ -21,7 +21,7 @@ public sealed record MenuKeyChoice(int Code, string Name, MenuKeyGroup Group)
     public static MenuKeyChoice? Find(int code) =>
         Options.FirstOrDefault(choice => choice.Code == code);
 
-    public static string Describe(int code) => Find(code)?.Label ?? $"Custom key · {code}";
+    public static string Describe(int code) => Find(code)?.Label ?? $"Custom key - {code}";
 
     private static IReadOnlyList<MenuKeyChoice> BuildOptions()
     {
@@ -39,7 +39,7 @@ public sealed record MenuKeyChoice(int Code, string Name, MenuKeyGroup Group)
             (1, "Confirm"), (2, "Cancel / Back"), (3, "Square"), (4, "Triangle"),
             (20, "D-pad up"), (21, "D-pad down"), (22, "D-pad left"), (23, "D-pad right"),
             (5, "L1"), (6, "R1"), (18, "L2"), (19, "R2"),
-            (16, "L3 · Left stick press"), (17, "R3 · Right stick press"),
+            (16, "L3 - Left stick press"), (17, "R3 - Right stick press"),
             (14, "Start"), (15, "Select"),
             (28, "Analog up"), (29, "Analog down"), (30, "Analog left"), (31, "Analog right"));
 

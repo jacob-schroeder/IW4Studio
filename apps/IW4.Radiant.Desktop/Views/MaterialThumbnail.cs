@@ -7,7 +7,7 @@ namespace IW4.Radiant.Desktop.Views;
 internal sealed class MaterialThumbnail(MaterialSource material) : INotifyPropertyChanged
 {
     internal bool IsPreferredWorldMaterial { get; init; }
-    internal string WorldMaterialStatus { get; init; } = "Preview only · IW4 world material source needed";
+    internal string WorldMaterialStatus { get; init; } = "Preview only - IW4 world material source needed";
     internal string WorldMaterialDetail { get; init; } = "No compiler-ready IW4 world material source is loaded for this preview.";
     public string TileTip => IsAuthoringTool ? $"{WorldMaterialDetail}\n{AuthoringTip}" : WorldMaterialDetail;
     public string Name => material.Name;
@@ -18,22 +18,22 @@ internal sealed class MaterialThumbnail(MaterialSource material) : INotifyProper
         get
         {
             if (Name == ClipBrushMaterial.PlayerClip)
-                return "clip_player · IW4 built-in. Blocks player movement. Apply to every face of a world brush.";
+                return "clip_player - IW4 built-in. Blocks player movement. Apply to every face of a world brush.";
             if (Name == ClipBrushMaterial.WeaponClip)
-                return "clip_weap · IW4 built-in. Blocks weapon fire. Apply to every face of a world brush.";
+                return "clip_weap - IW4 built-in. Blocks weapon fire. Apply to every face of a world brush.";
             if (Name == ClipBrushMaterial.Ladder)
-                return "ladder · IW4 built-in. Makes a climbable volume. Apply to every face of a world brush.";
+                return "ladder - IW4 built-in. Makes a climbable volume. Apply to every face of a world brush.";
             if (Name == CaulkMaterial.Name)
-                return "caulk · IW4 built-in. Keeps structural collision on an invisible brush face.";
+                return "caulk - IW4 built-in. Keeps structural collision on an invisible brush face.";
             if (!IsAuthoringTool) return Name;
             if (Name is "portal" or "portal_nodraw")
-                return $"{Name} · Use portal on the opening and portal_nodraw on its sides. The compiler uses the opening to partition visibility cells.";
+                return $"{Name} - Use portal on the opening and portal_nodraw on its sides. The compiler uses the opening to partition visibility cells.";
             if (Name == "lightgrid_volume")
-                return "lightgrid_volume · Defines where to bake light-grid samples for models. Use one or more closed world brushes.";
+                return "lightgrid_volume - Defines where to bake light-grid samples for models. Use one or more closed world brushes.";
             if (Name == "trigger")
-                return "trigger · Choose Brush type → Create trigger entity and select a trigger class. IW4 builds the trigger hull from the entity’s brushes.";
+                return "trigger - Choose Brush type → Create trigger entity and select a trigger class. IW4 builds the trigger hull from the entity’s brushes.";
             if (Name == "volume")
-                return "volume · Choose Brush type → Create volume entity → info_volume to build a native trigger hull from this volume.";
+                return "volume - Choose Brush type → Create volume entity → info_volume to build a native trigger hull from this volume.";
             string purpose = Name switch
             {
                 "lightgrid_sky" => "Marks a region for light-grid sampling.",
@@ -45,7 +45,7 @@ internal sealed class MaterialThumbnail(MaterialSource material) : INotifyProper
                     "Marks collision. For a volume intended to block only players, use clip_player.",
                 _ => "Marks an editor-only surface."
             };
-            return $"{Name} · {purpose} Radiant has no built-in IW4 material rule for this name.";
+            return $"{Name} - {purpose} Radiant has no built-in IW4 material rule for this name.";
         }
     }
     public bool HasNoPreview => !NeedsPreview && Preview is null;

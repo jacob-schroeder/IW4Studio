@@ -20,7 +20,7 @@ public sealed partial class CameraViewport
     internal string WalkPlayerStatus => !ShowWalkPlayer ? "Player hidden" :
         _walkPlayerLoading ? "Loading player…" :
         _walkPlayerError is not null || _renderer.WalkPlayerNotice is not null
-            ? "Player unavailable · see Console" : $"{_walkPlayerFaction} · Beretta";
+            ? "Player unavailable - see Console" : $"{_walkPlayerFaction} - Beretta";
 
     internal bool ShowWalkPlayer
     {

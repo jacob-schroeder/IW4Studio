@@ -37,7 +37,7 @@
       <Border Grid.Column="1" Classes="preview">
         <StackPanel Spacing="6">
           <Border Background="{StaticResource Checkerboard}"><Image Source="{Binding After}" Height="126" Stretch="Uniform" /></Border>
-          <TextBlock Text="Replacement · Mip 0" Classes="muted" FontSize="11" />
+          <TextBlock Text="Replacement - Mip 0" Classes="muted" FontSize="11" />
         </StackPanel>
       </Border>
     </Grid>

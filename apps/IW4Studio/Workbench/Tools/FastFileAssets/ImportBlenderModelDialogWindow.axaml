@@ -1,0 +1,55 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:IW4.Studio.Desktop.Workbench.Tools.FastFileAssets"
+        x:Class="IW4.Studio.Desktop.Workbench.Tools.FastFileAssets.ImportBlenderModelDialogWindow"
+        Title="Import Blender model"
+        Width="520"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <Border Padding="28,24" Background="{DynamicResource StudioBackgroundBrush}">
+    <StackPanel Spacing="14">
+      <TextBlock x:Name="SourceTextBlock" FontSize="16" FontWeight="SemiBold"
+                 TextTrimming="CharacterEllipsis" Foreground="{DynamicResource StudioTextBrush}" />
+      <TextBlock x:Name="SummaryTextBlock" TextWrapping="Wrap"
+                 Foreground="{DynamicResource StudioTextMutedBrush}" />
+      <StackPanel Spacing="5">
+        <TextBlock Text="New in-game XModel name" FontWeight="SemiBold" />
+        <TextBox x:Name="NameTextBox" MinHeight="34" PlaceholderText="Unique model name"
+                 TextChanged="NameTextBox_TextChanged" />
+        <TextBlock x:Name="ValidationTextBlock" TextWrapping="Wrap"
+                   Foreground="{DynamicResource StudioErrorBrush}" />
+      </StackPanel>
+      <Expander x:Name="MaterialDetails" IsExpanded="False"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+        <ScrollViewer MaxHeight="230" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="10">
+            <TextBlock x:Name="WarningsTextBlock" TextWrapping="Wrap"
+                       Foreground="{DynamicResource StudioTextMutedBrush}" />
+            <ItemsControl x:Name="MaterialRows">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="local:BlenderMaterialDetails">
+                  <StackPanel Margin="0,0,0,8">
+                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding Maps}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource StudioTextMutedBrush}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </Expander>
+      <TextBlock Text="The model will be added to this fastfile. Use Save As to write the fastfile."
+                 FontSize="11" TextWrapping="Wrap"
+                 Foreground="{DynamicResource StudioTextSubtleBrush}" />
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+        <Button x:Name="CancelButton" MinWidth="92" Content="Cancel" IsCancel="True"
+                Click="CancelButton_Click" />
+        <Button x:Name="ImportButton" MinWidth="92" Classes="primary" Content="Import"
+                IsDefault="True" Click="ImportButton_Click" />
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>

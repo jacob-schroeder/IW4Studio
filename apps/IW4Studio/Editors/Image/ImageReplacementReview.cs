@@ -13,7 +13,7 @@ public sealed class ImageReplacementReview : IDisposable
         Candidate = candidate;
         Current = current;
         Replacement = new ImageEditorInfo(candidate.Image);
-        BeforeLabel = before is null ? "Current · Preview unavailable" : $"Current · Mip {before.Level}";
+        BeforeLabel = before is null ? "Current - Preview unavailable" : $"Current - Mip {before.Level}";
         After = ImageEditorPixels.CreateThumbnail(after, 240);
         try
         {

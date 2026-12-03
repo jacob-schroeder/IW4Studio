@@ -67,7 +67,7 @@ public sealed class PackFilePakEntryViewModel
         PackageName = $"packfile{streamed.FileIndex}.pak";
         OffsetText = $"0x{source.StreamFileOffset:X8}";
         ByteCountText = FormatBytes(source.StreamFileLength);
-        RangeText = $"offset {source.StreamFileOffset:N0} · " +
+        RangeText = $"offset {source.StreamFileOffset:N0} - " +
             $"{source.StreamFileLength:N0} bytes";
 
         var choiceParts = new List<string>(2);
@@ -83,11 +83,11 @@ public sealed class PackFilePakEntryViewModel
         }
         ChoiceText = choiceParts.Count == 0
             ? "Single preview choice"
-            : string.Join(" · ", choiceParts);
+            : string.Join(" - ", choiceParts);
         string choiceDisplayName = choiceParts.Count == 0
             ? Name
-            : $"{Name} · {string.Join(" · ", choiceParts)}";
-        DisplayName = $"{choiceDisplayName} · {OwningFastFileName}";
+            : $"{Name} - {string.Join(" - ", choiceParts)}";
+        DisplayName = $"{choiceDisplayName} - {OwningFastFileName}";
     }
 
     public string Name { get; }

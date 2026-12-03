@@ -112,9 +112,9 @@ public partial class GeometryInspector : UserControl
             RefreshBridge(session);
             PlaneText.Text = _editPlane() switch
             {
-                OrthoPlane.Top => "Top view: width X · depth Y · height Z.",
-                OrthoPlane.Front => "Front view: width X · depth Z · height Y.",
-                _ => "Side view: width Y · depth Z · height X."
+                OrthoPlane.Top => "Top view: width X - depth Y - height Z.",
+                OrthoPlane.Front => "Front view: width X - depth Z - height Y.",
+                _ => "Side view: width Y - depth Z - height X."
             };
             SegmentFields.IsVisible = Shape is GeometryShape.Arch or GeometryShape.Stairs;
             SegmentCaption.Text = Shape == GeometryShape.Stairs ? "Steps" : "Arch segments";
@@ -145,7 +145,7 @@ public partial class GeometryInspector : UserControl
             RopeReadyText.Text = !markersSelected ? "Select exactly two info_null markers to set endpoints." :
                 !ropeReady ? "These markers are named, linked, or own geometry. Place two temporary markers instead." :
                 string.IsNullOrWhiteSpace(session.Material) ? "Choose a material in the browser." :
-                $"Ready · {session.Material}";
+                $"Ready - {session.Material}";
             CreateRopeButton.IsEnabled = ropeReady && !string.IsNullOrWhiteSpace(session.Material);
             MapTerrain[] patches = GeometryEditing.SelectedPatches(session);
             RefineColumnsButton.IsEnabled = patches.All(item => item.Width <= 7);

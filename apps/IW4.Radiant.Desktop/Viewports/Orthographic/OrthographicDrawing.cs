@@ -1080,7 +1080,7 @@ internal sealed class OrthographicDrawing
             Vector direction = new(left.X * 18, -left.Y * 18);
             if (session.ClipMode != ClipMode.KeepBack) context.DrawLine(SelectedPen, center, center + direction);
             if (session.ClipMode != ClipMode.KeepFront) context.DrawLine(SelectedPen, center, center - direction);
-            DrawText(context, "Preview · Enter: apply · Esc: cancel", end + new Vector(8, 8), SelectionBrush);
+            DrawText(context, "Preview - Enter: apply - Esc: cancel", end + new Vector(8, 8), SelectionBrush);
         }
     }
 

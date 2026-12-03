@@ -32,7 +32,7 @@ internal partial class UserGuideWindow : Window
         _progress.Bookmarks.RemoveAll(id => !library.Articles.ContainsKey(id));
         InitializeComponent();
         Version? version = typeof(UserGuideWindow).Assembly.GetName().Version;
-        VersionText.Text = $"IW4 Radiant {version?.Major}.{version?.Minor} · Offline guide";
+        VersionText.Text = $"IW4 Radiant {version?.Major}.{version?.Minor} - Offline guide";
         ArticleView.NavigateRequested += OpenArticle;
         WorkspaceView.NavigateRequested += OpenArticle;
         PathView.LessonSelected += Lesson_Selected;
@@ -88,7 +88,7 @@ internal partial class UserGuideWindow : Window
             ShowArticle(id, _progress.Section, restore ? _progress.ArticleOffset : 0);
             BuildTopics();
         }
-        StatusText.Text = _mode == "explore" ? "Choose an area of the editor to find its guide." : $"{_library.Articles.Count} guides · Keep this window open while mapping.";
+        StatusText.Text = _mode == "explore" ? "Choose an area of the editor to find its guide." : $"{_library.Articles.Count} guides - Keep this window open while mapping.";
         if (!restore) SaveProgress();
     }
 
@@ -140,7 +140,7 @@ internal partial class UserGuideWindow : Window
         }
         if (results == 0)
             TopicTree.Children.Add(new TextBlock { Text = SavedOnly.IsChecked == true ? "No saved guides match. Save an article or clear the filter." : "No matching guides. Try a tool name, a task, or a word such as floor, brush, or light.", TextWrapping = TextWrapping.Wrap, Classes = { "guideMuted" }, Margin = new Avalonia.Thickness(8) });
-        StatusText.Text = query.Length > 0 ? $"{results} matching guides · Search includes steps and troubleshooting tips." : $"{_library.Articles.Count} guides · Keep this window open while mapping.";
+        StatusText.Text = query.Length > 0 ? $"{results} matching guides - Search includes steps and troubleshooting tips." : $"{_library.Articles.Count} guides - Keep this window open while mapping.";
     }
 
     private void BuildAreaList(GuideTour tour, int selected)

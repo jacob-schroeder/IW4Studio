@@ -163,7 +163,7 @@ public sealed class MenuPreviewDebugViewModel : ObservableObject
                     $"{runtimeIssues:N0} event issue" +
                     (runtimeIssues == 1 ? string.Empty : "s"));
             }
-            return string.Join(" · ", parts);
+            return string.Join(" - ", parts);
         }
     }
 
@@ -173,7 +173,7 @@ public sealed class MenuPreviewDebugViewModel : ObservableObject
 
     public string AdvancedEvaluationHeading => DormantDiagnosticCount == 0
         ? "Advanced evaluation details"
-        : $"Advanced evaluation details · {DormantDiagnosticCount:N0} dormant";
+        : $"Advanced evaluation details - {DormantDiagnosticCount:N0} dormant";
 
     public string AdvancedEvaluationDetails
     {
@@ -231,7 +231,7 @@ public sealed class MenuPreviewDebugViewModel : ObservableObject
                 if (item is null)
                     return string.Empty;
                 return $"State: {EvaluationValue(item.IsVisible, "visible", "hidden")}" +
-                    $" · {EvaluationValue(item.IsDisabled, "disabled", "enabled")}";
+                    $" - {EvaluationValue(item.IsDisabled, "disabled", "enabled")}";
             }
 
             return _selectedKind is MenuOutlineNodeKind.Menu or

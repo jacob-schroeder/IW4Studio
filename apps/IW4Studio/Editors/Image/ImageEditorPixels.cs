@@ -64,7 +64,7 @@ internal static class ImageEditorPixels
         if (decodedMips.Count == 0)
         {
             string reason = string.IsNullOrWhiteSpace(streamReason) ? decodeReason : streamReason;
-            return ([], $"Preview unavailable · {reason}");
+            return ([], $"Preview unavailable - {reason}");
         }
 
         ImageEditorMip[] available = decodedMips.Values.ToArray();
@@ -75,7 +75,7 @@ internal static class ImageEditorPixels
         if (available[0].Level != 0)
         {
             status = status.Length == 0 ? "Full-resolution mip unavailable" :
-                $"{status} · Full-resolution mip unavailable";
+                $"{status} - Full-resolution mip unavailable";
         }
         return (available, status);
     }

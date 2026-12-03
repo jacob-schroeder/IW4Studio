@@ -58,7 +58,7 @@ internal sealed class MapStatisticsWindow : Window
         panel.Children.Add(new TextBlock { Text = "Entity classes", FontWeight = Avalonia.Media.FontWeight.SemiBold });
         foreach (var group in document.Entities.Where(entity => entity.ClassName != "worldspawn")
                      .GroupBy(entity => entity.ClassName).OrderBy(group => group.Key, StringComparer.Ordinal))
-            panel.Children.Add(new TextBlock { Text = $"{group.Key}  ·  {group.Count():N0}" });
+            panel.Children.Add(new TextBlock { Text = $"{group.Key}  -  {group.Count():N0}" });
         panel.Children.Add(new TextBlock
         {
             Text = "Includes hidden objects. Prefabs are counted as instances.",

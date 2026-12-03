@@ -83,7 +83,7 @@ public sealed class FxSourceDocument
                     .TrimStart(',') : "Preserved source layer";
                 JsonObject spawn = (JsonObject)element["spawn"]!;
                 string timing = group == "Looping"
-                    ? $"Every {Number(spawn["loopingIntervalMsec"])} ms · " +
+                    ? $"Every {Number(spawn["loopingIntervalMsec"])} ms - " +
                       (Number(spawn["count"]) == int.MaxValue ? "continuous" : $"{Number(spawn["count"])} spawns")
                     : group == "One shot" ? "Triggered once" : "Copied child one-shot";
                 return new FxSourceLayer(index, group, type, material, editable, timing);

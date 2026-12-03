@@ -90,7 +90,7 @@ public partial class MaterialBrowser
                         sources.LoadMaterial(name);
                         string origin = Path.GetRelativePath(root, path).StartsWith("..", StringComparison.Ordinal)
                             ? "bootstrap" : Path.GetFileName(root);
-                        return (Status: water is null ? $"Source ready · {origin}" : "Base source ready · map water",
+                        return (Status: water is null ? $"Source ready - {origin}" : "Base source ready - map water",
                             Detail: $"Material and dependencies accepted by the PS3 source readers.\n{path}" +
                                 (water is null ? "" : "\nWater settings are stored in this map."), Path: path);
                     }
@@ -111,10 +111,10 @@ public partial class MaterialBrowser
                             kind = "technique";
                             asset = Path.GetFileName(exception.SourcePath).Replace(".technique.json", "", StringComparison.Ordinal);
                         }
-                        string status = exception.IsMissing ? $"Missing {kind} · {asset}" : $"Needs update · {kind} {asset}";
+                        string status = exception.IsMissing ? $"Missing {kind} - {asset}" : $"Needs update - {kind} {asset}";
                         if (exception.IsMissing && exception.AssetType == XAssetType.Material &&
                             !Directory.Exists(Path.Combine(root, "materials")) && selected.Preview is not null)
-                            status = "Preview only · material source needed";
+                            status = "Preview only - material source needed";
                         return (Status: status, Detail: $"{exception.GetBaseException().Message}\n{exception.SourcePath}\nMaterial: {path}",
                             Path: exception.SourcePath);
                     }

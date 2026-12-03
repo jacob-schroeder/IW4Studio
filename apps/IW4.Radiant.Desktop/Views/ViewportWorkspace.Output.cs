@@ -92,8 +92,8 @@ public partial class ViewportWorkspace
         int count = RendererProblems().Length + (_buildIssues.Count == 0 ? _buildProblem is null ? 0 : 1 : _buildIssues.Count);
         string problems = count == 1 ? "1 problem" : $"{count:N0} problems";
         ProblemsSummary.Text = count == 0 ? "No problems reported" : problems +
-            (_buildResultsStale ? " · Last build; rebuild to refresh" : "");
-        OutputDrawerLabel.Text = count == 0 ? "Output" : $"Output · {problems}" +
+            (_buildResultsStale ? " - Last build; rebuild to refresh" : "");
+        OutputDrawerLabel.Text = count == 0 ? "Output" : $"Output - {problems}" +
             (_buildResultsStale ? " from last build" : "");
     }
 

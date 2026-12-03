@@ -57,8 +57,8 @@ public partial class GeometryInspector
                 InvalidDataException or NotSupportedException or FormatException)
             { issue = exception.Message; }
         }
-        BridgeFirstCaption.Text = "1 · Start " + SurfaceName(selected.ElementAtOrDefault(0));
-        BridgeSecondCaption.Text = "2 · End " + SurfaceName(selected.ElementAtOrDefault(1));
+        BridgeFirstCaption.Text = "1 - Start " + SurfaceName(selected.ElementAtOrDefault(0));
+        BridgeSecondCaption.Text = "2 - End " + SurfaceName(selected.ElementAtOrDefault(1));
         bool curvedPair = _bridgeFirstEdges.Length > 0 && _bridgeSecondEdges.Length > 0 &&
             _bridgeFirstEdges[0].IsCurve && _bridgeSecondEdges[0].IsCurve;
         BridgeRowsCaption.Text = curvedPair ? "Curve control rows" : "Rows across the gap";
@@ -82,8 +82,8 @@ public partial class GeometryInspector
         BridgeSecondEdge.SelectedIndex = chosenSecond >= 0 && chosenSecond < _bridgeSecondEdges.Length ? chosenSecond : -1;
         _bridgeIssue = issue;
         BridgeReadyText.Text = selected.Length != 2
-            ? selected.Length < 2 ? $"Select two surfaces · {selected.Length} of 2." :
-                $"Select exactly two surfaces · {selected.Length} selected."
+            ? selected.Length < 2 ? $"Select two surfaces - {selected.Length} of 2." :
+                $"Select exactly two surfaces - {selected.Length} selected."
             : issue ?? (edgesAvailable ? "Choose an edge on each surface." : "No compatible edges on the selected surfaces.");
         UpdateBridgeInfo();
     }
@@ -100,14 +100,14 @@ public partial class GeometryInspector
             if (_bridgeSelection.Length == 2 && _bridgeIssue is null)
                 BridgeReadyText.Text = _bridgeFirstEdges.Length == 0 || _bridgeSecondEdges.Length == 0
                     ? "No compatible edges on the selected surfaces." : "Choose an edge on each surface.";
-            BridgeRiseCaption.Text = "Center rise · units";
+            BridgeRiseCaption.Text = "Center rise - units";
             BridgeShapeHelp.Text = "The source surfaces stay intact. One Undo removes the bridge. A closed rim can bulge outward or inward; an open edge can rise along Z.";
             BridgeMaterialText.Text = "Choose one edge on each surface. The start surface supplies the bridge material.";
             return;
         }
         TerrainBridgeEdge start = _bridgeFirstEdges[first], end = _bridgeSecondEdges[second];
         bool closedRims = start.IsCurve && start.IsClosed && end.IsClosed;
-        BridgeRiseCaption.Text = closedRims ? "Center bulge · units" : "Center rise · units";
+        BridgeRiseCaption.Text = closedRims ? "Center bulge - units" : "Center rise - units";
         BridgeShapeHelp.Text = closedRims
             ? "The source curves stay intact. The new curved patch follows both rims; one Undo removes it. Positive bulge pushes outward from the rim centers, negative bulge pulls inward."
             : start.IsCurve
@@ -128,18 +128,18 @@ public partial class GeometryInspector
         }
         CreateBridgeButton.IsEnabled = true;
         BridgeReadyText.Text = start.IsCurve
-            ? "Ready · the chosen curves connect without folding. Create adds one editable curved patch."
-            : "Ready · the chosen edges connect without folding. Create adds one editable terrain piece.";
+            ? "Ready - the chosen curves connect without folding. Create adds one editable curved patch."
+            : "Ready - the chosen edges connect without folding. Create adds one editable terrain piece.";
         BridgeMaterialText.Text = string.Equals(start.Material, end.Material, StringComparison.Ordinal)
-            ? $"Material · {start.Material}. Texture coordinates blend between the two matching-material edges."
-            : $"Material · {start.Material} from the start surface. Texture continues across the gap; the end surface uses {end.Material}.";
+            ? $"Material - {start.Material}. Texture coordinates blend between the two matching-material edges."
+            : $"Material - {start.Material} from the start surface. Texture continues across the gap; the end surface uses {end.Material}.";
         BridgeMaterialText.IsVisible = true;
     }
 
     private static string SurfaceName(object? selected) => selected switch
     {
-        MapTerrain { IsCurve: true } curve => $"curved patch · {curve.Width} × {curve.Height}",
-        MapTerrain { IsCurve: false } terrain => $"terrain · {terrain.Width} × {terrain.Height}",
+        MapTerrain { IsCurve: true } curve => $"curved patch - {curve.Width} × {curve.Height}",
+        MapTerrain { IsCurve: false } terrain => $"terrain - {terrain.Width} × {terrain.Height}",
         BrushFaceSelection => "brush face",
         MapBrush => "brush top face",
         _ => "surface"

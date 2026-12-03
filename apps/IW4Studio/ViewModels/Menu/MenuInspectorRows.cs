@@ -145,18 +145,18 @@ internal static partial class MenuInspectorProjection
 
     private static IReadOnlyList<InspectorChoice> TextAlignmentChoices() =>
     [
-        new("0", "Legacy · Left"),
-        new("1", "Legacy · Center"),
-        new("2", "Legacy · Right"),
-        new("4", "Top · Left"),
-        new("5", "Top · Center"),
-        new("6", "Top · Right"),
-        new("8", "Middle · Left"),
-        new("9", "Middle · Center"),
-        new("10", "Middle · Right"),
-        new("12", "Bottom · Left"),
-        new("13", "Bottom · Center"),
-        new("14", "Bottom · Right")
+        new("0", "Legacy - Left"),
+        new("1", "Legacy - Center"),
+        new("2", "Legacy - Right"),
+        new("4", "Top - Left"),
+        new("5", "Top - Center"),
+        new("6", "Top - Right"),
+        new("8", "Middle - Left"),
+        new("9", "Middle - Center"),
+        new("10", "Middle - Right"),
+        new("12", "Bottom - Left"),
+        new("13", "Bottom - Center"),
+        new("14", "Bottom - Right")
     ];
 
     private static ulong EnumBits<TEnum>(TEnum value)

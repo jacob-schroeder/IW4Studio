@@ -28,12 +28,12 @@ public sealed class ImageEditorInfo
         };
         Storage = parts.Length == 0
             ? image.PayloadByteCount > 0 ? "Inline" : "No pixel payload"
-            : $"Streamed · {parts.Length} {(parts.Length == 1 ? "part" : "parts")}";
-        NativeFormat = $"0x{image.Format:X2} · {image.FormatEncoding.BaseFormat}";
-        ResidentHeader = $"{image.Width} × {image.Height} × {image.Depth} · {image.LevelCount} " +
+            : $"Streamed - {parts.Length} {(parts.Length == 1 ? "part" : "parts")}";
+        NativeFormat = $"0x{image.Format:X2} - {image.FormatEncoding.BaseFormat}";
+        ResidentHeader = $"{image.Width} × {image.Height} × {image.Depth} - {image.LevelCount} " +
             (image.LevelCount == 1 ? "mip" : "mips");
         InlinePayload = $"{image.PayloadByteCount:N0} B";
-        Summary = $"{Shape}   ·   {Dimensions}   ·   {Format}";
+        Summary = $"{Shape}   -   {Dimensions}   -   {Format}";
     }
 
     public string Summary { get; }

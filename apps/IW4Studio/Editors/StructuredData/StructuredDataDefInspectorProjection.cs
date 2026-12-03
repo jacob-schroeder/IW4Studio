@@ -41,7 +41,7 @@ internal static class StructuredDataDefInspectorProjection
                 selection.DefinitionIndex,
                 definition),
             StructuredDataSelectionKind.Enums => Group(
-                $"Enums · Definition {selection.DefinitionIndex}",
+                $"Enums - Definition {selection.DefinitionIndex}",
                 "ENUM TABLE",
                 "Enums",
                 $"StructuredDataDefSet.Defs[{selection.DefinitionIndex}].EnumCount",
@@ -55,7 +55,7 @@ internal static class StructuredDataDefInspectorProjection
                 selection,
                 definition),
             StructuredDataSelectionKind.Structs => Group(
-                $"Structs · Definition {selection.DefinitionIndex}",
+                $"Structs - Definition {selection.DefinitionIndex}",
                 "STRUCT TABLE",
                 "Structs",
                 $"StructuredDataDefSet.Defs[{selection.DefinitionIndex}].StructCount",
@@ -69,7 +69,7 @@ internal static class StructuredDataDefInspectorProjection
                 selection,
                 definition),
             StructuredDataSelectionKind.IndexedArrays => Group(
-                $"Indexed arrays · Definition {selection.DefinitionIndex}",
+                $"Indexed arrays - Definition {selection.DefinitionIndex}",
                 "ARRAY TABLE",
                 "Indexed arrays",
                 $"StructuredDataDefSet.Defs[{selection.DefinitionIndex}].IndexedArrayCount",
@@ -79,7 +79,7 @@ internal static class StructuredDataDefInspectorProjection
                 selection,
                 definition),
             StructuredDataSelectionKind.EnumedArrays => Group(
-                $"Enumed arrays · Definition {selection.DefinitionIndex}",
+                $"Enumed arrays - Definition {selection.DefinitionIndex}",
                 "ARRAY TABLE",
                 "Enumed arrays",
                 $"StructuredDataDefSet.Defs[{selection.DefinitionIndex}].EnumedArrayCount",
@@ -249,7 +249,7 @@ internal static class StructuredDataDefInspectorProjection
                             value.String is null ? "NULL" : "XString")
                     ])
             ],
-            $"Enum {selection.Index} · serialized row {selection.ChildIndex}");
+            $"Enum {selection.Index} - serialized row {selection.ChildIndex}");
     }
 
     private static InspectorSelectionViewModel StructDefinition(
@@ -354,7 +354,7 @@ internal static class StructuredDataDefInspectorProjection
                     "Type",
                     TypeRows(viewModel, definition, value.Type, $"{path}.Type"))
             ],
-            $"Struct {selection.Index} · serialized property {selection.ChildIndex}");
+            $"Struct {selection.Index} - serialized property {selection.ChildIndex}");
     }
 
     private static InspectorSelectionViewModel IndexedArray(

@@ -203,7 +203,7 @@ internal static class TerrainBridge
             }
             bool closed = Vector3.DistanceSquared(positions[0], positions[^1]) <= 0.0001f;
             string label = closed
-                ? $"{name} · closed loop · center {Point(Center(positions, true))}"
+                ? $"{name} - closed loop - center {Point(Center(positions, true))}"
                 : Describe(name, positions[0], positions[^1]);
             return new TerrainBridgeEdge(label, curve.Material, normals[0], positions,
                 indices.Select(i => curve.TextureCoordinates[i]).ToArray(),
@@ -412,7 +412,7 @@ internal static class TerrainBridge
         float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
 
     private static string Describe(string name, Vector3 first, Vector3 last) =>
-        $"{name} · {Point(first)} → {Point(last)}";
+        $"{name} - {Point(first)} → {Point(last)}";
 
     private static string Point(Vector3 value) =>
         $"({Number(value.X)}, {Number(value.Y)}, {Number(value.Z)})";

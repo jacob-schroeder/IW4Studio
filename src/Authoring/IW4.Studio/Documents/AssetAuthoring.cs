@@ -759,10 +759,10 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
 
     /// <summary>Publishes a compiled XModel and its owned dependency closure in one revision.</summary>
     public bool ApplyCompiledXModel(
-        XModelDraft candidate,
+        XModelAssemblyCompileResult compiled,
         out IReadOnlyList<AssetValidationIssue> issues)
     {
-        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(compiled);
         if (!CanEdit)
             throw new InvalidOperationException("This asset is not editable.");
         ThrowIfClosed();
@@ -770,16 +770,20 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
             throw new InvalidOperationException("This editor does not host an XModel.");
         TargetZoneRowIdentity identity = _rowIdentity ?? throw new InvalidOperationException(
             "An editable editor requires a stable target row.");
-        XModelAssemblyCompileResult compiled = XModelAssemblyCompiler.Compile(candidate);
-        AssetValidationIssue[] validation = _adapter.Validate(candidate)
-            .Concat(compiled.Issues)
-            .GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity))
-            .Select(group => group.First()).ToArray();
-        issues = Array.AsReadOnly(validation);
-        if (validation.Any(issue => issue.Severity == AssetValidationSeverity.Error))
+        issues = compiled.Issues;
+        if (!compiled.IsSuccess)
             return false;
-        bool changed = _session.PublishCompiledXModel(identity, compiled.Definition, compiled.Providers);
-        Validation = new AssetEditorValidationState(validation);
+        bool changed;
+        if (compiled.IsNewGlbModel)
+        {
+            _session.ImportGlbModel(compiled, identity);
+            changed = true;
+        }
+        else
+        {
+            changed = _session.PublishCompiledXModel(identity, compiled.Definition, compiled.Providers);
+        }
+        Validation = new AssetEditorValidationState(issues);
         return changed;
     }
 

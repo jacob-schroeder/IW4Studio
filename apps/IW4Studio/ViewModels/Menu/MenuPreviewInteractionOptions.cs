@@ -199,7 +199,7 @@ internal static class MenuPreviewInteractionOptions
         MenuDebugKeyHandler key,
         int index,
         MenuDebugInput input) => new(
-        $"{MenuKeyChoice.Describe(key.Key)} · handler {index + 1} " +
+        $"{MenuKeyChoice.Describe(key.Key)} - handler {index + 1} " +
         $"({FormatHandlers(key.Actions)})",
         input);
 

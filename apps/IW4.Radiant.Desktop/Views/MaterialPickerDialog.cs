@@ -192,9 +192,9 @@ internal static class MaterialPickerDialog
             detailName.Text = selected?.Name ?? (waterAppearances ? "Choose an appearance" : "Choose a material");
             detailUsage.Text = selected?.SurfaceCount is { } surfaces
                 ? $"Used on {surfaces:N0} {(surfaces == 1 ? "surface" : "surfaces")}."
-                : waterAppearances ? "Tint preview · see motion in the camera." : "";
+                : waterAppearances ? "Tint preview - see motion in the camera." : "";
             detailPlaceholder.Text = selected is null ? (waterAppearances ? "Select an appearance" : "Select a material")
-                : selected.Material is null ? "Preview unavailable · source material is not loaded"
+                : selected.Material is null ? "Preview unavailable - source material is not loaded"
                 : "Loading preview…";
             detailPlaceholder.IsVisible = true;
             if (selected?.Material is not { } material || closed) return;
@@ -219,7 +219,7 @@ internal static class MaterialPickerDialog
             catch (Exception exception) when (FileOperationErrors.IsExpected(exception))
             {
                 if (!closed && !cancellation.IsCancellationRequested)
-                    detailPlaceholder.Text = $"Preview unavailable · {exception.Message}";
+                    detailPlaceholder.Text = $"Preview unavailable - {exception.Message}";
             }
             finally
             {

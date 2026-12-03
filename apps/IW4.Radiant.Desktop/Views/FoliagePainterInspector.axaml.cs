@@ -224,7 +224,7 @@ public partial class FoliagePainterInspector : UserControl
         PaintButton.IsEnabled = canPaint;
         if (!canPaint) PaintButton.IsChecked = false;
         BrushStatus.Text = _models.Count == 0 ? "Choose an asset to begin." : canPaint
-            ? "Drag over camera surfaces to paint · Esc stops painting or cancels a stroke"
+            ? "Drag over camera surfaces to paint - Esc stops painting or cancels a stroke"
             : _models.Any(item => item.IsAvailable)
                 ? "Set a positive weight on an available asset to paint."
                 : "Choose an available model or prefab to paint.";
@@ -365,7 +365,7 @@ public partial class FoliagePainterInspector : UserControl
         {
             SelectedModelType.Text = selected.IsPrefab ? "Selected prefab" : "Selected model";
             SelectedModelName.Text = selected.IsPrefab ? Path.GetFileNameWithoutExtension(selected.Name) : selected.Name;
-            SelectedAssetPath.Text = selected.IsPrefab ? "Source · " + (selected.PrefabReference ?? selected.Name) : "";
+            SelectedAssetPath.Text = selected.IsPrefab ? "Source - " + (selected.PrefabReference ?? selected.Name) : "";
             ToolTip.SetTip(SelectedAssetPath, selected.IsPrefab ? selected.Name : null);
             SelectedAssetPath.IsVisible = selected.IsPrefab;
             CustomPlacement.IsChecked = selected.UsesCustomPlacement;

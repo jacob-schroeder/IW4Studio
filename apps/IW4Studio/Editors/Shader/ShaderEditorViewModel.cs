@@ -56,7 +56,7 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
         }
     }
 
-    public string ProgramSummary => $"{_draft.Kind} shader   ·   {_draft.Bytecode.Length:N0} program bytes";
+    public string ProgramSummary => $"{_draft.Kind} shader   -   {_draft.Bytecode.Length:N0} program bytes";
     public bool IsReadOnly => !_session.CanEdit || _compiling;
     private bool HasSourceEdits => _source != _appliedSource;
     private bool IsRetentionRetry => _sourceNeedsRetention && !HasSourceEdits;

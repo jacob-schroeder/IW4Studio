@@ -22,7 +22,7 @@ public partial class MainWindow
             _session.SelectionVolumeMode = SelectionVolumeMode.None;
             SetTool(EditorTool.Brush, OrthoPlane.Top);
             _session.Select(null);
-            SetStatus("Drag in the top view to draw water · Base sets the bottom; Depth sets the water level above it.");
+            SetStatus("Drag in the top view to draw water - Base sets the bottom; Depth sets the water level above it.");
             Workspace.FocusActiveView();
         }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception))
@@ -50,8 +50,8 @@ public partial class MainWindow
             if (material is null || !ReferenceEquals(_session.Document, document)) return;
             WaterEditing.Apply(_session, brushes, material);
             ShowInspectorSection(Inspector.ShowWater);
-            SetStatus(brushes.Length == 1 ? "Water volume ready · Change its appearance and motion in the inspector."
-                : $"{brushes.Length} water volumes ready · Change their appearance and motion in the inspector.");
+            SetStatus(brushes.Length == 1 ? "Water volume ready - Change its appearance and motion in the inspector."
+                : $"{brushes.Length} water volumes ready - Change their appearance and motion in the inspector.");
             Workspace.FocusActiveView();
         }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception))

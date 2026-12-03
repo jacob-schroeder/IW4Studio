@@ -63,8 +63,8 @@ public sealed class MenuPreviewScenarioInputViewModel : ObservableObject
                 _ => sample.AsString()
             };
             _playerBaseline = dependency.Operation == OperationEnum.OP_GETPROFILEDATA
-                ? $"Sample controller profile · {value}"
-                : $"Simulated player · {value}";
+                ? $"Sample controller profile - {value}"
+                : $"Simulated player - {value}";
         }
         Dependency = dependency;
         _changed = changed ?? throw new ArgumentNullException(nameof(changed));
@@ -131,13 +131,13 @@ public sealed class MenuPreviewScenarioInputViewModel : ObservableObject
     public string? BaselineText => _playerBaseline ?? (ConfigDefault switch
         {
             null => null,
-            "" => "Config default · empty string",
-            var value => $"Config default · {value}"
+            "" => "Config default - empty string",
+            var value => $"Config default - {value}"
         });
 
     public string Detail => !IsSet && BaselineText is { } baseline
         ? baseline
-        : $"{KindLabel} · {ValueHint} · {ValueState}";
+        : $"{KindLabel} - {ValueHint} - {ValueState}";
 
     public string ValueState => !IsSet
         ? "Unset"
@@ -524,7 +524,7 @@ public sealed class MenuPreviewSimulationViewModel : ObservableObject
               string.Empty) + ".";
 
     public string ValuesHeading => HasInputs
-        ? $"Simulation values · {OverrideCount:N0} set / {Inputs.Count:N0} available"
+        ? $"Simulation values - {OverrideCount:N0} set / {Inputs.Count:N0} available"
         : "No editable simulation values";
 
     public int Milliseconds

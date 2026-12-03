@@ -89,8 +89,8 @@ public sealed partial class MenuPreviewControl
                         layout.Diagnostics)
                     {
                         LayoutDescription = layout.GlyphRun is { } run
-                            ? $"“{layout.DisplayText}” · advance {run.MaxLineAdvance:0.#} / rect {layout.Source.Placement.VirtualRectangle.Width:0.#} virtual units · {run.FontName}"
-                            : $"“{layout.DisplayText}” · game font metrics unavailable"
+                            ? $"“{layout.DisplayText}” - advance {run.MaxLineAdvance:0.#} / rect {layout.Source.Placement.VirtualRectangle.Width:0.#} virtual units - {run.FontName}"
+                            : $"“{layout.DisplayText}” - game font metrics unavailable"
                     }));
         }
     }

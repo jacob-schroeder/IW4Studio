@@ -8,10 +8,10 @@ namespace IW4.Game.Assets.Menu;
 /// </summary>
 public enum ItemFont : int
 {
-    [Description("Default · Scale-dependent")]
+    [Description("Default - Scale-dependent")]
     Default = 0,
 
-    [Description("Normal · Scale-dependent")]
+    [Description("Normal - Scale-dependent")]
     Normal = 1,
 
     [Description("Big")]

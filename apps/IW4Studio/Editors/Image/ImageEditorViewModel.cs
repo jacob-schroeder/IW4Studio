@@ -13,7 +13,7 @@ public sealed class ImageMipItem(ImageEditorMip mip, Bitmap thumbnail)
     internal ImageEditorMip Mip { get; } = mip;
     public Bitmap Thumbnail { get; } = thumbnail;
     public string Dimensions => $"{Mip.Width} × {Mip.Height}";
-    public string Description => $"Mip {Mip.Level} · {Dimensions} px";
+    public string Description => $"Mip {Mip.Level} - {Dimensions} px";
 }
 
 public sealed class ImageEditorViewModel : ObservableObject, IAssetEditorStagingState, IDisposable

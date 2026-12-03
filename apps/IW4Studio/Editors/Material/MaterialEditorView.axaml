@@ -30,13 +30,13 @@
             <TextBlock Text="{Binding TextureCountText}"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextMutedBrush}" />
-            <TextBlock Text="·"
+            <TextBlock Text="-"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextSubtleBrush}" />
             <TextBlock Text="{Binding SelectedTextureText}"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextMutedBrush}" />
-            <TextBlock Text="·"
+            <TextBlock Text="-"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextSubtleBrush}" />
             <TextBlock Text="{Binding TechniqueSetName, StringFormat='Technique set: {0}'}"
@@ -180,7 +180,7 @@
                          FontSize="9"
                          TextTrimming="CharacterEllipsis"
                          Foreground="{DynamicResource StudioTextMutedBrush}" />
-              <TextBlock Text="·"
+              <TextBlock Text="-"
                          VerticalAlignment="Center"
                          FontSize="9"
                          Foreground="{DynamicResource StudioTextSubtleBrush}" />
@@ -189,7 +189,7 @@
                          FontSize="9"
                          FontFamily="Consolas"
                          Foreground="{DynamicResource StudioTextMutedBrush}" />
-              <TextBlock Text="·"
+              <TextBlock Text="-"
                          IsVisible="{Binding ShowsMipSelector}"
                          VerticalAlignment="Center"
                          FontSize="9"

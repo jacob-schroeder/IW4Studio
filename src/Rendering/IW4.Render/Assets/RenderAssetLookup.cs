@@ -45,6 +45,8 @@ public sealed partial class RenderAssetLookup :
         new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<GfxImageAsset> _stagedImages =
         new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, MaterialTechniqueSetAsset> _stagedTechniqueSetsByName =
+        new(StringComparer.Ordinal);
     private readonly HashSet<MaterialAsset> _materialsWithUnresolvedTechniqueSet = [];
     private readonly Dictionary<MaterialTechniqueSetAsset, IReadOnlyList<MaterialTechniqueSlot>> _resolvedTechniqueSlotsBySet = new();
     private readonly Dictionary<XBlockAddress, MaterialVertexDeclarationAsset> _vertexDeclsByAddress = new();
@@ -128,6 +130,9 @@ public sealed partial class RenderAssetLookup :
             ReadCString);
         _stagedMaterials.UnionWith(stagedAssets.OfType<MaterialAsset>());
         _stagedImages.UnionWith(stagedAssets.OfType<GfxImageAsset>());
+        foreach (MaterialTechniqueSetAsset techset in stagedAssets.OfType<MaterialTechniqueSetAsset>())
+            if (!string.IsNullOrWhiteSpace(techset.Name))
+                _stagedTechniqueSetsByName[techset.Name] = techset;
         foreach ((XBlockAddress address, GfxImageAsset image) in source.GfxImagesByAddress)
             _imagesByAddress[address] = image;
 
@@ -180,6 +185,20 @@ public sealed partial class RenderAssetLookup :
         }
 
         HydrateDependencyTechniqueGraphs();
+
+        // Authored shader rows are the current preview providers. Techniques
+        // loaded from source retain name-only shader references.
+        foreach (MaterialShaderAsset shader in stagedAssets.OfType<MaterialShaderAsset>())
+        {
+            if (string.IsNullOrWhiteSpace(shader.Name) || shader.Data is not { Length: > 0 })
+                continue;
+            Dictionary<string, MaterialShaderAsset> names = shader.Kind == MaterialShaderKind.Vertex
+                ? _vertexShadersByName : _pixelShadersByName;
+            HashSet<string> ambiguous = shader.Kind == MaterialShaderKind.Vertex
+                ? _ambiguousVertexShaderNames : _ambiguousPixelShaderNames;
+            names[shader.Name] = shader;
+            ambiguous.Remove(shader.Name);
+        }
 
     }
 

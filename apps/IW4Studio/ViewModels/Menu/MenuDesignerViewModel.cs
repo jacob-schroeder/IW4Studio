@@ -268,7 +268,7 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
                 ? "exp text  " + BehaviorExpressionFormatter.Format(expression).Value
                 : item.Value.Text ?? string.Empty;
             return _textPreviewStatuses.TryGetValue(item.Id, out var status)
-                ? $"{source}  ·  {status.LayoutDescription}" : source;
+                ? $"{source}  -  {status.LayoutDescription}" : source;
         }
     }
 
@@ -296,7 +296,7 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
                 counts.Add($"{errors} error{(errors == 1 ? "" : "s")}");
             if (warnings > 0)
                 counts.Add($"{warnings} warning{(warnings == 1 ? "" : "s")}");
-            return $"Menu validation · {string.Join(", ", counts)}";
+            return $"Menu validation - {string.Join(", ", counts)}";
         }
     }
 
@@ -352,7 +352,7 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
                     $"{fidelityIssueCount:N0} rendering " +
                     $"warning{(fidelityIssueCount == 1 ? string.Empty : "s")}");
             }
-            return string.Join(" · ", parts);
+            return string.Join(" - ", parts);
         }
     }
 

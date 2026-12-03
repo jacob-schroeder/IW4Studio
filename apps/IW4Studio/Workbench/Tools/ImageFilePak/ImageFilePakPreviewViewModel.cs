@@ -100,7 +100,7 @@ public sealed class ImageFilePakPreviewViewModel : ObservableObject, IDisposable
                 writable: false);
             Preview = new Bitmap(stream);
             PreviewMessage =
-                $"{result.Preview.Width:N0} × {result.Preview.Height:N0} · " +
+                $"{result.Preview.Width:N0} × {result.Preview.Height:N0} - " +
                 result.Preview.Format;
         }
         catch (Exception exception)

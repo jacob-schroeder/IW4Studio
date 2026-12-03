@@ -130,11 +130,11 @@ public sealed partial class WeaponEditorViewModel
     public string CamoImageName => _camoImageName ?? "No image selected";
 
     public string CamoImageDetails => _camoImage is { } image
-        ? $"{image.Width:N0} × {image.Height:N0} · {image.RgbaBytes.Count:N0} RGBA bytes"
+        ? $"{image.Width:N0} × {image.Height:N0} - {image.RgbaBytes.Count:N0} RGBA bytes"
         : "PNG or JPEG";
 
     public string CamoTargetText => SelectedModelSlot is { } slot
-        ? $"{slot.RoleLabel} · {slot.SemanticName ?? "Unnamed XModel"}"
+        ? $"{slot.RoleLabel} - {slot.SemanticName ?? "Unnamed XModel"}"
         : "No weapon model selected";
 
     public string CamoEditorAvailabilityText => CanOpenCamoEditor
@@ -651,7 +651,7 @@ public sealed class WeaponCamoMaterialItemViewModel
     public string UsageText => SurfaceIndices.Count == 1
         ? $"surface {SurfaceIndices[0]}"
         : $"{SurfaceIndices.Count} surfaces";
-    public string DisplayName => $"{Name} · {UsageText}";
+    public string DisplayName => $"{Name} - {UsageText}";
     public override string ToString() => DisplayName;
 }
 

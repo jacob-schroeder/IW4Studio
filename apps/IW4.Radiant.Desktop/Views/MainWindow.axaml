@@ -100,15 +100,15 @@
                 <MenuItem x:Name="FourViewsMenu" Header="Four views" ToggleType="Radio" GroupName="ViewCount" Click="FourViewsMenu_Click" />
                 <MenuItem Header="Maximize / restore active view" Click="Maximize_Click" InputGesture="Ctrl+Space" />
                 <MenuItem Header="2D plane">
-                    <MenuItem Header="Top · XY" Tag="Top" Click="Plane_Click" />
-                    <MenuItem Header="Front · XZ" Tag="Front" Click="Plane_Click" />
-                    <MenuItem Header="Side · YZ" Tag="Side" Click="Plane_Click" />
+                    <MenuItem Header="Top - XY" Tag="Top" Click="Plane_Click" />
+                    <MenuItem Header="Front - XZ" Tag="Front" Click="Plane_Click" />
+                    <MenuItem Header="Side - YZ" Tag="Side" Click="Plane_Click" />
                 </MenuItem>
                 <MenuItem Header="Show / hide asset browser" Click="Materials_Click" />
                 <MenuItem Header="Problems and output" Click="Console_Click" />
                 <MenuItem Header="Map _Scripts…" Click="MapScripts_Click" />
                 <MenuItem Header="Show / hide inspector" Click="Inspector_Click" />
-                <MenuItem Header="Environment · sunlight, skies, fog, and film" Click="Environment_Click" />
+                <MenuItem Header="Environment - sunlight, skies, fog, and film" Click="Environment_Click" />
                 <MenuItem Header="Camera preview">
                     <MenuItem x:Name="CubicClipMenu" Header="_Cubic clipping" ToggleType="CheckBox" Click="CubicClip_Click" />
                     <MenuItem x:Name="CubicClipNearMenu" Header="Decrease clipping distance" Tag="-1" Click="CubicClipDistance_Click" />
@@ -255,7 +255,7 @@
                 </ToggleButton>
                 <StackPanel Orientation="Horizontal">
                     <ToggleButton x:Name="PainterButton" Classes="toolbarButton" Click="Painter_Click"
-                                  ToolTip.Tip="Paint models and prefabs · hold for painter tools" AutomationProperties.Name="Paint models and prefabs">
+                                  ToolTip.Tip="Paint models and prefabs - hold for painter tools" AutomationProperties.Name="Paint models and prefabs">
                         <materialIcons:MaterialIcon x:Name="PainterIcon" Kind="Spray" Width="16" Height="16" />
                         <FlyoutBase.AttachedFlyout>
                             <Flyout Placement="Bottom">
@@ -317,7 +317,7 @@
                 <ToggleButton x:Name="InspectorButton" Classes="toolbarButton" Click="Inspector_Click" ToolTip.Tip="Show / hide inspector" AutomationProperties.Name="Show inspector">
                     <materialIcons:MaterialIcon Kind="TuneVariant" Width="16" Height="16" />
                 </ToggleButton>
-                <Button Classes="toolbarButton" Click="Environment_Click" ToolTip.Tip="Environment · sunlight, skies, fog, and film" AutomationProperties.Name="Environment">
+                <Button Classes="toolbarButton" Click="Environment_Click" ToolTip.Tip="Environment - sunlight, skies, fog, and film" AutomationProperties.Name="Environment">
                     <materialIcons:MaterialIcon Kind="WeatherSunny" Width="16" Height="16" />
                 </Button>
                </StackPanel>
@@ -445,7 +445,7 @@
               </WrapPanel>
               <Border x:Name="ToolOptions" Classes="toolOptionsBar" BorderThickness="0">
               <Grid>
-               <TextBlock x:Name="PainterOptions" Text="Painter · Drag over camera surfaces to paint · Esc cancels a stroke"
+               <TextBlock x:Name="PainterOptions" Text="Painter - Drag over camera surfaces to paint - Esc cancels a stroke"
                           Classes="caption" VerticalAlignment="Center" Margin="14,0,0,0" IsVisible="False" />
                <WrapPanel x:Name="CreationOptions" Orientation="Horizontal">
                 <TextBlock Text="Base" VerticalAlignment="Center" Margin="8,0,4,0" />
@@ -471,7 +471,7 @@
                     BorderThickness="0,0,0,1" Padding="12,8" IsVisible="False">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <StackPanel Spacing="3">
-                        <TextBlock Text="COMPILED .d3dbsp PREVIEW · READ ONLY" FontWeight="Bold" Foreground="{DynamicResource StudioInfoBrush}" />
+                        <TextBlock Text="COMPILED .d3dbsp PREVIEW - READ ONLY" FontWeight="Bold" Foreground="{DynamicResource StudioInfoBrush}" />
                         <TextBlock x:Name="CompiledPreviewState" TextWrapping="Wrap" Foreground="{DynamicResource StudioWarningBrush}" />
                         <TextBlock x:Name="CompiledPreviewAssets" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
                         <TextBlock Text="BSP surfaces with Radiant-encoded baked lighting, placed local XModels, local sky cubemaps and baked reflections on supported wc_water surfaces, including animated Radiant-authored ocean. Compiled model lighting, other material reflections and PS3 runtime shaders are not shown."

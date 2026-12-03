@@ -148,7 +148,7 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
             if (Scene is not null && SelectedModelSlot?.ResolvedModel is { } model)
             {
                 PreviewMessage = string.Empty;
-                PreviewStatus = $"{model.Name} · LOD {SelectedLodIndex} · " +
+                PreviewStatus = $"{model.Name} - LOD {SelectedLodIndex} - " +
                     $"{(IsCamoAnimationPreviewEnabled ? "animated camo" : "static selected-model")} preview";
             }
             RefreshCollisionCapability(); RebuildDiagnostics(); NotifyState();
@@ -818,9 +818,9 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
                 (uploadResult?.ExecutableGroupCount ?? 0) +
                 (uploadResult?.BlockedGroupCount ?? 0);
             PreviewStatus = uploadResult is null
-                ? $"{model.Name} · LOD {SelectedLodIndex} · " +
+                ? $"{model.Name} - LOD {SelectedLodIndex} - " +
                     $"{(IsCamoAnimationPreviewEnabled ? "animated camo" : "static selected-model")} preview"
-                : $"{model.Name} · LOD {SelectedLodIndex} · {uploadResult.ExecutableGroupCount}/{totalGroups} render groups executable";
+                : $"{model.Name} - LOD {SelectedLodIndex} - {uploadResult.ExecutableGroupCount}/{totalGroups} render groups executable";
         }
         _rendererDiagnostics = Array.AsReadOnly(issues.ToArray()); RebuildDiagnostics(); NotifyState();
     }
@@ -1053,16 +1053,16 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
             ],
             WeaponPropertyCategory.KickRecoilAndAccuracy =>
             [
-                Tab("accuracy.ai-vs-ai-current", "AI vs. AI · Current", row =>
+                Tab("accuracy.ai-vs-ai-current", "AI vs. AI - Current", row =>
                     row.Kind == WeaponIndexedRowKind.AiVsAiCurrentAccuracyGraph,
                     WeaponIndexedRowKind.AiVsAiCurrentAccuracyGraph),
-                Tab("accuracy.ai-vs-player-current", "AI vs. player · Current", row =>
+                Tab("accuracy.ai-vs-player-current", "AI vs. player - Current", row =>
                     row.Kind == WeaponIndexedRowKind.AiVsPlayerCurrentAccuracyGraph,
                     WeaponIndexedRowKind.AiVsPlayerCurrentAccuracyGraph),
-                Tab("accuracy.ai-vs-ai-original", "AI vs. AI · Original", row =>
+                Tab("accuracy.ai-vs-ai-original", "AI vs. AI - Original", row =>
                     row.Kind == WeaponIndexedRowKind.AiVsAiOriginalAccuracyGraph,
                     WeaponIndexedRowKind.AiVsAiOriginalAccuracyGraph),
-                Tab("accuracy.ai-vs-player-original", "AI vs. player · Original", row =>
+                Tab("accuracy.ai-vs-player-original", "AI vs. player - Original", row =>
                     row.Kind == WeaponIndexedRowKind.AiVsPlayerOriginalAccuracyGraph,
                     WeaponIndexedRowKind.AiVsPlayerOriginalAccuracyGraph)
             ],
@@ -1215,13 +1215,13 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         CompletePreviewProjection();
         WeaponModelSlotItemViewModel? slot = ModelSlots.FirstOrDefault(candidate => candidate.StableKey == selectedKey);
         if (!HasDefinition || slot is null) { CompleteEmptyPreview(WeaponPreviewState.NoSelection, "Select a model slot", "No model selected"); return; }
-        if (slot.State == WeaponModelSlotState.TableAbsent) { CompleteEmptyPreview(WeaponPreviewState.TableAbsent, "No model list is available", $"{slot.RoleLabel} · table absent"); return; }
-        if (slot.State == WeaponModelSlotState.Malformed) { CompleteEmptyPreview(WeaponPreviewState.Malformed, "The model list is damaged", $"{slot.RoleLabel} · malformed table"); return; }
-        if (slot.State == WeaponModelSlotState.Empty) { CompleteEmptyPreview(WeaponPreviewState.Empty, "This model slot is empty", $"{slot.RoleLabel} · empty"); return; }
+        if (slot.State == WeaponModelSlotState.TableAbsent) { CompleteEmptyPreview(WeaponPreviewState.TableAbsent, "No model list is available", $"{slot.RoleLabel} - table absent"); return; }
+        if (slot.State == WeaponModelSlotState.Malformed) { CompleteEmptyPreview(WeaponPreviewState.Malformed, "The model list is damaged", $"{slot.RoleLabel} - malformed table"); return; }
+        if (slot.State == WeaponModelSlotState.Empty) { CompleteEmptyPreview(WeaponPreviewState.Empty, "This model slot is empty", $"{slot.RoleLabel} - empty"); return; }
         if (slot.ResolvedModel is not { } model)
         {
             _previewDiagnostics = [new AssetValidationIssue("weapon.preview.model", $"{slot.RoleLabel}: model reference '{slot.SemanticName ?? "unnamed"}' is unresolved.", AssetValidationSeverity.Warning)];
-            CompleteEmptyPreview(WeaponPreviewState.Unresolved, "The model reference is unresolved", $"{slot.RoleLabel} · unresolved"); return;
+            CompleteEmptyPreview(WeaponPreviewState.Unresolved, "The model reference is unresolved", $"{slot.RoleLabel} - unresolved"); return;
         }
         try
         {
@@ -1241,7 +1241,7 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
             {
                 slot.SetState(WeaponModelSlotState.NonRenderable);
                 _previewDiagnostics = [new AssetValidationIssue("weapon.preview.scene", $"{slot.RoleLabel} '{model.Name}': no complete loaded LOD geometry.", AssetValidationSeverity.Warning)];
-                CompleteEmptyPreview(WeaponPreviewState.NonRenderable, "The XModel has no complete loaded LOD geometry", $"{model.Name} · no complete loaded LOD"); return;
+                CompleteEmptyPreview(WeaponPreviewState.NonRenderable, "The XModel has no complete loaded LOD geometry", $"{model.Name} - no complete loaded LOD"); return;
             }
             _scene = scene;
             _lods = scene.Lods.Select(lod => new XModelLodItemViewModel(lod)).ToArray();
@@ -1249,14 +1249,14 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
             _selectedLod = _lods.FirstOrDefault(lod => lod.LodIndex == preferredLodIndex) ?? _lods.FirstOrDefault();
             _previewState = WeaponPreviewState.Ready;
             _previewMessage = string.Empty;
-            _previewStatus = $"{model.Name} · LOD {_selectedLod?.LodIndex ?? -1} · {(IsCamoAnimationPreviewEnabled ? "animated camo" : "static selected-model")} preview";
+            _previewStatus = $"{model.Name} - LOD {_selectedLod?.LodIndex ?? -1} - {(IsCamoAnimationPreviewEnabled ? "animated camo" : "static selected-model")} preview";
             _previewDiagnostics = Array.AsReadOnly(scene.Diagnostics.Select(message => new AssetValidationIssue("weapon.preview.scene", $"{slot.RoleLabel} '{model.Name}': {message}", AssetValidationSeverity.Warning)).GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity)).Select(group => group.First()).ToArray());
         }
         catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or ArgumentException or OverflowException)
         {
             slot.SetState(WeaponModelSlotState.NonRenderable);
             _previewDiagnostics = [new AssetValidationIssue("weapon.preview.scene", $"{slot.RoleLabel}: {exception.Message}", AssetValidationSeverity.Warning)];
-            CompleteEmptyPreview(WeaponPreviewState.Failed, Bounded($"Selected-model preview failed: {exception.Message}"), $"{slot.RoleLabel} · scene build failed"); return;
+            CompleteEmptyPreview(WeaponPreviewState.Failed, Bounded($"Selected-model preview failed: {exception.Message}"), $"{slot.RoleLabel} - scene build failed"); return;
         }
         CompletePreviewProjection();
     }
@@ -1984,7 +1984,7 @@ internal static class WeaponSemanticLabels
 public sealed class WeaponIndexedRowItemViewModel
 {
     internal WeaponIndexedRowItemViewModel(WeaponIndexedRowKind kind, int index, string title, bool tablePresent = true, bool hasValue = true, bool isMalformed = false) { Kind = kind; Index = index; Title = title; IsTablePresent = tablePresent; HasValue = hasValue; IsMalformed = isMalformed; }
-    public WeaponIndexedRowKind Kind { get; } public int Index { get; } public string Title { get; } public bool IsTablePresent { get; } public bool HasValue { get; } public bool IsMalformed { get; } public bool IsTableAbsent => !IsTablePresent && !IsMalformed; public bool CanEditValue => IsTablePresent && HasValue && !IsMalformed; public string Detail => IsTableAbsent ? "Table absent" : IsMalformed ? HasValue ? $"Index {Index} · Malformed table" : "Malformed table" : $"Index {Index}"; public string StableKey => $"{Kind}:{Index}";
+    public WeaponIndexedRowKind Kind { get; } public int Index { get; } public string Title { get; } public bool IsTablePresent { get; } public bool HasValue { get; } public bool IsMalformed { get; } public bool IsTableAbsent => !IsTablePresent && !IsMalformed; public bool CanEditValue => IsTablePresent && HasValue && !IsMalformed; public string Detail => IsTableAbsent ? "Table absent" : IsMalformed ? HasValue ? $"Index {Index} - Malformed table" : "Malformed table" : $"Index {Index}"; public string StableKey => $"{Kind}:{Index}";
     internal static IEnumerable<WeaponIndexedRowItemViewModel> Create(WeaponDraft draft, WeaponPropertyCategory category, IReadOnlyDictionary<int, string> modelVariantLabels)
     {
         ArgumentNullException.ThrowIfNull(modelVariantLabels);
@@ -2057,7 +2057,7 @@ public sealed class WeaponModelSlotItemViewModel : ObservableObject
     }
     public WeaponIndexedRowKind Kind { get; } public int Index { get; } public string Family { get; } public string RoleLabel { get; } internal XModelAsset? SemanticModel { get; } internal XModelAsset? ResolvedModel { get; } public string? SemanticName => SemanticModel?.Name; public WeaponModelSlotState State => _state; public bool IsTablePresent => State is not (WeaponModelSlotState.TableAbsent or WeaponModelSlotState.Malformed); public bool IsEditableTarget { get; } public bool IsMalformedStorage { get; } public string? SourceDetail { get; } public string StableKey => $"{Kind}:{Index}";
     public string StateText => State switch { WeaponModelSlotState.Resolved => "Resolved", WeaponModelSlotState.Empty => "Empty", WeaponModelSlotState.Unresolved => "Unresolved", WeaponModelSlotState.NonRenderable => "Non-renderable", WeaponModelSlotState.TableAbsent => "Table absent", WeaponModelSlotState.Malformed => "Malformed table", _ => State.ToString() };
-    public string DisplayName => State switch { WeaponModelSlotState.Resolved or WeaponModelSlotState.NonRenderable => $"{RoleLabel} · {SemanticName ?? "Unnamed XModel"}{(IsMalformedStorage ? " · Malformed table" : string.Empty)}", _ => $"{RoleLabel} · {StateText}" };
+    public string DisplayName => State switch { WeaponModelSlotState.Resolved or WeaponModelSlotState.NonRenderable => $"{RoleLabel} - {SemanticName ?? "Unnamed XModel"}{(IsMalformedStorage ? " - Malformed table" : string.Empty)}", _ => $"{RoleLabel} - {StateText}" };
     internal bool HasSameReference(WeaponModelSlotItemViewModel other) => ReferenceEquals(ResolvedModel, other.ResolvedModel) && ReferenceEquals(SemanticModel, other.SemanticModel) && ReferenceState(State) == ReferenceState(other.State) && IsMalformedStorage == other.IsMalformedStorage && string.Equals(SemanticName, other.SemanticName, StringComparison.Ordinal);
     internal void SetState(WeaponModelSlotState state) { if (_state == state) return; _state = state; OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(StateText)); OnPropertyChanged(nameof(DisplayName)); }
     private static WeaponModelSlotState ReferenceState(WeaponModelSlotState state) => state == WeaponModelSlotState.NonRenderable ? WeaponModelSlotState.Resolved : state;
@@ -2120,7 +2120,7 @@ public sealed class WeaponAccuracyGraphItemViewModel
     private string Title { get; }
     private string Variant { get; }
     public IReadOnlyList<Vec2> Points { get; }
-    private string DisplayName => $"{Title} · {Variant}";
+    private string DisplayName => $"{Title} - {Variant}";
     public override string ToString() => DisplayName;
 }
 

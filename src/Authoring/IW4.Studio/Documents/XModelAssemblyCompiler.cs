@@ -25,7 +25,7 @@ public static class XModelAssemblyCompiler
         var issues = new List<AssetValidationIssue>(XModelLodAssemblyValidator.Validate(draft));
         XModelAsset baseline = draft.Model;
         var lods = new List<XModelLodInfo>(4);
-        var providers = new Dictionary<AssetKey, BaseAsset>();
+        var providers = draft.GlbRenderProviders.ToDictionary(AssetKey.FromDefinition);
         var materials = new List<IW4.Game.Assets.Material.MaterialAsset?>();
         var invHigh = new List<ushort>();
         int surfaceIndex = 0;
@@ -58,6 +58,7 @@ public static class XModelAssemblyCompiler
             var provider = new XModelSurfsAsset { Name = name, NumSurfs = checked((ushort)compiled.Surfaces.Count), PartBits = compiled.PartBits.ToArray(), Surfaces = compiled.Surfaces };
             providers[AssetKey.FromDefinition(provider)] = provider;
             lods.Add(new XModelLodInfo { Dist = row.Distance, NumSurfs = provider.NumSurfs, SurfIndex = checked((ushort)surfaceIndex), PartBits = compiled.PartBits.ToArray(), ModelSurfs = provider });
+            var ownedMaterialCache = new Dictionary<int, MaterialAsset>();
             foreach (int importedMaterialIndex in compiled.ImportedMaterialIndices)
             {
                 XModelMaterialMapping? mapping = importedMaterialIndex >= 0 && importedMaterialIndex < row.MaterialMappings.Count
@@ -73,7 +74,11 @@ public static class XModelAssemblyCompiler
                     {
                         XModelExportMaterial importedMaterial =
                             document.Materials[importedMaterialIndex];
-                        if (importedMaterial.ImportMaterial is null)
+                        if (ownedMaterialCache.TryGetValue(importedMaterialIndex, out MaterialAsset? cached))
+                        {
+                            material = cached;
+                        }
+                        else if (importedMaterial.ImportMaterial is null)
                         {
                             issues.Add(MaterialError(index, importedMaterialIndex,
                                 "The source has no GLB material facts to author."));
@@ -85,16 +90,18 @@ public static class XModelAssemblyCompiler
                                      out MaterialAsset? authoredMaterial,
                                      out GfxImageAsset? authoredColorImage,
                                      out GfxImageAsset? authoredNormalImage,
-                                     out string? blocker))
+                                     out GfxImageAsset? authoredSpecularImage,
+                                     out string? blocker,
+                                     standalone: document.IsNewModelGlbImport))
                         {
                             material = authoredMaterial!;
+                            ownedMaterialCache.Add(importedMaterialIndex, material);
                             providers[AssetKey.FromDefinition(material)] = material;
-                            providers[AssetKey.FromDefinition(authoredColorImage!)] = authoredColorImage!;
+                            RegisterImage(authoredColorImage!, index, importedMaterialIndex);
                             if (authoredNormalImage is not null)
-                            {
-                                providers[AssetKey.FromDefinition(authoredNormalImage)] =
-                                    authoredNormalImage;
-                            }
+                                RegisterImage(authoredNormalImage, index, importedMaterialIndex);
+                            if (authoredSpecularImage is not null)
+                                RegisterImage(authoredSpecularImage, index, importedMaterialIndex);
                             foreach (string warning in importedMaterial.ImportMaterial.Warnings)
                             {
                                 issues.Add(new AssetValidationIssue(
@@ -123,22 +130,23 @@ public static class XModelAssemblyCompiler
         byte maxLoaded = active == 0 ? (byte)0xFF : (byte)0;
         byte safeSurfaceCount = (byte)Math.Min(surfaceIndex, byte.MaxValue);
         byte safeActiveCount = (byte)Math.Min(active, 4);
-        Bounds visualBounds = draft.RebuildVisualBounds
+        bool rebuildBounds = draft.RebuildVisualBounds && draft.LodAssembly.Any(row => row.ImportedDocument?.Vertices.Count > 0);
+        Bounds visualBounds = rebuildBounds
             ? BoundsFromImportedGeometry(draft.LodAssembly)
             : new Bounds { MidPoint = baseline.Bounds.MidPoint, HalfSize = baseline.Bounds.HalfSize };
-        float radius = draft.RebuildVisualBounds
+        float radius = rebuildBounds
             ? RadiusFromImportedGeometry(draft.LodAssembly)
             : baseline.Radius;
-        Bounds rootBoneBounds = draft.RebuildVisualBounds
+        Bounds rootBoneBounds = rebuildBounds
             ? RootBoneBoundsFromImportedGeometry(draft.LodAssembly, baseline.BaseMat.ElementAtOrDefault(0))
             : visualBounds;
-        float rootBoneRadius = draft.RebuildVisualBounds
+        float rootBoneRadius = rebuildBounds
             ? RootBoneRadiusFromImportedGeometry(draft.LodAssembly, baseline.BaseMat.ElementAtOrDefault(0))
             : radius;
         IReadOnlyList<XBoneInfo> boneInfo = draft.RebuildWeightedBoneBounds
             ? RebuildWeightedBoneInfo(
                 baseline.BoneInfo, baseline.BaseMat, draft.LodAssembly, rootBoneBounds, rootBoneRadius)
-            : draft.RebuildVisualBounds
+            : rebuildBounds
                 ? RebuildRootBoneInfo(baseline.BoneInfo, rootBoneBounds, rootBoneRadius)
                 : baseline.BoneInfo;
         XModelAsset candidate = CopyWithAssembly(baseline, lods, materials, invHigh, safeSurfaceCount, safeActiveCount, maxLoaded, draft.CollisionLod, draft.CollisionSurfaces, draft.PhysPreset, draft.PhysCollmap, visualBounds, radius, boneInfo);
@@ -156,8 +164,50 @@ public static class XModelAssemblyCompiler
         return new XModelAssemblyCompileResult(
             candidate,
             Array.AsReadOnly(providers.Values.ToArray()),
-            Array.AsReadOnly(issues.ToArray())) { ImportAdvice = advice };
+            Array.AsReadOnly(issues.ToArray()))
+        {
+            ImportAdvice = advice,
+            IsNewGlbModel = draft.GlbRenderProviders.Count != 0
+        };
+
+        void RegisterImage(GfxImageAsset image, int lodIndex, int materialIndex)
+        {
+            AssetKey key = AssetKey.FromDefinition(image);
+            if (providers.TryGetValue(key, out BaseAsset? existing))
+            {
+                if (existing is not GfxImageAsset previous || !SameImageContent(previous, image))
+                    issues.Add(MaterialError(lodIndex, materialIndex,
+                        $"Generated image '{image.Name}' collides with different image content."));
+                return;
+            }
+            providers.Add(key, image);
+        }
     }
+
+    internal static bool SameImageContent(GfxImageAsset left, GfxImageAsset right) =>
+        left.Format == right.Format &&
+        left.LevelCount == right.LevelCount &&
+        left.DimensionCount == right.DimensionCount &&
+        left.MultiFaceControl == right.MultiFaceControl &&
+        left.TextureControl1 == right.TextureControl1 &&
+        left.Width == right.Width && left.Height == right.Height && left.Depth == right.Depth &&
+        left.SerializedMemoryLocation == right.SerializedMemoryLocation &&
+        left.MinLodControl == right.MinLodControl &&
+        left.RenderTargetPitch == right.RenderTargetPitch &&
+        left.MapType == right.MapType &&
+        left.TextureSemantic == right.TextureSemantic &&
+        left.Category == right.Category && left.UseSrgbReads == right.UseSrgbReads &&
+        left.CardMemory == right.CardMemory &&
+        left.BaseWidth == right.BaseWidth && left.BaseHeight == right.BaseHeight &&
+        left.BaseDepth == right.BaseDepth && left.BaseLevelCount == right.BaseLevelCount &&
+        left.Cached == right.Cached &&
+        left.PayloadByteCount == right.PayloadByteCount &&
+        left.PayloadBytes.SequenceEqual(right.PayloadBytes) &&
+        (left.StreamData.Any(part => part.HasStreamingData) ||
+         right.StreamData.Any(part => part.HasStreamingData)
+            ? left.StreamData.SequenceEqual(right.StreamData)
+            : true) &&
+        left.StreamEntries.SequenceEqual(right.StreamEntries);
 
     private static void CopyBaselineMaterialRows(XModelAsset model, XModelLodInfo lod, List<IW4.Game.Assets.Material.MaterialAsset?> materials, List<ushort> invHigh, int lodIndex, List<AssetValidationIssue> issues)
     {
@@ -438,6 +488,7 @@ public sealed record XModelAssemblyCompileResult(
 {
     // The advisor tags risk reasons when it emits diagnostics.
     internal XModelImportReport? ImportAdvice { get; init; }
+    internal bool IsNewGlbModel { get; init; }
 
     public bool IsSuccess => !Issues.Any(issue => issue.Severity == AssetValidationSeverity.Error);
 

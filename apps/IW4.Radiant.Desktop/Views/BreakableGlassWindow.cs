@@ -74,7 +74,7 @@ internal sealed class BreakableGlassWindow : Window
             bool materialReady = brokenName is not null && materials.Any(option => option.Name == brokenName);
             bool physicsReady = physicsName is not null && physicsPresets.Contains(physicsName, StringComparer.Ordinal);
             brokenText.Text = brokenName is null ? "No broken appearance selected" :
-                materialReady ? brokenName : $"{brokenName} · missing from the loaded material library";
+                materialReady ? brokenName : $"{brokenName} - missing from the loaded material library";
             physicsInfo.Text = physicsName is null ?
                 "Standard glass physics is unavailable. Load a library with its preset, or choose one in Advanced physics." :
                 physicsReady ? physicsName == standardPhysics ? "Standard glass" : FriendlyName(physicsName) :

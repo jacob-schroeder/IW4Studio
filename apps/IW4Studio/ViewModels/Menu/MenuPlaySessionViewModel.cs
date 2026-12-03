@@ -94,7 +94,7 @@ public sealed class MenuPlaySessionViewModel : ObservableObject
         private set => SetProperty(ref _focusedItem, value);
     }
     public string ConfigName => _configName;
-    public string ConfigSource => _hasPickedConfig ? "Selected file · direct assignments" : "Workspace RawFile and its includes";
+    public string ConfigSource => _hasPickedConfig ? "Selected file - direct assignments" : "Workspace RawFile and its includes";
     public string ConfigSummary => _configError ?? (_config switch
     {
         null => "Config unavailable in this workspace",

@@ -99,7 +99,7 @@ public partial class XModelBrowser : UserControl
             FindButton.IsEnabled = ReplaceButton.IsEnabled = selected is not null;
             if (selected is not null)
             {
-                ModelInfo.Text = $"{selected.Description} · Drag into a viewport or use Place model.";
+                ModelInfo.Text = $"{selected.Description} - Drag into a viewport or use Place model.";
                 ToolTip.SetTip(ModelInfo, ModelInfo.Text);
             }
         };
@@ -271,9 +271,9 @@ public partial class XModelBrowser : UserControl
             EmptyState.Text = models.Length == 0 ? "No models match this search." :
                 "Matching models have no available previews.";
             ModelInfo.Text = $"{models.Length} of {allModels.Length} models" +
-                (models.Length > visible.Length ? " · first 120 shown; narrow search" : "") +
-                (unavailable.Length > 0 ? $" · {unavailable.Length} unavailable" : "") +
-                " · Drag to place or use Place model.";
+                (models.Length > visible.Length ? " - first 120 shown; narrow search" : "") +
+                (unavailable.Length > 0 ? $" - {unavailable.Length} unavailable" : "") +
+                " - Drag to place or use Place model.";
             ToolTip.SetTip(ModelInfo, unavailable.Length > 0 ? string.Join('\n', unavailable.Select(preview => $"{preview.Name}: {preview.Error}")) : ModelInfo.Text);
         }
         catch (OperationCanceledException) { }
@@ -350,7 +350,7 @@ public partial class XModelBrowser : UserControl
                 _previewBitmap?.Dispose(); _previewBitmap = next;
                 var bounds = model.Bounds;
                 var size = bounds.Max - bounds.Min;
-                status.Text = FormattableString.Invariant($"{model.Document.Triangles.Count:N0} triangles · {model.Document.Materials.Count} materials · {size.X:0.#} × {size.Y:0.#} × {size.Z:0.#} units · Drag the image into a viewport");
+                status.Text = FormattableString.Invariant($"{model.Document.Triangles.Count:N0} triangles - {model.Document.Materials.Count} materials - {size.X:0.#} × {size.Y:0.#} × {size.Z:0.#} units - Drag the image into a viewport");
             }
             catch (Exception exception) when (FileOperationErrors.IsExpected(exception)) { status.Text = exception.Message; }
         }
@@ -402,7 +402,7 @@ public partial class XModelBrowser : UserControl
         var message = new TextBlock { Text = "Reading native model…", TextWrapping = TextWrapping.Wrap };
         var window = new Window
         {
-            Title = $"Import advice · {model.Name}", Width = 600, Height = 430, MinWidth = 420,
+            Title = $"Import advice - {model.Name}", Width = 600, Height = 430, MinWidth = 420,
             MinHeight = 280, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new ScrollViewer { Margin = new Thickness(20), Content = message }
         };

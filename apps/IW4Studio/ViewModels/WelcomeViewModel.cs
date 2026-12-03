@@ -130,7 +130,7 @@ public sealed class WelcomeViewModel : ObservableObject
     public void ReportProgress(XAssetLoadProgress progress)
     {
         int completed = Math.Clamp(progress.AssetNumber, 0, progress.AssetCount);
-        StatusText = $"{Path.GetFileName(progress.SourceName)}  ·  {progress.AssetType}  ·  " +
+        StatusText = $"{Path.GetFileName(progress.SourceName)}  -  {progress.AssetType}  -  " +
                      $"{completed:N0} of {progress.AssetCount:N0}";
     }
 

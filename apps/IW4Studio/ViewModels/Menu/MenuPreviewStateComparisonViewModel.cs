@@ -51,7 +51,7 @@ public sealed class MenuPreviewStateComparisonViewModel : ObservableObject
 
     public bool HasBaseline => BaselineScene is not null;
 
-    public string BaselineHeading => $"A · Pinned at {_baselineMilliseconds:N0} ms";
+    public string BaselineHeading => $"A - Pinned at {_baselineMilliseconds:N0} ms";
 
     public string DifferenceSummary => _changedCount switch
     {
@@ -202,12 +202,12 @@ public sealed class MenuPreviewStateComparisonViewModel : ObservableObject
         string disabled = Formula(bindings.Disabled, "Not set");
         ItemDvarFlags gate = item.Value.DvarFlags &
             (ItemDvarFlags.Show | ItemDvarFlags.Hide | ItemDvarFlags.Enable | ItemDvarFlags.Disable);
-        string rules = $"Visible · {visible}\nDisabled expression · {disabled}";
+        string rules = $"Visible - {visible}\nDisabled expression - {disabled}";
         if (gate != ItemDvarFlags.None &&
             !string.IsNullOrWhiteSpace(item.Value.DvarTest) &&
             !string.IsNullOrEmpty(item.Value.EnableDvar))
         {
-            rules += $"\nDvar gate · {gate} when {item.Value.DvarTest} matches {item.Value.EnableDvar}";
+            rules += $"\nDvar gate - {gate} when {item.Value.DvarTest} matches {item.Value.EnableDvar}";
         }
         return rules;
     }
@@ -309,7 +309,7 @@ public sealed class MenuPreviewStateComparisonRowViewModel : ObservableObject
         }
         return disabled is null
             ? visibility
-            : $"{visibility} · {State(disabled.Status, disabled.Value, "Disabled", "Enabled")}";
+            : $"{visibility} - {State(disabled.Status, disabled.Value, "Disabled", "Enabled")}";
     }
 
     private static string State(MenuEvaluationStatus status, bool result, string whenTrue, string whenFalse)
@@ -342,7 +342,7 @@ public sealed class MenuPreviewStateComparisonRowViewModel : ObservableObject
                 return;
 
             foreach (string message in result.Trace.Select(entry => entry.Message).Distinct())
-                messages.Add($"{label} · {message}");
+                messages.Add($"{label} - {message}");
         }
     }
 }

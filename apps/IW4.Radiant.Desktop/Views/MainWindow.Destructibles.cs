@@ -61,7 +61,7 @@ public partial class MainWindow
                 _destructiblePlaying = false;
                 Workspace.Camera.SetFxPreviewPaused(true);
                 _destructibleAudio.SetEnabled(false);
-                UpdateDestructiblePreviewPanel("Playback stopped · current appearance held.");
+                UpdateDestructiblePreviewPanel("Playback stopped - current appearance held.");
                 return;
             }
             await StartDestructiblePlaybackAsync(entity);
@@ -107,7 +107,7 @@ public partial class MainWindow
             _destructiblePartFx = false;
             Workspace.Camera.StopFxPreview();
             _destructibleAudio.SetEnabled(false);
-            _destructibleNotice = "FX library changed · choose an appearance or Play destruction to reload effects.";
+            _destructibleNotice = "FX library changed - choose an appearance or Play destruction to reload effects.";
             UpdateDestructiblePreviewPanel();
         };
         Workspace.SoundBrowser.SourceLoaded += _ =>
@@ -120,7 +120,7 @@ public partial class MainWindow
             Workspace.Camera.StopFxPreview();
             _destructibleAudio.Configure(null, []);
             _destructibleAudio.SetEnabled(false);
-            _destructibleNotice = "Sound library changed · choose an appearance or Play destruction to prepare audio.";
+            _destructibleNotice = "Sound library changed - choose an appearance or Play destruction to prepare audio.";
             UpdateDestructiblePreviewPanel();
         };
         _destructibleAudio.StatusChanged += (message, detail) =>
@@ -291,7 +291,7 @@ public partial class MainWindow
                 if (!Workspace.Camera.WalkMode) FinishGestures();
                 StopPainters();
                 if (_session.HasPlacement) _session.CancelPlacement();
-                StopEmitterPreview("Destructible preview · map unchanged.");
+                StopEmitterPreview("Destructible preview - map unchanged.");
                 _destructiblePlaying = false;
                 _destructibleSequence.Reset();
                 _destructibleEntity = entity;
@@ -456,7 +456,7 @@ public partial class MainWindow
                 foreach (var view in Workspace.GridViews) view.InvalidateVisual();
             }
         }
-        UpdateDestructiblePreviewPanel("Authored appearance restored · map unchanged.");
+        UpdateDestructiblePreviewPanel("Authored appearance restored - map unchanged.");
     }
 
     private void UpdateDestructiblePreviewPanel(string? status = null)
@@ -474,8 +474,8 @@ public partial class MainWindow
             Inspector.Destructibles.SetState(preset, new(), false);
             return;
         }
-        status ??= _destructiblePreparing ? "Preparing preview… You can continue editing." : _destructiblePlaying ? "Playing visual sequence · timing is illustrative." :
-            _destructibleEntity is not null ? "Appearance held while navigating · Reset restores the authored view." : null;
+        status ??= _destructiblePreparing ? "Preparing preview… You can continue editing." : _destructiblePlaying ? "Playing visual sequence - timing is illustrative." :
+            _destructibleEntity is not null ? "Appearance held while navigating - Reset restores the authored view." : null;
         string[] notices = new[] { _destructibleNotice, _destructibleAudioNotice, _destructiblePreparationNotice }
             .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
         if (notices.Length != 0) status = $"{status} {string.Join(" ", notices)}";

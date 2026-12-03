@@ -88,11 +88,11 @@ public sealed class Iw4GscBuiltInDefinition
                 Iw4GscBuiltInKind.VmIntrinsic => "Compiler/VM intrinsic",
                 _ => throw new ArgumentOutOfRangeException()
             };
-            string development = DeveloperOnly ? " · developer-only" : string.Empty;
+            string development = DeveloperOnly ? " - developer-only" : string.Empty;
             string parameters = Kind == Iw4GscBuiltInKind.VmIntrinsic
                 ? string.Empty
-                : " · parameter metadata unavailable";
-            return $"{category} · native handler {NativeHandler}{development}{parameters}";
+                : " - parameter metadata unavailable";
+            return $"{category} - native handler {NativeHandler}{development}{parameters}";
         }
     }
 }

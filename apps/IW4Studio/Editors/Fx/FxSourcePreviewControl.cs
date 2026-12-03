@@ -214,14 +214,14 @@ public sealed class FxSourcePreviewControl : UserControl, IDisposable
         else if (_viewport.MaterialCount == 0) status = "No material pass could draw this effect.";
         else
         {
-            status = p.IsFinished ? "Finished · Replay to watch again" :
-                p.IsPaused ? "Paused" : "Right-drag to orbit · scroll to zoom";
+            status = p.IsFinished ? "Finished - Replay to watch again" :
+                p.IsPaused ? "Paused" : "Right-drag to orbit - scroll to zoom";
             if (_viewport.BlockedMaterials > 0)
-                status += $" · {_viewport.MaterialCount} of {p.Materials.Count} materials ready";
+                status += $" - {_viewport.MaterialCount} of {p.Materials.Count} materials ready";
             if (_viewport.FrameIssues.Count > 0)
-                status += " · Some particles could not draw";
+                status += " - Some particles could not draw";
             if (_viewport.Notice.Length > 0)
-                status += " · " + _viewport.Notice.Split(';', 2)[0];
+                status += " - " + _viewport.Notice.Split(';', 2)[0];
         }
         if (_status.Text != status) _status.Text = status;
         string tip = string.Join("\n", new[] { _viewport.Failure, _viewport.MaterialDetails, _viewport.Notice }
@@ -233,7 +233,7 @@ public sealed class FxSourcePreviewControl : UserControl, IDisposable
     private string NoDrawableStatus(string? notice)
     {
         if (notice?.Contains("Sound elements omitted", StringComparison.Ordinal) == true)
-            return "Sound has no canvas preview" + (_showEditorTabHints ? " · See Visual / Audio" : "");
+            return "Sound has no canvas preview" + (_showEditorTabHints ? " - See Visual / Audio" : "");
         if (!string.IsNullOrWhiteSpace(notice))
             return $"No drawable layers: {notice.Split(';')[0].Trim()}";
         return "No drawable layers";

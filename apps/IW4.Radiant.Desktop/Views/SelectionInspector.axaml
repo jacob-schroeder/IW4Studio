@@ -45,7 +45,7 @@
             </StackPanel>
         </Border>
         <TabControl x:Name="InspectorTabs" Classes="panelTabs" Grid.Row="1" Padding="0">
-            <TabItem x:Name="SelectionTab" ToolTip.Tip="Selection · bounds and transforms" AutomationProperties.Name="Selection">
+            <TabItem x:Name="SelectionTab" ToolTip.Tip="Selection - bounds and transforms" AutomationProperties.Name="Selection">
                 <TabItem.Header><materialIcons:MaterialIcon Kind="CursorDefaultOutline" Width="16" Height="16" /></TabItem.Header>
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="12" Spacing="16">
@@ -88,11 +88,11 @@
                                 <TextBlock Text="Brush type" Classes="fieldLabel" />
                                 <ComboBox x:Name="BrushType" HorizontalAlignment="Stretch"
                                           AutomationProperties.Name="Brush type" />
-                                <TextBlock x:Name="BrushTypeMixedHint" Text="Mixed brush types · choosing a type applies it to the selected brushes."
+                                <TextBlock x:Name="BrushTypeMixedHint" Text="Mixed brush types - choosing a type applies it to the selected brushes."
                                            Classes="caption" TextWrapping="Wrap" IsVisible="False" />
                             </StackPanel>
                         </StackPanel>
-                        <Expander x:Name="AdvancedSelectionFields" Header="Advanced · transform and lighting" IsExpanded="True">
+                        <Expander x:Name="AdvancedSelectionFields" Header="Advanced - transform and lighting" IsExpanded="True">
                             <StackPanel Spacing="16">
                                 <StackPanel x:Name="BrushLightingFields" Spacing="5" IsVisible="False">
                                     <Grid ColumnDefinitions="*,80" ColumnSpacing="8">
@@ -104,7 +104,7 @@
                                             <ComboBoxItem Content="1" />
                                         </ComboBox>
                                     </Grid>
-                                    <TextBlock x:Name="BrushLightingMixedHint" Text="Mixed values · choose 0 or 1 to apply to all selected brushes."
+                                    <TextBlock x:Name="BrushLightingMixedHint" Text="Mixed values - choose 0 or 1 to apply to all selected brushes."
                                                Classes="caption" TextWrapping="Wrap" IsVisible="False" />
                                 </StackPanel>
                                 <views:TransformInspector x:Name="Transforms" />
@@ -113,13 +113,13 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="GeometryTab" ToolTip.Tip="Geometry · curves, bridges, ropes, arches and stairs" AutomationProperties.Name="Geometry">
+            <TabItem x:Name="GeometryTab" ToolTip.Tip="Geometry - curves, bridges, ropes, arches and stairs" AutomationProperties.Name="Geometry">
                 <TabItem.Header><materialIcons:MaterialIcon Kind="VectorPolygon" Width="16" Height="16" /></TabItem.Header>
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <views:GeometryInspector x:Name="Geometry" Margin="12" />
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="SurfaceTab" ToolTip.Tip="Surfaces · water, texture alignment and decals" AutomationProperties.Name="Surfaces">
+            <TabItem x:Name="SurfaceTab" ToolTip.Tip="Surfaces - water, texture alignment and decals" AutomationProperties.Name="Surfaces">
                 <TabItem.Header><materialIcons:MaterialIcon Kind="TextureBox" Width="16" Height="16" /></TabItem.Header>
                 <ScrollViewer x:Name="SurfaceScroll" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="12" Spacing="16">
@@ -128,7 +128,7 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="EntityTab" ToolTip.Tip="Entities · gameplay, links and lights" AutomationProperties.Name="Entities">
+            <TabItem x:Name="EntityTab" ToolTip.Tip="Entities - gameplay, links and lights" AutomationProperties.Name="Entities">
                 <TabItem.Header><materialIcons:MaterialIcon Kind="CubeOutline" Width="16" Height="16" /></TabItem.Header>
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="12" Spacing="16">
@@ -217,7 +217,7 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="TerrainTab" ToolTip.Tip="Terrain · sculpting, vertex noise, color and alpha" AutomationProperties.Name="Terrain">
+            <TabItem x:Name="TerrainTab" ToolTip.Tip="Terrain - sculpting, vertex noise, color and alpha" AutomationProperties.Name="Terrain">
                 <TabItem.Header><materialIcons:MaterialIcon Kind="Terrain" Width="16" Height="16" /></TabItem.Header>
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="12" Spacing="16">
@@ -227,13 +227,13 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="OrganizationTab" ToolTip.Tip="Organization · layers, groups and visibility" AutomationProperties.Name="Organization">
+            <TabItem x:Name="OrganizationTab" ToolTip.Tip="Organization - layers, groups and visibility" AutomationProperties.Name="Organization">
                 <TabItem.Header><materialIcons:MaterialIcon Kind="LayersOutline" Width="16" Height="16" /></TabItem.Header>
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <views:OrganizationInspector x:Name="Organization" Margin="12" />
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="EnvironmentTab" ToolTip.Tip="Environment · sunlight, skies, fog, and film" AutomationProperties.Name="Environment">
+            <TabItem x:Name="EnvironmentTab" ToolTip.Tip="Environment - sunlight, skies, fog, and film" AutomationProperties.Name="Environment">
                 <TabItem.Header>
                     <materialIcons:MaterialIcon Kind="WeatherSunny" Width="16" Height="16" />
                 </TabItem.Header>
@@ -250,7 +250,7 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="PainterTab" ToolTip.Tip="Painter · models, prefabs and local mist" AutomationProperties.Name="Painter">
+            <TabItem x:Name="PainterTab" ToolTip.Tip="Painter - models, prefabs and local mist" AutomationProperties.Name="Painter">
                 <TabItem.Header><materialIcons:MaterialIcon Kind="Spray" Width="16" Height="16" /></TabItem.Header>
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12">

@@ -778,31 +778,31 @@ public partial class ViewportWorkspace : UserControl
                 CameraView.PhysicsPlacementHasStarted ? "Paused — resume or choose Keep placement" : "Ready to drop";
             int objectCount = CameraView.PhysicsPlacementObjectCount;
             PhysicsPlacementStatus.Text = CameraView.PhysicsPlacementPreparing ? "Preparing collision… You can cancel at any time." :
-                $"{objectCount} {(objectCount == 1 ? "object" : "objects")} · {placementState}";
+                $"{objectCount} {(objectCount == 1 ? "object" : "objects")} - {placementState}";
             ResetWalkCamera.IsVisible = CameraView.WalkMode;
             WalkPlayerControls.IsVisible = CameraView.WalkMode;
             ShowWalkPlayer.IsChecked = CameraView.ShowWalkPlayer;
             WalkPlayerStatus.Text = CameraView.WalkPlayerStatus;
-            WalkPauseStatus.Text = CameraView.WalkMode && CameraView.WalkNeedsReset ? "Walk paused · Reset to recover or Esc to exit" :
-                CameraView.WalkMode && CameraView.WalkPaused ? "Walk paused · Click camera to resume · Reset to recover" : null;
+            WalkPauseStatus.Text = CameraView.WalkMode && CameraView.WalkNeedsReset ? "Walk paused - Reset to recover or Esc to exit" :
+                CameraView.WalkMode && CameraView.WalkPaused ? "Walk paused - Click camera to resume - Reset to recover" : null;
             WalkPauseNotice.IsVisible = WalkPauseStatus.Text is not null;
         }
         finally { _updatingCameraControls = false; }
         RefreshConsoleOutput();
         ToolTip.SetTip(WalkCamera, CameraViewport.WalkProfile +
             "\nSolid world/group brushes, player clips and terrain/patches, including hidden geometry. Models need player clips. " +
-            "No swimming, crouch/prone, mantle, ladders or moving entities.\nWASD move · Hold Shift run · Space jump · Right-drag look · R reset · Esc exit.");
+            "No swimming, crouch/prone, mantle, ladders or moving entities.\nWASD move - Hold Shift run - Space jump - Right-drag look - R reset - Esc exit.");
         CameraControlsHint.Text = _compiledPreviewVisible
-            ? "Read-only BSP · Right-drag orbit · Middle-drag pan · Scroll zoom · Fly for WASD"
+            ? "Read-only BSP - Right-drag orbit - Middle-drag pan - Scroll zoom - Fly for WASD"
             : CameraView.PhysicsPlacementActive
-            ? "Physics placement · Right-drag orbit · Middle-drag pan · Scroll zoom\nRight-click for physics controls · Escape cancels the preview"
+            ? "Physics placement - Right-drag orbit - Middle-drag pan - Scroll zoom\nRight-click for physics controls - Escape cancels the preview"
             : CameraView.WalkMode
-            ? (WalkPauseStatus.Text ?? "Walk · WASD move · Hold Shift run · Space jump · Right-drag look") +
-              "\nR reset · Esc restore camera · Approximate standing traversal" +
-              "\nHidden geometry collides · Models need player clips · No swimming"
+            ? (WalkPauseStatus.Text ?? "Walk - WASD move - Hold Shift run - Space jump - Right-drag look") +
+              "\nR reset - Esc restore camera - Approximate standing traversal" +
+              "\nHidden geometry collides - Models need player clips - No swimming"
             : CameraView.FlyMode
-            ? "Fly · WASD move · Q/E down/up · Right-drag look\nShift faster · Scroll move · End frame · Esc orbit"
-            : "Right-drag orbit · Shift+right-drag or middle-drag pan\nHold right + WASD move · Scroll zoom · End frame · Right-click objects";
+            ? "Fly - WASD move - Q/E down/up - Right-drag look\nShift faster - Scroll move - End frame - Esc orbit"
+            : "Right-drag orbit - Shift+right-drag or middle-drag pan\nHold right + WASD move - Scroll zoom - End frame - Right-click objects";
     }
 
     private void Maximize_Click(object? sender, RoutedEventArgs e)

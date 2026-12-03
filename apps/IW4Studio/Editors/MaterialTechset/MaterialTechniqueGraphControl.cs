@@ -407,7 +407,7 @@ public sealed class MaterialTechniqueGraphControl : Control
                 $"({literal.X:G4}, {literal.Y:G4}, {literal.Z:G4}, {literal.W:G4})",
             _ => $"0x{unchecked((uint)argument.ArgumentRaw):X8}"
         };
-        return $"r{argument.Dest} · {FormatIdentifier(argument.TypeName)} · {value}";
+        return $"r{argument.Dest} - {FormatIdentifier(argument.TypeName)} - {value}";
     }
 
     private static IReadOnlyList<string> PassRows(MaterialPassAsset pass) =>

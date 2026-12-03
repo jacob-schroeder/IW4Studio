@@ -79,8 +79,8 @@ public sealed record AssetPoolSlotSnapshot
     public string AddressText => $"0x{unchecked((uint)RawAddress):X8}";
 
     public string Detail => string.IsNullOrWhiteSpace(ProviderZone)
-        ? $"{TypeName} · slot {SlotIndex:N0}"
-        : $"{TypeName} · {ProviderZone}";
+        ? $"{TypeName} - slot {SlotIndex:N0}"
+        : $"{TypeName} - {ProviderZone}";
 
     public WorkbenchAssetSelection ToSelection() =>
         new(

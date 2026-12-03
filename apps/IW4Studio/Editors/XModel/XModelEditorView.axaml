@@ -115,6 +115,10 @@
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
                     Spacing="7">
+          <Button Classes="ghost" Content="Import new GLB…"
+                  IsVisible="{Binding CanImportNewModel}" MinHeight="30" Padding="10,4"
+                  ToolTip.Tip="Create a separate XModel from a Blender GLB in this fastfile"
+                  Click="ImportBlenderModel_Click" />
           <Button Classes="ghost"
                   MinHeight="30"
                   Padding="10,4"
@@ -221,6 +225,18 @@
         <xmodel:XModelBoneTagOverlay x:Name="BoneTagOverlay"
                                     IsHitTestVisible="False"
                                     ClipToBounds="True" />
+
+        <Border IsVisible="{Binding IsEmptyModel}"
+                HorizontalAlignment="Center" VerticalAlignment="Center"
+                Background="{DynamicResource StudioSurfaceBrush}" CornerRadius="7" Padding="24,20">
+          <StackPanel Spacing="10" MaxWidth="310">
+            <TextBlock Text="Add a model to this fastfile" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Text="Choose a Blender GLB to preview its mesh, bones, and materials."
+                       TextWrapping="Wrap" />
+            <Button Classes="primary" Content="Import Blender model (.glb)…"
+                    HorizontalAlignment="Left" Click="ImportBlenderModel_Click" />
+          </StackPanel>
+        </Border>
 
         <Border Background="Transparent"
                 IsHitTestVisible="False"

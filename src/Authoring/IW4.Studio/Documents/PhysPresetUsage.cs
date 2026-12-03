@@ -67,16 +67,16 @@ public sealed record PhysPresetUsage(string AssetName, string Field)
         switch (owner)
         {
             case XModelAsset model when ReferenceEquals(model.PhysPreset, preset):
-                usages.Add(new(name, "XModel · PhysPreset"));
+                usages.Add(new(name, "XModel - PhysPreset"));
                 break;
             case VehicleDefAsset vehicle when ReferenceEquals(vehicle.Phys.PhysPreset, preset):
-                usages.Add(new(name, "Vehicle · Phys.PhysPreset"));
+                usages.Add(new(name, "Vehicle - Phys.PhysPreset"));
                 break;
             case FxWorldAsset fxWorld:
                 for (int index = 0; index < fxWorld.GlassSystem.Defs.Count; index++)
                 {
                     if (ReferenceEquals(fxWorld.GlassSystem.Defs[index].PhysPreset, preset))
-                        usages.Add(new(name, $"Fx glass definition {index} · PhysPreset"));
+                        usages.Add(new(name, $"Fx glass definition {index} - PhysPreset"));
                 }
                 break;
             case ClipMapAsset clipMap:
@@ -90,7 +90,7 @@ public sealed record PhysPresetUsage(string AssetName, string Field)
                             continue;
 
                         string modelName = entity.XModel?.Name is { } modelAsset ? $", {modelAsset}" : string.Empty;
-                        usages.Add(new(name, $"ClipMap dynamic entity {index} ({(DynEntityDrawType)list} list, {entity.Type}{modelName}) · PhysPreset"));
+                        usages.Add(new(name, $"ClipMap dynamic entity {index} ({(DynEntityDrawType)list} list, {entity.Type}{modelName}) - PhysPreset"));
                     }
                 }
                 break;

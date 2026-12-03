@@ -203,7 +203,7 @@ public sealed class FxEditorViewModel
         $"{ElementCount:N0} {(ElementCount == 1 ? "element" : "elements")}";
 
     public string GroupCountText =>
-        $"{LoopingCount:N0} looping · {OneShotCount:N0} one-shot · " +
+        $"{LoopingCount:N0} looping - {OneShotCount:N0} one-shot - " +
         $"{EmissionCount:N0} emission";
 
     public IReadOnlyList<FxElementViewModel> Elements { get; private set; } = [];
@@ -292,7 +292,7 @@ public sealed class FxEditorViewModel
                 parts.Add("preview limited to 8 seconds");
             if (_previewScene.InstanceLimitWasApplied)
                 parts.Add("some instances omitted from the preview");
-            return string.Join(" · ", parts);
+            return string.Join(" - ", parts);
         }
     }
 
@@ -362,11 +362,11 @@ public sealed class FxEditorViewModel
     {
         get
         {
-            if (HasSelectedMaterialTexture) return "Color texture · material preview unavailable";
+            if (HasSelectedMaterialTexture) return "Color texture - material preview unavailable";
             if (_selectedVisualRendererStatus is not null) return "Material pass unavailable";
             if (SelectedVisualScene is { } scene)
                 return SelectedVisualDependency?.Kind == FxVisualDependencyKind.Material
-                    ? "Material shader on preview sphere" : scene.Lods.Count == 1 ? "Model · 1 LOD" : $"Model · {scene.Lods.Count} LODs";
+                    ? "Material shader on preview sphere" : scene.Lods.Count == 1 ? "Model - 1 LOD" : $"Model - {scene.Lods.Count} LODs";
             return _selectedVisualBuildStatus;
         }
     }
@@ -671,7 +671,7 @@ public sealed class FxEditorViewModel
         _selectedVisualScene = scene;
         _selectedVisualBuildStatus = scene.Diagnostics.Count == 0
             ? "Material ready to preview on the sphere."
-            : "Material preview on the sphere · " +
+            : "Material preview on the sphere - " +
               $"{scene.Diagnostics.Count:N0} {(scene.Diagnostics.Count == 1 ? "issue" : "issues")}: " +
               scene.Diagnostics[0];
     }
@@ -721,8 +721,8 @@ public sealed class FxEditorViewModel
         string lodText = $"{scene.Lods.Count:N0} LOD" +
             (scene.Lods.Count == 1 ? string.Empty : "s");
         _selectedVisualBuildStatus = scene.Diagnostics.Count == 0
-            ? $"XModel ready to preview · {lodText}."
-            : $"XModel preview · {lodText} · " +
+            ? $"XModel ready to preview - {lodText}."
+            : $"XModel preview - {lodText} - " +
               $"{scene.Diagnostics.Count:N0} {(scene.Diagnostics.Count == 1 ? "issue" : "issues")}; only available material passes are shown. {scene.Diagnostics[0]}";
     }
 
@@ -866,10 +866,10 @@ public sealed class FxEditorViewModel
                          .Select((mark, index) => (mark, index)))
             {
                 dependencies.Add(FxVisualDependencyViewModel.ForMaterial(
-                    $"Decal pair {index:N0} · material 0",
+                    $"Decal pair {index:N0} - material 0",
                     mark.Material0));
                 dependencies.Add(FxVisualDependencyViewModel.ForMaterial(
-                    $"Decal pair {index:N0} · material 1",
+                    $"Decal pair {index:N0} - material 1",
                     mark.Material1));
             }
             return Array.AsReadOnly(dependencies.ToArray());
@@ -1008,14 +1008,14 @@ public sealed class FxElementViewModel
             _ => "EMISSION"
         };
         TypeText = FormatIdentifier(element.ElemType.ToString());
-        DisplayName = $"{TypeText} · {GroupLabel} {groupIndex:N0}";
+        DisplayName = $"{TypeText} - {GroupLabel} {groupIndex:N0}";
         TimingSummary = FormatTiming(element, group);
         VisualSummary = FormatVisualSummary(element);
         string sampleSummary =
-            $"{element.VelSamples.Count:N0} velocity · " +
+            $"{element.VelSamples.Count:N0} velocity - " +
             $"{element.VisSamples.Count:N0} visual samples";
         DetailSummary =
-            $"{TimingSummary} · {VisualSummary} · {sampleSummary}";
+            $"{TimingSummary} - {VisualSummary} - {sampleSummary}";
         PreviewRepresentation = FormatPreviewRepresentation(
             element.ElemType,
             group);
@@ -1105,7 +1105,7 @@ public sealed class FxElementViewModel
             FxElementGroup.OneShot =>
                 $"{FormatRange(element.Spawn.OneShotCount.Base, element.Spawn.OneShotCount.Amplitude)} births",
             _ =>
-                $"{FormatRange(element.Spawn.OneShotCount.Base, element.Spawn.OneShotCount.Amplitude)} births · copied child template"
+                $"{FormatRange(element.Spawn.OneShotCount.Base, element.Spawn.OneShotCount.Amplitude)} births - copied child template"
         };
 
     private static string FormatSpawn(
@@ -1113,12 +1113,12 @@ public sealed class FxElementViewModel
         FxElementGroup group) => group switch
         {
             FxElementGroup.Looping =>
-                $"interval {FxEditorViewModel.FormatMilliseconds(element.Spawn.Looping.IntervalMsec)} · " +
+                $"interval {FxEditorViewModel.FormatMilliseconds(element.Spawn.Looping.IntervalMsec)} - " +
                 $"count {FormatCount(element.Spawn.Looping.Count)}",
             FxElementGroup.OneShot =>
                 $"count {FormatRange(element.Spawn.OneShotCount.Base, element.Spawn.OneShotCount.Amplitude)}",
             _ =>
-                $"count {FormatRange(element.Spawn.OneShotCount.Base, element.Spawn.OneShotCount.Amplitude)} · copied child template"
+                $"count {FormatRange(element.Spawn.OneShotCount.Base, element.Spawn.OneShotCount.Amplitude)} - copied child template"
         };
 
     private static string SpawnPropertyName(FxElementGroup group) =>
@@ -1189,10 +1189,10 @@ public sealed class FxElementViewModel
         element.Extended switch
         {
             { TrailDef: { } trail } =>
-                $"Trail · {trail.Verts.Count:N0} vertices · " +
-                $"{trail.Inds.Count:N0} indices · repeat {trail.RepeatDist:N0}",
+                $"Trail - {trail.Verts.Count:N0} vertices - " +
+                $"{trail.Inds.Count:N0} indices - repeat {trail.RepeatDist:N0}",
             { SparkFountainDef: { } spark } =>
-                $"Spark fountain · {spark.SparkCount:N0} sparks · " +
+                $"Spark fountain - {spark.SparkCount:N0} sparks - " +
                 $"velocity {FormatFloat(spark.VelMin)}…{FormatFloat(spark.VelMax)}",
             { DefaultBytePayload: { } value } => $"Raw byte 0x{value:X2}",
             _ => "None"
@@ -1216,9 +1216,9 @@ public sealed class FxElementViewModel
         string loop = (atlas.Behavior & FxAtlasBehavior.LoopOnlyNTimes) != 0
             ? $"loop {atlas.LoopCount:N0}×"
             : "continuous";
-        return $"behavior 0x{(byte)atlas.Behavior:X2} ({start}, {advance}, {loop}) · " +
-            $"index {atlas.Index:N0} · " +
-            $"{atlas.EntryCount:N0} entries · {columns:N0}×{rows:N0} · " +
+        return $"behavior 0x{(byte)atlas.Behavior:X2} ({start}, {advance}, {loop}) - " +
+            $"index {atlas.Index:N0} - " +
+            $"{atlas.EntryCount:N0} entries - {columns:N0}×{rows:N0} - " +
             $"{atlas.Fps:N0} fps";
     }
 
@@ -1228,7 +1228,7 @@ public sealed class FxElementViewModel
             : $"{sampleCount:N0} samples across {intervalCount:N0} intervals";
 
     private static string FormatRange(FxIntRange range, string unit) =>
-        $"base {range.Base:N0} · amplitude {range.Amplitude:N0} · " +
+        $"base {range.Base:N0} - amplitude {range.Amplitude:N0} - " +
         $"range {FormatRange(range.Base, range.Amplitude)} {unit}";
 
     private static string FormatRange(int @base, int amplitude)
@@ -1238,8 +1238,8 @@ public sealed class FxElementViewModel
     }
 
     private static string FormatRange(FxFloatRange range, string unit = "") =>
-        $"base {FormatFloat(range.Base)} · amplitude " +
-        $"{FormatFloat(range.Amplitude)} · range " +
+        $"base {FormatFloat(range.Base)} - amplitude " +
+        $"{FormatFloat(range.Amplitude)} - range " +
         $"{FormatFloat(range.Base)}…{FormatFloat(range.Base + range.Amplitude)}{unit}";
 
     private static string FormatRanges(
@@ -1250,7 +1250,7 @@ public sealed class FxElementViewModel
             return "Unavailable";
         string[] axes = ["X", "Y", "Z"];
         return string.Join(
-            " · ",
+            " - ",
             ranges.Take(3).Select((range, index) =>
                 $"{axes[index]} {FormatFloat(range.Base)}…" +
                 $"{FormatFloat(range.Base + range.Amplitude)}{unit}"));
@@ -1354,7 +1354,7 @@ public sealed class FxVisualDependencyViewModel
     };
 
     public string DisplayName =>
-        $"{SlotLabel} · {KindText} · {AssetName}";
+        $"{SlotLabel} - {KindText} - {AssetName}";
 
     internal static FxVisualDependencyViewModel ForMaterial(
         string slotLabel,

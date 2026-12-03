@@ -95,7 +95,7 @@ public sealed class PropertiesToolViewModel : ObservableObject, IDisposable
         { DependencyIdentity: { } dependency } =>
             $"Dependency provider #{dependency.ProviderId:N0}",
         { AssetPoolAddress: { } address } =>
-            $"Pool slot {address.Slot:N0} · " +
+            $"Pool slot {address.Slot:N0} - " +
             $"0x{unchecked((uint)address.RawValue):X8}",
         { StreamedImageIdentity: { } streamed } =>
             $"Streamed image #{streamed.Ordinal:N0}",

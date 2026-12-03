@@ -106,7 +106,7 @@ public partial class GameplayEntityInspector : UserControl
         _shownEntity = entity;
         RefreshVehiclePath(session, entity);
         FieldInfo.Text = entity is null ? "Select an entity to edit its gameplay fields." :
-            GameplayEntityEditing.Types.FirstOrDefault(type => type.Name == entity.ClassName)?.Description ?? $"{entity.ClassName} · Native target and orientation fields.";
+            GameplayEntityEditing.Types.FirstOrDefault(type => type.Name == entity.ClassName)?.Description ?? $"{entity.ClassName} - Native target and orientation fields.";
         if (entity?.ClassName == "trigger_radius" && !GameplayEntityEditing.TryRadiusDimensions(entity, out _, out _))
             FieldInfo.Text = "Radius and height must be positive finite numbers before the trigger volume can be displayed.";
         int selectedEntities = session.Selection.Items.OfType<MapEntity>().Count(candidate => candidate.ClassName != "worldspawn");
@@ -119,7 +119,7 @@ public partial class GameplayEntityInspector : UserControl
         int incoming = name.Length > 0 ? session.Document.Entities.Count(candidate => candidate.Properties.GetValueOrDefault("target") == name) : 0;
         int destinations = target.Length > 0 ? session.Document.Entities.Count(candidate => candidate.Properties.GetValueOrDefault("targetname") == target) : 0;
         LinkInfo.Text = entity is null ? "Select sources, then add the destination last to connect." :
-            $"{incoming} incoming links" + (target.Length == 0 ? " · no outgoing target" : $" · target {target}: {destinations} matches") +
+            $"{incoming} incoming links" + (target.Length == 0 ? " - no outgoing target" : $" - target {target}: {destinations} matches") +
             (target.Length > 0 && destinations == 0 ? " (unresolved in this map)" : "");
     }
 
@@ -135,13 +135,13 @@ public partial class GameplayEntityInspector : UserControl
         string destination = selected.Target.Length == 0 ? "route end" :
             selected.Next is null ? $"unresolved target {selected.Target}" : $"next: {selected.Next.Name}";
         VehiclePathSummary.Text = $"{DisplayName(selected.Name)} → {destination}\n" +
-            $"{connected.Count} connected nodes · {issues} with issues · {cycles} in cycles";
+            $"{connected.Count} connected nodes - {issues} with issues - {cycles} in cycles";
 
         string heading = selected.AuthoredHeading is not null ? "authored" :
             selected.Heading is not null ? "follows path" : "not available";
         string speed = selected.SpeedMph is { } mph ? mph.ToString("G4", CultureInfo.InvariantCulture) + " mph" : "inherited / unset";
         string lookahead = selected.LookaheadSeconds is { } seconds ? seconds.ToString("G4", CultureInfo.InvariantCulture) + " s" : "inherited / unset";
-        VehiclePathMetrics.Text = $"Heading: {heading} · Speed: {speed} · Lookahead: {lookahead}" +
+        VehiclePathMetrics.Text = $"Heading: {heading} - Speed: {speed} - Lookahead: {lookahead}" +
             (preview.LookaheadSegments(selected).Count > 0 ? "\nDashed route shows authored speed × lookahead." : "");
 
         string[] warnings = preview.Nodes.Where(connected.Contains)

@@ -3,7 +3,7 @@
         xmlns:compilation="clr-namespace:IW4.Radiant.Desktop.Compilation"
         xmlns:local="clr-namespace:IW4.Radiant.Desktop.Views"
         x:Class="IW4.Radiant.Desktop.Views.MapScriptsWindow" x:ClassModifier="internal"
-        Title="IW4 Radiant · Map Scripts" Width="840" Height="550"
+        Title="IW4 Radiant - Map Scripts" Width="840" Height="550"
         MinWidth="640" MinHeight="380" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource StudioBackgroundBrush}" Foreground="{DynamicResource StudioTextBrush}" FontSize="13">
     <Window.Styles>
@@ -40,7 +40,7 @@
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
                     <TextBlock x:Name="MapNameText" Text="Untitled map" FontWeight="Medium" MaxWidth="180" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="FreshnessText" Grid.Column="1" Text="· Read only" Classes="scriptCaption" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <TextBlock x:Name="FreshnessText" Grid.Column="1" Text="- Read only" Classes="scriptCaption" VerticalAlignment="Center" TextWrapping="Wrap" />
                 </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7">
                     <Button x:Name="RefreshButton" Content="Refresh" Classes="scriptAction" Click="Refresh_Click"
@@ -135,7 +135,7 @@
         </Grid>
         <Border Grid.Row="2" Background="{DynamicResource StudioSurfaceRaisedBrush}" BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,1,0,0" Padding="15,8">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <TextBlock x:Name="FooterText" Text="Read-only source · Ctrl+F to find · Ctrl+G to go to line"
+                <TextBlock x:Name="FooterText" Text="Read-only source - Ctrl+F to find - Ctrl+G to go to line"
                            Classes="scriptCaption" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="LineCountText" Grid.Column="1" Classes="scriptCaption" />
             </Grid>

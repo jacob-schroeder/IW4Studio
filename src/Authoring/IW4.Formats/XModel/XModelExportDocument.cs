@@ -12,7 +12,15 @@ public sealed record XModelExportDocument(
     IReadOnlyList<XModelExportVertex> Vertices,
     IReadOnlyList<XModelExportTriangle> Triangles,
     IReadOnlyList<XModelExportObject> Objects,
-    IReadOnlyList<XModelExportMaterial> Materials);
+    IReadOnlyList<XModelExportMaterial> Materials)
+{
+    /// <summary>Studio GLBs retain native triangle winding in their index streams.</summary>
+    public bool HasNativeGlbWinding { get; init; }
+
+    /// <summary>Apply the new-model GLB geometry conversion at native LOD compilation.</summary>
+    public bool IsNewModelGlbImport { get; init; }
+    public int SourceAnimationCount { get; init; }
+}
 
 public sealed record XModelExportBone(
     string Name,
@@ -59,9 +67,7 @@ public sealed record XModelExportMaterial(
 }
 
 /// <summary>
-/// The glTF-to-IW4 material boundary. Base color, tangent normal, and alpha
-/// are authorable; the warning list records source properties that cannot be
-/// represented by the selected IW4 template contract.
+/// Material inputs retained for IW4 authoring, with any unsupported source properties.
 /// </summary>
 public sealed record XModelImportMaterial(
     Vector4 BaseColorFactor,
@@ -71,7 +77,13 @@ public sealed record XModelImportMaterial(
     bool DoubleSided,
     XModelImportAlphaMode AlphaMode,
     float AlphaCutoff,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings)
+{
+    public float? MetallicFactor { get; init; }
+    public float? RoughnessFactor { get; init; }
+    public XModelImportImage? MetallicRoughnessImage { get; init; }
+    public bool HasMetallicRoughness => MetallicFactor.HasValue || RoughnessFactor.HasValue || MetallicRoughnessImage is not null;
+}
 
 /// <summary>Decoded, straight-alpha RGBA8 pixels from an embedded GLB image.</summary>
 public sealed record XModelImportImage(

@@ -264,7 +264,7 @@ internal sealed class OrthographicGestures
         _pointerInside = new Rect(_viewport.Bounds.Size).Contains(_cursorScreen);
         Vector2 world = _projection.ToWorld(_cursorScreen);
         var labels = _projection.Plane switch { OrthoPlane.Top => ("X", "Y"), OrthoPlane.Front => ("X", "Z"), _ => ("Y", "Z") };
-        CursorStatusChanged?.Invoke((Session?.HasPlacement == true ? $"Place {Session.PlacementLabel} · click, Shift to repeat, Esc to cancel · " : "") +
+        CursorStatusChanged?.Invoke((Session?.HasPlacement == true ? $"Place {Session.PlacementLabel} - click, Shift to repeat, Esc to cancel - " : "") +
             FormattableString.Invariant($"{labels.Item1}: {world.X:0.##}   {labels.Item2}: {world.Y:0.##}"));
         if (!IsActive) UpdateHoverCursor(e.KeyModifiers);
         if (Session is not { } session || !ReferenceEquals(_pointer, e.Pointer))

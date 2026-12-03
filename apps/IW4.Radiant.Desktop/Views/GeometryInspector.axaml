@@ -37,9 +37,9 @@
                 <TextBlock Text="Replace this curve with editable terrain. Balanced detail matches its viewport shape; material, UVs, and vertex color carry over. Large results become seamless tiles."
                            Classes="caption" TextWrapping="Wrap" />
                 <ComboBox x:Name="CurveDetailBox" SelectedIndex="1" HorizontalAlignment="Stretch">
-                    <ComboBoxItem Content="Light · 4 steps per span" />
-                    <ComboBoxItem Content="Balanced · matches viewport" />
-                    <ComboBoxItem Content="Fine · 16 steps per span" />
+                    <ComboBoxItem Content="Light - 4 steps per span" />
+                    <ComboBoxItem Content="Balanced - matches viewport" />
+                    <ComboBoxItem Content="Fine - 16 steps per span" />
                 </ComboBox>
                 <Button x:Name="ConvertCurveButton" Content="Convert curve to terrain" Classes="panelAction" HorizontalAlignment="Stretch" />
             </StackPanel>
@@ -82,14 +82,14 @@
         <Expander x:Name="BridgePanel" Header="Bridge two surfaces" IsExpanded="False">
             <StackPanel Spacing="7">
                 <TextBlock x:Name="BridgeReadyText" Classes="caption" TextWrapping="Wrap" />
-                <TextBlock x:Name="BridgeFirstCaption" Text="1 · Start surface" Classes="fieldLabel" />
+                <TextBlock x:Name="BridgeFirstCaption" Text="1 - Start surface" Classes="fieldLabel" />
                 <ComboBox x:Name="BridgeFirstEdge" HorizontalAlignment="Stretch" />
-                <TextBlock x:Name="BridgeSecondCaption" Text="2 · End surface" Classes="fieldLabel" />
+                <TextBlock x:Name="BridgeSecondCaption" Text="2 - End surface" Classes="fieldLabel" />
                 <ComboBox x:Name="BridgeSecondEdge" HorizontalAlignment="Stretch" />
                 <Grid ColumnDefinitions="*,110" RowDefinitions="Auto,Auto" ColumnSpacing="5" RowSpacing="6">
                     <TextBlock x:Name="BridgeRowsCaption" Text="Rows across the gap" Classes="fieldLabel" />
                     <NumericUpDown x:Name="BridgeRows" Grid.Column="1" Minimum="3" Maximum="16" Value="5" Increment="1" FormatString="0" />
-                    <TextBlock x:Name="BridgeRiseCaption" Text="Center rise · units" Grid.Row="1" Classes="fieldLabel" />
+                    <TextBlock x:Name="BridgeRiseCaption" Text="Center rise - units" Grid.Row="1" Classes="fieldLabel" />
                     <NumericUpDown x:Name="BridgeRise" Grid.Row="1" Grid.Column="1" Minimum="-1024" Maximum="1024" Value="0" Increment="16" FormatString="0" />
                 </Grid>
                 <TextBlock x:Name="BridgeMaterialText" Classes="caption" TextWrapping="Wrap" IsVisible="False" />
@@ -110,23 +110,23 @@
                            Classes="caption" TextWrapping="Wrap" />
                 <TextBlock x:Name="RopeReadyText" Classes="caption" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,100" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="5" RowSpacing="6">
-                    <TextBlock Text="Thickness · units" Classes="fieldLabel" />
+                    <TextBlock Text="Thickness - units" Classes="fieldLabel" />
                     <NumericUpDown x:Name="RopeThickness" Grid.Column="1" Minimum="2" Maximum="256" Value="8" Increment="2" FormatString="0" />
-                    <TextBlock Text="Slack · %" Grid.Row="1" Classes="fieldLabel" />
+                    <TextBlock Text="Slack - %" Grid.Row="1" Classes="fieldLabel" />
                     <NumericUpDown x:Name="RopeSlack" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="100" Value="15" Increment="5" FormatString="0" />
-                    <TextBlock Text="Detail · segments" Grid.Row="2" Classes="fieldLabel" />
+                    <TextBlock Text="Detail - segments" Grid.Row="2" Classes="fieldLabel" />
                     <NumericUpDown x:Name="RopeSegments" Grid.Row="2" Grid.Column="1" Minimum="2" Maximum="64" Value="16" Increment="2" FormatString="0" />
                 </Grid>
                 <Button x:Name="CreateRopeButton" Content="Create rope" Classes="panelAction" HorizontalAlignment="Stretch" />
-                <TextBlock Text="Editable visual terrain · noncolliding · one Undo step. Named or linked markers are never consumed."
+                <TextBlock Text="Editable visual terrain - noncolliding - one Undo step. Named or linked markers are never consumed."
                            Classes="caption" TextWrapping="Wrap" />
             </StackPanel>
         </Expander>
         <TextBlock Text="Create geometry" Classes="panelTitle" />
         <ComboBox x:Name="ShapeBox" SelectedIndex="0" HorizontalAlignment="Stretch">
             <ComboBoxItem Content="Curved patch" />
-            <ComboBoxItem Content="Bevel · quarter curve" />
-            <ComboBoxItem Content="End cap · half cylinder" />
+            <ComboBoxItem Content="Bevel - quarter curve" />
+            <ComboBoxItem Content="End cap - half cylinder" />
             <ComboBoxItem Content="Cylinder" />
             <ComboBoxItem Content="Solid arch" />
             <ComboBoxItem Content="Stairs" />

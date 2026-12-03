@@ -44,13 +44,13 @@ public sealed class LightDefEditorViewModel
             : FormatDimensions(image);
         ImageFormatText = image is null
             ? "Unavailable"
-            : $"{image.FormatEncoding.BaseFormat} · " +
-              $"{(image.FormatEncoding.IsLinear ? "linear" : "swizzled")} · " +
+            : $"{image.FormatEncoding.BaseFormat} - " +
+              $"{(image.FormatEncoding.IsLinear ? "linear" : "swizzled")} - " +
               $"0x{image.Format:X2}";
         ImageShapeText = image is null
             ? "Unavailable"
-            : $"{image.MapType} · {image.DimensionCount}" +
-              (image.IsCubemap ? " · cubemap" : string.Empty);
+            : $"{image.MapType} - {image.DimensionCount}" +
+              (image.IsCubemap ? " - cubemap" : string.Empty);
         ImageMipText = image is null
             ? "Unavailable"
             : $"{image.LevelCount:N0} " +
@@ -63,7 +63,7 @@ public sealed class LightDefEditorViewModel
         SamplerStateText = $"0x{(byte)lightDef.SamplerState:X2}";
         FilterText = FormatFilters(sampler);
         AddressingText =
-            $"U {sampler.AddressU} · V {sampler.AddressV} · W {sampler.AddressW}";
+            $"U {sampler.AddressU} - V {sampler.AddressV} - W {sampler.AddressW}";
         GammaReadsText = sampler.UsesSrgbReads ? "Enabled" : "Disabled";
         LookupStartText =
             $"{lightDef.LmapLookupStart:N0} (0x{lightDef.LmapLookupStart:X8})";
@@ -82,7 +82,7 @@ public sealed class LightDefEditorViewModel
                 lightDef.LmapLookupStart /
                 (float)LightFalloffLookupLayout.Width;
             LookupPlacementText =
-                $"width {normalizedWidth:0.######} · " +
+                $"width {normalizedWidth:0.######} - " +
                 $"start {normalizedStart:0.######}";
             LookupPlacementDetailsText =
                 "The renderer sends these normalized values to the " +
@@ -274,7 +274,7 @@ public sealed class LightDefEditorViewModel
             AttenuationPreview = new Bitmap(stream);
             PreviewStatus =
                 $"{result.Preview.Width:N0} × " +
-                $"{result.Preview.Height:N0} · {result.Preview.Format}";
+                $"{result.Preview.Height:N0} - {result.Preview.Format}";
             PreviewDetails = $"Decoded from {result.PayloadSource}.";
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -298,10 +298,10 @@ public sealed class LightDefEditorViewModel
     private static string FormatFilters(RsxSamplerState sampler)
     {
         string anisotropy = sampler.MaxAnisotropy > 1
-            ? $" · {sampler.MaxAnisotropy}×"
+            ? $" - {sampler.MaxAnisotropy}×"
             : string.Empty;
         return
-            $"min {sampler.MinFilter} · mag {sampler.MagFilter} · " +
+            $"min {sampler.MinFilter} - mag {sampler.MagFilter} - " +
             $"mip {sampler.MipFilter}{anisotropy}";
     }
 

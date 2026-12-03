@@ -1,3 +1,4 @@
+using IW4.Game.Assets;
 using IW4.Game.Assets.XModel;
 using IW4.Game.Assets.ColMap;
 using IW4.Game.Assets.Physics;
@@ -32,6 +33,7 @@ public sealed partial class XModelDraft
         PhysCollmap = value.PhysCollmap;
         RebuildVisualBounds = value.RebuildVisualBounds;
         RebuildWeightedBoneBounds = value.RebuildWeightedBoneBounds;
+        GlbRenderProviders = value.GlbRenderProviders;
     }
 
     public XModelAsset Model { get; }
@@ -42,6 +44,7 @@ public sealed partial class XModelDraft
     public PhysCollmapAsset? PhysCollmap { get; private set; }
     public bool RebuildVisualBounds { get; private set; }
     internal bool RebuildWeightedBoneBounds { get; private set; }
+    internal IReadOnlyCollection<BaseAsset> GlbRenderProviders { get; private set; } = [];
     public bool HasStagedAssemblyChanges => !AssemblyEquals(CreateAssembly(Model), Model.CollLod, _lodAssembly, CollisionLod) || !CollSurfsEqual(Model.CollSurfs, _collisionSurfaces) || !ReferenceEquals(Model.PhysPreset, PhysPreset) || !ReferenceEquals(Model.PhysCollmap, PhysCollmap);
 
     public XModelDraft Clone() => new(this);
@@ -275,11 +278,17 @@ public sealed partial class XModelDraft
          x.BaseColorFactor.Equals(y.BaseColorFactor) &&
          x.AlphaMode == y.AlphaMode &&
          x.AlphaCutoff.Equals(y.AlphaCutoff) &&
+         x.MetallicFactor == y.MetallicFactor && x.RoughnessFactor == y.RoughnessFactor &&
+         x.NormalScale == y.NormalScale && x.DoubleSided == y.DoubleSided &&
          x.Warnings.SequenceEqual(y.Warnings, StringComparer.Ordinal) &&
-         (ReferenceEquals(x.BaseColorImage, y.BaseColorImage) ||
-          x.BaseColorImage is { } xi && y.BaseColorImage is { } yi &&
-          xi.Width == yi.Width && xi.Height == yi.Height &&
-          xi.RgbaBytes.SequenceEqual(yi.RgbaBytes)));
+         ImagesEqual(x.BaseColorImage, y.BaseColorImage) &&
+         ImagesEqual(x.NormalImage, y.NormalImage) &&
+         ImagesEqual(x.MetallicRoughnessImage, y.MetallicRoughnessImage));
+
+    private static bool ImagesEqual(XModelImportImage? left, XModelImportImage? right) =>
+        ReferenceEquals(left, right) || left is not null && right is not null &&
+        left.Width == right.Width && left.Height == right.Height &&
+        left.RgbaBytes.SequenceEqual(right.RgbaBytes);
 
     private static XModelAsset CopyRoot(
         XModelAsset value,

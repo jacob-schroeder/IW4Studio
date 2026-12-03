@@ -33,7 +33,7 @@ internal static class MenuPresentationText
         if (!string.IsNullOrWhiteSpace(value.Window.BackgroundMaterialName))
             return value.Window.BackgroundMaterialName;
         if (!string.IsNullOrWhiteSpace(value.Window.Group))
-            return $"{value.Window.Group} · {value.Type}";
+            return $"{value.Window.Group} - {value.Type}";
         return ItemTitle(value, index);
     }
 

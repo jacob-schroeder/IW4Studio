@@ -117,7 +117,7 @@
                                           IsCheckedChanged="ShowWalkPlayer_Changed"
                                           ToolTip.Tip="Show Rangers assault arms and a Beretta during Walk. This preview does not change the map."
                                           AutomationProperties.Name="Show player during Walk" />
-                            <TextBlock x:Name="WalkPlayerStatus" Text="Rangers · Beretta" FontSize="11" Foreground="{DynamicResource StudioTextMutedBrush}"
+                            <TextBlock x:Name="WalkPlayerStatus" Text="Rangers - Beretta" FontSize="11" Foreground="{DynamicResource StudioTextMutedBrush}"
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
@@ -194,11 +194,11 @@
                         <Grid RowDefinitions="Auto,*">
                             <Border Padding="12,8,12,10" BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,0,0,1">
                                 <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto" RowSpacing="4" ColumnSpacing="8">
-                                    <TextBlock Text="Environment · fog" Classes="panelTitle" VerticalAlignment="Center" />
+                                    <TextBlock Text="Environment - fog" Classes="panelTitle" VerticalAlignment="Center" />
                                     <CheckBox x:Name="FogEnabled" Grid.Column="1" Content="Enabled" MinHeight="24" IsCheckedChanged="FogEnabled_Changed"
                                               AutomationProperties.Name="Enable global fog" />
                                     <Button Grid.Column="2" Classes="viewportAction" Content="×" Click="CloseFog_Click" AutomationProperties.Name="Close fog settings" />
-                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Text="Saved with map · changes apply immediately" Classes="caption" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Text="Saved with map - changes apply immediately" Classes="caption" TextWrapping="Wrap" />
                                 </Grid>
                             </Border>
                             <ScrollViewer Grid.Row="1" MaxHeight="430" Margin="12,8,4,12"
@@ -233,7 +233,7 @@
                 <Border Classes="panelHeader">
                     <Grid ColumnDefinitions="*,Auto,Auto">
                         <Border Classes="viewportTab">
-                            <Button Content="Top · XY ↻" Classes="viewportLabel" Click="CyclePlane_Click" ToolTip.Tip="Cycle XY / XZ / YZ (Ctrl/Cmd+Tab)" />
+                            <Button Content="Top - XY ↻" Classes="viewportLabel" Click="CyclePlane_Click" ToolTip.Tip="Cycle XY / XZ / YZ (Ctrl/Cmd+Tab)" />
                         </Border>
                         <ComboBox Grid.Column="1" x:Name="TopLabels" Tag="Top" Width="110" Classes="toolbarCombo" SelectedIndex="0"
                                   SelectionChanged="Labels_Changed" AutomationProperties.Name="Top entity labels"
@@ -253,7 +253,7 @@
                 <Border Classes="panelHeader">
                     <Grid ColumnDefinitions="*,Auto,Auto">
                         <Border Classes="viewportTab">
-                            <Button Content="Front · XZ ↻" Classes="viewportLabel" Click="CyclePlane_Click" ToolTip.Tip="Cycle XY / XZ / YZ (Ctrl/Cmd+Tab)" />
+                            <Button Content="Front - XZ ↻" Classes="viewportLabel" Click="CyclePlane_Click" ToolTip.Tip="Cycle XY / XZ / YZ (Ctrl/Cmd+Tab)" />
                         </Border>
                         <ComboBox Grid.Column="1" x:Name="FrontLabels" Tag="Front" Width="110" Classes="toolbarCombo" SelectedIndex="0"
                                   SelectionChanged="Labels_Changed" AutomationProperties.Name="Front entity labels"
@@ -273,7 +273,7 @@
                 <Border Classes="panelHeader">
                     <Grid ColumnDefinitions="*,Auto,Auto">
                         <Border Classes="viewportTab">
-                            <Button Content="Side · YZ ↻" Classes="viewportLabel" Click="CyclePlane_Click" ToolTip.Tip="Cycle XY / XZ / YZ (Ctrl/Cmd+Tab)" />
+                            <Button Content="Side - YZ ↻" Classes="viewportLabel" Click="CyclePlane_Click" ToolTip.Tip="Cycle XY / XZ / YZ (Ctrl/Cmd+Tab)" />
                         </Border>
                         <ComboBox Grid.Column="1" x:Name="SideLabels" Tag="Side" Width="110" Classes="toolbarCombo" SelectedIndex="0"
                                   SelectionChanged="Labels_Changed" AutomationProperties.Name="Side entity labels"

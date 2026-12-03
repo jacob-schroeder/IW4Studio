@@ -89,7 +89,7 @@
             <TextBlock Text="Compiler references" Margin="0,8,0,0" FontWeight="SemiBold"/>
             <HyperlinkButton Content="NVIDIA Cg language specification" NavigateUri="https://developer.download.nvidia.com/cg/Cg_language.html"/>
             <HyperlinkButton Content="NVIDIA cgc options and profiles" NavigateUri="https://developer.download.nvidia.com/cg/cgc.html"/>
-            <HyperlinkButton Content="Compiling for PS3 with sce-cgc · Newcastle University" NavigateUri="https://research.ncl.ac.uk/game/mastersdegree/workshops/ps3introductiontogcm/tutorial6.pdf#page=4"/>
+            <HyperlinkButton Content="Compiling for PS3 with sce-cgc - Newcastle University" NavigateUri="https://research.ncl.ac.uk/game/mastersdegree/workshops/ps3introductiontogcm/tutorial6.pdf#page=4"/>
           </StackPanel>
         </ScrollViewer>
       </TabItem>

@@ -91,7 +91,7 @@ public sealed class BehaviorEventHooksViewModel : ObservableObject
             int handlerCount = Slots.Sum(slot => slot.HandlerCount);
             return activeSlots == 0
                 ? "No event hooks"
-                : $"{activeSlots} hook{Plural(activeSlots)} · {handlerCount} handler{Plural(handlerCount)}";
+                : $"{activeSlots} hook{Plural(activeSlots)} - {handlerCount} handler{Plural(handlerCount)}";
         }
     }
 

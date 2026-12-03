@@ -209,7 +209,7 @@ public partial class MainWindow
             if (item.IsAvailable) Inspector.Painter.StartPainting();
             ShowInspectorSection(Inspector.ShowPainter);
             SetStatus(item.IsAvailable
-                ? $"Added {Path.GetFileNameWithoutExtension(path)} to the brush · drag over camera surfaces to paint"
+                ? $"Added {Path.GetFileNameWithoutExtension(path)} to the brush - drag over camera surfaces to paint"
                 : item.AvailabilityError ?? "This prefab is unavailable for the current map.");
         };
         Inspector.Painter.Changed += RefreshFoliagePainting;
@@ -325,10 +325,10 @@ public partial class MainWindow
         bool finished = Workspace.Camera.IsMapFxPreviewFinished;
         string? notice = Workspace.Camera.MapFxPreviewNotice;
         Workspace.SetMapFxPlaybackState(active, paused, finished);
-        string message = !Workspace.MapFxEnabled ? "Map FX off · choose Preview → Map FX above the camera." :
+        string message = !Workspace.MapFxEnabled ? "Map FX off - choose Preview → Map FX above the camera." :
             Workspace.FxBrowser.SourceDirectory is null ? "Choose a library to preview map FX." :
             _mapFxEmitters.Length == 0 ? "No visible FX markers in this map." :
-            !active ? "Map FX unavailable · see details." : finished ? "Map FX finished · replay above the camera." :
+            !active ? "Map FX unavailable - see details." : finished ? "Map FX finished - replay above the camera." :
             paused ? "Map FX paused." : "Map FX playing.";
         if (active && !string.IsNullOrWhiteSpace(notice)) message += " Preview limited.";
         Workspace.FxBrowser.SetMapPreviewStatus(message,
@@ -563,7 +563,7 @@ public partial class MainWindow
         StopPainters();
         SetTool(EditorTool.Select);
         _session.BeginPlacement(label, place);
-        SetStatus($"Place {label} · Click a surface or grid · Shift repeats · Esc cancels");
+        SetStatus($"Place {label} - Click a surface or grid - Shift repeats - Esc cancels");
         Workspace.FocusActiveView();
     }
 
@@ -592,7 +592,7 @@ public partial class MainWindow
                 try { SetTool(EditorTool.Select); }
                 finally { _activatingFoliage = false; }
             }
-            SetStatus("Paint the brush in the camera · drag over map surfaces · Esc cancels a stroke");
+            SetStatus("Paint the brush in the camera - drag over map surfaces - Esc cancels a stroke");
         }
         camera.FoliagePaintingEnabled = painter.IsPainting;
         RefreshPainterToolState();

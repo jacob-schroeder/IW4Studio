@@ -47,7 +47,7 @@
             </Border>
           </StackPanel>
           <StackPanel Grid.Column="1" Spacing="5">
-            <TextBlock Text="B · Live"
+            <TextBlock Text="B - Live"
                        FontSize="11"
                        FontWeight="SemiBold" />
             <Border Classes="comparisonCanvas">
@@ -65,8 +65,8 @@
                      FontWeight="SemiBold" />
           <Grid Margin="10,0,10,0" ColumnDefinitions="*,*,*" ColumnSpacing="8">
             <TextBlock Text="Item / menu" FontSize="10" FontWeight="SemiBold" />
-            <TextBlock Grid.Column="1" Text="A · Pinned" FontSize="10" FontWeight="SemiBold" />
-            <TextBlock Grid.Column="2" Text="B · Live" FontSize="10" FontWeight="SemiBold" />
+            <TextBlock Grid.Column="1" Text="A - Pinned" FontSize="10" FontWeight="SemiBold" />
+            <TextBlock Grid.Column="2" Text="B - Live" FontSize="10" FontWeight="SemiBold" />
           </Grid>
           <ListBox MaxHeight="180" Classes="studioNavigatorList menuNavigator"
                    ItemsSource="{Binding PreviewDebug.Comparison.Rows}"

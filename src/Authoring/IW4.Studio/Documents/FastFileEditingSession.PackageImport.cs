@@ -17,7 +17,6 @@ public sealed partial class FastFileEditingSession
     private readonly List<AssetPackageZone> _packageZones = [];
     private readonly HashSet<AssetKey> _changedPackageProviders = [];
     private readonly ConditionalWeakTable<BaseAsset, LoadedXZone> _packageStreamOwners = new();
-    private bool _hasPackageImport;
 
     internal LoadedXZone? FindPackageStreamOwner(BaseAsset asset) =>
         _packageStreamOwners.TryGetValue(asset, out var owner) ? owner : null;
@@ -134,7 +133,7 @@ public sealed partial class FastFileEditingSession
                                 Status = promote ? AssetPackageStatus.Add : same ? AssetPackageStatus.Reuse : AssetPackageStatus.Conflict,
                                 Detail = promote ? "Register the selected embedded asset as a root" : same ? "Matching content in destination" : "Different content in destination",
                                 CanReplace = !same,
-                                UsedBy = same ? [] : graph.UsedBy(key).Select(u => $"{u.AssetType} · {u.Name}").ToArray()
+                                UsedBy = same ? [] : graph.UsedBy(key).Select(u => $"{u.AssetType} - {u.Name}").ToArray()
                             };
                         }
                         else if (target is not null)

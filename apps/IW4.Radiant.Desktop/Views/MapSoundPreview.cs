@@ -177,7 +177,7 @@ internal sealed class MapSoundPreview : IDisposable
             {
                 voice.Player?.Pause();
             }
-            Publish(!_enabled ? "Map sounds off · choose Preview → Map sounds." : "Map sounds paused while you listen to one sound.");
+            Publish(!_enabled ? "Map sounds off - choose Preview → Map sounds." : "Map sounds paused while you listen to one sound.");
             return;
         }
         if (_sourceDirectory is null)
@@ -240,13 +240,13 @@ internal sealed class MapSoundPreview : IDisposable
             .Concat(_voices.Values.Where(voice => voice.Error is not null)
                 .Select(voice => $"{voice.Name}: {voice.Error}")).Distinct(StringComparer.Ordinal).ToArray();
         int loading = _sources.Values.Count(source => source.Loading);
-        string message = playing > 0 ? $"Hearing {playing} placed {(playing == 1 ? "sound" : "sounds")} · camera distance and direction."
-            : _emitters.Length == 0 ? "Map sounds on · place a sound to hear it."
+        string message = playing > 0 ? $"Hearing {playing} placed {(playing == 1 ? "sound" : "sounds")} - camera distance and direction."
+            : _emitters.Length == 0 ? "Map sounds on - place a sound to hear it."
             : loading > 0 ? "Preparing placed sounds…"
             : unavailable.Length > 0 && _sources.Values.All(source => source.Error is not null) ? "No placed sounds can be previewed."
             : _voices.Values.Any(voice => voice.Player?.HasPendingDelay == true) ? "Waiting for delayed sounds…"
-            : _voices.Values.Any(voice => voice.Completed) ? "One-shot playback finished · toggle map sounds to replay."
-            : "Map sounds on · move closer to a sound marker.";
+            : _voices.Values.Any(voice => voice.Completed) ? "One-shot playback finished - toggle map sounds to replay."
+            : "Map sounds on - move closer to a sound marker.";
         if (playing > 0 && loading > 0) message += $" Preparing {loading} more.";
         if (unavailable.Length > 0) message += $" {unavailable.Length} unavailable (details on hover).";
         string previewScope = _voices.Values.Any(voice => voice.Player?.HasUnrecoveredChannel == true)

@@ -77,8 +77,8 @@ public partial class FxSoundBrowser : UserControl
         PreviewButton.Classes.Set("compact", IsSoundBrowser);
         MapPreviewStateText.IsVisible = true;
         MapPreviewStateText.Text = IsSoundBrowser
-            ? "Map sounds off · choose Preview → Map sounds."
-            : "Map FX off · choose Preview → Map FX.";
+            ? "Map sounds off - choose Preview → Map sounds."
+            : "Map FX off - choose Preview → Map FX.";
         ChooseSourceButton.Click += async (_, _) => await ChooseSourceAsync(owner);
         SearchBox.TextChanged += (_, _) => FilterAssets();
         AssetList.SelectionChanged += (_, _) => ShowSelected();
@@ -213,8 +213,8 @@ public partial class FxSoundBrowser : UserControl
         AssetName.Text = asset?.Name ?? "Select an asset";
         ToolTip.SetTip(AssetName, asset?.Name);
         AssetDetail.Text = asset is null ? "Exact asset name appears here." :
-            (asset.IsSound ? "Sound" : $"{asset.Category} · FX") +
-            (asset is { IsSound: true, IsKnownLoop: true } ? " · Used as a loop in PS3 map scripts" : "");
+            (asset.IsSound ? "Sound" : $"{asset.Category} - FX") +
+            (asset is { IsSound: true, IsKnownLoop: true } ? " - Used as a loop in PS3 map scripts" : "");
     }
 
     internal void SetPreviewState(bool playing, string message, string? detail = null)

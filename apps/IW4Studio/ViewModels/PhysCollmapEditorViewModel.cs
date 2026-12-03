@@ -132,7 +132,7 @@ public sealed class PhysCollmapEditorViewModel : ObservableObject, IAssetEditorS
                 return;
             }
         }
-        ModelDescription = model is null ? "Choose a model to preview the fit." : $"{model.Name} · mesh unavailable";
+        ModelDescription = model is null ? "Choose a model to preview the fit." : $"{model.Name} - mesh unavailable";
         Layer = PhysCollmapViewportLayer.Shape;
     }
 

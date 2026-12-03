@@ -46,7 +46,7 @@ internal sealed class AssetReferenceMaterialPreviewLoader : IDisposable
 
                 return AssetReferenceMaterialPreviewLoadResult.Resolved(
                     snapshot.GetPngBytesCopy(),
-                    $"{snapshot.ImageName} · " +
+                    $"{snapshot.ImageName} - " +
                     $"{snapshot.Width:N0} × {snapshot.Height:N0}");
             }
             finally

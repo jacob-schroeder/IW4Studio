@@ -133,8 +133,8 @@ public sealed class MenuPreviewInteractionViewModel : ObservableObject
         ActivationDetails = presentation.Details;
         HasActivationDetails = presentation.HasDetails;
         ActivationSummary = HasActivationDetails
-            ? $"Menu opened · {presentation.StateChangeCount:N0} state change(s) · " +
-              $"{presentation.ScriptCount:N0} command(s) awaiting runtime · " +
+            ? $"Menu opened - {presentation.StateChangeCount:N0} state change(s) - " +
+              $"{presentation.ScriptCount:N0} command(s) awaiting runtime - " +
               $"{presentation.IssueCount:N0} issue(s)"
             : "Menu opened with no simulated state changes";
     }
@@ -147,8 +147,8 @@ public sealed class MenuPreviewInteractionViewModel : ObservableObject
         ResultIssueCount = presentation.IssueCount;
         ResultDetails = presentation.Details;
         ResultSummary =
-            $"Event run · {presentation.StateChangeCount:N0} state change(s) · " +
-            $"{presentation.ScriptCount:N0} command(s) awaiting runtime · " +
+            $"Event run - {presentation.StateChangeCount:N0} state change(s) - " +
+            $"{presentation.ScriptCount:N0} command(s) awaiting runtime - " +
             $"{presentation.IssueCount:N0} issue(s)";
     }
 

@@ -61,8 +61,8 @@ internal sealed class MissionObject
                 outlines = null;
             }
             Shape = box is null
-                ? $"Trigger area · {hulls.Length} {(hulls.Length == 1 ? "hull" : "hulls")} · {slabs} {(slabs == 1 ? "slab" : "slabs")}"
-                : "Box trigger · drag a corner to resize";
+                ? $"Trigger area - {hulls.Length} {(hulls.Length == 1 ? "hull" : "hulls")} - {slabs} {(slabs == 1 ? "slab" : "slabs")}"
+                : "Box trigger - drag a corner to resize";
         }
         else if (nativeModel?.StartsWith('?') == true)
             Shape = $"Trigger model {nativeModel} is missing from this overlay.";
@@ -76,8 +76,8 @@ internal sealed class MissionObject
     internal string Kind { get; }
     internal string Group { get; }
     internal string Title { get; }
-    internal string Detail => (Get("targetname") is { Length: > 0 } name ? name + "  ·  " : "") +
-        $"{(ClassName.Length == 0 ? "No class" : ClassName)}  ·  #{Index + 1}";
+    internal string Detail => (Get("targetname") is { Length: > 0 } name ? name + "  -  " : "") +
+        $"{(ClassName.Length == 0 ? "No class" : ClassName)}  -  #{Index + 1}";
     internal int ModelIndex { get; }
     internal string? Shape { get; }
     internal IReadOnlyList<KeyValuePair<string, string>> Properties { get; }

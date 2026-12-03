@@ -193,7 +193,7 @@ public sealed partial class AddonMapEntsEditorView : UserControl
             bool searching = !string.IsNullOrWhiteSpace(SearchBox.Text);
             var category = new Expander
             {
-                Header = $"{group.Key} · {group.Count()}", Content = items,
+                Header = $"{group.Key} - {group.Count()}", Content = items,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 IsExpanded = searching || group.Key == Editor.Selected?.Group
             };
@@ -206,7 +206,7 @@ public sealed partial class AddonMapEntsEditorView : UserControl
                     list = new StackPanel { Spacing = 3 };
                     items.Children.Add(new Expander
                     {
-                        Header = $"{names.Key} · {names.Count()}", Content = list,
+                        Header = $"{names.Key} - {names.Count()}", Content = list,
                         HorizontalContentAlignment = HorizontalAlignment.Stretch, IsExpanded = searching
                     });
                 }
@@ -231,7 +231,7 @@ public sealed partial class AddonMapEntsEditorView : UserControl
             Padding = new Thickness(7, 3),
             Content = new StackPanel { Children = { new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis }, Caption(detail) } }
         };
-        AutomationProperties.SetName(button, $"{title} · {detail}");
+        AutomationProperties.SetName(button, $"{title} - {detail}");
         button.Click += (_, _) => action();
         (list ?? DrawerItems).Children.Add(button);
     }
@@ -278,9 +278,9 @@ public sealed partial class AddonMapEntsEditorView : UserControl
                 var targets = vm.Destinations(o).ToArray(); var sources = vm.Sources(o).ToArray();
                 LinkSummary.Text = !string.IsNullOrEmpty(o.Get("target")) && targets.Length == 0
                     ? $"“{o.Get("target")}” has no match in this overlay. Incoming: {sources.Length}."
-                    : targets.Length + sources.Length == 0 ? "No connections in this overlay." : $"{targets.Length} outgoing · {sources.Length} incoming";
-                LinkChoices.ItemsSource = targets.Select(t => new LinkChoice(t.Index, $"To · {t.Title} (#{t.Index + 1})"))
-                    .Concat(sources.Select(s => new LinkChoice(s.Index, $"From · {s.Title} (#{s.Index + 1})"))).ToArray();
+                    : targets.Length + sources.Length == 0 ? "No connections in this overlay." : $"{targets.Length} outgoing - {sources.Length} incoming";
+                LinkChoices.ItemsSource = targets.Select(t => new LinkChoice(t.Index, $"To - {t.Title} (#{t.Index + 1})"))
+                    .Concat(sources.Select(s => new LinkChoice(s.Index, $"From - {s.Title} (#{s.Index + 1})"))).ToArray();
                 LinkChoices.SelectedIndex = -1;
                 LinkChoices.IsVisible = targets.Length + sources.Length > 0;
             }

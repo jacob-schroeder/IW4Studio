@@ -89,6 +89,33 @@ public sealed partial class XModelEditorView : UserControl
     private void ApplyButton_Click(object? sender, RoutedEventArgs e) =>
         (DataContext as XModelEditorViewModel)?.ApplyCompiledDraft();
 
+    private async void ImportBlenderModel_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_isImportInProgress || DataContext is not XModelEditorViewModel viewModel ||
+            TopLevel.GetTopLevel(this) is not Window owner)
+            return;
+        _isImportInProgress = true;
+        try
+        {
+            if (!viewModel.IsEmptyModel)
+            {
+                if (viewModel.ImportNewModel is { } import) await import(owner);
+                return;
+            }
+            var file = await BlenderModelImport.PickAsync(owner);
+            if (file is not { } model || !_isAttached || !ReferenceEquals(viewModel, DataContext)) return;
+            await viewModel.StageBlenderModelAsync(model.Document, model.Source,
+                risks => XModelImportWarningDialog.ConfirmAsync(this, viewModel, Path.GetFileName(model.Source), risks));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+            InvalidOperationException or ArgumentException or NotSupportedException or OverflowException or System.Text.Json.JsonException)
+        {
+            viewModel.ReportXModelExportStatus($"Could not import the GLB. {ex.Message}", IW4.Studio.Documents.AssetValidationSeverity.Error);
+        }
+        finally { _isImportInProgress = false; }
+    }
+
     private async void AddLodButton_Click(object? sender, RoutedEventArgs e) =>
         await ImportLodAsync(replaceSelected: false);
 

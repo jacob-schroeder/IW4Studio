@@ -43,7 +43,7 @@ public partial class MainWindow
         SetTool(EditorTool.Brush);
         _session.Select(null);
         Workspace.Materials.ChooseMaterial(ClipBrushMaterial.PlayerClip);
-        SetStatus("Draw player clip in a grid view · Set Base and Depth, then shape the brush around the model · Invisible in game; blocks players");
+        SetStatus("Draw player clip in a grid view - Set Base and Depth, then shape the brush around the model - Invisible in game; blocks players");
         Workspace.FocusActiveView();
     }
 

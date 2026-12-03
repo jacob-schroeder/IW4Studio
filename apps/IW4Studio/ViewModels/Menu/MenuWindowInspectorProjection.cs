@@ -260,7 +260,7 @@ internal static partial class MenuInspectorProjection
                             })),
                     .. window.DynamicFlags.Select((value, clientIndex) =>
                         Flags(
-                            $"Dynamic flags · Client {clientIndex}",
+                            $"Dynamic flags - Client {clientIndex}",
                             $"window.dynamicFlags[{clientIndex}]",
                             value,
                             apply: update is null
@@ -329,7 +329,7 @@ internal static partial class MenuInspectorProjection
         {
             choices.Add(new InspectorChoice(
                 rawValue.ToString(CultureInfo.InvariantCulture),
-                $"{rawValue} · No runtime handler"));
+                $"{rawValue} - No runtime handler"));
         }
 
         return new InspectorChoicePropertyRowViewModel(
@@ -350,7 +350,7 @@ internal static partial class MenuInspectorProjection
 
     private static string OwnerDrawDisplay(WindowOwnerDraw value) =>
         IsNoOpOwnerDraw((int)value)
-            ? $"{(int)value} · No runtime handler"
+            ? $"{(int)value} - No runtime handler"
             : DisplayEnum(value);
 
     private static IReadOnlyList<WindowDynamicFlags> ReplaceDynamicFlag(

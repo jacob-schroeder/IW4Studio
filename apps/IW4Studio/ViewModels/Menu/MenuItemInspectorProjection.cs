@@ -397,8 +397,8 @@ internal static partial class MenuInspectorProjection
         }.Count(binding => binding.Value is not null) +
             value.Expressions.FloatExpressions.Entries.Length;
 
-        return $"{eventSets} events · " +
-            $"{value.KeyHandlers.Handlers.Length} keys · " +
+        return $"{eventSets} events - " +
+            $"{value.KeyHandlers.Handlers.Length} keys - " +
             $"{expressions} expressions";
     }
 }

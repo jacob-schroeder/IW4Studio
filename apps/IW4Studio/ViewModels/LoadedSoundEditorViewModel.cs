@@ -15,7 +15,7 @@ internal sealed class LoadedSoundClip(LoadedSound asset, string label)
     internal bool HasAudio => Asset.PhysicalData is { Length: > 0 };
     internal float[]? Peaks { get; set; }
     internal TimeSpan Position { get; set; }
-    internal string Details => HasAudio ? $"{Duration.TotalSeconds:0.###} s   ·   {Asset.SampleRate / 1000d:0.###} kHz   ·   " +
+    internal string Details => HasAudio ? $"{Duration.TotalSeconds:0.###} s   -   {Asset.SampleRate / 1000d:0.###} kHz   -   " +
         (Asset.ChannelCount switch { 1 => "Mono", 2 => "Stereo", var n => $"{n} channels" }) : "No audio embedded";
 }
 

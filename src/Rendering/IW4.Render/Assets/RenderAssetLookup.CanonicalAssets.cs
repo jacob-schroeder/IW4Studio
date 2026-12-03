@@ -21,11 +21,18 @@ public sealed partial class RenderAssetLookup
     {
         ArgumentNullException.ThrowIfNull(seed);
 
-        if (_stagedImages.Contains(seed) &&
-            seed.RuntimeAddress?.AssetPoolAddress is null &&
-            seed.PayloadBytes.Count > 0)
+        GfxImageAsset staged = seed;
+        if (!_stagedImages.Contains(staged) && !string.IsNullOrWhiteSpace(seed.Name))
         {
-            image = seed;
+            GfxImageAsset[] matches = _stagedImages.Where(candidate =>
+                string.Equals(candidate.Name, seed.Name, StringComparison.Ordinal)).Take(2).ToArray();
+            if (matches.Length == 1)
+                staged = matches[0];
+        }
+        if (_stagedImages.Contains(staged) &&
+            staged.PayloadBytes.Count > 0)
+        {
+            image = staged;
             return true;
         }
 
@@ -62,31 +69,46 @@ public sealed partial class RenderAssetLookup
         ArgumentNullException.ThrowIfNull(material);
         binding = null;
         XAssetPool? pool = _assetPool;
-        if (pool is null || pool.Revision != expectedPoolRevision ||
-            !_stagedMaterials.Contains(material) ||
-            material.RuntimeAddress?.AssetPoolAddress is not null)
+        if (pool is null || pool.Revision != expectedPoolRevision)
         {
             return false;
         }
 
-        MaterialAsset? stagedMaterial = AddPooledMaterialGraph(material, pool);
-        if (!ReferenceEquals(stagedMaterial, material))
+        MaterialAsset staged = material;
+        if (!_stagedMaterials.Contains(staged))
+        {
+            MaterialAsset[] matches = _stagedMaterials.Where(candidate =>
+                string.Equals(candidate.Info.Name, material.Info.Name, StringComparison.Ordinal)).ToArray();
+            if (matches.Length != 1)
+                return false;
+            staged = matches[0];
+        }
+        if (staged.RuntimeAddress?.AssetPoolAddress is null &&
+            !ReferenceEquals(AddPooledMaterialGraph(staged, pool), staged))
             return false;
         MaterialTechniqueSetAsset? techniqueSet =
             _techniqueSetsByMaterial.TryGetValue(
-                material,
+                staged,
                 out MaterialTechniqueSetAsset? resolved)
                 ? resolved
-                : material.TechniqueSet;
-        if (techniqueSet is null ||
+                : staged.TechniqueSet;
+        if (techniqueSet is null)
+            return false;
+        bool hasStagedTechset = _stagedTechniqueSetsByName.TryGetValue(
+            techniqueSet.Name ?? string.Empty,
+            out MaterialTechniqueSetAsset? currentTechniqueSet);
+        IXAssetSourceMemory? currentTechniqueSetBlocks = null;
+        if (!hasStagedTechset &&
             !TryResolveCurrentPoolAsset(
                 techniqueSet,
                 XAssetType.Techset,
-                out MaterialTechniqueSetAsset? currentTechniqueSet,
-                out IXAssetSourceMemory? currentTechniqueSetBlocks))
+                out currentTechniqueSet,
+                out currentTechniqueSetBlocks))
         {
             return false;
         }
+        if (currentTechniqueSet is null)
+            return false;
         if (currentTechniqueSetBlocks is not null &&
             !_hydratedDependencyTechsets.Contains(currentTechniqueSet))
         {
@@ -97,7 +119,7 @@ public sealed partial class RenderAssetLookup
             return false;
 
         binding = new MaterialTechniqueBinding(
-            material,
+            staged,
             currentTechniqueSet,
             ResolveTechniqueSlots(currentTechniqueSet));
         return true;

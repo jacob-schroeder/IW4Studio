@@ -28,7 +28,7 @@
             <TextBlock Text="{Binding PixelHeightText, StringFormat='Pixel height: {0}'}"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextMutedBrush}" />
-            <TextBlock Text="·"
+            <TextBlock Text="-"
                        FontSize="10"
                        Foreground="{DynamicResource StudioTextSubtleBrush}" />
             <TextBlock Text="{Binding GlyphCountText, StringFormat='Glyphs: {0}'}"

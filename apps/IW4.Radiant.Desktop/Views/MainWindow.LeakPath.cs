@@ -77,7 +77,7 @@ public partial class MainWindow
         }
         LeakPathControls.IsVisible = _leakPath is not null;
         if (_leakPath is not { } path) return;
-        LeakPathLabel.Text = $"Leak path · {_leakPointIndex + 1} of {path.Points.Count}";
+        LeakPathLabel.Text = $"Leak path - {_leakPointIndex + 1} of {path.Points.Count}";
         Avalonia.Controls.ToolTip.SetTip(LeakPathLabel, path.FileName);
         LeakPreviousButton.IsEnabled = _leakPointIndex > 0;
         LeakNextButton.IsEnabled = _leakPointIndex < path.Points.Count - 1;

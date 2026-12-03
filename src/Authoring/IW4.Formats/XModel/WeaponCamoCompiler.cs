@@ -190,6 +190,7 @@ public static class WeaponCamoCompiler
             GfxImageAsset image = XModelImportedMaterialCompiler.CreateColorImage(
                 imageName,
                 importedMaterial,
+                useSrgbReads: 0,
                 useWeaponCamoStorage: true);
             MaterialTextureDef colorRow = request.SourceMaterial.Textures.Single(row =>
                 row.Semantic == TextureSemantic.ColorMap);

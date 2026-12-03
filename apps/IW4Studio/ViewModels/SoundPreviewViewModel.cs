@@ -1023,7 +1023,7 @@ public sealed class SoundPreviewVariantViewModel
                 ? sourceName
                 : baseName;
         if (soundFileCount > 1)
-            displayName += $" · language row {fileIndex + 1:N0}";
+            displayName += $" - language row {fileIndex + 1:N0}";
 
         string formatText = soundFile is null || soundFile.Exists == 0
             ? "Unavailable"
@@ -1168,8 +1168,8 @@ public sealed class SoundPreviewVariantViewModel
             return soundFile.Type.ToString();
         if (streamed.StreamFile is { } packed)
         {
-            return $"packfile{streamed.FileIndex}.pak · " +
-                $"offset {packed.StreamFileOffset:N0} · " +
+            return $"packfile{streamed.FileIndex}.pak - " +
+                $"offset {packed.StreamFileOffset:N0} - " +
                 $"{packed.StreamFileLength:N0} bytes";
         }
         if (streamed.ExternalFile is { } external)

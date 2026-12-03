@@ -115,8 +115,8 @@ public partial class MainWindow
         RefreshPainterToolState();
         ShowInspectorSection(Inspector.ShowPainter);
         SetStatus(Inspector.MistPainter.IsErasing
-            ? "Erase painted mist · drag over map surfaces · Esc cancels a stroke"
-            : "Paint mist · click for one patch, drag for spaced patches · Esc cancels a stroke");
+            ? "Erase painted mist - drag over map surfaces - Esc cancels a stroke"
+            : "Paint mist - click for one patch, drag for spaced patches - Esc cancels a stroke");
     }
 
     private void ApplyMistBrushSettings()
@@ -152,7 +152,7 @@ public partial class MainWindow
         PainterButton.IsChecked = Workspace.Camera.MistPaintingEnabled || Inspector.Painter.IsPainting;
         PainterIcon.Kind = _mistModeSelected ? MaterialIconKind.Cloud : MaterialIconKind.Spray;
         string name = _mistModeSelected ? "Paint local mist" : "Paint models and prefabs";
-        ToolTip.SetTip(PainterButton, name + " · hold for painter tools");
+        ToolTip.SetTip(PainterButton, name + " - hold for painter tools");
         AutomationProperties.SetName(PainterButton, name);
         Inspector.SetPainterMode(_mistModeSelected);
         if (_ready) RefreshToolOptions();

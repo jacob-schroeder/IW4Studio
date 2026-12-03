@@ -331,7 +331,7 @@ public partial class SelectionInspector : UserControl
             {
                 bool isSound = entity.Properties.GetValueOrDefault("is_sound") == "1";
                 FxSoundExpander.Header = isSound ? "Sound" : "FX";
-                FxSoundKind.Text = isSound ? "Sound alias · choose in Sounds" : "FX · exact source name";
+                FxSoundKind.Text = isSound ? "Sound alias - choose in Sounds" : "FX - exact source name";
                 FxSoundName.IsReadOnly = isSound;
                 ApplyFxSoundButton.IsVisible = !isSound;
                 BrowseFxSoundButton.Content = isSound ? "Change sound…" : "Browse…";
@@ -378,7 +378,7 @@ public partial class SelectionInspector : UserControl
             if (Surfaces.HasWaterSelection)
             {
                 if (session.Selection.Count == 1 && session.Selection.Active is MapBrush brush)
-                    SelectionText.Text = $"Water volume · {brush.Faces.Count} planes";
+                    SelectionText.Text = $"Water volume - {brush.Faces.Count} planes";
                 if (changed && !IsKeyboardFocusWithin) ShowWater();
             }
             bool hadLightError = Lights.HasSourceError;
@@ -457,8 +457,8 @@ public partial class SelectionInspector : UserControl
         bool unresolved = invalid || values.Skip(1).Any(value => value != values[0]);
         BrushLightingValue.SelectedIndex = unresolved ? -1 : values[0] == true ? 1 : 0;
         BrushLightingMixedHint.Text = invalid
-            ? "Invalid lighting attribute · choose 0 or 1 to replace it on selected brushes."
-            : "Mixed values · choose 0 or 1 to apply to all selected brushes.";
+            ? "Invalid lighting attribute - choose 0 or 1 to replace it on selected brushes."
+            : "Mixed values - choose 0 or 1 to apply to all selected brushes.";
         BrushLightingMixedHint.IsVisible = unresolved;
     }
 
@@ -554,7 +554,7 @@ public partial class SelectionInspector : UserControl
 
     private static string EntityListLabel(MapEntity entity, int index) =>
         $"{index}: {(entity.ClassName == "fx_origin" ? Describe(entity) : entity.ClassName)}" +
-        (entity.Properties.TryGetValue("targetname", out string? name) ? $" · {name}" : "");
+        (entity.Properties.TryGetValue("targetname", out string? name) ? $" - {name}" : "");
 
     private static string SelectionSummary(EditorSession session)
     {
@@ -572,22 +572,22 @@ public partial class SelectionInspector : UserControl
         {
             "brush" => "brushes", "patch" => "patches", "entity" => "entities", "vertex" => "vertices", _ => group.Key + "s"
         })));
-        return $"{selection.Count} selected · {counts}\nActive: {Describe(selection.Active, session)}";
+        return $"{selection.Count} selected - {counts}\nActive: {Describe(selection.Active, session)}";
     }
 
     private static string Describe(object? selected, EditorSession? session = null) => selected switch
     {
         MapBrush brush when session is not null => DescribeBrush(brush, session),
-        MapTerrain terrain => $"{(terrain.IsCurve ? "Curve" : "Terrain")} · {terrain.Width} × {terrain.Height} {(terrain.IsCurve ? "controls" : "vertices")}\n{terrain.Material}",
+        MapTerrain terrain => $"{(terrain.IsCurve ? "Curve" : "Terrain")} - {terrain.Width} × {terrain.Height} {(terrain.IsCurve ? "controls" : "vertices")}\n{terrain.Material}",
         MapEntity entity when entity.ClassName == "fx_origin" &&
                               entity.Properties.GetValueOrDefault("is_sound") == "1" =>
-            $"Sound · {entity.Properties.GetValueOrDefault("soundalias", "unassigned")}",
+            $"Sound - {entity.Properties.GetValueOrDefault("soundalias", "unassigned")}",
         MapEntity entity when entity.ClassName == "fx_origin" =>
-            $"FX · {entity.Properties.GetValueOrDefault("fx", "unassigned")}",
-        MapEntity entity => $"Entity · {entity.ClassName}",
-        BrushFaceSelection face => $"Brush face {face.Brush.Faces.IndexOf(face.Face) + 1} · {face.Face.Material}",
-        BrushVertexSelection vertex => FormattableString.Invariant($"Brush vertex · {vertex.Position.X:G6} / {vertex.Position.Y:G6} / {vertex.Position.Z:G6}"),
-        TerrainVertexSelection vertex => $"Terrain vertex {vertex.Index} · {vertex.Terrain.Material}",
+            $"FX - {entity.Properties.GetValueOrDefault("fx", "unassigned")}",
+        MapEntity entity => $"Entity - {entity.ClassName}",
+        BrushFaceSelection face => $"Brush face {face.Brush.Faces.IndexOf(face.Face) + 1} - {face.Face.Material}",
+        BrushVertexSelection vertex => FormattableString.Invariant($"Brush vertex - {vertex.Position.X:G6} / {vertex.Position.Y:G6} / {vertex.Position.Z:G6}"),
+        TerrainVertexSelection vertex => $"Terrain vertex {vertex.Index} - {vertex.Terrain.Material}",
         _ => "No selection"
     };
 
@@ -599,9 +599,9 @@ public partial class SelectionInspector : UserControl
         string identity = "Brush";
         if (name is not null && (portal || brush.Faces.All(face => face.Material == name)) &&
             MaterialSource.IsEditorOnlyMaterial(name, session.Scene.ResolveMaterial?.Invoke(name)))
-            identity = $"{MaterialSource.ToolLabel(name)} · {name}";
-        if (owner is not null && owner.ClassName != "worldspawn") identity = $"{owner.ClassName} · {identity}";
-        return $"{identity} · {brush.Faces.Count} planes";
+            identity = $"{MaterialSource.ToolLabel(name)} - {name}";
+        if (owner is not null && owner.ClassName != "worldspawn") identity = $"{owner.ClassName} - {identity}";
+        return $"{identity} - {brush.Faces.Count} planes";
     }
 
     private TextBox[] BoundsBoxes() => [MinX, MinY, MinZ, SizeX, SizeY, SizeZ];

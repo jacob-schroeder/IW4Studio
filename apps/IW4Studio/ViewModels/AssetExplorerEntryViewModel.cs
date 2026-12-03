@@ -131,8 +131,8 @@ public sealed class AssetExplorerEntryViewModel
     public string ToolTipText { get; }
 
     public string Detail => string.IsNullOrEmpty(ProviderZone)
-        ? $"{OwnershipBadge} · {AccessBadge}"
-        : $"{OwnershipBadge} · {ProviderZone}";
+        ? $"{OwnershipBadge} - {AccessBadge}"
+        : $"{OwnershipBadge} - {ProviderZone}";
 
     public string Icon => Origin switch
     {
@@ -173,12 +173,12 @@ public sealed class AssetExplorerEntryViewModel
         WorkspaceAssetOrigin.TargetOwnedDefinition => "AUTHORED BASELINE",
         WorkspaceAssetOrigin.TargetResolvedReference => string.IsNullOrEmpty(providerZone)
             ? "DEPENDENCY CONTENT"
-            : $"RESOLVED · {providerZone}",
+            : $"RESOLVED - {providerZone}",
         WorkspaceAssetOrigin.TargetUnresolvedReference => "UNRESOLVED CONTENT",
         WorkspaceAssetOrigin.DependencyOnly when entry.IsReferencePlaceholder => "UNRESOLVED CONTENT",
         WorkspaceAssetOrigin.DependencyOnly => string.IsNullOrEmpty(providerZone)
             ? "DEPENDENCY CONTENT"
-            : $"DEPENDENCY · {providerZone}",
+            : $"DEPENDENCY - {providerZone}",
         WorkspaceAssetOrigin.NullRow or WorkspaceAssetOrigin.OpaqueRow => "STRUCTURAL ONLY",
         _ => throw new InvalidDataException($"Unknown catalog origin '{entry.Origin}'.")
     };
@@ -188,5 +188,5 @@ public sealed class AssetExplorerEntryViewModel
         string access,
         string resolution,
         string editor) =>
-        $"{ownership} · {access}. {resolution}. {editor}.";
+        $"{ownership} - {access}. {resolution}. {editor}.";
 }

@@ -38,7 +38,7 @@ public partial class DecalInspector : UserControl
         bool selectedFaces = faceCount > 0 && faceCount == session.Selection.Count;
         DecalInstructions.IsVisible = selectedFaces;
         DecalFields.IsVisible = selectedFaces;
-        DecalMaterialText.Text = !selectedFaces ? $"Select brush faces in Face mode · {faceCount} selected." :
+        DecalMaterialText.Text = !selectedFaces ? $"Select brush faces in Face mode - {faceCount} selected." :
             supported ? $"Decal material: {session.Material}" : "Choose a material with supported alpha blending in the browser.";
         ProjectButton.IsEnabled = supported && selectedFaces;
     }

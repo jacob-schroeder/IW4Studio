@@ -66,7 +66,7 @@ public sealed partial class FxLayerEditorWindow : Window
         {
             IReadOnlyList<FxSourceLayer> layers = _document.Layers;
             LayerList.ItemsSource = layers.Select(layer =>
-                $"{layer.Index + 1:00}  {layer.Type}\n{layer.Group} · {layer.Timing}\n{layer.Material}").ToArray();
+                $"{layer.Index + 1:00}  {layer.Type}\n{layer.Group} - {layer.Timing}\n{layer.Material}").ToArray();
             _selectedIndex = layers.Count == 0 ? -1 : Math.Clamp(selectIndex ?? _selectedIndex, 0, layers.Count - 1);
             LayerList.SelectedIndex = _selectedIndex;
             RefreshHeader();
@@ -109,7 +109,7 @@ public sealed partial class FxLayerEditorWindow : Window
         }
         Inspector.Children.Add(new TextBlock
         {
-            Text = $"{layer.Type} · {layer.Group}", FontSize = 17,
+            Text = $"{layer.Type} - {layer.Group}", FontSize = 17,
             FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap
         });
         if (!editable)
@@ -255,7 +255,7 @@ public sealed partial class FxLayerEditorWindow : Window
         {
             int selection = _selectedIndex;
             LayerList.ItemsSource = _document.Layers.Select(layer =>
-                $"{layer.Index + 1:00}  {layer.Type}\n{layer.Group} · {layer.Timing}\n{layer.Material}").ToArray();
+                $"{layer.Index + 1:00}  {layer.Type}\n{layer.Group} - {layer.Timing}\n{layer.Material}").ToArray();
             LayerList.SelectedIndex = selection;
         }
         finally { _refreshing = false; }

@@ -260,7 +260,7 @@ internal static partial class MenuInspectorProjection
         }.Count(binding => binding.Handlers is not null);
 
         int keys = value.KeyHandlers.Handlers.Length;
-        return $"{eventSets} event{(eventSets == 1 ? string.Empty : "s")} · " +
+        return $"{eventSets} event{(eventSets == 1 ? string.Empty : "s")} - " +
             $"{keys} key{(keys == 1 ? string.Empty : "s")}";
     }
 }

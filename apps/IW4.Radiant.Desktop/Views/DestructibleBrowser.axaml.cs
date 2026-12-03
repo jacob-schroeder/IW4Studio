@@ -208,7 +208,7 @@ public partial class DestructibleBrowser : UserControl
         PresetList.SelectedItem = visible.FirstOrDefault(item => item.Preset == preferred) ?? visible.FirstOrDefault();
         int ready = _thumbnails.Count(item => item.IsReady);
         CatalogSummary.Text = _checkingAssets ? "Checking preset assets…" :
-            $"{visible.Length} families shown · {ready} of {_thumbnails.Count} presets ready";
+            $"{visible.Length} families shown - {ready} of {_thumbnails.Count} presets ready";
         EmptyState.IsVisible = visible.Length == 0;
         EmptyState.Text = _checkingAssets ? "Preparing destructible previews…" :
             filter.Length > 0 || category is not null ? "No destructibles match these filters." :
@@ -261,6 +261,6 @@ internal sealed record DestructibleThumbnail(DestructiblePreset Preset, Bitmap? 
     string ReadinessLabel, bool HasIssues = false, bool IsReady = false, bool PreviewUnavailable = false)
 {
     public string Name => Preset.Family ?? Preset.Name;
-    public string VariantLabel => $"{Preset.Variant ?? Preset.Name} · {ReadinessLabel}";
+    public string VariantLabel => $"{Preset.Variant ?? Preset.Name} - {ReadinessLabel}";
     public string Description => Preset.Description;
 }

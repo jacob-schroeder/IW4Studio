@@ -126,7 +126,7 @@ internal static class XAnimMapReferences
                 .ThenBy(group => group.Key.Rule, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(group => group.Key.Model ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                 .Select(group => (
-                    $"{group.Key.Map} · {group.Key.Rule} · {group.Value} placement{(group.Value == 1 ? "" : "s")}",
+                    $"{group.Key.Map} - {group.Key.Rule} - {group.Value} placement{(group.Value == 1 ? "" : "s")}",
                     group.Key.Model))
                 .ToArray(),
             StringComparer.OrdinalIgnoreCase);
@@ -138,7 +138,7 @@ internal static class XAnimMapReferences
             if (!references.TryGetValue(registration.Animation, out IReadOnlyList<(string Source, string? Model)>? existing))
                 existing = [];
             references[registration.Animation] = [.. existing,
-                ($"{registration.Script} · anim_prop_models", registration.Model)];
+                ($"{registration.Script} - anim_prop_models", registration.Model)];
         }
         return references;
 

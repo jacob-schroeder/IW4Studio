@@ -186,8 +186,8 @@ public partial class FactionsWindow : Window
             name.Contains("shotgun", StringComparison.Ordinal) ? "Shotgun" :
             name.Contains("smg", StringComparison.Ordinal) ? "SMG" :
             name.Contains("lmg", StringComparison.Ordinal) ? "Machine gunner" : "Riot shield";
-        return name.EndsWith("_b", StringComparison.Ordinal) ? role + " · 2" :
-            name.EndsWith("_c", StringComparison.Ordinal) ? role + " · 3" : role + " · 1";
+        return name.EndsWith("_b", StringComparison.Ordinal) ? role + " - 2" :
+            name.EndsWith("_c", StringComparison.Ordinal) ? role + " - 3" : role + " - 1";
     }
 
     private void Search_Changed(object? sender, TextChangedEventArgs e)
@@ -216,8 +216,8 @@ public partial class FactionsWindow : Window
         bool editable = EditableVariant;
         FactionAppearance? replacement = ActiveReplacement;
         bool custom = replacement?.CustomAssetFolder is not null;
-        Summary.Text = $"Allies · {AlliesFaction.SelectedItem}{(SelectedFaction(AlliesFaction).Id == MapFactionAuthoring.UsArmy && _alliesAssaultA is not null ? " · Assault 1 replaced" : "")}" +
-            $"     Axis · {AxisFaction.SelectedItem}{(SelectedFaction(AxisFaction).Id == MapFactionAuthoring.UsArmy && _axisAssaultA is not null ? " · Assault 1 replaced" : "")}";
+        Summary.Text = $"Allies - {AlliesFaction.SelectedItem}{(SelectedFaction(AlliesFaction).Id == MapFactionAuthoring.UsArmy && _alliesAssaultA is not null ? " - Assault 1 replaced" : "")}" +
+            $"     Axis - {AxisFaction.SelectedItem}{(SelectedFaction(AxisFaction).Id == MapFactionAuthoring.UsArmy && _axisAssaultA is not null ? " - Assault 1 replaced" : "")}";
         ReplaceAppearance.IsVisible = editable && !custom;
         RestoreStock.IsVisible = editable && replacement is not null;
         ReviewImportAdvice.IsVisible = editable && custom;
@@ -225,18 +225,18 @@ public partial class FactionsWindow : Window
         BlenderImportPanel.IsVisible = editable && (ActiveEditing || custom);
         ReplaceAppearance.Content = replacement is null ? "Replace appearance" : "Edit replacement";
         ReplacementStatus.Text = !editable
-            ? "Only Rangers · Assault · 1 can be replaced in this version. Other models are available for preview."
+            ? "Only Rangers - Assault - 1 can be replaced in this version. Other models are available for preview."
             : custom
-                ? $"{(_axis ? "Axis" : "Allies")} · Assault · 1 uses an imported body and matching hands. Head included."
+                ? $"{(_axis ? "Axis" : "Allies")} - Assault - 1 uses an imported body and matching hands. Head included."
             : replacement is null
                 ? "This team slot uses its stock body, random heads, and view hands."
-                : $"{(_axis ? "Axis" : "Allies")} · Assault · 1 has a replacement. Apply saves it to the map.";
-        PreviewSubtitle.Text = editable && custom ? "Imported full body · head included" : editable && replacement is not null
+                : $"{(_axis ? "Axis" : "Allies")} - Assault - 1 has a replacement. Apply saves it to the map.";
+        PreviewSubtitle.Text = editable && custom ? "Imported full body - head included" : editable && replacement is not null
             ? replacement.Head is null
-                ? "Team slot replacement · one stock random head shown"
-                : "Team slot replacement · default pose"
-            : editable && ActiveEditing ? "Team slot draft · one stock random head shown"
-            : "Appearance preview · default pose";
+                ? "Team slot replacement - one stock random head shown"
+                : "Team slot replacement - default pose"
+            : editable && ActiveEditing ? "Team slot draft - one stock random head shown"
+            : "Appearance preview - default pose";
         UpdatePreviewPartControls();
         if (!editable || !ActiveEditing || custom) return;
         FactionAppearance current = replacement ?? RangersAssaultAppearance.StockA;
@@ -272,7 +272,7 @@ public partial class FactionsWindow : Window
         }
         ReplacementPartPreview.Text = hands
             ? RangersAssaultAppearance.ViewHands.Single(choice => choice.Model == appearance.ViewHands).Label
-            : appearance.Head is null ? "Stock random heads · showing one" :
+            : appearance.Head is null ? "Stock random heads - showing one" :
                 RangersAssaultAppearance.Heads.Single(choice => choice.Model == appearance.Head).Label;
     }
 
@@ -377,8 +377,8 @@ public partial class FactionsWindow : Window
                 Path.Combine(MapFactionAuthoring.GetCharacterAssetsDirectory(_mapFilePath ??
                     throw new InvalidOperationException("Save the map before previewing imported appearances.")), folder);
             bool hands = HandsPreview.IsChecked == true;
-            PreviewTitle.Text = hands ? $"{ActiveFaction.Name} · View hands" :
-                !replacementPreview ? model.Label : $"{model.Label} · Replacement";
+            PreviewTitle.Text = hands ? $"{ActiveFaction.Name} - View hands" :
+                !replacementPreview ? model.Label : $"{model.Label} - Replacement";
             if (hands && handModel is null) throw new InvalidOperationException("No viewhands are available for this faction.");
             float yaw = _yaw, pitch = _pitch, zoom = _zoom;
             Vector2 pan = _pan;
@@ -392,7 +392,7 @@ public partial class FactionsWindow : Window
             PreviewImage.Source = frame.Bitmap;
             _bitmap?.Dispose();
             _bitmap = frame.Bitmap;
-            PreviewGeometry.Text = $"{frame.Triangles:N0} triangles · {frame.Vertices:N0} vertices";
+            PreviewGeometry.Text = $"{frame.Triangles:N0} triangles - {frame.Vertices:N0} vertices";
             PreviewMessage.Text = "";
         }
         catch (Exception exception) when (FileOperationErrors.IsExpected(exception))

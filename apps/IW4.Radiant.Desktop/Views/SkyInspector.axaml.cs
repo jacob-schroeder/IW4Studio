@@ -75,7 +75,7 @@ public partial class SkyInspector : UserControl
             ChooseBrowserButton.IsEnabled = _preview is not null;
             bool hasGeometry = SkyEditing.EnclosureBounds(session) is not null;
             CreateEnclosureButton.IsEnabled = _preview is not null && hasGeometry;
-            EnclosureInfo.Text = hasGeometry ? $"Six walls · thickness {session.GridSize:G6} world units" :
+            EnclosureInfo.Text = hasGeometry ? $"Six walls - thickness {session.GridSize:G6} world units" :
                 "Select brush or terrain geometry to enclose.";
             var available = skies.Select(material => material.Name).ToHashSet(StringComparer.Ordinal);
             var used = session.Document.World.Brushes.SelectMany(brush => brush.Faces)
@@ -92,7 +92,7 @@ public partial class SkyInspector : UserControl
                     Tag = sky.Name,
                     Content = new TextBlock
                     {
-                        Text = $"{sky.Name}\n{sky.Faces} {(sky.Faces == 1 ? "face" : "faces")}" + (sky.Available ? "" : " · Unavailable"),
+                        Text = $"{sky.Name}\n{sky.Faces} {(sky.Faces == 1 ? "face" : "faces")}" + (sky.Available ? "" : " - Unavailable"),
                         TextWrapping = TextWrapping.Wrap
                     }
                 }).ToArray();
@@ -116,7 +116,7 @@ public partial class SkyInspector : UserControl
         ReleaseImages();
         _previewSource = source;
         SkyError.IsVisible = false;
-        PreviewInfo.Text = source is null ? "Choose a sky to preview." : "Sky cube · +X face";
+        PreviewInfo.Text = source is null ? "Choose a sky to preview." : "Sky cube - +X face";
         if (source is null) return;
         try
         {

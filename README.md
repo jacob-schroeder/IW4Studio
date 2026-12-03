@@ -2,7 +2,7 @@
 
 The main multiplayer menu from `ui_mp.ff`, open in IW4 Studio 1.2.98.
 
-**[Download IW4 Studio](https://github.com/jacob-schroeder/IW4Studio/releases?q=iw4studio)** · Windows x64 · Apple Silicon · Linux x64
+**[Download IW4 Studio](https://github.com/jacob-schroeder/IW4Studio/releases?q=iw4studio)** - Windows x64 - Apple Silicon - Linux x64
 
 <table>
   <tr>
@@ -44,7 +44,7 @@ The main multiplayer menu from `ui_mp.ff`, open in IW4 Studio 1.2.98.
 ## What would you like to change?
 
 <details>
-<summary><strong>Change a menu label</strong> · Localize</summary>
+<summary><strong>Change a menu label</strong> - Localize</summary>
 
 1. Open a copy of a PS3 fastfile that contains localized text.
 2. Select an editable string in the **Localize** table, replace its value, and choose **Apply changes**.
@@ -53,7 +53,7 @@ The main multiplayer menu from `ui_mp.ff`, open in IW4 Studio 1.2.98.
 </details>
 
 <details>
-<summary><strong>Replace a menu graphic</strong> · Image</summary>
+<summary><strong>Replace a menu graphic</strong> - Image</summary>
 
 1. Open an editable **Image** asset and choose **Export PNG**.
 2. Edit the PNG, choose **Replace image…** in Studio, and review the preview.
@@ -62,7 +62,7 @@ The main multiplayer menu from `ui_mp.ff`, open in IW4 Studio 1.2.98.
 </details>
 
 <details>
-<summary><strong>Edit an existing GSC script</strong> · RawFile</summary>
+<summary><strong>Edit an existing GSC script</strong> - RawFile</summary>
 
 1. Open a fastfile that contains an editable `.gsc` **RawFile**.
 2. Open the script, change its source, and apply the edit.
@@ -98,11 +98,11 @@ Some images depend on data outside the open fastfile. Keep its companion files a
 
 - **SVDDENDEVTH** and **primetime43** contributed resources and assistance with `.self` files.
 - **Red-EyeX32** and **aerosoul94** contributed reverse engineering documentation. [CoD Research](https://codresearch.dev/)
-- **mo** and **Laupetin** contributed OpenAssetTools. [mo’s fork](https://github.com/michaeloliverx/OpenAssetTools/) · [OpenAssetTools](https://github.com/Laupetin/OpenAssetTools)
+- **mo** and **Laupetin** contributed OpenAssetTools. [mo’s fork](https://github.com/michaeloliverx/OpenAssetTools/) - [OpenAssetTools](https://github.com/Laupetin/OpenAssetTools)
 - **SwagSoftware** created [KisakCOD](https://github.com/SwagSoftware/KisakCOD).
 - **EpikIzCool** helped with mapping and resources. **Fixed Username** contributed testing and ideas.
 - **Infinity Ward** created the original COD4 SDK.
 
-[PS3 binaries](https://github.com/jacob-schroeder/IW4-Binaries) · [IW4 Custom Maps](https://github.com/jacob-schroeder/IW4-Custom-Maps) · [Community mod catalog](https://forums.iw4studio.org/catalog)
+[PS3 binaries](https://github.com/jacob-schroeder/IW4-Binaries) - [IW4 Custom Maps](https://github.com/jacob-schroeder/IW4-Custom-Maps) - [Community mod catalog](https://forums.iw4studio.org/catalog)
 
 </details>

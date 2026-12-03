@@ -112,7 +112,7 @@ public sealed partial class WeaponEditorView : UserControl
                 scene,
                 selectedLodIndex,
                 scene?.Name ?? "Weapon assembly unavailable",
-                $"View model / camo · {viewModel.SelectedCamo?.ToString() ?? "Default / index 00"}",
+                $"View model / camo - {viewModel.SelectedCamo?.ToString() ?? "Default / index 00"}",
                 isMaterialAnimationEnabled);
             window.Show(owner);
         }

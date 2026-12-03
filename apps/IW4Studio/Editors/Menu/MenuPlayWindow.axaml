@@ -5,7 +5,7 @@
         xmlns:menuVm="using:IW4.Studio.Desktop.ViewModels.Menu"
         x:Class="IW4.Studio.Desktop.Editors.Menu.MenuPlayWindow"
         x:DataType="menuVm:MenuPlaySessionViewModel"
-        Title="Menu Play · IW4 Studio"
+        Title="Menu Play - IW4 Studio"
         Width="1120"
         Height="650"
         MinWidth="740"
@@ -242,7 +242,7 @@
             BorderBrush="{DynamicResource StudioBorderBrush}"
             BorderThickness="0,1,0,0">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
-        <TextBlock Text="↑ ↓ Navigate  ·  Enter Select  ·  Esc Back  ·  X Square  ·  Y Triangle"
+        <TextBlock Text="↑ ↓ Navigate  -  Enter Select  -  Esc Back  -  X Square  -  Y Triangle"
                    FontSize="11"
                    TextWrapping="Wrap"
                    Foreground="{DynamicResource StudioTextMutedBrush}" />

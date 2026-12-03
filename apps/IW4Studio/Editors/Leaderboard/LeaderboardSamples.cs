@@ -71,7 +71,7 @@ internal static class LeaderboardSamples
 
     internal static string History(LbColumnDef c) =>
         c.StatName is { } key && ByKey.TryGetValue(key, out var stat)
-            ? string.Join("  ·  ", Results(stat, 0).Select(v => Format(c, v)))
+            ? string.Join("  -  ", Results(stat, 0).Select(v => Format(c, v)))
             : string.IsNullOrEmpty(c.StatName) ? "No source stat" : "No sample results for this stat";
 
     private static double[] Results(Stat stat, int player)

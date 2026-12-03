@@ -120,7 +120,7 @@
                       <TextBlock Text="{Binding Origin}"
                                  FontSize="11"
                                  Foreground="{DynamicResource StudioTextMutedBrush}" />
-                      <TextBlock Grid.Column="1" Text="·"
+                      <TextBlock Grid.Column="1" Text="-"
                                  IsVisible="{Binding HasProviderZone}"
                                  FontSize="11"
                                  Foreground="{DynamicResource StudioTextSubtleBrush}" />

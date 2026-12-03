@@ -35,7 +35,7 @@
           <StackPanel VerticalAlignment="Center" Spacing="2">
             <TextBlock Text="{Binding PreviewHeading}" FontSize="13" FontWeight="SemiBold"
                        TextTrimming="CharacterEllipsis" Foreground="{DynamicResource StudioTextBrush}" />
-            <TextBlock Text="1280 × 720 · PS3 safe area" FontSize="10"
+            <TextBlock Text="1280 × 720 - PS3 safe area" FontSize="10"
                        TextTrimming="CharacterEllipsis" Foreground="{DynamicResource StudioTextMutedBrush}" />
           </StackPanel>
           <ComboBox Grid.Column="1" MinWidth="118" VerticalAlignment="Center"
@@ -76,7 +76,7 @@
                   Background="{DynamicResource StudioSurfaceBrush}"
                   BorderBrush="{DynamicResource StudioBorderBrush}"
                   BorderThickness="1">
-            <TextBlock Text="Drag to move · use handles to resize · Esc cancels"
+            <TextBlock Text="Drag to move - use handles to resize - Esc cancels"
                        FontSize="11"
                        Foreground="{DynamicResource StudioTextMutedBrush}" />
           </Border>
@@ -354,7 +354,7 @@
                                     VerticalAlignment="Center"
                                     Spacing="1">
                           <TextBlock IsVisible="{Binding HasPendingValue}"
-                                     Text="Pending · Enter to apply"
+                                     Text="Pending - Enter to apply"
                                      TextWrapping="Wrap"
                                      FontSize="11"
                                      Foreground="{DynamicResource StudioAccentSecondaryForegroundBrush}" />

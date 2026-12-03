@@ -59,30 +59,30 @@ internal static class MenuPreviewInteractionResultFormatter
             MenuDebugDecisionTraceEntry decision =>
                 $"#{value.Sequence:N0} {decision.BranchKind}: " +
                 $"{(decision.IsSelected is null ? decision.Status : decision.IsSelected)} " +
-                $"· {value.HandlerPath}",
+                $"- {value.HandlerPath}",
             MenuDebugLocalVariableTraceEntry local =>
                 $"#{value.Sequence:N0} Local {local.Name}: " +
                 $"{FormatValue(local.PreviousValue)} → {FormatValue(local.Value)} " +
                 $"({local.Status}, {(local.IsApplied ? "applied" : "not applied")}) " +
-                $"· {value.HandlerPath}",
+                $"- {value.HandlerPath}",
             MenuDebugItemColorTraceEntry color =>
                 $"#{value.Sequence:N0} {FormatItemColorChange(color)} " +
-                $"· {value.HandlerPath}",
+                $"- {value.HandlerPath}",
             MenuDebugDvarTraceEntry dvar =>
-                $"#{value.Sequence:N0} {FormatDvarChange(dvar)} · {value.HandlerPath}",
+                $"#{value.Sequence:N0} {FormatDvarChange(dvar)} - {value.HandlerPath}",
             MenuDebugQueuedProfileLayout layout =>
                 $"#{value.Sequence:N0} Queued controller layout {layout.Layout} ({value.HandlerPath})",
             MenuDebugQueuedScriptTraceEntry =>
-                $"#{value.Sequence:N0} Command awaiting game runtime · " +
+                $"#{value.Sequence:N0} Command awaiting game runtime - " +
                 value.HandlerPath,
             MenuDebugFocusTraceEntry focus =>
                 $"#{value.Sequence:N0} Focus: " +
                 $"{FormatNode(focus.PreviousItemId)} → {FormatNode(focus.ItemId)} " +
-                $"· {value.HandlerPath}",
+                $"- {value.HandlerPath}",
             MenuDebugDiagnosticTraceEntry diagnostic =>
                 $"#{value.Sequence:N0} {diagnostic.Kind} {diagnostic.Code}: " +
-                $"{diagnostic.Message} · {value.HandlerPath}",
-            _ => $"#{value.Sequence:N0} {value.GetType().Name} · " +
+                $"{diagnostic.Message} - {value.HandlerPath}",
+            _ => $"#{value.Sequence:N0} {value.GetType().Name} - " +
                 value.HandlerPath
         };
 

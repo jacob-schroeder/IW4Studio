@@ -179,7 +179,7 @@ public partial class PrefabBrowser : UserControl
                 });
                 if (request != _previewRequest) return;
                 Preview.Show(document);
-                PreviewText.Text = $"{document.Brushes.Count()} brushes · {document.Terrains.Count()} patches · {document.Entities.Count - 1} entities";
+                PreviewText.Text = $"{document.Brushes.Count()} brushes - {document.Terrains.Count()} patches - {document.Entities.Count - 1} entities";
                 PlaceButton.IsEnabled = AddToBrushButton.IsEnabled = true;
             }
             catch (Exception exception) when (FileOperationErrors.IsExpected(exception))

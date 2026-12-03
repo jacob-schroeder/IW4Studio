@@ -524,10 +524,10 @@ public sealed partial class CharacterEditorView : UserControl, IEditorTextNaviga
             if (hasScene && !_showHands && _viewModel is { HeadAlias.Length: > 0 } viewModel &&
                 ReferenceEquals(preview.Scene, viewModel.BodyScene))
             {
-                label += " · head preview unavailable";
+                label += " - head preview unavailable";
             }
             if (materialsUnavailable)
-                label += " · authored materials unavailable";
+                label += " - authored materials unavailable";
 
             AssemblyPreviewHint.Text = label;
         }

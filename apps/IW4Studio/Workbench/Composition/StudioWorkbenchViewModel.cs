@@ -116,7 +116,8 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                     assetReferencePicker,
                     workspace,
                     OpenPhysPreset,
-                    OpenAssetReference);
+                    OpenAssetReference,
+                    ImportBlenderModelAsync);
             editorViewRegistry.Register(new FontViewFactory(
                 menuMaterialResolver));
             editorViewRegistry.Register(new MenuEditorViewFactory(
@@ -1229,6 +1230,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             ConsoleOutput.Append(ConsoleOutputLevel.Warning, "Asset Pool",
                 $"The workspace has no loaded {type} definition for '{name}'.");
     }
+
+    private Task ImportBlenderModelAsync(Window owner) =>
+        ImportBlenderModelDialogWindow.ShowImportAsync(owner, FastFileAssets);
 
     private void OpenPhysPreset(PhysPresetAsset preset)
     {

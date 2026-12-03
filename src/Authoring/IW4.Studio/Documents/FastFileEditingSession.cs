@@ -29,6 +29,7 @@ namespace IW4.Studio.Documents;
 public sealed partial class FastFileEditingSession : IDisposable
 {
     private readonly object _gate = new();
+    private bool _requiresDependencyRootOrder;
     private LinkAssetPool? _targetBaseAssetsValue;
     private LinkAssetPool? _authoredAssetsValue;
     private LinkAssetPool? _detachedEdits;
@@ -1207,7 +1208,7 @@ public sealed partial class FastFileEditingSession : IDisposable
         {
             ThrowIfDisposedCore();
             Workspace.ThrowIfDisposed();
-            if (_hasPackageImport)
+            if (_requiresDependencyRootOrder)
                 return _revision with { LinkRequest = ZoneLinker.ProjectDependencyRootOrder(_revision.LinkRequest) };
             LinkAssetPool? authored = _authoredAssetsValue ?? _detachedEdits;
             if (authored is null)
@@ -2190,16 +2191,48 @@ public sealed partial class FastFileEditingSession : IDisposable
             ThrowIfDisposedCore();
             if (RequireDraft(identity).Entry.AssetType != expectedType)
                 return [];
-            if (!_compiledAuxiliaryProviders.TryGetValue(
+            var available = _compiledAuxiliaryProviders.TryGetValue(
                     identity,
-                    out Dictionary<AssetKey, IW4.Game.Assets.BaseAsset>? owned))
-            {
-                return [];
-            }
+                    out Dictionary<AssetKey, IW4.Game.Assets.BaseAsset>? owned)
+                ? new Dictionary<AssetKey, IW4.Game.Assets.BaseAsset>(owned)
+                : new Dictionary<AssetKey, IW4.Game.Assets.BaseAsset>();
+            Dictionary<AssetKey, WorkspaceAssetCatalogEntry> currentRows =
+                expectedType == XAssetType.XModel
+                    ? Document.Rows.Where(row =>
+                            row.TargetRowIdentity is { } rowIdentity &&
+                            rowIdentity != identity &&
+                            row.Origin == WorkspaceAssetOrigin.TargetOwnedDefinition &&
+                            row.Access == WorkspaceAssetAccess.Editable &&
+                            row.AssetType is (XAssetType.XModelSurfs or XAssetType.Material or
+                                XAssetType.Image or XAssetType.Techset or XAssetType.VertexShader or
+                                XAssetType.PixelShader) &&
+                            (row.ContentSource == WorkspaceAssetContentSource.TargetAuthoredBaseline ||
+                             _drafts.TryGetValue(rowIdentity, out DraftState? rowDraft) &&
+                             rowDraft.IsChanged))
+                        .ToDictionary(row => new AssetKey(
+                            CanonicalAssetFamily.FromSerializedType(row.AssetType),
+                            row.NormalizedName ?? throw new InvalidDataException(
+                                "An authored preview provider has no asset name.")))
+                    : [];
+            if (currentRows.Count == 0 && available.Count == 0) return [];
             IW4.Game.Assets.BaseAsset current =
                 RequireDraft(identity).CreateCurrentDefinition();
-            return Array.AsReadOnly(ReferencedAuxiliaryKeys(current, owned)
-                .Select(key => owned[key])
+            IW4.Game.Assets.BaseAsset? ResolvePreviewProvider(AssetKey key)
+            {
+                if (currentRows.TryGetValue(key, out WorkspaceAssetCatalogEntry? row))
+                {
+                    IW4.Game.Assets.BaseAsset definition = CurrentDefinitionForEntry(row);
+                    available[key] = definition;
+                    return definition;
+                }
+                return available.TryGetValue(key, out IW4.Game.Assets.BaseAsset? provider)
+                    ? provider : null;
+            }
+            AssetKey[] keys = expectedType == XAssetType.XModel
+                ? ReferencedProviderKeys(current, ResolvePreviewProvider, traverseUnresolved: true)
+                : ReferencedAuxiliaryKeys(current, available);
+            return Array.AsReadOnly(keys
+                .Select(key => available[key])
                 .ToArray());
         }
     }
@@ -2389,24 +2422,36 @@ public sealed partial class FastFileEditingSession : IDisposable
 
     private static AssetKey[] ReferencedAuxiliaryKeys(
         IW4.Game.Assets.BaseAsset? definition,
-        IReadOnlyDictionary<AssetKey, IW4.Game.Assets.BaseAsset> ownedProviders)
+        IReadOnlyDictionary<AssetKey, IW4.Game.Assets.BaseAsset> ownedProviders) =>
+        ReferencedProviderKeys(definition, key =>
+            ownedProviders.TryGetValue(key, out IW4.Game.Assets.BaseAsset? provider)
+                ? provider : null,
+            traverseUnresolved: false);
+
+    private static AssetKey[] ReferencedProviderKeys(
+        IW4.Game.Assets.BaseAsset? definition,
+        Func<AssetKey, IW4.Game.Assets.BaseAsset?> resolve,
+        bool traverseUnresolved)
     {
         if (definition is null)
             return [];
         var referenced = new HashSet<AssetKey>();
+        var visited = new HashSet<AssetKey>();
         var pending = new Queue<IW4.Game.Assets.BaseAsset>();
         EnqueueDependencies(definition);
         while (pending.TryDequeue(out IW4.Game.Assets.BaseAsset? dependency))
         {
             AssetKey key = AssetKey.FromDefinition(dependency);
-            if (!ownedProviders.TryGetValue(
-                    key,
-                    out IW4.Game.Assets.BaseAsset? ownedProvider) ||
-                !referenced.Add(key))
-            {
+            if (!visited.Add(key))
                 continue;
+            IW4.Game.Assets.BaseAsset? provider = resolve(key);
+            if (provider is not null)
+            {
+                referenced.Add(key);
+                EnqueueDependencies(provider);
             }
-            EnqueueDependencies(ownedProvider);
+            else if (traverseUnresolved)
+                EnqueueDependencies(dependency);
         }
         return referenced.ToArray();
 
@@ -2634,7 +2679,7 @@ public sealed partial class FastFileEditingSession : IDisposable
         IEnumerable<AssetKey>? publishedProviderKeys = null,
         LinkAssetPool? targetProviderAssets = null,
         AssetKey? allowedChangedLoadedSoundProviderKey = null,
-        bool validatePackageOrder = false)
+        bool validateRootOrder = false)
     {
         ArgumentNullException.ThrowIfNull(authoredAssets);
         var maskedTargetBaseProviderKeys = new HashSet<AssetKey>(
@@ -2671,7 +2716,7 @@ public sealed partial class FastFileEditingSession : IDisposable
             previous.LanguageMask,
             previous.SelectedLanguageMask,
             previous.ScriptStrings);
-        if (validatePackageOrder)
+        if (validateRootOrder)
             _ = ZoneLinker.ProjectDependencyRootOrder(request);
         var revision = new FastFileSaveRevision(
             checked(_revision.Revision + 1),
@@ -2681,6 +2726,7 @@ public sealed partial class FastFileEditingSession : IDisposable
         _targetBaseAssets = targetProviderAssets;
         _maskedTargetBaseProviderKeys = maskedTargetBaseProviderKeys;
         _revision = revision;
+        _requiresDependencyRootOrder |= validateRootOrder;
     }
 
     private void PublishDefinitionCore(DraftState state, object candidate)

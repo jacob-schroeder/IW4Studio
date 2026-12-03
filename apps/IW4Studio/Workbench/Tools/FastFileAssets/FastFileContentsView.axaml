@@ -145,10 +145,11 @@
             <Button Classes="contentsAction" IsVisible="{Binding IsThisFastFileScope}">
               <Button.Flyout>
                 <MenuFlyout>
-                  <MenuItem Header="Import Asset…" Click="ImportAssetMenuItem_Click" />
-                  <MenuItem Header="Import RawFile folder…" Click="ImportRawFileFolderMenuItem_Click" />
-                  <MenuItem Header="Import .d3dbsp…" Click="ImportD3dbspMenuItem_Click" />
-                  <MenuItem Header="Import Package…" Click="ImportPackageMenuItem_Click" />
+                  <MenuItem Header="Asset" Click="ImportAssetMenuItem_Click" />
+                  <MenuItem Header="XModel (.glb)" Click="ImportBlenderModelMenuItem_Click" />
+                  <MenuItem Header="Rawfile folder" Click="ImportRawFileFolderMenuItem_Click" />
+                  <MenuItem Header=".d3dbsp" Click="ImportD3dbspMenuItem_Click" />
+                  <MenuItem Header="Package" Click="ImportPackageMenuItem_Click" />
                 </MenuFlyout>
               </Button.Flyout>
               <StackPanel Orientation="Horizontal" Spacing="4">

@@ -28,37 +28,36 @@ public sealed class XModelLodDraft
     public bool IsImported => ImportedDocument is not null;
     internal XModelLodDraft Clone() => new(SlotIndex, Distance, BaselineLod, ImportedDocument is null ? null : Freeze(ImportedDocument), ImportSource, MaterialMappings);
 
-    internal static XModelExportDocument Freeze(XModelExportDocument document) => new(
-        Array.AsReadOnly(document.Bones.Select(b => new XModelExportBone(b.Name, b.ParentIndex, b.GlobalOffset, b.GlobalRotation)).ToArray()),
-        Array.AsReadOnly(document.Vertices.Select(v => new XModelExportVertex(v.Position, Array.AsReadOnly(v.Weights.Select(w => new XModelExportBoneWeight(w.BoneIndex, w.Weight)).ToArray()))).ToArray()),
-        Array.AsReadOnly(document.Triangles.Select(t => new XModelExportTriangle(t.ObjectIndex, t.MaterialIndex, Copy(t.First), Copy(t.Second), Copy(t.Third))).ToArray()),
-        Array.AsReadOnly(document.Objects.Select(o => new XModelExportObject(o.SurfaceIdentity)).ToArray()),
-        Array.AsReadOnly(document.Materials.Select(m => new XModelExportMaterial(m.Name, m.ColorMapPath)
+    internal static XModelExportDocument Freeze(XModelExportDocument document)
+    {
+        var images = new Dictionary<XModelImportImage, XModelImportImage>(ReferenceEqualityComparer.Instance);
+        XModelImportImage? FreezeImage(XModelImportImage? source)
         {
-            ImportMaterial = m.ImportMaterial is null
-                ? null
-                : new XModelImportMaterial(
-                    m.ImportMaterial.BaseColorFactor,
-                    m.ImportMaterial.BaseColorImage is null
-                        ? null
-                        : new XModelImportImage(
-                            m.ImportMaterial.BaseColorImage.Width,
-                            m.ImportMaterial.BaseColorImage.Height,
-                            Array.AsReadOnly(m.ImportMaterial.BaseColorImage.RgbaBytes.ToArray())),
-                    m.ImportMaterial.NormalImage is null
-                        ? null
-                        : new XModelImportImage(
-                            m.ImportMaterial.NormalImage.Width,
-                            m.ImportMaterial.NormalImage.Height,
-                            Array.AsReadOnly(m.ImportMaterial.NormalImage.RgbaBytes.ToArray())),
-                    m.ImportMaterial.NormalScale,
-                    m.ImportMaterial.DoubleSided,
-                    m.ImportMaterial.AlphaMode,
-                    m.ImportMaterial.AlphaCutoff,
-                    Array.AsReadOnly(m.ImportMaterial.Warnings.ToArray()))
-        }).ToArray()));
+            if (source is null) return null;
+            if (images.TryGetValue(source, out var frozen)) return frozen;
+            frozen = source with { RgbaBytes = Array.AsReadOnly(source.RgbaBytes.ToArray()) };
+            images.Add(source, frozen);
+            return frozen;
+        }
 
-    private static XModelExportCorner Copy(XModelExportCorner c) => new(c.VertexIndex, c.Normal, c.Color, c.Uv0);
+        return document with
+        {
+            Bones = Array.AsReadOnly(document.Bones.ToArray()),
+            Vertices = Array.AsReadOnly(document.Vertices.Select(v => v with { Weights = Array.AsReadOnly(v.Weights.ToArray()) }).ToArray()),
+            Triangles = Array.AsReadOnly(document.Triangles.ToArray()),
+            Objects = Array.AsReadOnly(document.Objects.ToArray()),
+            Materials = Array.AsReadOnly(document.Materials.Select(m => m with
+            {
+                ImportMaterial = m.ImportMaterial is { } material ? material with
+                {
+                    BaseColorImage = FreezeImage(material.BaseColorImage),
+                    NormalImage = FreezeImage(material.NormalImage),
+                    MetallicRoughnessImage = FreezeImage(material.MetallicRoughnessImage),
+                    Warnings = Array.AsReadOnly(material.Warnings.ToArray())
+                } : null
+            }).ToArray())
+        };
+    }
 }
 
 internal static class XModelLodAssemblyValidator

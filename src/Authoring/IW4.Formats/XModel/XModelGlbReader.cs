@@ -27,7 +27,7 @@ public static class XModelGlbReader
         Func<string, ReadOnlyMemory<byte>, XModelImportImage>? imageDecoder,
         out XModelExportDocument? document,
         out IReadOnlyList<string> blockers) =>
-        TryRead(input, rigidModelReplacement: false, imageDecoder, out document, out blockers);
+        TryRead(input, rigidModelReplacement: false, newModel: false, imageDecoder, out document, out blockers);
 
     /// <summary>
     /// Reads ordinary static Blender geometry for complete-model replacement.
@@ -39,11 +39,20 @@ public static class XModelGlbReader
         Func<string, ReadOnlyMemory<byte>, XModelImportImage>? imageDecoder,
         out XModelExportDocument? document,
         out IReadOnlyList<string> blockers) =>
-        TryRead(input, rigidModelReplacement: true, imageDecoder, out document, out blockers);
+        TryRead(input, rigidModelReplacement: true, newModel: false, imageDecoder, out document, out blockers);
+
+    /// <summary>Reads a skinned model or static prop while retaining its source UVs.</summary>
+    public static bool TryReadNewModel(
+        Stream input,
+        Func<string, ReadOnlyMemory<byte>, XModelImportImage>? imageDecoder,
+        out XModelExportDocument? document,
+        out IReadOnlyList<string> blockers) =>
+        TryRead(input, rigidModelReplacement: true, newModel: true, imageDecoder, out document, out blockers);
 
     private static bool TryRead(
         Stream input,
         bool rigidModelReplacement,
+        bool newModel,
         Func<string, ReadOnlyMemory<byte>, XModelImportImage>? imageDecoder,
         out XModelExportDocument? document,
         out IReadOnlyList<string> blockers)
@@ -58,7 +67,10 @@ public static class XModelGlbReader
             byte[] bytes = ReadSource(input);
             (JsonDocument json, ReadOnlyMemory<byte> binary) = ReadContainer(bytes);
             using (json)
-                document = new Reader(json.RootElement, binary, imageDecoder).Read(rigidModelReplacement);
+            {
+                var reader = new Reader(json.RootElement, binary, imageDecoder, newModel);
+                document = reader.Read(rigidModelReplacement) with { SourceAnimationCount = reader.AnimationCount };
+            }
             blockers = [];
             return true;
         }
@@ -136,16 +148,24 @@ public static class XModelGlbReader
         private readonly int[] _parents;
         private readonly HashSet<int> _reachableNodes;
         private readonly Func<string, ReadOnlyMemory<byte>, XModelImportImage>? _imageDecoder;
+        private readonly Dictionary<int, XModelImportImage> _decodedImages = new();
         private readonly bool _isBlenderExport;
+        private readonly bool _hasNativeWinding;
+        private readonly bool _newModel;
+        internal int AnimationCount { get; }
 
         internal Reader(
             JsonElement root,
             ReadOnlyMemory<byte> binary,
-            Func<string, ReadOnlyMemory<byte>, XModelImportImage>? imageDecoder)
+            Func<string, ReadOnlyMemory<byte>, XModelImportImage>? imageDecoder,
+            bool newModel)
         {
             _root = root;
             RequireObject(root, "GLB root");
-            RejectExtensionsAndAnimation(root);
+            RejectUnsupportedExtensions(root);
+            AnimationCount = Elements(root, "animations", required: false).Length;
+            if (AnimationCount != 0 && !newModel)
+                throw new InvalidDataException("Turn off Animations in Blender’s glTF export options to replace XModel LOD geometry.");
             ValidateAsset(root);
             _accessors = new AccessorReader(root, binary);
             _nodes = Elements(root, "nodes", required: true);
@@ -154,10 +174,14 @@ public static class XModelGlbReader
             _parents = BuildParents(_nodes);
             _reachableNodes = ResolveSceneNodes(root, _nodes);
             _imageDecoder = imageDecoder;
+            _newModel = newModel;
             JsonElement asset = root.GetProperty("asset");
             _isBlenderExport = asset.TryGetProperty("generator", out JsonElement generator) &&
                 generator.ValueKind == JsonValueKind.String &&
                 (generator.GetString()?.Contains("Blender", StringComparison.OrdinalIgnoreCase) ?? false);
+            _hasNativeWinding = asset.TryGetProperty("generator", out generator) &&
+                generator.ValueKind == JsonValueKind.String &&
+                generator.GetString() == "IW4 Studio XModel GLB Export";
         }
 
         internal XModelExportDocument Read(bool rigidModelReplacement)
@@ -177,7 +201,7 @@ public static class XModelGlbReader
                 vertices,
                 triangles,
                 objects,
-                materials);
+                materials) { HasNativeGlbWinding = _hasNativeWinding };
         }
 
         private XModelExportDocument ReadUnskinnedRigidModel()
@@ -198,7 +222,7 @@ public static class XModelGlbReader
                 vertices,
                 triangles,
                 objects,
-                materials);
+                materials) { HasNativeGlbWinding = _hasNativeWinding };
         }
 
         private (int SkinIndex, int[] JointNodes) ResolveSkin()
@@ -322,8 +346,9 @@ public static class XModelGlbReader
                 bool bakeNodeTransforms = false)
         {
             JsonElement[] meshes = Elements(_root, "meshes", required: true);
-            JsonElement[] sourceMaterials = Elements(_root, "materials", required: !bakeNodeTransforms);
-            if (meshes.Length == 0 || !bakeNodeTransforms && sourceMaterials.Length == 0)
+            bool requireMaterials = !bakeNodeTransforms && !_newModel;
+            JsonElement[] sourceMaterials = Elements(_root, "materials", required: requireMaterials);
+            if (meshes.Length == 0 || requireMaterials && sourceMaterials.Length == 0)
                 throw new InvalidDataException("GLB XModel import requires meshes and materials.");
 
             var vertices = new List<XModelExportVertex>();
@@ -413,7 +438,7 @@ public static class XModelGlbReader
                 ? StrictInt(materialProperty, "primitive material")
                 : -1;
             if (sourceMaterial < -1 || sourceMaterial >= sourceMaterials.Length ||
-                !rigidModelReplacement && sourceMaterial < 0)
+                !rigidModelReplacement && !_newModel && sourceMaterial < 0)
                 throw new InvalidDataException("A GLB primitive has no valid material.");
             if (!materialMap.TryGetValue(sourceMaterial, out int materialIndex))
             {
@@ -439,8 +464,13 @@ public static class XModelGlbReader
             if (!primitive.TryGetProperty("attributes", out JsonElement attributes) || attributes.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("A GLB primitive has no attribute table.");
             AccessorView positions = Attribute(attributes, "POSITION", "VEC3");
-            AccessorView normals = Attribute(attributes, "NORMAL", "VEC3");
-            AccessorView uvs = Attribute(attributes, "TEXCOORD_0", "VEC2");
+            AccessorView? normals = _newModel && !attributes.TryGetProperty("NORMAL", out _)
+                ? null : Attribute(attributes, "NORMAL", "VEC3");
+            AccessorView? uvs = _newModel && !attributes.TryGetProperty("TEXCOORD_0", out _)
+                ? null : Attribute(attributes, "TEXCOORD_0", "VEC2");
+            if (uvs is null && materials[materialIndex].ImportMaterial is { } material &&
+                (material.BaseColorImage is not null || material.NormalImage is not null || material.MetallicRoughnessImage is not null))
+                throw new InvalidDataException($"Material '{materials[materialIndex].Name}' uses a texture. Export its first UV map from Blender.");
             AccessorView? joints = rigidModelReplacement ? null : Attribute(attributes, "JOINTS_0", "VEC4");
             AccessorView? weights = rigidModelReplacement ? null : Attribute(attributes, "WEIGHTS_0", "VEC4");
             AccessorView? colors = attributes.TryGetProperty("COLOR_0", out JsonElement colorAccessor)
@@ -448,15 +478,15 @@ public static class XModelGlbReader
                 : null;
             if (colors is not null && colors.Type is not ("VEC3" or "VEC4"))
                 throw new InvalidDataException("GLB COLOR_0 must be VEC3 or VEC4.");
-            if (positions.ComponentType != 5126 || normals.ComponentType != 5126)
+            if (positions.ComponentType != 5126 || normals is { ComponentType: not 5126 })
                 throw new InvalidDataException("GLB POSITION and NORMAL must use float components.");
-            if (!uvs.HasFloatOrNormalizedUnsignedComponents ||
+            if (uvs is { HasFloatOrNormalizedUnsignedComponents: false } ||
                 weights is not null && !weights.HasFloatOrNormalizedUnsignedComponents ||
                 joints is not null && (joints.ComponentType is not (5121 or 5123) || joints.Normalized) ||
                 colors is not null && !colors.HasFloatOrNormalizedUnsignedComponents)
                 throw new InvalidDataException("GLB UV, color, joint, or weight accessor encoding is not supported for XModel import.");
             int count = positions.Count;
-            if (count == 0 || normals.Count != count || uvs.Count != count ||
+            if (count == 0 || normals is not null && normals.Count != count || uvs is not null && uvs.Count != count ||
                 joints is not null && joints.Count != count || weights is not null && weights.Count != count ||
                 colors is not null && colors.Count != count)
                 throw new InvalidDataException("GLB primitive attribute counts do not match.");
@@ -534,14 +564,18 @@ public static class XModelGlbReader
 
             XModelExportCorner Corner(int sourceIndex)
             {
-                Vector3 sourceNormal = normals.ReadVector3(sourceIndex);
-                if (rigidModelReplacement)
-                    sourceNormal = Vector3.TransformNormal(sourceNormal, normalTransform);
-                Vector3 normal = ConvertVector(sourceNormal);
-                if (!IsFinite(normal) || normal.LengthSquared() < 0.000001f)
-                    throw new InvalidDataException("A GLB primitive contains a zero-length or non-finite normal.");
-                normal = Vector3.Normalize(normal);
-                Vector2 uv = uvs.ReadVector2(sourceIndex);
+                Vector3 normal = default;
+                if (normals is not null)
+                {
+                    Vector3 sourceNormal = normals.ReadVector3(sourceIndex);
+                    if (rigidModelReplacement)
+                        sourceNormal = Vector3.TransformNormal(sourceNormal, normalTransform);
+                    normal = ConvertVector(sourceNormal);
+                    if (!IsFinite(normal) || normal.LengthSquared() < 0.000001f)
+                        throw new InvalidDataException("A GLB primitive contains a zero-length or non-finite normal.");
+                    normal = Vector3.Normalize(normal);
+                }
+                Vector2 uv = uvs?.ReadVector2(sourceIndex) ?? Vector2.Zero;
                 Vector4 vertexColor = colors is null
                     ? Vector4.One
                     : colors.Type == "VEC3"
@@ -567,11 +601,20 @@ public static class XModelGlbReader
                 if (first.VertexIndex == second.VertexIndex || first.VertexIndex == third.VertexIndex ||
                     second.VertexIndex == third.VertexIndex || Vector3.Cross(b - a, c - a).LengthSquared() <= 0.000000000001f)
                 {
-                    if (rigidModelReplacement)
+                    if (rigidModelReplacement || _newModel)
                         continue;
                     throw new InvalidDataException("A GLB primitive contains a degenerate triangle.");
                 }
-                if (rigidModelReplacement && IsUvDegenerate(first.Uv0, second.Uv0, third.Uv0))
+                if (normals is null)
+                {
+                    Vector3 face = Vector3.Normalize(Vector3.Cross(b - a, c - a));
+                    if (_hasNativeWinding) face = -face;
+                    first = first with { Normal = face };
+                    second = second with { Normal = face };
+                    third = third with { Normal = face };
+                }
+                if (rigidModelReplacement && !_newModel &&
+                    IsUvDegenerate(first.Uv0, second.Uv0, third.Uv0))
                 {
                     Vector3 faceNormal = Vector3.Cross(b - a, c - a);
                     Vector3 magnitude = Vector3.Abs(faceNormal);
@@ -611,7 +654,8 @@ public static class XModelGlbReader
             }
             string name = IsValidName(extrasName)
                 ? extrasName!
-                : String(material, "name", required: true);
+                : _newModel && !material.TryGetProperty("name", out _)
+                    ? $"material_{index}" : String(material, "name", required: true);
             if (!IsValidName(name) || colorPath.Any(char.IsControl))
                 throw new InvalidDataException($"GLB material {index} has an invalid IW4 material identity.");
             return new XModelExportMaterial(name, colorPath)
@@ -626,8 +670,7 @@ public static class XModelGlbReader
             var warnings = new List<string>();
             if (_isBlenderExport)
             {
-                warnings.Add(
-                    "Procedural Blender nodes and arbitrary Principled BSDF graphs are not represented by this import; only GLB base color, tangent normal, and compatible alpha behavior are authored.");
+                warnings.Add("Bake any procedural Blender materials to textures before exporting.");
             }
             if (material.TryGetProperty("extensions", out JsonElement extensions))
             {
@@ -636,8 +679,7 @@ public static class XModelGlbReader
                 {
                     if (extension.NameEquals(MaterialsSpecularExtension))
                     {
-                        warnings.Add(
-                            "KHR_materials_specular properties are not imported; the selected IW4 template retains its specular behavior.");
+                        warnings.Add("The KHR_materials_specular extension is ignored.");
                         continue;
                     }
 
@@ -646,6 +688,9 @@ public static class XModelGlbReader
                 }
             }
             XModelImportImage? baseColorImage = null;
+            XModelImportImage? metallicRoughnessImage = null;
+            float? metallicFactor = null;
+            float? roughnessFactor = null;
             if (material.TryGetProperty("pbrMetallicRoughness", out JsonElement pbr))
             {
                 RequireObject(pbr, $"material {index} pbrMetallicRoughness");
@@ -655,12 +700,17 @@ public static class XModelGlbReader
                         index,
                         "base-color",
                         warnings);
-                if (pbr.TryGetProperty("metallicFactor", out _))
-                    warnings.Add("Metallic factor is not imported; the selected IW4 template retains its shader behavior.");
-                if (pbr.TryGetProperty("roughnessFactor", out _))
-                    warnings.Add("Roughness factor is not imported; the selected IW4 template retains its shader behavior.");
-                if (pbr.TryGetProperty("metallicRoughnessTexture", out _))
-                    warnings.Add("Metallic/roughness textures are not imported.");
+                if (_newModel)
+                {
+                    metallicFactor = ReadUnitFactor(pbr, "metallicFactor", index);
+                    roughnessFactor = ReadUnitFactor(pbr, "roughnessFactor", index);
+                    if (pbr.TryGetProperty("metallicRoughnessTexture", out JsonElement packed))
+                        metallicRoughnessImage = ReadTextureImage(packed, index, "metallic/roughness", warnings);
+                }
+                else if (pbr.TryGetProperty("metallicFactor", out _) ||
+                         pbr.TryGetProperty("roughnessFactor", out _) ||
+                         pbr.TryGetProperty("metallicRoughnessTexture", out _))
+                    warnings.Add("LOD replacement keeps the selected IW4 template’s specular settings. Import as a new model to convert metallic and roughness.");
             }
             XModelImportImage? normalImage = null;
             float normalScale = 1f;
@@ -721,7 +771,12 @@ public static class XModelGlbReader
                 doubleSided,
                 alphaMode,
                 alphaCutoff,
-                Array.AsReadOnly(warnings.Distinct(StringComparer.Ordinal).ToArray()));
+                Array.AsReadOnly(warnings.Distinct(StringComparer.Ordinal).ToArray()))
+            {
+                MetallicFactor = metallicFactor,
+                RoughnessFactor = roughnessFactor,
+                MetallicRoughnessImage = metallicRoughnessImage
+            };
         }
 
         private XModelImportImage ReadTextureImage(
@@ -746,6 +801,8 @@ public static class XModelGlbReader
             if (texture.TryGetProperty("sampler", out _))
                 warnings.Add("GLB sampler state is not imported; the selected IW4 template sampler is retained.");
             int imageIndex = Integer(texture, "source", required: true);
+            if (_decodedImages.TryGetValue(imageIndex, out XModelImportImage? cached))
+                return cached;
             JsonElement[] images = Elements(_root, "images", required: true);
             if (imageIndex < 0 || imageIndex >= images.Length)
                 throw new InvalidDataException($"GLB texture {textureIndex} references an invalid image.");
@@ -765,7 +822,18 @@ public static class XModelGlbReader
             int expected = checked(decoded.Width * decoded.Height * 4);
             if (decoded.Width <= 0 || decoded.Height <= 0 || decoded.RgbaBytes.Count != expected)
                 throw new InvalidDataException($"The decoded GLB {usage} image has an invalid RGBA8 layout.");
+            _decodedImages.Add(imageIndex, decoded);
             return decoded;
+        }
+
+        private static float? ReadUnitFactor(JsonElement pbr, string name, int materialIndex)
+        {
+            if (!pbr.TryGetProperty(name, out JsonElement property))
+                return null;
+            if (property.ValueKind != JsonValueKind.Number || !property.TryGetSingle(out float factor) ||
+                !float.IsFinite(factor) || factor is < 0f or > 1f)
+                throw new InvalidDataException($"GLB material {materialIndex} {name} must be within [0, 1].");
+            return factor;
         }
 
         private static Vector4 ReadBaseColorFactor(JsonElement material, int index)
@@ -882,7 +950,7 @@ public static class XModelGlbReader
                 throw new InvalidDataException("Only glTF asset version 2.0 is supported.");
         }
 
-        private static void RejectExtensionsAndAnimation(JsonElement root)
+        private static void RejectUnsupportedExtensions(JsonElement root)
         {
             string[] unsupportedRequired = Elements(root, "extensionsRequired", required: false)
                 .Select((value, index) => StrictString(value, $"extensionsRequired[{index}]"))
@@ -903,8 +971,6 @@ public static class XModelGlbReader
                 throw new InvalidDataException(
                     $"glTF extensions are not supported for XModel import: {string.Join(", ", unsupportedUsed)}.");
             }
-            if (Elements(root, "animations", required: false).Length != 0)
-                throw new InvalidDataException("GLB animations cannot be imported as static XModel LOD geometry.");
         }
 
         private static bool ApproximatelyIdentity(Matrix4x4 value)

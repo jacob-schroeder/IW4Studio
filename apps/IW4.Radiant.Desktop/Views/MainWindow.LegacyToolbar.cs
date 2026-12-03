@@ -183,7 +183,7 @@ public partial class MainWindow
         AxisLockSummary.IsVisible = _session.AxisLock != AxisLock.None;
         AxisLockSummary.Text = $"Locked: {_session.AxisLock}";
         VisibilityPicker.Content = _session.Visibility.ExcludedKinds != EditorFilter.None || _session.Visibility.IsActive
-            ? "Visibility · filtered" : "Visibility";
+            ? "Visibility - filtered" : "Visibility";
         SetVisibilityCheck("Brushes", BrushesVisibleMenu, BrushesVisibleToolbar, QuickBrushes);
         SetVisibilityCheck("Patches", PatchesVisibleMenu, PatchesVisibleToolbar, QuickPatches);
         SetVisibilityCheck("Models", ModelsVisibleMenu, ModelsVisibleToolbar, QuickModels);

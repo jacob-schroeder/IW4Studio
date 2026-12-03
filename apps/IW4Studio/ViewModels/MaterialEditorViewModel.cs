@@ -100,7 +100,7 @@ public sealed class MaterialEditorViewModel
         SelectedImage?.Name ?? "<unresolved>";
 
     public string SelectedTextureText => _previewPlan.SelectedTexture is { } selected
-        ? $"{FormatIdentifier(selected.Role.ToString())} · row {selected.TextureTableOrdinal:N0}"
+        ? $"{FormatIdentifier(selected.Role.ToString())} - row {selected.TextureTableOrdinal:N0}"
         : "No preview texture";
 
     public string ImageDimensionsText => SelectedImage is { } image
@@ -108,7 +108,7 @@ public sealed class MaterialEditorViewModel
         : "Unavailable";
 
     public string ImageFormatText => SelectedImage is { } image
-        ? $"{image.FormatEncoding.BaseFormat} · " +
+        ? $"{image.FormatEncoding.BaseFormat} - " +
           (image.FormatEncoding.IsLinear ? "linear" : "swizzled")
         : "Unavailable";
 
@@ -859,7 +859,7 @@ public sealed class MaterialEditorViewModel
             Preview = new Bitmap(stream);
             PreviewMessage = string.IsNullOrWhiteSpace(_previewSummary)
                 ? selected.DisplayName
-                : $"{_previewSummary} · {selected.DisplayName}";
+                : $"{_previewSummary} - {selected.DisplayName}";
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -958,9 +958,9 @@ public sealed class MaterialEditorViewModel
                         levels,
                         isCube,
                         isVolume),
-                    $"{role} · {image.Name ?? "<unnamed image>"} · " +
-                    $"{shape} · {levels.Count:N0} " +
-                    $"{(levels.Count == 1 ? "mip" : "mips")} · " +
+                    $"{role} - {image.Name ?? "<unnamed image>"} - " +
+                    $"{shape} - {levels.Count:N0} " +
+                    $"{(levels.Count == 1 ? "mip" : "mips")} - " +
                     $"{chainStatus}",
                     details);
             }
@@ -998,12 +998,12 @@ public sealed class MaterialEditorViewModel
                     0,
                     preview.Width,
                     preview.Height,
-                    $"Available level · {preview.Width:N0} × {preview.Height:N0}",
+                    $"Available level - {preview.Width:N0} × {preview.Height:N0}",
                     preview.GetPngBytesCopy());
                 return new MaterialPreviewLoadResult(
                     Array.AsReadOnly([available]),
                     null,
-                    $"{role} · {preview.Name} · available level only",
+                    $"{role} - {preview.Name} - available level only",
                     string.Join(
                         Environment.NewLine,
                         new[]
@@ -1130,8 +1130,8 @@ public sealed class MaterialEditorViewModel
                     mipLevel,
                     sheetWidth,
                     sheetHeight,
-                    $"Mip {mipLevel:N0} · {level.Width:N0} × " +
-                    $"{level.Height:N0} per face · 3 × 2 cube sheet " +
+                    $"Mip {mipLevel:N0} - {level.Width:N0} × " +
+                    $"{level.Height:N0} per face - 3 × 2 cube sheet " +
                     "(faces 0–5)",
                     PngWriter.WriteRgba(sheetWidth, sheetHeight, sheet));
             }
@@ -1155,8 +1155,8 @@ public sealed class MaterialEditorViewModel
                     mipLevel,
                     sheetWidth,
                     sheetHeight,
-                    $"Mip {mipLevel:N0} · {level.Width:N0} × " +
-                    $"{level.Height:N0} × {level.Depth:N0} · " +
+                    $"Mip {mipLevel:N0} - {level.Width:N0} × " +
+                    $"{level.Height:N0} × {level.Depth:N0} - " +
                     $"{columnCount:N0} × {rowCount:N0} slice sheet",
                     PngWriter.WriteRgba(sheetWidth, sheetHeight, sheet));
             }
@@ -1172,7 +1172,7 @@ public sealed class MaterialEditorViewModel
                 mipLevel,
                 level.Width,
                 level.Height,
-                $"Mip {mipLevel:N0} · {level.Width:N0} × {level.Height:N0}",
+                $"Mip {mipLevel:N0} - {level.Width:N0} × {level.Height:N0}",
                 PngWriter.WriteRgba(
                     level.Width,
                     level.Height,

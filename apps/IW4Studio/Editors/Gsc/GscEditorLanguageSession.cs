@@ -520,7 +520,7 @@ internal sealed class GscEditorLanguageSession
         new(
             builtIn.DisplaySignature,
             $"Argument {activeParameter + 1}; native registry parameter " +
-            $"metadata is unavailable · Handler: {builtIn.NativeHandler}");
+            $"metadata is unavailable - Handler: {builtIn.NativeHandler}");
 
     private static Iw4GscBuiltInDefinition[] FindBuiltIns(
         GscWorkspaceSnapshot snapshot,
