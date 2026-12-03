@@ -1,5 +1,21 @@
 using MapConverter.CommandLine;
+using MapConverter.Game.IW4;
 using MapConverter.Game.IW4.Xbox.Conversion;
+
+if (args is ["build-map-catalog", string manifest, string output])
+{
+    try
+    {
+        MapCatalogCompiler.Build(manifest, output);
+        return 0;
+    }
+    catch (Exception exception) when (exception is IOException or InvalidDataException or
+        ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
+    {
+        Console.Error.WriteLine($"error: {exception.Message}");
+        return 1;
+    }
+}
 
 if (args is ["to-xbox360", string source, string imageTable, string destination])
 {
