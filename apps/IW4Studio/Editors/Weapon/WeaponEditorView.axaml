@@ -357,7 +357,7 @@
                               IsEnabled="{Binding CanFindModelTags}"
                               IsChecked="{Binding ShowBoneTags, Mode=TwoWay}"
                               ToolTip.Tip="Show model tags">
-                  <Grid Classes="iconTextRow" ColumnDefinitions="Auto,5,Auto">
+                  <Grid ColumnDefinitions="Auto,5,Auto">
                     <materialIcons:MaterialIcon Kind="TagSearchOutline" Width="15" Height="15" />
                     <TextBlock Grid.Column="2" Text="Tags" FontSize="9" />
                   </Grid>
@@ -367,7 +367,7 @@
                         IsEnabled="{Binding CanOpenCamoEditor}"
                         Click="ToggleCamoEditorButton_Click"
                         ToolTip.Tip="{Binding CamoEditorAvailabilityText}">
-                  <Grid Classes="iconTextRow" ColumnDefinitions="Auto,5,Auto">
+                  <Grid ColumnDefinitions="Auto,5,Auto">
                     <materialIcons:MaterialIcon Kind="PaletteOutline" Width="15" Height="15" />
                     <TextBlock Grid.Column="2" Text="Customize camo" FontSize="9" />
                   </Grid>
@@ -457,7 +457,7 @@
                                 VerticalContentAlignment="Center"
                                 IsEnabled="{Binding CanChooseCamoImage}"
                                 Click="ChooseCamoImageButton_Click">
-                          <Grid Classes="iconTextRow" ColumnDefinitions="Auto,5,Auto">
+                          <Grid ColumnDefinitions="Auto,5,Auto">
                             <materialIcons:MaterialIcon Kind="ImageOutline" Width="14" Height="14" />
                             <TextBlock Grid.Column="2" Text="Choose PNG / JPEG…" FontSize="8" />
                           </Grid>
@@ -492,7 +492,7 @@
                       <ToggleButton Classes="ghost" MinHeight="28" Padding="8,4"
                                     VerticalContentAlignment="Center"
                                     IsChecked="{Binding IsCamoAnimationPaused, Mode=TwoWay}">
-                        <Grid Classes="iconTextRow" ColumnDefinitions="Auto,5,Auto">
+                        <Grid ColumnDefinitions="Auto,5,Auto">
                           <materialIcons:MaterialIcon Kind="PauseCircleOutline" Width="14" Height="14" />
                           <TextBlock Grid.Column="2" Text="{Binding CamoAnimationPauseText}" FontSize="8" />
                         </Grid>
@@ -500,7 +500,7 @@
                       <Button Classes="ghost" MinHeight="28" Padding="8,4"
                               VerticalContentAlignment="Center"
                               Click="ResetCamoAnimationButton_Click">
-                        <Grid Classes="iconTextRow" ColumnDefinitions="Auto,5,Auto">
+                        <Grid ColumnDefinitions="Auto,5,Auto">
                           <materialIcons:MaterialIcon Kind="Restart" Width="14" Height="14" />
                           <TextBlock Grid.Column="2" Text="Restart preview" FontSize="8" />
                         </Grid>

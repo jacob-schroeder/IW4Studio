@@ -170,8 +170,7 @@
                   IsVisible="{Binding ShowModelView}"
                   Click="FitButton_Click"
                   ToolTip.Tip="Fit the complete model in view">
-            <Grid Classes="iconTextRow"
-                  ColumnDefinitions="Auto,5,Auto">
+            <Grid ColumnDefinitions="Auto,5,Auto">
               <materialIcons:MaterialIcon Kind="FitToPageOutline"
                                           Width="15"
                                           Height="15" />

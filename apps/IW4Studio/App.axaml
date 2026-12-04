@@ -53,10 +53,10 @@
       <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
     </Style>
 
-    <!-- Align Inter's visual text baseline with centered vector icons in icon-and-label rows. -->
-    <Style Selector="Grid.iconTextRow > TextBlock">
+    <!-- Inter's lettering sits slightly above the center of its line box. -->
+    <Style Selector="Button :is(TextBlock), ToggleButton :is(TextBlock)">
       <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Margin" Value="0,1,0,0" />
+      <Setter Property="RenderTransform" Value="translateY(1px)" />
     </Style>
 
     <Style Selector="Button">

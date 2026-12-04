@@ -135,8 +135,7 @@
                 Classes="ghost"
                 Click="FitButton_Click"
                 ToolTip.Tip="Fit the complete weapon assembly in view">
-          <Grid Classes="iconTextRow"
-                ColumnDefinitions="Auto,5,Auto">
+          <Grid ColumnDefinitions="Auto,5,Auto">
             <materialIcons:MaterialIcon Kind="FitToPageOutline"
                                         Width="15"
                                         Height="15" />
