@@ -1012,11 +1012,7 @@ public static partial class D3dbspFastFileBuilder
                 throw new InvalidDataException("The point-light definition has no attenuation image.")).AsAuthoredDetached());
             newSources.Add(new LinkAssetProviderSource(diskLightDef).AsAuthoredDetached());
         }
-        foreach (BaseAsset nestedAsset in graph.NestedAssets)
-        {
-            newSources.Add(
-                new LinkAssetProviderSource(nestedAsset).AsAuthoredDetached());
-        }
+        newSources.AddRange(graph.NestedAssets.Select(DiskProvider));
         newSources.Add(
             new LinkAssetProviderSource(bootstrapStringTable).AsAuthoredDetached());
         foreach (var table in extraConfigStrings)
