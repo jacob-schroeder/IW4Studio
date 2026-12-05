@@ -5,8 +5,5 @@ public enum WeaponType
     Bullet = 0,
     Grenade = 1,
     Projectile = 2,
-    RiotShield = 3,
-    Gas = 4,
-    Bomb = 5,
-    Mine = 6
+    RiotShield = 3
 }

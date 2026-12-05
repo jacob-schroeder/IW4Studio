@@ -10,8 +10,10 @@ public sealed class GfxLightGrid
 {
     public const int SerializedSize = 0x38;
 
+    public static uint EncodeHasLightRegions(bool enabled) => enabled ? 0x01000000u : 0u;
+
     public uint HasLightRegionsRaw { get; init; }
-    public bool HasLightRegions => HasLightRegionsRaw != 0;
+    public bool HasLightRegions => (HasLightRegionsRaw & 0xFF000000u) != 0;
     public uint SunPrimaryLightIndex { get; init; }
     public IReadOnlyList<ushort> Mins { get; init; } = [];
     public IReadOnlyList<ushort> Maxs { get; init; } = [];

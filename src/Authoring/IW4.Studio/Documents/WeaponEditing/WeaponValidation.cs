@@ -131,7 +131,9 @@ internal static class WeaponValidation
             variant.AiVsPlayerAccuracyGraphKnotCount,
             definition.Accuracy.OriginalAiVsPlayerGraphKnots.Count);
 
-        Defined(issues, "weapon.definition.weaponType", definition.WeaponType);
+        if (!Enum.IsDefined(definition.WeaponType))
+            Warning(issues, "weapon.definition.weaponType",
+                $"Imported value {(int)definition.WeaponType} has no stock IW4 weapon type name.");
         Defined(issues, "weapon.definition.weaponClass", definition.WeaponClass);
         Defined(issues, "weapon.definition.penetrateType", definition.PenetrateType);
         Defined(issues, "weapon.definition.inventoryType", definition.InventoryType);

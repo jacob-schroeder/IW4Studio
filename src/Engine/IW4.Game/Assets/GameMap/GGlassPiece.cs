@@ -14,7 +14,10 @@ public sealed class GGlassPiece
     public ushort CollapseTime { get; init; }
     public int LastStateChangeTime { get; init; }
 
-    // 0x08..0x0B: packed impact direction and position.
-    public ushort PackedImpactDir { get; init; }
-    public ushort PackedImpactPos { get; init; }
+    // 0x08: 0xFF denotes no impact direction.
+    public byte ImpactDirection { get; init; }
+    // 0x09..0x0A: quantized pane-local coordinates, transmitted with six bits each.
+    public byte ImpactPositionX { get; init; }
+    public byte ImpactPositionY { get; init; }
+    public byte Reserved0B { get; init; }
 }

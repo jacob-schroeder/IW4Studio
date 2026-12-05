@@ -85,8 +85,11 @@ public static class D3dbspGlassCodec
             writer.Write(piece.DamageTaken);
             writer.Write(piece.CollapseTime);
             writer.Write(piece.LastStateChangeTime);
-            writer.Write(piece.PackedImpactDir);
-            writer.Write(piece.PackedImpactPos);
+            // This unversioned lump stores each pair of PS3 bytes as a little-endian ushort.
+            writer.Write(piece.ImpactPositionX);
+            writer.Write(piece.ImpactDirection);
+            writer.Write(piece.Reserved0B);
+            writer.Write(piece.ImpactPositionY);
         }
         foreach (GGlassName name in game.GlassNames)
         {
@@ -201,8 +204,11 @@ public static class D3dbspGlassCodec
                 gamePieces[index] = new GGlassPiece
                 {
                     DamageTaken = reader.ReadUInt16(), CollapseTime = reader.ReadUInt16(),
-                    LastStateChangeTime = reader.ReadInt32(), PackedImpactDir = reader.ReadUInt16(),
-                    PackedImpactPos = reader.ReadUInt16()
+                    LastStateChangeTime = reader.ReadInt32(),
+                    ImpactPositionX = reader.ReadByte(),
+                    ImpactDirection = reader.ReadByte(),
+                    Reserved0B = reader.ReadByte(),
+                    ImpactPositionY = reader.ReadByte()
                 };
             var gameNames = new GGlassName[gameNameCount];
             for (int index = 0; index < gameNames.Length; index++)

@@ -103,8 +103,10 @@ public sealed class GGlassDataLoader
                 DamageTaken = rowCursor.ReadUInt16(),
                 CollapseTime = rowCursor.ReadUInt16(),
                 LastStateChangeTime = rowCursor.ReadInt32(),
-                PackedImpactDir = rowCursor.ReadUInt16(),
-                PackedImpactPos = rowCursor.ReadUInt16()
+                ImpactDirection = rowCursor.ReadByte(),
+                ImpactPositionX = rowCursor.ReadByte(),
+                ImpactPositionY = rowCursor.ReadByte(),
+                Reserved0B = rowCursor.ReadByte()
             };
         }
 

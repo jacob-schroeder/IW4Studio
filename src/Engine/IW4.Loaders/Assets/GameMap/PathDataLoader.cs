@@ -289,10 +289,10 @@ public sealed class PathDataLoader
                 NodeNumber = linkCursor.ReadUInt16(),
                 DisconnectCount = linkCursor.ReadByte(),
                 NegotiationLink = linkCursor.ReadByte(),
+                Flags = linkCursor.ReadByte(),
                 BadPlaceCount0 = linkCursor.ReadByte(),
                 BadPlaceCount1 = linkCursor.ReadByte(),
-                BadPlaceCount2 = linkCursor.ReadByte(),
-                BadPlaceCount3 = linkCursor.ReadByte()
+                BadPlaceCount2 = linkCursor.ReadByte()
             };
         }
 

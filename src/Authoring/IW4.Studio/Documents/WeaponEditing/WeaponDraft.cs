@@ -121,6 +121,8 @@ public sealed partial class WeaponDraft
     {
         ArgumentNullException.ThrowIfNull(value);
         WeaponDef current = RequireDefinition();
+        if (!Enum.IsDefined(value.WeaponType) && value.WeaponType != current.WeaponType)
+            throw new ArgumentOutOfRangeException(nameof(value), "Weapon type is not supported for authoring.");
         EnsureDefinitionCollectionShapes(current, value);
         WeaponFiniteMutation.Ensure(current, value, nameof(value));
 

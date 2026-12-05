@@ -1168,7 +1168,6 @@ internal sealed class WeaponLinkPlan : AssetLinkPlan
             throw new InvalidDataException("Weapon.Definition.Overlay cannot be null.");
         WeaponProjectileFields projectile = definition.Projectile ??
             throw new InvalidDataException("Weapon.Definition.Projectile cannot be null.");
-        RequireDefined(definition.WeaponType, "Weapon.Definition.WeaponType");
         RequireDefined(definition.WeaponClass, "Weapon.Definition.WeaponClass");
         RequireDefined(definition.PenetrateType, "Weapon.Definition.PenetrateType");
         RequireDefined(definition.InventoryType, "Weapon.Definition.InventoryType");

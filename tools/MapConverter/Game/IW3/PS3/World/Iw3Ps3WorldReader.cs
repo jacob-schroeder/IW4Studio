@@ -440,9 +440,8 @@ internal static partial class Iw3Ps3FastFileCatalog
                     GfxLightGridColors.SerializedSize).ToArray());
             return new GfxLightGrid
             {
-                // IW3 stores a byte flag followed by three pad bytes; IW4
-                // serializes the boolean as an integer word.
-                HasLightRegionsRaw = _data[start] == 0 ? 0u : 1u,
+                // IW3 stores the flag at the start of the grid header.
+                HasLightRegionsRaw = GfxLightGrid.EncodeHasLightRegions(_data[start] != 0),
                 SunPrimaryLightIndex = U32(start + 4),
                 Mins = mins, Maxs = maxs,
                 RowAxis = (GfxLightGridHorizontalAxis)rowAxis,

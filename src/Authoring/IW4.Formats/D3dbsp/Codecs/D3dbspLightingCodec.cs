@@ -7,7 +7,6 @@ namespace IW4.Formats.Codecs.D3dbsp;
 
 internal static class D3dbspLightingCodec
 {
-    private const uint Ps3BooleanTrueRaw = 0x01000000;
     private const int LightGridHeaderSize = 20;
     private const int LightGridRowHeaderSize = 12;
     private const int LightRegionHullSize = 76;
@@ -76,7 +75,7 @@ internal static class D3dbspLightingCodec
         GfxLightGridColors[] colors = DecodeLightGridColors(colorPayload);
         var lightGrid = new GfxLightGrid
         {
-            HasLightRegionsRaw = hasLightRegions ? Ps3BooleanTrueRaw : 0u,
+            HasLightRegionsRaw = GfxLightGrid.EncodeHasLightRegions(hasLightRegions),
             SunPrimaryLightIndex = lastSunPrimaryLightIndex,
             Mins = mins,
             Maxs = maxs,

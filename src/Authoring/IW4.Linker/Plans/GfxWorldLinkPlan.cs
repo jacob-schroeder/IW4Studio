@@ -146,7 +146,7 @@ internal sealed class GfxWorldLinkPlan : AssetLinkPlan
             value.IndexBufferRaw != 0;
 
         static bool HasLightGridPayload(GfxLightGrid value) =>
-            value.HasLightRegions ||
+            value.HasLightRegionsRaw != 0 ||
             value.SunPrimaryLightIndex != 0 ||
             value.Mins.Any(item => item != 0) ||
             value.Maxs.Any(item => item != 0) ||

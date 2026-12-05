@@ -172,8 +172,10 @@ internal static class GameWorldGlassLinkStorage
             writer.WriteUInt16(piece.DamageTaken);
             writer.WriteUInt16(piece.CollapseTime);
             writer.WriteInt32(piece.LastStateChangeTime);
-            writer.WriteUInt16(piece.PackedImpactDir);
-            writer.WriteUInt16(piece.PackedImpactPos);
+            writer.WriteByte(piece.ImpactDirection);
+            writer.WriteByte(piece.ImpactPositionX);
+            writer.WriteByte(piece.ImpactPositionY);
+            writer.WriteByte(piece.Reserved0B);
         }
         return LinkStorageSymbol.SourceBytes(
             XFileBlockType.LARGE,

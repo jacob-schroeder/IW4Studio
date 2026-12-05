@@ -8,8 +8,8 @@ public sealed class PathLink
     public ushort NodeNumber { get; init; }
     public byte DisconnectCount { get; init; }
     public byte NegotiationLink { get; init; }
+    public byte Flags { get; init; }
     public byte BadPlaceCount0 { get; init; }
     public byte BadPlaceCount1 { get; init; }
     public byte BadPlaceCount2 { get; init; }
-    public byte BadPlaceCount3 { get; init; }
 }

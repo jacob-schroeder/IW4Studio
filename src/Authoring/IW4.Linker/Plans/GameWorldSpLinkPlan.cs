@@ -232,10 +232,10 @@ internal sealed class GameWorldSpLinkPlan : AssetLinkPlan
             writer.WriteUInt16(value.NodeNumber);
             writer.WriteByte(value.DisconnectCount);
             writer.WriteByte(value.NegotiationLink);
+            writer.WriteByte(value.Flags);
             writer.WriteByte(value.BadPlaceCount0);
             writer.WriteByte(value.BadPlaceCount1);
             writer.WriteByte(value.BadPlaceCount2);
-            writer.WriteByte(value.BadPlaceCount3);
         }
         return LinkStorageSymbol.SourceBytes(
             XFileBlockType.LARGE,
