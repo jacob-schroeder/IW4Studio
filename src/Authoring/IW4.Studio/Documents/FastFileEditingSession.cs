@@ -1208,9 +1208,15 @@ public sealed partial class FastFileEditingSession : IDisposable
         {
             ThrowIfDisposedCore();
             Workspace.ThrowIfDisposed();
-            if (_requiresDependencyRootOrder)
-                return _revision with { LinkRequest = ZoneLinker.ProjectDependencyRootOrder(_revision.LinkRequest) };
             LinkAssetPool? authored = _authoredAssetsValue ?? _detachedEdits;
+            // A registration can reference a later Menu even without a package import
+            // in this session. Reorder only the link snapshot to keep editor row IDs stable.
+            if (_requiresDependencyRootOrder ||
+                authored?.Providers.Any(provider => provider.SerializedType == XAssetType.MenuFile &&
+                    !provider.IsReferencePlaceholder) == true)
+            {
+                return _revision with { LinkRequest = ZoneLinker.ProjectDependencyRootOrder(_revision.LinkRequest) };
+            }
             if (authored is null)
                 return _revision;
             HashSet<AssetKey> authoredImpactFx = authored.Providers
