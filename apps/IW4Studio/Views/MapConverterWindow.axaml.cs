@@ -3,6 +3,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using MapConverter;
 using MapConverter.CommandLine;
+using MapConverter.Game.IW3.Rules;
 
 namespace IW4.Studio.Desktop.Views;
 
@@ -15,6 +16,7 @@ public sealed partial class MapConverterWindow : Window
     {
         InitializeComponent();
         Icon = AppIcon.Create();
+        SourceGamePicker.SelectionChanged += (_, _) => UpdatePlatformInputs();
         PlatformPicker.SelectionChanged += (_, _) => UpdatePlatformInputs();
         UpdatePlatformInputs();
     }
@@ -24,6 +26,13 @@ public sealed partial class MapConverterWindow : Window
 
     private void UpdatePlatformInputs()
     {
+        bool iw4 = SourceGamePicker.SelectedItem is ComboBoxItem { Tag: SourceGame.Iw4 };
+        if (iw4 && SelectedPlatform != SourcePlatform.Pc)
+            PlatformPicker.SelectedIndex = 0;
+        PlatformPicker.IsEnabled = !iw4;
+        IwdLabel.Text = iw4 ? "Map IWD archive" : "Map IWD archive (optional)";
+        PcLibraryInput.IsVisible = !iw4;
+        Iw4Inputs.IsVisible = iw4;
         PcInputs.IsVisible = SelectedPlatform == SourcePlatform.Pc;
         Ps3Inputs.IsVisible = SelectedPlatform == SourcePlatform.Ps3;
     }
@@ -80,6 +89,11 @@ public sealed partial class MapConverterWindow : Window
             !ReadRequiredText(OutputPath, "Choose a destination folder.", out string output))
             return;
 
+        bool iw4 = game == SourceGame.Iw4;
+        if (iw4 && (!ReadRequiredText(IwdPath, "Choose the map IWD archive.", out _) ||
+                    !ReadRequiredText(Iw4StockPath, "Choose the stock IW4 PS3 fastfile folder.", out _)))
+            return;
+
         (string Title, string Description)? uiTextOverride = null;
         if (OverwriteUi.IsChecked == true)
         {
@@ -94,13 +108,17 @@ public sealed partial class MapConverterWindow : Window
         {
             map = map.Trim();
             bool ps3 = platform == SourcePlatform.Ps3;
-            string? sourceLibrary = OptionalPath(ps3 ? Ps3StringsPath : PcLibraryPath);
+            string? sourceLibrary = iw4 ? null : OptionalPath(ps3 ? Ps3StringsPath : PcLibraryPath);
+            string? stock = iw4 ? OptionalPath(Iw4StockPath) :
+                ps3 ? OptionalPath(Ps3StockPath) ?? Path.GetDirectoryName(Path.GetFullPath(map)) : null;
             var options = new MapConverterOptions(game, platform, map, load.Trim(),
                 IwdPath: ps3 ? null : OptionalPath(IwdPath),
-                SourceFastFileDirectory: ps3 ? OptionalPath(Ps3StockPath) ?? Path.GetDirectoryName(Path.GetFullPath(map)) : null,
+                SourceFastFileDirectory: stock,
                 SourceLibraryDirectory: sourceLibrary,
                 BootstrapFastFilePath: null, ImageFileIndex: -1,
-                OutputDirectory: output.Trim(), WorldTemplatePath: null, UiTextOverride: uiTextOverride);
+                OutputDirectory: output.Trim(), WorldTemplatePath: null,
+                Factions: iw4 && Iw4Factions.SelectedIndex == 1 ? FactionProfile.Tf141Opfor : FactionProfile.UsRussia,
+                UiTextOverride: uiTextOverride);
 
             _conversion = cancellation;
             SetRunning(true);

@@ -24,5 +24,14 @@
     <Compile Include="PS3/Rules/ScriptRules.fs" />
     <Compile Include="PS3/Rules/StaticModelRules.fs" />
     <Compile Include="PS3/Rules/ImageRules.fs" />
+    <Compile Include="../MapConverter/Game/IW4/PC/Rules/Iw4PcAnimationRules.fs" Link="IW4/PC/Rules/Iw4PcAnimationRules.fs" />
+    <Compile Include="../MapConverter/Game/IW4/PC/Rules/Iw4PcFactionRules.fs" Link="IW4/PC/Rules/Iw4PcFactionRules.fs" />
+    <Compile Include="../MapConverter/Game/IW4/PC/Rules/Iw4PcMapAssetRules.fs" Link="IW4/PC/Rules/Iw4PcMapAssetRules.fs" />
+    <Compile Include="../MapConverter/Game/IW4/PC/Rules/Iw4PcScriptRules.fs" Link="IW4/PC/Rules/Iw4PcScriptRules.fs" />
+    <Compile Include="../MapConverter/Game/IW4/PC/Rules/Iw4PcSoundRules.fs" Link="IW4/PC/Rules/Iw4PcSoundRules.fs" />
+    <Compile Include="../MapConverter/Game/IW4/PC/Rules/Iw4PcModelRules.fs" Link="IW4/PC/Rules/Iw4PcModelRules.fs" />
+    <Compile Include="../MapConverter/Game/IW4/PC/Rules/Iw4PcWeaponRules.fs" Link="IW4/PC/Rules/Iw4PcWeaponRules.fs" />
+    <Compile Include="../MapConverter/Game/IW4/PC/Rules/Iw4PcMaterialRules.fs" Link="IW4/PC/Rules/Iw4PcMaterialRules.fs" />
+    <Compile Include="../MapConverter/Game/IW4/PC/Rules/Iw4PcImageRules.fs" Link="IW4/PC/Rules/Iw4PcImageRules.fs" />
   </ItemGroup>
 </Project>

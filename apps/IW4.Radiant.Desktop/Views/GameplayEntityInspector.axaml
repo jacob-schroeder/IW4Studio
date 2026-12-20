@@ -24,6 +24,26 @@
                 <Button x:Name="CreateButton" Classes="panelAction" Content="Place entity" HorizontalAlignment="Stretch" />
             </StackPanel>
         </Expander>
+        <Expander x:Name="NavigationPanel" Header="Navigation point" IsExpanded="True" IsVisible="False">
+            <StackPanel Spacing="7">
+                <TextBlock Classes="caption" Text="Place the point at foot height. Nearby points on the same layer connect automatically." TextWrapping="Wrap" />
+                <Grid ColumnDefinitions="76,*" RowDefinitions="Auto,Auto" ColumnSpacing="5" RowSpacing="5">
+                    <TextBlock Text="ID" Classes="fieldLabel" /><TextBox x:Name="NavigationId" Grid.Column="1" />
+                    <TextBlock Text="Layer" Grid.Row="1" Classes="fieldLabel" /><TextBox x:Name="NavigationLayer" Grid.Row="1" Grid.Column="1" PlaceholderText="ground" />
+                </Grid>
+                <Button x:Name="ApplyNavigationButton" Content="Apply point" Classes="panelAction" />
+                <TextBlock Text="Links from this point" FontWeight="SemiBold" />
+                <ListBox x:Name="NavigationLinks" MaxHeight="120" MinHeight="52" />
+                <Button x:Name="RemoveNavigationLinkButton" Content="Remove selected link" Classes="panelAction" />
+                <ComboBox x:Name="NavigationTarget" PlaceholderText="Destination point" HorizontalAlignment="Stretch" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5">
+                    <ComboBox x:Name="NavigationLinkType" />
+                    <CheckBox x:Name="NavigationOneWay" Grid.Column="1" Content="One way" VerticalAlignment="Center" />
+                </Grid>
+                <Button x:Name="AddNavigationLinkButton" Content="Add link" Classes="panelAction" />
+                <TextBlock x:Name="NavigationIssue" Classes="caption" TextWrapping="Wrap" IsVisible="False" />
+            </StackPanel>
+        </Expander>
         <Expander x:Name="GameplayFields" Header="Gameplay fields and links" IsExpanded="True">
             <StackPanel Spacing="7">
                 <TextBlock x:Name="FieldInfo" Classes="caption" TextWrapping="Wrap" Text="Select an entity to edit its gameplay fields." />

@@ -122,11 +122,17 @@ internal sealed class LinkStorageEmissionState
         switch (operation)
         {
             case DirectStorageLinkOperation direct:
-                if (direct.StandaloneValue is { } standalone && !_publications.ContainsKey(direct.Target.Storage))
-                    EmitDirect(direct.Cell, LinkStorageView.Whole(standalone), true, direct.FieldPath, emitDependency);
-                else
-                    EmitDirect(direct.Cell, direct.Target, direct.CanMaterializeRoot, direct.FieldPath, emitDependency);
+            {
+                XBlockAddress address = direct.StandaloneValue is { } standalone &&
+                    !_publications.ContainsKey(direct.Target.Storage)
+                    ? EmitDirect(direct.Cell, LinkStorageView.Whole(standalone), true, direct.FieldPath, emitDependency)
+                    : EmitDirect(direct.Cell, direct.Target, direct.CanMaterializeRoot, direct.FieldPath, emitDependency);
+                if (direct.RequiredAddressAlignment > 1 && address.Offset % direct.RequiredAddressAlignment != 0)
+                    throw new InvalidDataException(
+                        $"{direct.FieldPath} at {address} requires {direct.RequiredAddressAlignment}-byte alignment. " +
+                        "Reorder preceding assets to align the payload.");
                 break;
+            }
             case PresenceStorageLinkOperation presence:
                 EmitPresence(presence, emitDependency);
                 break;
@@ -168,7 +174,7 @@ internal sealed class LinkStorageEmissionState
         }
     }
 
-    private void EmitDirect(
+    private XBlockAddress EmitDirect(
         LinkStorageCell source,
         LinkStorageView target,
         bool canMaterializeRoot,
@@ -179,15 +185,14 @@ internal sealed class LinkStorageEmissionState
         if (_publications.TryGetValue(target.Storage, out LinkStoragePublication publication))
         {
             ValidateCompositeRange(target, fieldPath);
-            Output.PatchInt32(
-                cell.SourceOffset,
-                XPointerCodec.Encode(Add(publication.Address, target.Addend)));
-            return;
+            XBlockAddress address = Add(publication.Address, target.Addend);
+            Output.PatchInt32(cell.SourceOffset, XPointerCodec.Encode(address));
+            return address;
         }
 
         RequireFullRootMaterializer(target, canMaterializeRoot, fieldPath);
         Output.PatchInt32(cell.SourceOffset, -1);
-        Materialize(target.Storage, emitDependency, target.InlineAlignment);
+        return Materialize(target.Storage, emitDependency, target.InlineAlignment).Address;
     }
 
     private void ValidateCompositeRange(

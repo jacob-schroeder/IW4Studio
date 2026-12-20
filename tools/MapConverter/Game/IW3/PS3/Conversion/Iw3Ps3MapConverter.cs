@@ -1,3 +1,4 @@
+using static MapConverter.Game.IW4.PS3.Conversion.Ps3MapPackage;
 using System.Text;
 using IW4.Formats.SourceFormat.Material;
 using IW4.Formats.SourceFormat.Fx;
@@ -25,7 +26,6 @@ using IW4.Linker.Packaging;
 using IW4.Runtime.Diagnostics;
 using IW4.Studio.Documents;
 using MapConverter.CommandLine;
-using MapConverter.Game.IW3.PC.Conversion;
 using MapConverter.Game.IW3;
 using MapConverter.Game.IW3.Audio;
 using MapConverter.Game.IW3.PS3.Extraction;
@@ -59,7 +59,7 @@ internal static class Iw3Ps3MapConverter
             .Concat(Directory.Exists(sourceDirectory)
                 ? Directory.EnumerateFiles(sourceDirectory, "packfile*.pak") : Array.Empty<string>())
             .ToArray();
-        Iw3OutputPublication.ValidateDestinations(names.Select(name => Path.Combine(output, name)), inputFiles);
+        MapOutputPublication.ValidateDestinations(names.Select(name => Path.Combine(output, name)), inputFiles);
         byte[] ui = Iw3Ps3MapUiCompiler.Build(mapName, sourceDirectory,
             Path.GetFullPath(options.SourceLibraryDirectory ?? sourceDirectory), options.Factions,
             options.UiTextOverride, token);
@@ -196,7 +196,7 @@ internal static class Iw3Ps3MapConverter
             .Where(asset => !Name(asset).StartsWith(',') &&
                 !callsigns.RootKeys.Contains(AssetKey.FromDefinition(asset)))
             .Select(AssetKey.FromDefinition));
-        byte[] map = Iw3PcMapConverter.LinkAndPackage(mapName, roots, providerOnly, references,
+        byte[] map = LinkAndPackage(mapName, roots, providerOnly, references,
             callsignProviders, callsigns.RootKeys);
         var loadingReferences = references.TryGetValue(AssetKey.FromDefinition(loadingImage), out var loadReference)
             ? new[] { loadReference } : [];
@@ -211,7 +211,7 @@ internal static class Iw3Ps3MapConverter
             File.WriteAllBytes(Path.Combine(stage, names[2]), package.Bytes);
             File.WriteAllBytes(Path.Combine(stage, names[3]), audio.SoundPackage);
             File.WriteAllBytes(Path.Combine(stage, names[4]), ui);
-            Iw3OutputPublication.Publish(names.Select(name => (Path.Combine(stage, name),
+            MapOutputPublication.Publish(names.Select(name => (Path.Combine(stage, name),
                 Path.Combine(output, name))).ToArray(), inputFiles);
         }
         finally { Directory.Delete(stage, recursive: true); }
@@ -225,56 +225,6 @@ internal static class Iw3Ps3MapConverter
         byte[] content = Encoding.UTF8.GetBytes(text + '\0');
         return new RawFileAsset { Name = name, Len = content.Length - 1, Buffer = content };
     }
-
-    internal static (LinkAssetPool Providers, IReadOnlySet<AssetKey> RootKeys,
-        IReadOnlySet<uint> ReferencedImageFileIndices) AddCallsigns(
-        List<BaseAsset> definitions, string bootstrapDirectory)
-    {
-        using var source = new FastFileDocumentService().Open(new FastFileDocumentOpenRequest(
-            Path.Combine(bootstrapDirectory, "callsigns.ff"), Isolated.Instance));
-        var assets = source.LoadedZone.Context.AssetPool.Slots
-            .Select(slot => slot.CanonicalAsset).ToDictionary(AssetKey.FromDefinition);
-        var owned = new HashSet<AssetKey>();
-        foreach (LinkRoot root in source.InitialLinkRequest.Roots)
-        {
-            if (root.SerializedType is not (XAssetType.Material or XAssetType.StringTable) ||
-                root.Intent is not (LinkRootIntent.Owned or LinkRootIntent.External) ||
-                root.Asset is not { } key || !assets.TryGetValue(key, out BaseAsset? asset))
-                throw new InvalidDataException("Invalid native callsign bootstrap root.");
-            if (definitions.Any(existing => AssetKey.FromDefinition(existing) == key))
-                throw new InvalidDataException($"The map already defines callsign asset {key}.");
-            definitions.Add(asset);
-            if (root.Intent == LinkRootIntent.Owned) owned.Add(key);
-        }
-        return (source.InitialLinkRequest.Assets, owned,
-            source.LoadedZone.Header.ImageStreamEntries.Where(entry => !entry.IsEmpty)
-                .Select(entry => entry.FileIndex).ToHashSet());
-    }
-
-    internal static bool IsProviderOnly(BaseAsset asset) => asset.SerializedAssetType is
-        XAssetType.XModelSurfs or XAssetType.PhysPreset or XAssetType.PhysCollmap or
-        XAssetType.Tracer or XAssetType.SndCurve or XAssetType.LoadedSound;
-
-    internal static int RootRank(BaseAsset asset) => asset.SerializedAssetType switch
-    {
-        XAssetType.Image => 0,
-        XAssetType.PixelShader or XAssetType.VertexShader => 1,
-        XAssetType.Techset => 2,
-        XAssetType.Material => 3,
-        XAssetType.XModel => 4,
-        XAssetType.Fx => 5,
-        XAssetType.Sound or XAssetType.LightDef => 6,
-        XAssetType.MapEnts => 7,
-        XAssetType.ComMap => 8,
-        XAssetType.GameMapMp => 9,
-        XAssetType.FxMap => 10,
-        XAssetType.GfxMap => 11,
-        XAssetType.ColMapMp => 12,
-        XAssetType.StringTable => 13,
-        XAssetType.RawFile => 14,
-        XAssetType.Weapon => 15,
-        _ => throw new InvalidDataException($"Unsupported PS3 output root type {asset.SerializedAssetType}.")
-    };
 
     internal static void AddNativeTurret(List<BaseAsset> definitions, string bootstrapDirectory,
         ModelSourceCompiler models, MaterialSourceCompiler materials, CancellationToken token)

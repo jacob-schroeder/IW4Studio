@@ -18,6 +18,13 @@ public partial class GameplayEntityInspector : UserControl
     internal void InitializeActions(EditorSession session, EditorDialogs dialogs, Action finishGestures)
     {
         _session = session;
+        NavigationLinkType.ItemsSource = NavigationEditing.LinkTypes;
+        NavigationLinkType.SelectedItem = "walk";
+        NavigationLinkType.SelectionChanged += (_, _) =>
+        {
+            NavigationOneWay.IsChecked = NavigationLinkType.SelectedItem is "jump" or "drop" or "mantle" or "ladder";
+            NavigationOneWay.IsEnabled = NavigationLinkType.SelectedItem is not ("drop" or "ladder" or "blocked");
+        };
         Category.ItemsSource = GameplayEntityEditing.Types.Select(type => type.Category).Distinct().Prepend("All types").ToArray();
         Category.SelectedIndex = 0;
         EntityFilter.TextChanged += (_, _) => FilterTypes();
@@ -70,6 +77,28 @@ public partial class GameplayEntityInspector : UserControl
             if (dialogs.BlocksInput) return;
             finishGestures(); await ActAsync(() => GameplayEntityEditing.Disconnect(session));
         };
+        ApplyNavigationButton.Click += async (_, _) =>
+        {
+            if (dialogs.BlocksInput || session.Selection.Active is not MapEntity entity) return;
+            finishGestures();
+            await ActAsync(() => NavigationEditing.SetNode(session, entity,
+                NavigationId.Text ?? "", NavigationLayer.Text ?? "ground"));
+        };
+        AddNavigationLinkButton.Click += async (_, _) =>
+        {
+            if (dialogs.BlocksInput || session.Selection.Active is not MapEntity entity ||
+                NavigationTarget.SelectedItem is not string target) return;
+            finishGestures();
+            await ActAsync(() => NavigationEditing.AddLink(session, entity, target,
+                NavigationLinkType.SelectedItem as string ?? "walk", NavigationOneWay.IsChecked == true));
+        };
+        RemoveNavigationLinkButton.Click += async (_, _) =>
+        {
+            if (dialogs.BlocksInput || session.Selection.Active is not MapEntity entity ||
+                NavigationLinks.SelectedItem is not NavigationEditing.Link link) return;
+            finishGestures();
+            await ActAsync(() => NavigationEditing.RemoveLink(session, entity, link));
+        };
 
         async Task ActAsync(Action action)
         {
@@ -103,6 +132,7 @@ public partial class GameplayEntityInspector : UserControl
             }
             catch (ArgumentException) { Angles.Text = entity?.Properties.GetValueOrDefault("angles", "") ?? ""; }
         }
+        RefreshNavigation(session, entity);
         _shownEntity = entity;
         RefreshVehiclePath(session, entity);
         FieldInfo.Text = entity is null ? "Select an entity to edit its gameplay fields." :
@@ -121,6 +151,36 @@ public partial class GameplayEntityInspector : UserControl
         LinkInfo.Text = entity is null ? "Select sources, then add the destination last to connect." :
             $"{incoming} incoming links" + (target.Length == 0 ? " - no outgoing target" : $" - target {target}: {destinations} matches") +
             (target.Length > 0 && destinations == 0 ? " (unresolved in this map)" : "");
+    }
+
+    private void RefreshNavigation(EditorSession session, MapEntity? entity)
+    {
+        bool isNode = entity is not null && NavigationEditing.IsNode(entity);
+        NavigationPanel.IsVisible = isNode;
+        if (!isNode || entity is null) return;
+        if (!ReferenceEquals(_shownEntity, entity) || !NavigationId.IsKeyboardFocusWithin)
+            NavigationId.Text = entity.Properties["nav_id"];
+        if (!ReferenceEquals(_shownEntity, entity) || !NavigationLayer.IsKeyboardFocusWithin)
+            NavigationLayer.Text = entity.Properties.GetValueOrDefault("nav_layer", "ground");
+        string? selectedTarget = NavigationTarget.SelectedItem as string;
+        string ownId = entity.Properties["nav_id"];
+        string[] targets = session.Document.Entities.Where(NavigationEditing.IsNode)
+            .Select(node => node.Properties["nav_id"]).Where(id => id != ownId).ToArray();
+        NavigationTarget.ItemsSource = targets;
+        NavigationTarget.SelectedItem = selectedTarget is not null && targets.Contains(selectedTarget) ? selectedTarget : null;
+        var selectedLink = NavigationLinks.SelectedItem as NavigationEditing.Link;
+        try
+        {
+            NavigationLinks.ItemsSource = NavigationEditing.ReadLinks(entity);
+            NavigationLinks.SelectedItem = selectedLink;
+            NavigationIssue.IsVisible = false;
+        }
+        catch (ArgumentException exception)
+        {
+            NavigationLinks.ItemsSource = Array.Empty<NavigationEditing.Link>();
+            NavigationIssue.Text = exception.Message;
+            NavigationIssue.IsVisible = true;
+        }
     }
 
     private void RefreshVehiclePath(EditorSession session, MapEntity? entity)

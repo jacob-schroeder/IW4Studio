@@ -630,7 +630,12 @@ internal sealed class GfxWorldLinkPlan : AssetLinkPlan
             if (value.Vertices is { } vertices)
                 yield return Direct(root, 0x7c, vertices, "GfxWorld.WorldDraw.VertexData.PackedVertices");
             if (value.VertexLayerData is { } layers)
-                yield return Direct(root, 0x8c, layers, "GfxWorld.WorldDraw.VertexLayerData.PackedLayerData");
+            {
+                // R_MarkFragments_Go reads floats and words at +12/+16/+20
+                // (PS3 0x35F7A4..0x35F860). The loader itself only aligns to 1.
+                yield return Direct(root, 0x8c, layers, "GfxWorld.WorldDraw.VertexLayerData.PackedLayerData")
+                    with { RequiredAddressAlignment = sizeof(float) };
+            }
             if (value.Indices is { } indices)
                 yield return Direct(root, 0x9c, indices, "GfxWorld.WorldDraw.Indices");
         }

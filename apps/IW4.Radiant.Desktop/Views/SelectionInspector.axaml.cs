@@ -553,7 +553,7 @@ public partial class SelectionInspector : UserControl
     }
 
     private static string EntityListLabel(MapEntity entity, int index) =>
-        $"{index}: {(entity.ClassName == "fx_origin" ? Describe(entity) : entity.ClassName)}" +
+        $"{index}: {(NavigationEditing.IsNode(entity) || entity.ClassName == "fx_origin" ? Describe(entity) : entity.ClassName)}" +
         (entity.Properties.TryGetValue("targetname", out string? name) ? $" - {name}" : "");
 
     private static string SelectionSummary(EditorSession session)
@@ -584,6 +584,8 @@ public partial class SelectionInspector : UserControl
             $"Sound - {entity.Properties.GetValueOrDefault("soundalias", "unassigned")}",
         MapEntity entity when entity.ClassName == "fx_origin" =>
             $"FX - {entity.Properties.GetValueOrDefault("fx", "unassigned")}",
+        MapEntity entity when NavigationEditing.IsNode(entity) =>
+            $"Navigation point - {entity.Properties["nav_id"]}",
         MapEntity entity => $"Entity - {entity.ClassName}",
         BrushFaceSelection face => $"Brush face {face.Brush.Faces.IndexOf(face.Face) + 1} - {face.Face.Material}",
         BrushVertexSelection vertex => FormattableString.Invariant($"Brush vertex - {vertex.Position.X:G6} / {vertex.Position.Y:G6} / {vertex.Position.Z:G6}"),

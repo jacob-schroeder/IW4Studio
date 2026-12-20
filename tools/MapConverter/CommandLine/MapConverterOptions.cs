@@ -5,6 +5,7 @@ namespace MapConverter.CommandLine;
 public enum SourceGame
 {
     Iw3,
+    Iw4,
 }
 
 public enum SourcePlatform

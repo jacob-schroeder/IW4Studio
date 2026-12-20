@@ -936,7 +936,7 @@ internal static partial class Iw3Ps3FastFileCatalog
                 FogTypesAllowed = FogTypesAllowed.Normal,
                 Pad279To27B = new byte[3],
                 FragmentProgramUploadCapacity =
-                    MapConverter.Game.IW3.PC.Conversion.Iw3PcMapConverter.FragmentProgramUploadCapacity
+                    MapConverter.Game.IW4.PS3.Conversion.Ps3MapPackage.FragmentProgramUploadCapacity
             };
         }
 

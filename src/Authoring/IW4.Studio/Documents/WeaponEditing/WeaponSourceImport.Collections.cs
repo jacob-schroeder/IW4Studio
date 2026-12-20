@@ -1,17 +1,17 @@
 using IW4.Formats.SourceFormat.Weapon;
+using IW4.Game.Assets;
 using IW4.Game.Assets.Material;
 using IW4.Game.Assets.Weapon;
 using IW4.Game.Assets.XModel;
 using IW4.Game.ScriptStrings;
 using IW4.Game.Zone;
-using IW4.Runtime.Assets;
 
 namespace IW4.Studio.Documents;
 
-internal static partial class WeaponSourceImport
+public static partial class WeaponSourceImport
 {
     private static bool TryApplyCollectionField(
-        WeaponDraft draft, string key, string value, XAssetPool pool)
+        WeaponDraft draft, string key, string value, Func<XAssetType, string, BaseAsset?> resolve)
     {
         if (key == "hideTags")
         {
@@ -33,7 +33,7 @@ internal static partial class WeaponSourceImport
             RequireMaterialized(draft.Definition!.GunModels.Count,
                 WeaponDef.GunModelCount, key);
             draft.SetDefinitionGunModels(modelIndex,
-                ResolveAsset<XModelAsset>(value, key, pool, XAssetType.XModel));
+                ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
             return true;
         }
         if (TryModelIndex(key, "worldModel", out modelIndex))
@@ -41,7 +41,7 @@ internal static partial class WeaponSourceImport
             RequireMaterialized(draft.Definition!.WorldGunModels.Count,
                 WeaponDef.GunModelCount, key);
             draft.SetDefinitionWorldGunModels(modelIndex,
-                ResolveAsset<XModelAsset>(value, key, pool, XAssetType.XModel));
+                ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
             return true;
         }
         if (TryAnimation(draft, key, value))

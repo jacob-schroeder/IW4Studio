@@ -7,14 +7,13 @@ using IW4.Game.Assets.Tracer;
 using IW4.Game.Assets.Weapon;
 using IW4.Game.Assets.XModel;
 using IW4.Game.Zone;
-using IW4.Runtime.Assets;
 
 namespace IW4.Studio.Documents;
 
-internal static partial class WeaponSourceImport
+public static partial class WeaponSourceImport
 {
     private static bool TryApplyField(
-        WeaponDraft draft, string key, string value, XAssetPool pool)
+        WeaponDraft draft, string key, string value, Func<XAssetType, string, BaseAsset?> resolve)
     {
         switch (key)
         {
@@ -155,22 +154,22 @@ internal static partial class WeaponSourceImport
             }
             case "adsOverlayShader":
             {
-                draft.SetDefinitionOverlayMaterial(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetDefinitionOverlayMaterial(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "adsOverlayShaderEMP":
             {
-                draft.SetDefinitionOverlayMaterialEmp(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetDefinitionOverlayMaterialEmp(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "adsOverlayShaderEMPLowRes":
             {
-                draft.SetDefinitionOverlayMaterialEmpLowRes(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetDefinitionOverlayMaterialEmpLowRes(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "adsOverlayShaderLowRes":
             {
-                draft.SetDefinitionOverlayMaterialLowRes(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetDefinitionOverlayMaterialLowRes(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "adsOverlayWidth":
@@ -345,7 +344,7 @@ internal static partial class WeaponSourceImport
             }
             case "ammoCounterIcon":
             {
-                draft.SetDefinitionIconsAmmoCounterIcon(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetDefinitionIconsAmmoCounterIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "ammoCounterIconRatio":
@@ -510,7 +509,7 @@ internal static partial class WeaponSourceImport
             }
             case "dpadIcon":
             {
-                draft.SetVariantDpadIcon(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetVariantDpadIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "dpadIconRatio":
@@ -723,7 +722,7 @@ internal static partial class WeaponSourceImport
             }
             case "handModel":
             {
-                draft.SetDefinitionHandModel(ResolveAsset<XModelAsset>(value, key, pool, XAssetType.XModel));
+                draft.SetDefinitionHandModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
                 return true;
             }
             case "hasDetonator":
@@ -898,7 +897,7 @@ internal static partial class WeaponSourceImport
             }
             case "hudIcon":
             {
-                draft.SetDefinitionIconsHudIcon(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetDefinitionIconsHudIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "hudIconRatio":
@@ -938,7 +937,7 @@ internal static partial class WeaponSourceImport
             }
             case "killIcon":
             {
-                draft.SetVariantKillIcon(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetVariantKillIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "killIconRatio":
@@ -948,7 +947,7 @@ internal static partial class WeaponSourceImport
             }
             case "knifeModel":
             {
-                draft.SetDefinitionKnifeModel(ResolveAsset<XModelAsset>(value, key, pool, XAssetType.XModel));
+                draft.SetDefinitionKnifeModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
                 return true;
             }
             case "laserSightDuringNightvision":
@@ -1243,13 +1242,13 @@ internal static partial class WeaponSourceImport
             }
             case "physCollmap":
             {
-                draft.SetDefinitionPhysCollmap(ResolveAsset<PhysCollmapAsset>(value, key, pool, XAssetType.PhysCollmap));
+                draft.SetDefinitionPhysCollmap(ResolveAsset<PhysCollmapAsset>(value, key, resolve, XAssetType.PhysCollmap));
                 draft.SetDefinitionPhysCollmapName(NullableText(value));
                 return true;
             }
             case "pickupIcon":
             {
-                draft.SetDefinitionIconsPickupIcon(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetDefinitionIconsPickupIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "pickupIconRatio":
@@ -1304,12 +1303,12 @@ internal static partial class WeaponSourceImport
             }
             case "projBeaconEffect":
             {
-                draft.SetDefinitionProjectileBeaconEffect(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionProjectileBeaconEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "projDudEffect":
             {
-                draft.SetDefinitionProjectileDudEffect(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionProjectileDudEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "projDudSound":
@@ -1319,7 +1318,7 @@ internal static partial class WeaponSourceImport
             }
             case "projExplosionEffect":
             {
-                draft.SetDefinitionProjectileExplosionEffect(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionProjectileExplosionEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "projExplosionEffectForceNormalUp":
@@ -1344,7 +1343,7 @@ internal static partial class WeaponSourceImport
             }
             case "projIgnitionEffect":
             {
-                draft.SetDefinitionProjectileIgnitionEffect(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionProjectileIgnitionEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "projIgnitionSound":
@@ -1359,7 +1358,7 @@ internal static partial class WeaponSourceImport
             }
             case "projTrailEffect":
             {
-                draft.SetDefinitionProjectileTrailEffect(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionProjectileTrailEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "projectileActivateDist":
@@ -1393,7 +1392,7 @@ internal static partial class WeaponSourceImport
             }
             case "projectileModel":
             {
-                draft.SetDefinitionProjectileModel(ResolveAsset<XModelAsset>(value, key, pool, XAssetType.XModel));
+                draft.SetDefinitionProjectileModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
                 return true;
             }
             case "projectileRed":
@@ -1578,7 +1577,7 @@ internal static partial class WeaponSourceImport
             }
             case "reticleCenter":
             {
-                draft.SetDefinitionReticleCenterMaterial(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetDefinitionReticleCenterMaterial(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "reticleCenterSize":
@@ -1593,7 +1592,7 @@ internal static partial class WeaponSourceImport
             }
             case "reticleSide":
             {
-                draft.SetDefinitionReticleSideMaterial(ResolveAsset<MaterialAsset>(value, key, pool, XAssetType.Material));
+                draft.SetDefinitionReticleSideMaterial(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
                 return true;
             }
             case "reticleSideSize":
@@ -1618,7 +1617,7 @@ internal static partial class WeaponSourceImport
             }
             case "rocketModel":
             {
-                draft.SetDefinitionRocketModel(ResolveAsset<XModelAsset>(value, key, pool, XAssetType.XModel));
+                draft.SetDefinitionRocketModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
                 return true;
             }
             case "rotate":
@@ -1892,7 +1891,7 @@ internal static partial class WeaponSourceImport
             }
             case "tracerType":
             {
-                draft.SetDefinitionTracer(ResolveAsset<TracerDefAsset>(value, key, pool, XAssetType.Tracer));
+                draft.SetDefinitionTracer(ResolveAsset<TracerDefAsset>(value, key, resolve, XAssetType.Tracer));
                 return true;
             }
             case "turretBarrelSpinDownTime":
@@ -1932,7 +1931,7 @@ internal static partial class WeaponSourceImport
             }
             case "turretOverheatEffect":
             {
-                draft.SetDefinitionTurretOverheatEffect(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionTurretOverheatEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "turretOverheatPenalty":
@@ -1977,17 +1976,17 @@ internal static partial class WeaponSourceImport
             }
             case "viewFlashEffect":
             {
-                draft.SetDefinitionFlashEffectsView(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionFlashEffectsView(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "viewLastShotEjectEffect":
             {
-                draft.SetDefinitionShellEjectEffectsViewLastShot(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionShellEjectEffectsViewLastShot(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "viewShellEjectEffect":
             {
-                draft.SetDefinitionShellEjectEffectsView(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionShellEjectEffectsView(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "weaponClass":
@@ -2002,27 +2001,27 @@ internal static partial class WeaponSourceImport
             }
             case "worldClipModel":
             {
-                draft.SetDefinitionWorldClipModel(ResolveAsset<XModelAsset>(value, key, pool, XAssetType.XModel));
+                draft.SetDefinitionWorldClipModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
                 return true;
             }
             case "worldFlashEffect":
             {
-                draft.SetDefinitionFlashEffectsWorld(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionFlashEffectsWorld(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "worldKnifeModel":
             {
-                draft.SetDefinitionWorldKnifeModel(ResolveAsset<XModelAsset>(value, key, pool, XAssetType.XModel));
+                draft.SetDefinitionWorldKnifeModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
                 return true;
             }
             case "worldLastShotEjectEffect":
             {
-                draft.SetDefinitionShellEjectEffectsWorldLastShot(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionShellEjectEffectsWorldLastShot(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "worldShellEjectEffect":
             {
-                draft.SetDefinitionShellEjectEffectsWorld(ResolveAsset<FxEffectDefAsset>(value, key, pool, XAssetType.Fx));
+                draft.SetDefinitionShellEjectEffectsWorld(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
                 return true;
             }
             case "yawConvergenceTime":
@@ -2101,13 +2100,12 @@ internal static partial class WeaponSourceImport
     }
 
     private static TAsset? ResolveAsset<TAsset>(
-        string value, string key, XAssetPool pool, XAssetType type)
+        string value, string key, Func<XAssetType, string, BaseAsset?> resolve, XAssetType type)
         where TAsset : BaseAsset
     {
         if (value.Length == 0)
             return null;
-        if (!pool.TryResolve(type, value, out TAsset? asset) || asset is null ||
-            !pool.TryGetEntry(asset, out XAssetPoolEntry entry) || entry.IsReferencePlaceholder)
+        if (resolve(type, value) is not TAsset asset)
             throw new InvalidDataException(
                 $"Weapon field '{key}' references missing or unresolved {type} '{value}'.");
         return asset;

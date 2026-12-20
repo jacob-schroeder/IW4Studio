@@ -12,16 +12,23 @@ public sealed partial class WeaponExchange
     public static IReadOnlyDictionary<string, string> ReadSourceChanges(
         Stream source, WeaponAsset baseline, out IReadOnlySet<string> suppliedGraphKeys)
     {
-        ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(baseline);
+        var fields = ReadSourceFields(source);
+        suppliedGraphKeys = fields.Keys.Where(key =>
+                key is "aiVsAiAccuracyGraph" or "aiVsPlayerAccuracyGraph")
+            .ToHashSet(StringComparer.Ordinal);
+        return ReadSourceChanges(fields, baseline);
+    }
+
+    internal static Dictionary<string, string> ReadSourceFields(Stream source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
         using var reader = new StreamReader(source, new UTF8Encoding(false, true),
             detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         string[] fields = reader.ReadToEnd().TrimEnd('\r', '\n').Split('\\');
         if (fields.Length < 3 || fields.Length % 2 != 1 || fields[0] != "WEAPONFILE")
             throw new InvalidDataException("Choose an IW4 WEAPONFILE containing field names and values.");
 
-        string baselineName = SourceOutput.NormalizeOwnedAssetName(baseline.Name, "Weapon");
-        var schema = WeaponInfoStringSource.Create(baseline, baselineName);
         var finalValues = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int index = 1; index < fields.Length; index += 2)
         {
@@ -29,10 +36,14 @@ public sealed partial class WeaponExchange
             string value = fields[index + 1];
             finalValues[key] = value;
         }
-        suppliedGraphKeys = finalValues.Keys.Where(key =>
-                key is "aiVsAiAccuracyGraph" or "aiVsPlayerAccuracyGraph")
-            .ToHashSet(StringComparer.Ordinal);
+        return finalValues;
+    }
 
+    internal static IReadOnlyDictionary<string, string> ReadSourceChanges(
+        IReadOnlyDictionary<string, string> finalValues, WeaponAsset baseline)
+    {
+        string baselineName = SourceOutput.NormalizeOwnedAssetName(baseline.Name, "Weapon");
+        var schema = WeaponInfoStringSource.Create(baseline, baselineName);
         var changes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach ((string key, string value) in finalValues)
         {

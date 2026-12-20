@@ -1077,6 +1077,7 @@ internal sealed class LinkAssetFreezeContext
             (DirectStorageLinkOperation x, DirectStorageLinkOperation y) =>
                 EquivalentView(x.Target, y.Target) &&
                 x.Target.InlineAlignment == y.Target.InlineAlignment &&
+                x.RequiredAddressAlignment == y.RequiredAddressAlignment &&
                 x.CanMaterializeRoot == y.CanMaterializeRoot,
             (PresenceStorageLinkOperation x, PresenceStorageLinkOperation y) =>
                 EquivalentView(x.Target, y.Target),
@@ -1744,6 +1745,7 @@ internal sealed class LinkAssetFreezeContext
                     Equivalent(x.Cell, y.Cell, leftRoot, rightRoot) &&
                     Equivalent(x.Target, y.Target, leftRoot, rightRoot) &&
                     x.Target.InlineAlignment == y.Target.InlineAlignment &&
+                    x.RequiredAddressAlignment == y.RequiredAddressAlignment &&
                     x.CanMaterializeRoot == y.CanMaterializeRoot,
                 (PresenceStorageLinkOperation x, PresenceStorageLinkOperation y) =>
                     Equivalent(x.Cell, y.Cell, leftRoot, rightRoot) &&

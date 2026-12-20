@@ -61,17 +61,27 @@ public static class Iwi6NativeImageCompiler
                 "A material-image semantic is required.");
         }
         Iwi6Header header = Iwi6Header.Read(iwiBytes, imageName);
-        GfxImageBaseFormat baseFormat = header.Format switch
+        return CompileMipChain(imageName, iwiBytes[Iwi6Header.Size..], header.Format, header.Flags,
+            header.Width, header.Height, header.Depth, semantic, useSrgbReads, header);
+    }
+
+    // IW4 PC also stores these bitmap and BC mip chains smallest-first. Its
+    // header and picmip offsets differ, so the caller supplies just the payload.
+    internal static Iwi6NativeImageCompilation CompileMipChain(
+        string imageName, ReadOnlySpan<byte> pixels, Iwi6Format sourceFormat, Iwi6Flags flags,
+        ushort width, ushort height, ushort depth, TextureSemantic semantic, bool useSrgbReads,
+        Iwi6Header? iwi6Header = null)
+    {
+        GfxImageBaseFormat baseFormat = sourceFormat switch
         {
             Iwi6Format.Rgba or Iwi6Format.Rgb or Iwi6Format.Luminance => GfxImageBaseFormat.A8R8G8B8,
             Iwi6Format.Dxt1 => GfxImageBaseFormat.CompressedDxt1,
             Iwi6Format.Dxt3 => GfxImageBaseFormat.CompressedDxt23,
             Iwi6Format.Dxt5 => GfxImageBaseFormat.CompressedDxt45,
             _ => throw new NotSupportedException(
-                $"IWI6 format 0x{(byte)header.Format:X2} is not supported; " +
+                $"IWI format 0x{(byte)sourceFormat:X2} is not supported; " +
                 "RGB, RGBA, luminance, DXT1, DXT3, or DXT5 is required.")
         };
-        Iwi6Flags flags = header.Flags;
         // Clamp flags do not change pixel layout. Per-use addressing is
         // retained by the source material's sampler state.
         if ((flags & ~(Iwi6Flags.NoPicMip | Iwi6Flags.NoMipMaps | Iwi6Flags.CubeMap | Iwi6Flags.LegacyNormals | Iwi6Flags.ClampU | Iwi6Flags.ClampV)) != 0)
@@ -89,9 +99,6 @@ public static class Iwi6NativeImageCompiler
         // Legacy DXT5 normal channels are authored in alpha/green and decoded
         // by the material shader. Retain the compressed blocks unchanged.
 
-        ushort width = header.Width;
-        ushort height = header.Height;
-        ushort depth = header.Depth;
         bool isCubemap = (flags & Iwi6Flags.CubeMap) != 0;
         if (depth != 1)
         {
@@ -114,7 +121,7 @@ public static class Iwi6NativeImageCompiler
             height);
         // Bitmap formats expand into the existing four-byte PS3 ARGB format.
         // IWI file extents still describe the original source pixels.
-        int[] sourceMipByteCounts = header.Format switch
+        int[] sourceMipByteCounts = sourceFormat switch
         {
             Iwi6Format.Rgb => mipByteCounts.Select(byteCount => checked(byteCount / 4 * 3)).ToArray(),
             Iwi6Format.Luminance => mipByteCounts.Select(byteCount => byteCount / 4).ToArray(),
@@ -126,19 +133,10 @@ public static class Iwi6NativeImageCompiler
             (total, byteCount) => checked(total + byteCount));
         int sourcePayloadByteCount = checked(sourceFaceByteCount * faceCount);
 
-        int sourceFileByteCount = checked(Iwi6Header.Size + sourcePayloadByteCount);
-        if (iwiBytes.Length != sourceFileByteCount)
-        {
-            throw new InvalidDataException(
-                $"IWI6 contains {iwiBytes.Length:N0} byte(s); its " +
-                $"{width}x{height} format and mip profile require " +
-                $"{sourceFileByteCount:N0} byte(s).");
-        }
-        ValidatePicmipFileSizes(
-            header,
-            sourceMipByteCounts,
-            faceCount,
-            sourceFileByteCount);
+        if (pixels.Length != sourcePayloadByteCount)
+            throw new InvalidDataException($"Image '{imageName}' has {pixels.Length} pixel bytes, expected {sourcePayloadByteCount}.");
+        if (iwi6Header is { } header)
+            ValidatePicmipFileSizes(header, sourceMipByteCounts, faceCount, checked(Iwi6Header.Size + pixels.Length));
 
         int alignedPayloadByteCount = GfxImagePixelLayout.ComputePayloadByteCount(
             new GfxImageFormat(format),
@@ -162,7 +160,7 @@ public static class Iwi6NativeImageCompiler
 
         var payload = new byte[alignedPayloadByteCount];
         int[] destinationOffsets = ComputeDestinationOffsets(mipByteCounts);
-        int sourceOffset = Iwi6Header.Size;
+        int sourceOffset = 0;
         for (int mipLevel = mipByteCounts.Length - 1;
              mipLevel >= 0;
              mipLevel--)
@@ -173,21 +171,21 @@ public static class Iwi6NativeImageCompiler
             // face-major, each complete top-first mip chain aligned to 0x80.
             for (int face = 0; face < faceCount; face++)
             {
-                ReadOnlySpan<byte> sourceMip = iwiBytes.Slice(sourceOffset, sourceByteCount);
+                ReadOnlySpan<byte> sourceMip = pixels.Slice(sourceOffset, sourceByteCount);
                 Span<byte> destinationMip = payload.AsSpan(
                     checked(face * faceStride + destinationOffsets[mipLevel]), byteCount);
                 if (baseFormat == GfxImageBaseFormat.A8R8G8B8)
                 {
                     byte[] linear;
-                    if (header.Format is Iwi6Format.Rgb or Iwi6Format.Luminance)
+                    if (sourceFormat is Iwi6Format.Rgb or Iwi6Format.Luminance)
                     {
                         linear = new byte[byteCount];
-                        int sourcePixelSize = header.Format == Iwi6Format.Rgb ? 3 : 1;
+                        int sourcePixelSize = sourceFormat == Iwi6Format.Rgb ? 3 : 1;
                         for (int sourcePixel = 0, targetPixel = 0;
                              sourcePixel < sourceMip.Length;
                              sourcePixel += sourcePixelSize, targetPixel += 4)
                         {
-                            if (header.Format == Iwi6Format.Rgb)
+                            if (sourceFormat == Iwi6Format.Rgb)
                                 sourceMip.Slice(sourcePixel, 3).CopyTo(linear.AsSpan(targetPixel, 3));
                             else
                                 linear.AsSpan(targetPixel, 3).Fill(sourceMip[sourcePixel]);
@@ -212,7 +210,7 @@ public static class Iwi6NativeImageCompiler
                 sourceOffset = checked(sourceOffset + sourceByteCount);
             }
         }
-        if (sourceOffset != iwiBytes.Length)
+        if (sourceOffset != pixels.Length)
             throw new InvalidDataException("IWI6 mip traversal did not consume the source payload.");
 
         if (isCubemap || (flags & Iwi6Flags.NoPicMip) != 0)

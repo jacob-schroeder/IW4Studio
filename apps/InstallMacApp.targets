@@ -1,0 +1,10 @@
+<Project>
+  <Target Name="InstallMacApp" AfterTargets="Build"
+          Condition="$([MSBuild]::IsOSPlatform('OSX')) and '$(InstallMacApp)' != 'false'
+                     and '$(DesignTimeBuild)' != 'true' and '$(_IsPublishing)' != 'true'
+                     and '$(ContinuousIntegrationBuild)' != 'true' and '$(CI)' != 'true'
+                     and '$(UseAppHost)' == 'true'
+                     and ('$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == '$(NETCoreSdkPortableRuntimeIdentifier)')">
+    <Exec Command="/bin/bash &quot;$(MSBuildThisFileDirectory)InstallMacApp.sh&quot; &quot;$(TargetDir)&quot; &quot;$(AssemblyName)&quot; &quot;$(VersionPrefix)&quot;" />
+  </Target>
+</Project>

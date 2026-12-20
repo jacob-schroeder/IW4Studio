@@ -846,7 +846,7 @@ internal static partial class D3dbspGfxCodec
         }
     }
 
-    private static int GetBackendLayerStride(MaterialAsset? material) =>
+    internal static int GetBackendLayerStride(MaterialAsset? material) =>
         material?.TechniqueSet?.WorldVertexFormat is { } format &&
         WorldVertexLayout.TryGetStreamStride(
             WorldVertexLayout.ResolveGenericFallbackBackendRow(format), 1, out byte stride)

@@ -72,4 +72,6 @@
            Text="A self-contained IW4 Studio distribution needs an app-local libmp3lame library." />
   </Target>
 
+  <Import Project="../InstallMacApp.targets" />
+
 </Project>

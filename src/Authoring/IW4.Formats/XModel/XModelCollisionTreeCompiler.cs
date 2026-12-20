@@ -33,6 +33,34 @@ public static class XModelCollisionTreeCompiler
             blocker = $"{fieldPath}: the sole rigid list must cover every emitted vertex and triangle.";
             return false;
         }
+        if (!TryBuildRigidTree(surface, rigid, fieldPath, out var tree, out blocker))
+            return false;
+        result = new XSurface
+        {
+            TileMode = surface.TileMode, DeformedRaw = surface.DeformedRaw, StreamFlags = surface.StreamFlags, Pad03 = surface.Pad03,
+            VertCount = surface.VertCount, TriCount = surface.TriCount, TriIndicesPointer = surface.TriIndicesPointer,
+            TriIndices = surface.TriIndices, VertexInfo = surface.VertexInfo, Verts0Pointer = surface.Verts0Pointer,
+            Verts0 = surface.Verts0, Vb0 = surface.Vb0, Verts1Pointer = surface.Verts1Pointer, Verts1 = surface.Verts1,
+            Vb1 = surface.Vb1, VertListCount = 1, VertListPointer = surface.VertListPointer,
+            VertList = [new XRigidVertList { BoneOffset = rigid.BoneOffset, VertCount = rigid.VertCount, TriOffset = rigid.TriOffset, TriCount = rigid.TriCount, CollisionTree = tree }],
+            IndexBuffer = surface.IndexBuffer, PartBits = surface.PartBits
+        };
+        return true;
+    }
+
+    // Each rigid list has a separate tree, but its leaves index the full surface.
+    internal static bool TryBuildRigidTree(
+        XSurface surface, XRigidVertList rigid, string fieldPath,
+        out XSurfaceCollisionTree? tree, out string? blocker)
+    {
+        tree = null;
+        blocker = null;
+        int endTriangle = rigid.TriOffset + rigid.TriCount;
+        if (rigid.TriCount == 0 || endTriangle > surface.TriCount || endTriangle > 0x8000)
+        {
+            blocker = $"{fieldPath}: invalid rigid collision triangle range.";
+            return false;
+        }
         if (surface.TriIndices.Count != surface.TriCount * 3)
         {
             blocker = $"{fieldPath}: collision topology has an incomplete triangle index stream.";
@@ -52,7 +80,7 @@ public static class XModelCollisionTreeCompiler
             if (index == 0) mins = maxs = position;
             else { mins = Vector3.Min(mins, position); maxs = Vector3.Max(maxs, position); }
         }
-        for (int triangle = 0; triangle < surface.TriCount; triangle++)
+        for (int triangle = rigid.TriOffset; triangle < endTriangle; triangle++)
         {
             int offset = triangle * 3;
             int a = surface.TriIndices[offset], b = surface.TriIndices[offset + 1], c = surface.TriIndices[offset + 2];
@@ -69,10 +97,10 @@ public static class XModelCollisionTreeCompiler
         Vector3 delta = maxs - mins;
         Vector3 translation = -mins;
         var scale = new Vector3(Scale(delta.X), Scale(delta.Y), Scale(delta.Z));
-        var pairs = new (ushort TriangleBeginIndex, Vector3 Mins, Vector3 Maxs, Vector3 Center)[(surface.TriCount + 1) / 2];
-        for (int triangle = 0; triangle < surface.TriCount; triangle += 2)
+        var pairs = new (ushort TriangleBeginIndex, Vector3 Mins, Vector3 Maxs, Vector3 Center)[(rigid.TriCount + 1) / 2];
+        for (int triangle = rigid.TriOffset; triangle < endTriangle; triangle += 2)
         {
-            bool pair = triangle + 1 < surface.TriCount;
+            bool pair = triangle + 1 < endTriangle;
             Vector3 pairMins = positions[surface.TriIndices[triangle * 3]], pairMaxs = pairMins;
             int end = (triangle + (pair ? 2 : 1)) * 3;
             for (int index = triangle * 3 + 1; index < end; index++)
@@ -81,7 +109,7 @@ public static class XModelCollisionTreeCompiler
                 pairMins = Vector3.Min(pairMins, position);
                 pairMaxs = Vector3.Max(pairMaxs, position);
             }
-            pairs[triangle / 2] = (
+            pairs[(triangle - rigid.TriOffset) / 2] = (
                 checked((ushort)(triangle | (pair ? 0x8000 : 0))),
                 pairMins,
                 pairMaxs,
@@ -135,7 +163,7 @@ public static class XModelCollisionTreeCompiler
             nodes.Add(new XSurfaceCollisionNode(bounds, checked((ushort)childBegin), 2));
         }
         XSurfaceCollisionLeaf[] leaves = Array.ConvertAll(pairs, pair => new XSurfaceCollisionLeaf(pair.TriangleBeginIndex));
-        var tree = new XSurfaceCollisionTree
+        tree = new XSurfaceCollisionTree
         {
             Trans = new Vec3 { X = translation.X, Y = translation.Y, Z = translation.Z },
             Scale = new Vec3 { X = scale.X, Y = scale.Y, Z = scale.Z },
@@ -143,16 +171,6 @@ public static class XModelCollisionTreeCompiler
             Nodes = Array.AsReadOnly(nodes.ToArray()),
             LeafCount = leaves.Length,
             Leafs = Array.AsReadOnly(leaves)
-        };
-        result = new XSurface
-        {
-            TileMode = surface.TileMode, DeformedRaw = surface.DeformedRaw, StreamFlags = surface.StreamFlags, Pad03 = surface.Pad03,
-            VertCount = surface.VertCount, TriCount = surface.TriCount, TriIndicesPointer = surface.TriIndicesPointer,
-            TriIndices = surface.TriIndices, VertexInfo = surface.VertexInfo, Verts0Pointer = surface.Verts0Pointer,
-            Verts0 = surface.Verts0, Vb0 = surface.Vb0, Verts1Pointer = surface.Verts1Pointer, Verts1 = surface.Verts1,
-            Vb1 = surface.Vb1, VertListCount = 1, VertListPointer = surface.VertListPointer,
-            VertList = [new XRigidVertList { BoneOffset = rigid.BoneOffset, VertCount = rigid.VertCount, TriOffset = rigid.TriOffset, TriCount = rigid.TriCount, CollisionTree = tree }],
-            IndexBuffer = surface.IndexBuffer, PartBits = surface.PartBits
         };
         return true;
     }

@@ -15,14 +15,14 @@ internal static class WeaponGraph
         };
     }
 
-    internal static WeaponVariantDef Copy(WeaponVariantDef source)
+    internal static WeaponVariantDef Copy(WeaponVariantDef source, string? variantName = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         return new WeaponVariantDef
         {
             Offset = source.Offset,
-            InternalNamePointer = source.InternalNamePointer,
-            InternalName = source.InternalName,
+            InternalNamePointer = variantName is null ? source.InternalNamePointer : default,
+            InternalName = variantName ?? source.InternalName,
             DefinitionPointer = source.DefinitionPointer,
             Definition = source.Definition is null ? null : Copy(source.Definition),
             DisplayNamePointer = source.DisplayNamePointer,

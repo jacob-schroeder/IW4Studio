@@ -11,12 +11,13 @@ internal static class CommandLineParser
         Usage:
           mapconverter build-map-catalog <map-ui-inputs.json> <catalog.ff>
           mapconverter to-xbox360 <ps3-map.ff> <imagefile7.tsv> <xbox-map.ff>
+          mapconverter --game iw4 --platform pc --map <path> --load <path> --iwd <path> --source-fastfiles <ps3-directory> [--bootstrap-fastfile <ps3-map.ff>] [--factions <profile>] --output <directory>
           mapconverter --game iw3 --platform ps3 --map <path> --load <path> --source-fastfiles <directory> --imagefile-index -1 --output <directory>
           mapconverter --game iw3 --platform pc --map <path> --load <path> [--iwd <path>] [--source-fastfiles <directory>] [--source-library <directory>] [--imagefile-index <-1|1-20>] [--factions <profile>] --output <directory>
           mapconverter --game iw3 --platform pc --map <path> --world-template <iw4.ff> [--bootstrap-fastfile <iw4.ff>] --output <directory>
 
         Options:
-          --game <game>              Source game. Supported: iw3.
+          --game <game>              Source game. Supported: iw3, iw4 (IW4x).
           --platform <platform>      Source platform. Supported: pc, ps3.
           --map <path>               Source map fastfile.
           --load <path>              Source loading-screen fastfile.
@@ -30,8 +31,9 @@ internal static class CommandLineParser
                                      with source props and authored lighting.
                                      Add --load to include the source loading screen
                                      in the same imagefile package.
-          --iwd <path>               Optional source IWD archive.
-          --source-fastfiles <dir>   Optional IW3 PS3 fastfile directory used
+          --iwd <path>               Source IWD archive. Required for IW4 PC.
+          --source-fastfiles <dir>   For IW4 PC, supplies stock PS3 IW4 images and shaders.
+                                     Optional IW3 PS3 fastfile directory used
                                      to recover stock streamed-image payloads.
           --source-library <dir>     Optional COD4 source library directory.
                                      Searches fastfiles and IWD archives recursively
@@ -42,7 +44,8 @@ internal static class CommandLineParser
                                      Per-map UI also reads ui_mp.ff and English
                                      StringEd files in english/localizedstrings
                                      beneath --source-library (or --source-fastfiles).
-          --bootstrap-fastfile <ff>  Requires --world-template. Supplies native
+          --bootstrap-fastfile <ff>  For IW4 PC, prefer this PS3 donor map.
+                                     For IW3, requires --world-template. Supplies native
                                      world/model materials and their dependencies.
                                      Full conversion includes the bundled gameplay
                                      model bootstrap automatically when required.
@@ -52,10 +55,10 @@ internal static class CommandLineParser
                                      fastfile, or 1-20 for imagefileN.pak. Full PC
                                      conversion defaults to -1 for bundled assets.
           --factions <profile>      Full conversion: us/russia (default) or tf141/opfor.
-                                     Selects native player models and faction assets.
+                                     IW4 PC uses this for the menu. IW3 also selects player assets.
           --output <directory>       Destination directory.
-                                     Full conversions write <map>.ff, <map>_load.ff, an image package,
-                                     <map>_snd.pak, and resident <map>_ui.ff.
+                                     Full conversions write <map>.ff, <map>_load.ff, an image package
+                                     and resident <map>_ui.ff. IW3 also writes <map>_snd.pak.
           --help                     Show this help text.
         """;
 
@@ -137,10 +140,11 @@ internal static class CommandLineParser
                 $"Missing required option{(missingOptions.Length == 1 ? string.Empty : "s")}: {string.Join(", ", missingOptions)}.");
         }
 
-        if (!string.Equals(values["--game"], "iw3", StringComparison.OrdinalIgnoreCase))
+        bool iw4 = string.Equals(values["--game"], "iw4", StringComparison.OrdinalIgnoreCase);
+        if (!iw4 && !string.Equals(values["--game"], "iw3", StringComparison.OrdinalIgnoreCase))
         {
             return CommandLineParseResult.Failure(
-                $"Unsupported game '{values["--game"]}'. Supported game: iw3.");
+                $"Unsupported game '{values["--game"]}'. Supported games: iw3, iw4.");
         }
 
         bool sourceIsPs3 = string.Equals(values["--platform"], "ps3", StringComparison.OrdinalIgnoreCase);
@@ -169,6 +173,17 @@ internal static class CommandLineParser
             "--source-library",
             out var sourceLibraryDirectory);
         var hasImageFileIndex = values.TryGetValue("--imagefile-index", out var imageFileIndexValue);
+
+        if (iw4)
+        {
+            if (sourceIsPs3 || worldOnly || hasSourceLibrary || !hasIwd || !hasSourceFastFiles ||
+                (hasImageFileIndex && imageFileIndexValue != "-1"))
+                return CommandLineParseResult.Failure(
+                    "IW4 requires PC input, --load, --iwd and --source-fastfiles for native PS3 assets. " +
+                    "It uses a named image package and does not accept --world-template or --source-library.");
+            imageFileIndexValue = "-1";
+            hasImageFileIndex = true;
+        }
 
         if (worldOnly && hasSourceLibrary)
         {
@@ -210,7 +225,7 @@ internal static class CommandLineParser
         }
 
         var options = new MapConverterOptions(
-            SourceGame.Iw3,
+            iw4 ? SourceGame.Iw4 : SourceGame.Iw3,
             sourceIsPs3 ? SourcePlatform.Ps3 : SourcePlatform.Pc,
             values["--map"],
             values.GetValueOrDefault("--load"),

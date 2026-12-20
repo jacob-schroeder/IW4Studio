@@ -1,3 +1,4 @@
+using static MapConverter.Game.IW4.PS3.Conversion.Ps3MapPackage;
 using IW4.Formats.SourceFormat.Image;
 using MapConverter.Game.IW3.PC.Assets;
 using MapConverter.Game.IW3.PC.Assets.Materials;
@@ -85,7 +86,6 @@ internal sealed record Iw3PcMapConversionResult(
 internal static class Iw3PcMapConverter
 {
     private const uint LanguageMask = 1;
-    internal const int FragmentProgramUploadCapacity = 0x1a0000;
     private const string LoadBriefingMaterialName = "$levelbriefing";
     internal const string ElectricBoxRawFileName = "maps/mp/_electricbox.gsc";
     internal const string ElectricBoxFxName = "explosions/tv_explosion_mp";
@@ -178,7 +178,7 @@ internal static class Iw3PcMapConverter
                 unchecked((uint)imageIndex), outputPath)) : null;
         string[] inputs = ConversionInputPaths(inputPath, loadInputPath, iwdPath,
             sourceFastFileDirectory, null, cancellationToken, templatePath, bootstrapPath);
-        Iw3OutputPublication.ValidateDestinations(
+        MapOutputPublication.ValidateDestinations(
             new[] { outputPath, loadOutputPath, imagePath }.OfType<string>(), inputs);
 
         string scratchDirectory = Path.Combine(
@@ -826,7 +826,7 @@ internal static class Iw3PcMapConverter
         ConversionPaths paths = ValidatePaths(options);
         string[] inputs = ConversionInputPaths(paths.MapInputPath, paths.LoadInputPath, paths.IwdInputPath,
             paths.SourceFastFileDirectory, paths.SourceLibraryDirectory, cancellationToken);
-        Iw3OutputPublication.ValidateDestinations(
+        MapOutputPublication.ValidateDestinations(
             new[] { paths.MapOutputPath, paths.LoadOutputPath, paths.ImageOutputPath,
                 paths.SourceProvenancePath, paths.SoundOutputPath, paths.UiOutputPath }.OfType<string>(), inputs);
         int effectiveImageFileIndex = options.ImageFileIndex ?? -1;
@@ -1186,7 +1186,7 @@ internal static class Iw3PcMapConverter
             // The linked model and material roots must precede the effects that reference them.
             mapRoots = [.. AddNativeRoots(mapRoots, nativeAssets), .. effects];
             var callsignAssets = new List<BaseAsset>();
-            var callsigns = Iw3Ps3MapConverter.AddCallsigns(callsignAssets, nativeDirectory);
+            var callsigns = AddCallsigns(callsignAssets, nativeDirectory);
             if (callsigns.ReferencedImageFileIndices.Contains(unchecked((uint)effectiveImageFileIndex)))
                 throw new InvalidDataException(
                     "Native callsigns reference the selected output image package, which would " +
@@ -1196,7 +1196,7 @@ internal static class Iw3PcMapConverter
             [
                 .. xmodels.ModelSurfs,
                 .. mapGraph.NestedAssets,
-                .. nativeAssets.Where(Iw3Ps3MapConverter.IsProviderOnly)
+                .. nativeAssets.Where(IsProviderOnly)
             ];
             LinkAssetPool callsignProviders = callsigns.Providers.WithoutProviders(
                 mapRoots.Concat(mapProviderOnly)
@@ -2240,7 +2240,7 @@ internal static class Iw3PcMapConverter
     private static BaseAsset[] AddNativeRoots(
         IReadOnlyList<BaseAsset> mapRoots, IReadOnlyList<BaseAsset> nativeAssets)
     {
-        var nativeRoots = nativeAssets.Where(asset => !Iw3Ps3MapConverter.IsProviderOnly(asset))
+        var nativeRoots = nativeAssets.Where(asset => !IsProviderOnly(asset))
             .ToDictionary(AssetKey.FromDefinition);
         var retained = new List<BaseAsset>();
         foreach (BaseAsset asset in mapRoots)
@@ -2257,7 +2257,7 @@ internal static class Iw3PcMapConverter
             else if (!ReferenceEquals(asset, nativeRoot) && !IsExternal(asset))
                 throw new InvalidDataException($"Map and native bootstrap both own {key}.");
         }
-        return [.. nativeRoots.Values.OrderBy(Iw3Ps3MapConverter.RootRank), .. retained];
+        return [.. nativeRoots.Values.OrderBy(RootRank), .. retained];
     }
 
     private static BaseAsset[] AddCallsignRoots(
@@ -2402,141 +2402,6 @@ internal static class Iw3PcMapConverter
         return loadPath;
     }
 
-    internal static byte[] LinkAndPackage(
-        string zoneDescription,
-        IReadOnlyList<BaseAsset> rootAssets,
-        IReadOnlyList<BaseAsset> providerOnlyAssets,
-        IReadOnlyDictionary<AssetKey, ImageFileStreamLanguageReferences>
-            imageReferences,
-        LinkAssetPool? bootstrapProviders = null,
-        IReadOnlySet<AssetKey>? bootstrapRootKeys = null)
-    {
-        if ((bootstrapProviders is null) != (bootstrapRootKeys is null))
-        {
-            throw new ArgumentException(
-                "Bootstrap providers and root keys must be supplied together.");
-        }
-        if (bootstrapRootKeys is not null)
-        {
-            foreach (AssetKey key in bootstrapRootKeys)
-            {
-                if (!rootAssets.Any(asset => AssetKey.FromDefinition(asset) == key))
-                {
-                    throw new InvalidDataException(
-                        $"{zoneDescription} zone is missing bootstrap root {key}.");
-                }
-                if (!bootstrapProviders!.Providers.Any(provider =>
-                        provider.Key == key && !provider.IsReferencePlaceholder))
-                {
-                    throw new InvalidDataException(
-                        $"{zoneDescription} zone has no full bootstrap provider for {key}.");
-                }
-            }
-        }
-
-        var providers = new Dictionary<AssetKey, LinkAssetProviderSource>();
-        foreach (BaseAsset asset in rootAssets.Concat(providerOnlyAssets))
-        {
-            AssetKey key = AssetKey.FromDefinition(asset);
-            if (bootstrapRootKeys?.Contains(key) == true)
-                continue;
-            LinkAssetProviderSource source =
-                asset is GfxImageAsset &&
-                imageReferences.TryGetValue(key, out ImageFileStreamLanguageReferences? references)
-                    ? new LinkAssetProviderSource(
-                        asset,
-                        imageStreamReferences: [references]).AsAuthoredDetached()
-                    : new LinkAssetProviderSource(asset).AsAuthoredDetached();
-            if (!providers.TryAdd(key, source) &&
-                !ReferenceEquals(providers[key].Definition, asset))
-            {
-                bool existingExternal = IsExternal(providers[key].Definition);
-                bool candidateExternal = IsExternal(asset);
-                if (existingExternal && !candidateExternal)
-                    providers[key] = source;
-                else if (!existingExternal || candidateExternal)
-                {
-                    throw new InvalidDataException(
-                        $"{zoneDescription} zone has conflicting providers for {key}.");
-                }
-            }
-        }
-
-        if (bootstrapProviders is not null)
-        {
-            HashSet<AssetKey> bootstrapFullKeys = bootstrapProviders.Providers
-                .Where(provider => !provider.IsReferencePlaceholder)
-                .Select(provider => provider.Key)
-                .ToHashSet();
-            AssetKey? collision = providers
-                .Where(pair =>
-                    !IsExternal(pair.Value.Definition) &&
-                    bootstrapFullKeys.Contains(pair.Key))
-                .Select(pair => (AssetKey?)pair.Key)
-                .FirstOrDefault();
-            if (collision is not null)
-            {
-                throw new InvalidDataException(
-                    $"{zoneDescription} zone authors {collision.Value}, which " +
-                    "conflicts with the scoped bootstrap XModel closure.");
-            }
-        }
-
-        LinkRoot[] roots = rootAssets
-            .Select((asset, index) => CreateRoot(zoneDescription, index, asset))
-            .ToArray();
-        LinkAssetPool providerPool = bootstrapProviders is null
-            ? new LinkAssetPool(providers.Values)
-            : bootstrapProviders.WithHighestPrecedenceProviders(providers.Values);
-        var request = new ZoneLinkRequest(
-            providerPool,
-            roots,
-            LanguageMask,
-            LanguageMask,
-            []);
-        ZoneLinkResult link = new ZoneLinker().Link(request);
-        if (!link.Succeeded || link.DecodedBytes is not { } decodedBytes)
-        {
-            throw new InvalidDataException(
-                $"{zoneDescription} fastfile link failed: " +
-                string.Join("; ", link.Errors));
-        }
-
-        FastFilePackagingResult package = new FastFilePackager().PackageGreenfield(
-            decodedBytes,
-            link.LanguageMask,
-            link.SelectedLanguageMask,
-            link.ImageStreamLanguageTables);
-        if (!package.Succeeded || package.Bytes is not { } bytes)
-        {
-            throw new InvalidDataException(
-                $"{zoneDescription} fastfile packaging failed: " +
-                string.Join(
-                    "; ",
-                    package.Errors.Select(error =>
-                        $"{error.Code}: {error.Message}")));
-        }
-        return bytes.ToArray();
-    }
-
-    private static LinkRoot CreateRoot(
-        string zoneDescription,
-        int index,
-        BaseAsset asset)
-    {
-        string name = asset.SerializedAssetName ??
-            throw new InvalidDataException(
-                $"{asset.SerializedAssetType} root has no serialized name.");
-        bool external = name.StartsWith(",", StringComparison.Ordinal);
-        return new LinkRoot(
-            $"mapconverter:{zoneDescription}:{index}:{asset.SerializedAssetType}",
-            asset.SerializedAssetType,
-            external ? LinkRootIntent.External : LinkRootIntent.Owned,
-            AssetKey.FromDefinition(asset),
-            name,
-            opaqueHeader: null);
-    }
-
     private static string StageOutput(
         string finalPath,
         string token,
@@ -2559,7 +2424,7 @@ internal static class Iw3PcMapConverter
 
     private static void PublishOutputs(string[] inputs, params (string Staged, string Final)?[] outputs)
     {
-        Iw3OutputPublication.Publish(outputs.OfType<(string Staged, string Final)>().ToArray(), inputs);
+        MapOutputPublication.Publish(outputs.OfType<(string Staged, string Final)>().ToArray(), inputs);
     }
 
     private static string RequireInputFile(
@@ -2778,9 +2643,6 @@ internal static class Iw3PcMapConverter
         {
         }
     }
-
-    private static bool IsExternal(BaseAsset asset) =>
-        asset.SerializedAssetName?.StartsWith(",", StringComparison.Ordinal) == true;
 
     private static StringComparer PathComparer =>
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()

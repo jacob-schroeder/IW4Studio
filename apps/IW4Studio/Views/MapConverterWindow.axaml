@@ -33,6 +33,7 @@
             <ComboBox Name="SourceGamePicker" SelectedIndex="0" HorizontalAlignment="Stretch"
                       AutomationProperties.Name="Source game">
               <ComboBoxItem Content="IW3 (Call of Duty 4)" Tag="{x:Static converter:SourceGame.Iw3}" />
+              <ComboBoxItem Content="IW4 (IW4x)" Tag="{x:Static converter:SourceGame.Iw4}" />
             </ComboBox>
           </StackPanel>
           <StackPanel Grid.Column="1" Spacing="5">
@@ -65,18 +66,34 @@
         </StackPanel>
         <StackPanel Name="PcInputs" Spacing="14">
           <StackPanel Spacing="5">
-            <TextBlock Classes="fieldLabel" Text="Map IWD archive (optional)" />
+            <TextBlock Name="IwdLabel" Classes="fieldLabel" Text="Map IWD archive (optional)" />
             <DockPanel>
               <Button Classes="browse" DockPanel.Dock="Right" Content="Browse…" Click="Browse_Click" Tag="{Binding #IwdPath}" />
               <TextBox Name="IwdPath" PlaceholderText="Map .iwd containing .iwi textures" AutomationProperties.Name="Map IWD archive" />
             </DockPanel>
           </StackPanel>
-          <StackPanel Spacing="5">
+          <StackPanel Name="PcLibraryInput" Spacing="5">
             <TextBlock Classes="fieldLabel" Text="COD4 PC source library (optional)" />
             <DockPanel>
               <Button Classes="browse" DockPanel.Dock="Right" Content="Browse…" Click="Browse_Click" Tag="{Binding #PcLibraryPath}" />
               <TextBox Name="PcLibraryPath" PlaceholderText="Folder containing stock fastfiles and IWD archives" AutomationProperties.Name="PC source library" />
             </DockPanel>
+          </StackPanel>
+          <StackPanel Name="Iw4Inputs" Spacing="14" IsVisible="False">
+            <StackPanel Spacing="5">
+              <TextBlock Classes="fieldLabel" Text="Stock IW4 PS3 fastfiles" />
+              <DockPanel>
+                <Button Classes="browse" DockPanel.Dock="Right" Content="Browse…" Click="Browse_Click" Tag="{Binding #Iw4StockPath}" />
+                <TextBox Name="Iw4StockPath" PlaceholderText="Folder containing common_mp.ff and PS3 maps" AutomationProperties.Name="Stock IW4 PS3 fastfiles" />
+              </DockPanel>
+            </StackPanel>
+            <StackPanel Spacing="5">
+              <TextBlock Classes="fieldLabel" Text="Map menu factions" />
+              <ComboBox Name="Iw4Factions" SelectedIndex="0" HorizontalAlignment="Stretch" AutomationProperties.Name="Map menu factions">
+                <ComboBoxItem Content="US / Russia" />
+                <ComboBoxItem Content="TF141 / OpFor" />
+              </ComboBox>
+            </StackPanel>
           </StackPanel>
         </StackPanel>
         <StackPanel Name="Ps3Inputs" Spacing="14" IsVisible="False">

@@ -8,7 +8,7 @@ namespace IW4.Formats.Codecs.D3dbsp;
 
 internal static partial class D3dbspGfxCodec
 {
-    private static void SetStreamingWeights(
+    internal static void SetStreamingWeights(
         GfxSurface[] surfaces, GfxSurfaceBounds[] bounds, byte[] positions, byte[] layers,
         int baseLayerSize, IReadOnlyList<ushort> indices,
         Func<string, MaterialAsset?> resolveMaterial, Func<string, GfxImageAsset?> resolveImage)

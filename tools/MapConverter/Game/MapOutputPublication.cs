@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace MapConverter.Game.IW3;
+namespace MapConverter.Game;
 
 /// <summary>Publishes one map's files together while retaining the previous output on failure.</summary>
-internal static class Iw3OutputPublication
+internal static class MapOutputPublication
 {
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()

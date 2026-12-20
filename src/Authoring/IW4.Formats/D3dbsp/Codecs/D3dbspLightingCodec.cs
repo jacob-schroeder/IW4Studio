@@ -497,7 +497,7 @@ internal static class D3dbspLightingCodec
         return entries;
     }
 
-    private static byte[] DecodeLightGridRows(
+    internal static byte[] DecodeLightGridRows(
         ReadOnlySpan<byte> payload,
         IReadOnlyList<ushort> rowDataStart,
         int entryCount)

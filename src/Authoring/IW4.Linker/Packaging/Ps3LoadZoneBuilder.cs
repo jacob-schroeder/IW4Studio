@@ -53,9 +53,11 @@ public static class Ps3LoadZoneBuilder
                 $"Loadscreen image '{sourceImage.Name}' must use the two-dimensional texture semantic.");
         }
 
-        int[] streamPartByteCounts =
-            GfxImageStreamData.ValidateProfileAndComputePartByteCounts(
-                sourceImage.StreamData);
+        // ImageSourceCompiler leaves the profile empty on resident images.
+        // GfxImageLinkPlan emits the four empty records when freezing them.
+        int[] streamPartByteCounts = sourceImage.StreamData.Count == 0
+            ? []
+            : GfxImageStreamData.ValidateProfileAndComputePartByteCounts(sourceImage.StreamData);
         bool isStreamed = streamPartByteCounts.Any(byteCount => byteCount != 0);
         ImageFileStreamLanguageReferences? languageReferences = null;
         if (isStreamed)

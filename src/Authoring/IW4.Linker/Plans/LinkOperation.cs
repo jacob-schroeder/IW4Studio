@@ -14,7 +14,11 @@ internal sealed record DirectStorageLinkOperation(
     LinkStorageView Target,
     bool CanMaterializeRoot,
     string FieldPath,
-    LinkStorageSymbol? StandaloneValue = null) : LinkOperation;
+    LinkStorageSymbol? StandaloneValue = null) : LinkOperation
+{
+    // Runtime reads can require stricter alignment than the loader applies.
+    public int RequiredAddressAlignment { get; init; } = 1;
+}
 
 internal sealed record PresenceStorageLinkOperation(
     LinkStorageCell Cell,

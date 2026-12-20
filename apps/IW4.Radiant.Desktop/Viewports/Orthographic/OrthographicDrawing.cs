@@ -333,7 +333,8 @@ internal sealed class OrthographicDrawing
                 // FX and sound can share X/Y while differing in height. Keep their labels
                 // in separate screen-space rows in Top view instead of drawing over each other.
                 double labelY = rect.Top + (isSoundMarker && _projection.Plane == OrthoPlane.Top ? 12 : -2);
-                if (showLabel) labels.Add((isSoundMarker ? "Sound" : isFxMarker ? "FX" : entity.ClassName,
+                if (showLabel) labels.Add((NavigationEditing.IsNode(entity) ? entity.Properties["nav_id"] :
+                    isSoundMarker ? "Sound" : isFxMarker ? "FX" : entity.ClassName,
                     new Point(rect.Right + 5, labelY), selected ? SelectionBrush :
                     isSoundMarker ? SoundMarkerPen.Brush ?? MutedBrush :
                     isFxMarker ? FxMarkerPen.Brush ?? MutedBrush : MutedBrush, priorityLabel));
@@ -361,6 +362,8 @@ internal sealed class OrthographicDrawing
                 }
             }
             if (selectedVehicle is not null) DrawVehiclePath(context, scene.Document, selectedVehicle);
+            if (session.Selection.Active is MapEntity selectedNavigation && NavigationEditing.IsNode(selectedNavigation))
+                DrawNavigationLinks(context, scene.Document, selectedNavigation);
             if (session.SelectionBounds is { } bounds)
                 DrawSelection(context, session, bounds.Min, bounds.Max);
             if (session.Tool == EditorTool.Vertex) DrawVertices(context, session);
@@ -1131,6 +1134,25 @@ internal sealed class OrthographicDrawing
         }
         if (selected.SpeedMph is { } speed)
             DrawText(context, FormattableString.Invariant($"{speed:G4} mph"), origin + new Vector(13, -5), VehiclePathBrush);
+    }
+
+    private void DrawNavigationLinks(DrawingContext context, MapDocument document, MapEntity source)
+    {
+        if (!source.TryGetOrigin(out Vector3 origin)) return;
+        NavigationEditing.Link[] links;
+        try { links = NavigationEditing.ReadLinks(source); }
+        catch (ArgumentException) { return; }
+        foreach (NavigationEditing.Link link in links)
+        {
+            MapEntity? target = document.Entities.FirstOrDefault(entity => NavigationEditing.IsNode(entity) &&
+                entity.Properties["nav_id"] == link.Target);
+            if (target is null || !target.TryGetOrigin(out Vector3 destination)) continue;
+            Point start = _projection.ToScreen(origin), end = _projection.ToScreen(destination);
+            if (link.OneWay) DrawArrow(context, start, end, TargetPen);
+            else context.DrawLine(TargetPen, start, end);
+            if (link.Type != "walk")
+                DrawText(context, link.Type, new Point((start.X + end.X) / 2, (start.Y + end.Y) / 2), MutedBrush);
+        }
     }
 
     private static void DrawArrow(DrawingContext context, Point start, Point end, Pen pen)

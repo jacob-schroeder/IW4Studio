@@ -1,24 +1,27 @@
 using MapConverter.CommandLine;
+using MapConverter.Game.IW4.PC.Conversion;
 using MapConverter.Game.IW3.PC.Conversion;
 using MapConverter.Game.IW3.PS3.Conversion;
 
 namespace MapConverter;
 
-/// <summary>A completed IW3 to IW4 map conversion and its user-facing report.</summary>
+/// <summary>A completed map conversion and its user-facing report.</summary>
 public sealed record MapConversionReport(
     IReadOnlyList<string> OutputLines,
     IReadOnlyList<string> WarningLines);
 
-/// <summary>Runs the existing IW3 PC or PS3 conversion in the calling process.</summary>
+/// <summary>Converts a supported source map to PS3 IW4 in the calling process.</summary>
 public static class MapConversion
 {
     public static async Task<MapConversionReport> ConvertAsync(
         MapConverterOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (options.Game == SourceGame.Iw4 && options.Platform == SourcePlatform.Pc)
+            return Iw4PcMapConverter.Convert(options, cancellationToken);
         if (options.Game != SourceGame.Iw3 ||
             options.Platform is not (SourcePlatform.Pc or SourcePlatform.Ps3))
-            throw new NotSupportedException("Map conversion supports only IW3 PC and PS3 input.");
+            throw new NotSupportedException("Map conversion supports IW3 PC, IW3 PS3 and IW4 PC input.");
         var output = new List<string>();
         var warnings = new List<string>();
 

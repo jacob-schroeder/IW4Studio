@@ -1,32 +1,62 @@
 using System.Globalization;
 using IW4.Formats.SourceFormat.Weapon;
+using IW4.Game.Assets;
 using IW4.Game.Assets.Weapon;
 using IW4.Game.Math;
+using IW4.Game.Zone;
 using IW4.Runtime.Assets;
 
 namespace IW4.Studio.Documents;
 
-internal static partial class WeaponSourceImport
+public static partial class WeaponSourceImport
 {
     internal static WeaponAsset Read(
         Stream source, WeaponAsset baseline, XAssetPool pool, string sourcePath)
     {
-        var draft = new WeaponDraft(baseline);
         IReadOnlyDictionary<string, string> changes = WeaponExchange.ReadSourceChanges(
             source, baseline, out IReadOnlySet<string> suppliedGraphKeys);
-        foreach ((string key, string value) in changes)
-        {
-            if (key is "aiVsAiAccuracyGraph" or "aiVsPlayerAccuracyGraph")
-                continue;
-            if (TryApplyField(draft, key, value, pool) || TryApplyCollectionField(draft, key, value, pool))
-                continue;
-            throw new InvalidDataException($"Cannot import a change to weapon field '{key}'.");
-        }
+        var draft = ApplyFields(baseline, changes, (type, name) =>
+            pool.TryResolve(type, name, out BaseAsset? asset) && asset is not null &&
+            pool.TryGetEntry(asset, out XAssetPoolEntry entry) && !entry.IsReferencePlaceholder ? asset : null);
         ApplyAccuracyGraph(draft, baseline, changes, suppliedGraphKeys,
             sourcePath, true, "aiVsAiAccuracyGraph", "aivsai");
         ApplyAccuracyGraph(draft, baseline, changes, suppliedGraphKeys,
             sourcePath, false, "aiVsPlayerAccuracyGraph", "aivsplayer");
         return draft.ToAsset();
+    }
+
+    /// <summary>Applies decoded source changes to a separate, named variant in an authored zone.</summary>
+    public static WeaponAsset CreateVariant(string name, WeaponAsset baseline,
+        IReadOnlyDictionary<string, string> changes, Func<XAssetType, string, BaseAsset?> resolve)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        var draft = ApplyFields(baseline, changes, resolve);
+        foreach (string key in new[] { "aiVsAiAccuracyGraph", "aiVsPlayerAccuracyGraph" })
+        {
+            if (!changes.TryGetValue(key, out string? graph)) continue;
+            if (graph.Length != 0)
+                throw new InvalidDataException($"Weapon '{name}' requires a separate accuracy graph '{graph}'.");
+            draft.SetSourceAccuracyGraph(key == "aiVsAiAccuracyGraph", null, []);
+        }
+        var error = WeaponValidation.Validate(draft).FirstOrDefault(i => i.Severity == AssetValidationSeverity.Error);
+        if (error is not null)
+            throw new InvalidDataException($"{error.FieldPath}: {error.Message}");
+        return new WeaponAsset { Variant = WeaponGraph.Copy(draft.Variant, name) };
+    }
+
+    private static WeaponDraft ApplyFields(WeaponAsset baseline, IReadOnlyDictionary<string, string> changes,
+        Func<XAssetType, string, BaseAsset?> resolve)
+    {
+        var draft = new WeaponDraft(baseline);
+        foreach ((string key, string value) in changes)
+        {
+            if (key is "aiVsAiAccuracyGraph" or "aiVsPlayerAccuracyGraph")
+                continue;
+            if (TryApplyField(draft, key, value, resolve) || TryApplyCollectionField(draft, key, value, resolve))
+                continue;
+            throw new InvalidDataException($"Cannot import a change to weapon field '{key}'.");
+        }
+        return draft;
     }
 
     private static void ApplyAccuracyGraph(
