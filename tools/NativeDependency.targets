@@ -1,0 +1,18 @@
+<Project>
+  <ItemGroup>
+    <Content Include="@(_NativeFile)" ExcludeFromSingleFile="true"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Package only the native runtime files and notices, using the same layout as publish. -->
+  <Target Name="PackNativeDependency" DependsOnTargets="$(_NativeBuildTarget)">
+    <Error Condition="'@(_NativeFile)' == ''" Text="No $(_NativeComponent) package for $(_NativeRid)." />
+    <PropertyGroup>
+      <_Stage>$(BaseIntermediateOutputPath)native-pack/$(_NativeRid)</_Stage>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_Stage)" />
+    <Copy SourceFiles="@(_NativeFile)" DestinationFiles="@(_NativeFile->'$(_Stage)/%(Link)')" />
+    <ZipDirectory SourceDirectory="$(_Stage)" Overwrite="true"
+                  DestinationFile="$(BaseIntermediateOutputPath)native-pack/$(_NativeComponent)-$(_NativeRid).zip" />
+  </Target>
+</Project>

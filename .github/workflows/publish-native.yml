@@ -1,0 +1,72 @@
+name: Publish native dependencies
+
+on:
+  push:
+    tags:
+      - 'iw4-native-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: Pack ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            runner: windows-2022
+          - rid: osx-arm64
+            runner: macos-15
+          - rid: osx-x64
+            runner: macos-15-intel
+          - rid: linux-x64
+            runner: ubuntu-22.04
+          - rid: linux-arm64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build shader library and package the pinned LAME distribution
+        shell: bash
+        run: |
+          for project in ShaderConvert MapConverter; do
+            dotnet msbuild "tools/$project/$project.csproj" -target:PackNativeDependency \
+              -property:RuntimeIdentifier=${{ matrix.rid }} -property:Configuration=Release \
+              -property:BuildNativeFromSource=true
+          done
+          mkdir archives
+          mv tools/*/obj/native-pack/*.zip archives/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.rid }}
+          path: archives/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Release native archives
+    needs: pack
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: packages
+      - name: Publish versioned archives and SHA-256 checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd packages
+          sha256sum *.zip | tee SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "IW4 native dependencies ${GITHUB_REF_NAME#iw4-native-}" \
+            --notes "ShaderConvert and LAME for IW4 Studio and MapConverter. Built from $GITHUB_SHA."
