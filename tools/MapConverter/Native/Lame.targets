@@ -2,8 +2,10 @@
   <PropertyGroup>
     <_NativeComponent>lame</_NativeComponent>
     <_NativeBuildTarget>PrepareMapConverterLame</_NativeBuildTarget>
-    <_NativeRid>$(RuntimeIdentifier)</_NativeRid>
-    <_NativeRid Condition="'$(_NativeRid)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</_NativeRid>
+  </PropertyGroup>
+  <Import Project="../../NativeDependency.props" />
+
+  <PropertyGroup>
     <_LameName Condition="$(_NativeRid.StartsWith('win-'))">libmp3lame.dll</_LameName>
     <_LameName Condition="$(_NativeRid.StartsWith('osx-'))">libmp3lame.dylib</_LameName>
     <_LameName Condition="$(_NativeRid.StartsWith('linux-'))">libmp3lame.so</_LameName>
@@ -49,7 +51,9 @@
     <_NativeFile Include="$(_LameDir)/info/recipe/fixup_windows_build.patch" Link="third-party/lame/fixup_windows_build.patch" />
     <_NativeFile Include="$(MSBuildThisFileDirectory)LAME-NOTICE.txt" Link="third-party/lame/NOTICE.txt" />
   </ItemGroup>
-  <Target Name="PrepareMapConverterLame" BeforeTargets="PrepareForBuild;GetCopyToOutputDirectoryItems;ComputeFilesToPublish"
+
+  <!-- Only the native release job needs the upstream tarball and source package. -->
+  <Target Name="PrepareMapConverterLame"
           Condition="'$(_LameArchive)' != '' and (!Exists('$(_LameDir)/ready') or !Exists('$(_LamePath)') or !Exists('$(_LameLicensePath)') or !Exists('$(_LameSourcePath)') or !Exists('$(_LameDir)/info/recipe/meta.yaml') or !Exists('$(_LameDir)/info/recipe/libmp3lame.patch') or !Exists('$(_LameDir)/info/recipe/fixup_windows_build.patch'))">
     <MakeDir Directories="$(_LameDir)" />
     <Delete Files="$(_LameDir)/ready;$(_LameDir)/lame.tar.bz2;$(_LameSourcePath)" />
@@ -64,10 +68,8 @@
     <Touch Files="$(_LameDir)/ready" AlwaysCreate="true" />
   </Target>
   <Target Name="RequireMapConverterLameForPublish" BeforeTargets="ComputeFilesToPublish" Condition="'$(SelfContained)' == 'true'">
-    <Error Condition="'$(_LameArchive)' == ''"
+    <Error Condition="'$(_NativeHash)' == ''"
            Text="No app-local libmp3lame distribution is pinned for $(_NativeRid). Supported RIDs: win-x64, osx-x64, osx-arm64, linux-x64, linux-arm64." />
-    <Error Condition="!Exists('$(_LamePath)') or !Exists('$(_LameLicensePath)') or !Exists('$(_LameSourcePath)')"
-           Text="The pinned libmp3lame library, LGPL license, or corresponding source is missing for $(_NativeRid)." />
   </Target>
   <Import Project="../../NativeDependency.targets" />
 </Project>

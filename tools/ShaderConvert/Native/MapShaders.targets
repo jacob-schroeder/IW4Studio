@@ -2,13 +2,15 @@
   <PropertyGroup>
     <_NativeComponent>shaderconvert</_NativeComponent>
     <_NativeBuildTarget>BuildShaderConvertNative</_NativeBuildTarget>
+  </PropertyGroup>
+  <Import Project="../../NativeDependency.props" />
+
+  <PropertyGroup>
     <ShaderNativeDir>$(MSBuildThisFileDirectory)</ShaderNativeDir>
-    <_NativeRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_NativeRid>
-    <_NativeRid Condition="'$(_NativeRid)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</_NativeRid>
     <ShaderObj>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(_NativeRid)/shaders</ShaderObj>
-    <ShaderLibrary Condition="$([MSBuild]::IsOSPlatform('Windows'))">iw4_shader_convert.dll</ShaderLibrary>
-    <ShaderLibrary Condition="$([MSBuild]::IsOSPlatform('OSX'))">libiw4_shader_convert.dylib</ShaderLibrary>
-    <ShaderLibrary Condition="$([MSBuild]::IsOSPlatform('Linux'))">libiw4_shader_convert.so</ShaderLibrary>
+    <ShaderLibrary Condition="$(_NativeRid.StartsWith('win-'))">iw4_shader_convert.dll</ShaderLibrary>
+    <ShaderLibrary Condition="$(_NativeRid.StartsWith('osx-'))">libiw4_shader_convert.dylib</ShaderLibrary>
+    <ShaderLibrary Condition="$(_NativeRid.StartsWith('linux-'))">libiw4_shader_convert.so</ShaderLibrary>
     <ShaderCC Condition="$([MSBuild]::IsOSPlatform('Windows'))">clang</ShaderCC>
     <ShaderCXX Condition="$([MSBuild]::IsOSPlatform('Windows'))">clang++</ShaderCXX>
     <ShaderCXX Condition="$([MSBuild]::IsOSPlatform('OSX')) and Exists('/opt/homebrew/opt/llvm/bin/clang++')">/opt/homebrew/opt/llvm/bin/clang++</ShaderCXX>
@@ -40,7 +42,8 @@
     <_NativeFile Include="$(ShaderNativeDir)ThirdParty/CgComp/LICENSE" Link="Native/ThirdParty/CgComp/LICENSE" />
   </ItemGroup>
 
-  <Target Name="BuildShaderConvertNative" BeforeTargets="CoreCompile;GetCopyToOutputDirectoryItems"
+  <Target Name="BuildShaderConvertNative" BeforeTargets="CoreCompile;GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(_UseNativeArchive)' != 'true'"
           Inputs="$(MSBuildThisFileFullPath);@(ShaderC);@(ShaderCpp);@(ShaderHeader)"
           Outputs="$(ShaderObj)/$(ShaderLibrary)">
     <Error Condition="'$(ShaderPlatformSupported)' != 'true'"

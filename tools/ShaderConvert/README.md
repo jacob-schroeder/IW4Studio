@@ -24,4 +24,18 @@ For vertex programs, `result.VertexCommands` reports the MW2 command-list reserv
 
 ## Build and distribution
 
-The backend builds the bundled MojoShader and cgcomp sources into a platform-specific native library. Build on the target OS and, on Linux, the target architecture. Windows builds require LLVM Clang, the Windows SDK, and C++ build tools. The consuming application's build and publish output includes the native library and its notices.
+Normal builds use a precompiled shader library on Windows x64, macOS ARM64 and x64, and glibc Linux ARM64 and x64. MSBuild selects the target runtime or defaults to the SDK host, verifies the downloaded ZIP against [the pinned SHA-256 checksums](../NativeDependency.props), and caches its contents under `obj/native`. Build and publish outputs include the library, notices and licenses.
+
+When changing MojoShader, cgcomp or the C interface, compile the local sources explicitly.
+
+```sh
+dotnet build tools/ShaderConvert/ShaderConvert.csproj -p:BuildNativeFromSource=true
+```
+
+Pass the same property when building Studio or MapConverter to use your changes. LAME still comes from its verified ZIP. Build the shader library on the target OS and, on Linux, the target architecture. Windows source builds require `clang` and `clang++` on PATH, the Windows SDK and C++ build tools. Other previously supported shader targets without a pinned archive still build from source. Setting `BuildNativeFromSource=false` explicitly requires prebuilt libraries.
+
+### Publish a native update
+
+1. Commit the native source or [LAME input](../MapConverter/Native/Lame.targets) changes and push a new tag matching `iw4-native-v*`. Use a new version for each release.
+2. The [native workflow](../../.github/workflows/publish-native.yml) compiles the shaders, repackages the verified LAME binaries and corresponding sources, and publishes two ZIPs per runtime plus `SHA256SUMS`.
+3. Review the release and update `_NativeRelease` and the matching hashes in [NativeDependency.props](../NativeDependency.props) together. Commit those pins to make the new version the default.

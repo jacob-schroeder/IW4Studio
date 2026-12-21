@@ -1,18 +1,44 @@
 <Project>
+  <PropertyGroup>
+    <_NativeCache>$(BaseIntermediateOutputPath)native/$(_NativeRid)/$(_NativeHash)</_NativeCache>
+    <_NativeUrl>https://github.com/jacob-schroeder/IW4Studio/releases/download/$(_NativeRelease)/$(_NativeArchive)</_NativeUrl>
+  </PropertyGroup>
   <ItemGroup>
-    <Content Include="@(_NativeFile)" ExcludeFromSingleFile="true"
-             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <_NativeContent Include="@(_NativeFile->'$(_NativeCache)/%(Link)')" Condition="'$(_UseNativeArchive)' == 'true'" />
+    <_NativeContent Include="@(_NativeFile)" Condition="'$(_UseNativeArchive)' != 'true'" />
+    <Content Include="@(_NativeContent)" ExcludeFromSingleFile="true"
+             CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="IfDifferent" />
   </ItemGroup>
+
+  <Target Name="RequireNativeArchive" BeforeTargets="PrepareForBuild"
+          Condition="'$(BuildNativeFromSource)' == 'false' and '$(_NativeHash)' == ''">
+    <Error Text="No prebuilt $(_NativeComponent) archive is pinned for $(_NativeRid) in $(_NativeRelease)." />
+  </Target>
+
+  <Target Name="RestoreNativeDependency"
+          BeforeTargets="PrepareForBuild;GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems;ComputeFilesToPublish"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(_UseNativeArchive)' == 'true' and
+                     (!Exists('$(_NativeCache)/ready') or '@(_NativeContent->Exists()->Count())' != '@(_NativeContent->Count())')">
+    <MakeDir Directories="$(_NativeCache)" />
+    <Delete Files="$(_NativeCache)/ready;$(_NativeCache)/$(_NativeArchive)" />
+    <DownloadFile SourceUrl="$(_NativeUrl)" DestinationFolder="$(_NativeCache)"
+                  DestinationFileName="$(_NativeArchive)" Retries="2" />
+    <VerifyFileHash File="$(_NativeCache)/$(_NativeArchive)" Hash="$(_NativeHash)" Algorithm="SHA256" />
+    <Unzip SourceFiles="$(_NativeCache)/$(_NativeArchive)" DestinationFolder="$(_NativeCache)" SkipUnchangedFiles="false" />
+    <Error Condition="!Exists('%(_NativeContent.Identity)')" Text="$(_NativeArchive) is missing %(_NativeContent.Link)." />
+    <Delete Files="$(_NativeCache)/$(_NativeArchive)" />
+    <Touch Files="$(_NativeCache)/ready" AlwaysCreate="true" />
+  </Target>
 
   <!-- Package only the native runtime files and notices, using the same layout as publish. -->
   <Target Name="PackNativeDependency" DependsOnTargets="$(_NativeBuildTarget)">
     <Error Condition="'@(_NativeFile)' == ''" Text="No $(_NativeComponent) package for $(_NativeRid)." />
     <PropertyGroup>
-      <_Stage>$(BaseIntermediateOutputPath)native-pack/$(_NativeRid)</_Stage>
+      <_NativeStage>$(BaseIntermediateOutputPath)native-pack/$(_NativeRid)</_NativeStage>
     </PropertyGroup>
-    <RemoveDir Directories="$(_Stage)" />
-    <Copy SourceFiles="@(_NativeFile)" DestinationFiles="@(_NativeFile->'$(_Stage)/%(Link)')" />
-    <ZipDirectory SourceDirectory="$(_Stage)" Overwrite="true"
-                  DestinationFile="$(BaseIntermediateOutputPath)native-pack/$(_NativeComponent)-$(_NativeRid).zip" />
+    <RemoveDir Directories="$(_NativeStage)" />
+    <Copy SourceFiles="@(_NativeFile)" DestinationFiles="@(_NativeFile->'$(_NativeStage)/%(Link)')" />
+    <ZipDirectory SourceDirectory="$(_NativeStage)" Overwrite="true"
+                  DestinationFile="$(BaseIntermediateOutputPath)native-pack/$(_NativeArchive)" />
   </Target>
 </Project>

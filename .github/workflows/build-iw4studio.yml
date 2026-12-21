@@ -11,6 +11,8 @@ on:
       - tools/MapConverter/**
       - tools/MapConverter.IW3/**
       - tools/ShaderConvert/**
+      - tools/NativeDependency.props
+      - tools/NativeDependency.targets
       - global.json
       - .github/workflows/build-iw4studio.yml
   workflow_dispatch:
@@ -82,6 +84,13 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Build Windows Debug with the default host runtime and prebuilt libraries
+        if: runner.os == 'Windows'
+        run: >-
+          dotnet build apps/IW4Studio/IW4.Studio.Desktop.csproj
+          --configuration Debug
+          -p:BuildNativeFromSource=false
+
       - name: Publish desktop app
         shell: bash
         run: >-
@@ -90,6 +99,7 @@ jobs:
           --runtime ${{ matrix.runtime }}
           --self-contained true
           --output publish
+          -p:BuildNativeFromSource=false
           -p:ContinuousIntegrationBuild=true
           -p:Version=${{ needs.version.outputs.public_version }}
           -p:FileVersion=${{ needs.version.outputs.file_version }}

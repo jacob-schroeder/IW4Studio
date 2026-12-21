@@ -169,8 +169,10 @@ MapConverter builds the version 22 D3DBSP and passes it to the IW4 linker.
 OpenAssetTools is the reference for the IW3 PC formats.
 
 Studio and MapConverter bundle the native LAME MP3 library on Windows x64, macOS
-(Apple Silicon and Intel), and Linux (glibc, x64 and arm64). The build downloads
-and verifies the target library. Users install only Studio or MapConverter.
+(Apple Silicon and Intel), and Linux (glibc, x64 and arm64). The first build
+downloads the pinned native ZIPs for the target platform, checks their SHA-256
+hashes and extracts them with MSBuild. The LAME package includes the license,
+source, conda recipe and patches. Users install only Studio or MapConverter.
 
 IW3 PC conversion preserves existing MP3 frames. For loaded sounds it accepts
 8- or 16-bit PCM. For streamed RIFF/WAVE files it accepts mono or stereo integer

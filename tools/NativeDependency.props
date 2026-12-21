@@ -1,0 +1,19 @@
+<Project>
+  <PropertyGroup>
+    <_NativeRid>$(RuntimeIdentifier)</_NativeRid>
+    <_NativeRid Condition="'$(_NativeRid)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</_NativeRid>
+    <_NativeRelease>iw4-native-v1</_NativeRelease>
+    <_NativeArchive>$(_NativeComponent)-$(_NativeRid).zip</_NativeArchive>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'lame-linux-arm64.zip'">b6c83769aa2748615bf63e39ebbb8a36bc0ccc51afc622890e3045a7df7cb308</_NativeHash>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'lame-linux-x64.zip'">13b1a90c5ea7cc7b576b4cad5fc7557b7fffbda34571e3ef65052c9b0bca2577</_NativeHash>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'lame-osx-arm64.zip'">68fc53383d956eeaf3d05ad0a8fe8e6d3e74ec7e0527d249516cd3ac53cc402d</_NativeHash>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'lame-osx-x64.zip'">7b465540376e1a9898415efb1192672b33b3be7c730a738e63d6a30d6428be39</_NativeHash>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'lame-win-x64.zip'">4e003d866c2310ddab654e02c16b8a580e808fce63031319355d7a08e83a1d87</_NativeHash>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'shaderconvert-linux-arm64.zip'">d980b3d8a9e9c40811543483a1eca83356df57bd7adc78b3ba7c2bc45e0db073</_NativeHash>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'shaderconvert-linux-x64.zip'">313a3d949c9932584430c6d5d22fe729e403550ce43133e0518337081dbabbdf</_NativeHash>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'shaderconvert-osx-arm64.zip'">5d472fd01564090e38b4d759bfaab9ae462c46e26d4bd9893b7a14e6fa89515c</_NativeHash>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'shaderconvert-osx-x64.zip'">59b7a84fdca52c6a2f4d8a9035b6a9c86bb04932e6768cd32fbfec7c273bc4aa</_NativeHash>
+    <_NativeHash Condition="'$(_NativeArchive)' == 'shaderconvert-win-x64.zip'">2cb9736548732827e19e09f76e7f2832af74ebc25d8d41f28e731a31d6d13e74</_NativeHash>
+    <_UseNativeArchive Condition="'$(_NativeHash)' != '' and ('$(_NativeComponent)' != 'shaderconvert' or '$(BuildNativeFromSource)' != 'true')">true</_UseNativeArchive>
+  </PropertyGroup>
+</Project>

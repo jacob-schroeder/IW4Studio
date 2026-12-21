@@ -93,6 +93,21 @@ Some images depend on data outside the open fastfile. Keep its companion files a
 
 </details>
 
+## Build IW4 Studio
+
+Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) specified by [global.json](global.json).
+Open `IW4Studio.sln` in Visual Studio, set **IW4.Studio.Desktop** as the startup project, and press **F5**.
+From a terminal, run the following command from the repository root.
+
+```sh
+dotnet run --project apps/IW4Studio/IW4.Studio.Desktop.csproj
+```
+
+The first build needs network access for NuGet and [native dependencies](https://github.com/jacob-schroeder/IW4Studio/releases?q=iw4-native).
+On Windows x64, macOS ARM64 and x64, and glibc Linux x64 and ARM64, MSBuild downloads and verifies ShaderConvert and LAME automatically.
+It caches the files under each tool's `obj/native` directory. These builds require neither Clang nor an external `tar` command.
+See [ShaderConvert](tools/ShaderConvert/README.md#build-and-distribution) for native development and release instructions.
+
 <details>
 <summary><strong>Credits and related projects</strong></summary>
 
