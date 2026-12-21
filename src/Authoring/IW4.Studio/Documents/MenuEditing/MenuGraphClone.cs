@@ -1,8 +1,10 @@
 using System.Runtime.CompilerServices;
+using IW4.Formats.SourceFormat.Menu;
 using IW4.Game.Assets.Menu;
 using IW4.Game.Math;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
+using IW4.Studio.Documents.MenuEditing.Behavior.Expressions;
 
 namespace IW4.Studio.Documents.MenuEditing;
 
@@ -21,6 +23,8 @@ internal sealed class MenuGraphClone
     // equivalent occurrences without conflating distinct value-equal nodes.
     private static readonly ConditionalWeakTable<object, ProvenanceToken> Provenance = new();
     private readonly bool _preserveSourceProvenance;
+    private readonly ExpressionSupportingData? _fallbackSupport;
+    private readonly MenuDefAsset? _pasteDestination;
     private readonly Dictionary<object, ProvenanceToken>
         _independentProvenance = new(ReferenceEqualityComparer.Instance);
 
@@ -40,9 +44,14 @@ internal sealed class MenuGraphClone
     private readonly Dictionary<ProvenanceToken, NewsTickerDef> _newsTickers = [];
     private readonly Dictionary<ProvenanceToken, TextScrollDef> _textScrolls = [];
 
-    internal MenuGraphClone(bool preserveSourceProvenance = true)
+    internal MenuGraphClone(
+        bool preserveSourceProvenance = true,
+        ExpressionSupportingData? fallbackSupport = null,
+        MenuDefAsset? pasteDestination = null)
     {
         _preserveSourceProvenance = preserveSourceProvenance;
+        _fallbackSupport = fallbackSupport;
+        _pasteDestination = pasteDestination;
     }
 
     public MenuDefAsset CloneMenu(MenuDefAsset value)
@@ -230,16 +239,71 @@ internal sealed class MenuGraphClone
         if (value is null) return null;
         ProvenanceToken provenance = CloneProvenanceOf(value);
         if (_statements.TryGetValue(provenance, out Statement? existing)) return existing;
+        ExpressionSupportingData? support = value.SupportingDataValue ?? _fallbackSupport;
+        if (_pasteDestination is not null)
+        {
+            support = PasteStatementSupport(value, support, _pasteDestination.ExpressionDataValue);
+            if (_statements.TryGetValue(provenance, out existing)) return existing;
+        }
         var clone = new Statement
         {
-            NumEntries = value.NumEntries, Entries = Ptr(value.Entries), SupportingData = Ptr(value.SupportingData),
+            NumEntries = value.NumEntries, Entries = Ptr(value.Entries),
+            SupportingData = _pasteDestination is not null || _fallbackSupport is not null
+                ? support is null ? default : new XPointer<ExpressionSupportingData>(-1)
+                : Ptr(value.SupportingData),
             LastExecuteTime = 0, LastResult = new Operand { DataType = ExpDataType.VAL_INT, Value = new IntOperandValue(0) }
         };
         PropagateProvenance(clone, provenance);
         _statements.Add(provenance, clone);
         clone.LoadedEntries = value.LoadedEntries.Select(CloneExpressionEntry).ToArray();
-        clone.SupportingDataValue = CloneSupporting(value.SupportingDataValue);
+        clone.SupportingDataValue = _pasteDestination is null ? CloneSupporting(support) : support;
         return clone;
+    }
+
+    private ExpressionSupportingData? PasteStatementSupport(
+        Statement statement, ExpressionSupportingData? source, ExpressionSupportingData? destination)
+    {
+        bool callsFunction = statement.LoadedEntries.Any(entry =>
+            entry.IsOperand && entry.Operand.DataType == ExpDataType.VAL_FUNCTION);
+        bool usesDvar = statement.LoadedEntries.Any(entry =>
+            entry.IsOperator && BehaviorExpressionCatalog.IsStaticDvar(entry.Operation));
+        if (!callsFunction && !usesDvar)
+            return source is null ? null : destination;
+        if (source is null)
+            throw new InvalidDataException("The copied expression has no function or static dvar table.");
+
+        ProvenanceToken key = CloneProvenanceOf(source);
+        if (!_supportingData.TryGetValue(key, out var bound))
+        {
+            if (destination is not null && MenuExchange.CanShareExpressionDefinitions(source, destination))
+            {
+                bound = destination;
+                var functions = destination.UiFunctions.LoadedFunctions.ToDictionary(row => row.Index);
+                foreach (var row in source.UiFunctions.LoadedFunctions)
+                    if (row.Statement is { } original && functions[row.Index].Statement is { } target)
+                        _statements.TryAdd(CloneProvenanceOf(original), target);
+            }
+            else
+            {
+                // Static dvars are statement-local. Keep their original indices
+                // without changing the destination's shared function definitions.
+                bound = new ExpressionSupportingData
+                {
+                    StaticDvarList = CloneStaticDvars(source.StaticDvarList)
+                };
+            }
+            _supportingData.Add(key, bound);
+        }
+        if (callsFunction && (!ReferenceEquals(bound, destination) ||
+            statement.LoadedEntries.Any(entry => entry.IsOperand &&
+                entry.Operand.DataType == ExpDataType.VAL_FUNCTION &&
+                (entry.FunctionStatement is not { } function ||
+                 !_statements.ContainsKey(CloneProvenanceOf(function))))))
+        {
+            throw new InvalidDataException(
+                "The copied item calls a menu function that cannot be matched in the destination menu.");
+        }
+        return bound;
     }
 
     private ExpressionEntry CloneExpressionEntry(ExpressionEntry value)
@@ -274,16 +338,23 @@ internal sealed class MenuGraphClone
         var clone = new ExpressionSupportingData
         {
             UiFunctions = new UIFunctionList { TotalFunctions = value.UiFunctions.TotalFunctions, Functions = Ptr(value.UiFunctions.Functions) },
-            StaticDvarList = new StaticDvarList { NumStaticDvars = value.StaticDvarList.NumStaticDvars, StaticDvars = Ptr(value.StaticDvarList.StaticDvars) },
+            StaticDvarList = CloneStaticDvars(value.StaticDvarList),
             UiStrings = new StringList { TotalStrings = value.UiStrings.TotalStrings, Strings = Ptr(value.UiStrings.Strings) }
         };
         PropagateProvenance(clone, provenance);
         _supportingData.Add(provenance, clone);
         clone.UiFunctions.LoadedFunctions = value.UiFunctions.LoadedFunctions.Select(reference => new StatementReference(reference.Index, Ptr(reference.Pointer), CloneStatement(reference.Statement))).ToArray();
-        clone.StaticDvarList.LoadedStaticDvars = value.StaticDvarList.LoadedStaticDvars.Select(reference => new StaticDvarReference(reference.Index, Ptr(reference.Pointer), CloneStaticDvar(reference.StaticDvar))).ToArray();
         clone.UiStrings.LoadedStrings = value.UiStrings.LoadedStrings.Select(reference => new XStringReference(reference.Index, Ptr(reference.Pointer), reference.Value)).ToArray();
         return clone;
     }
+
+    private StaticDvarList CloneStaticDvars(StaticDvarList value) => new()
+    {
+        NumStaticDvars = value.NumStaticDvars,
+        StaticDvars = Ptr(value.StaticDvars),
+        LoadedStaticDvars = value.LoadedStaticDvars.Select(reference => new StaticDvarReference(
+            reference.Index, Ptr(reference.Pointer), CloneStaticDvar(reference.StaticDvar))).ToArray()
+    };
 
     private StaticDvar? CloneStaticDvar(StaticDvar? value)
     {

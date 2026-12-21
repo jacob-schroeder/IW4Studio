@@ -21,15 +21,68 @@ public sealed partial class FastFileEditingSession
     internal LoadedXZone? FindPackageStreamOwner(BaseAsset asset) =>
         _packageStreamOwners.TryGetValue(asset, out var owner) ? owner : null;
 
-    public AssetPackageImportPreview PreviewAssetPackageImport(Stream source, CancellationToken token = default)
+    public AssetPackageImportPreview PreviewAssetPackageImport(Stream source, CancellationToken token = default) =>
+        PreviewAssetPackageImport([(string.Empty, source)], token);
+
+    public AssetPackageImportPreview PreviewAssetPackageImport(
+        IReadOnlyList<(string Name, Stream Source)> sources, CancellationToken token = default)
     {
+        ArgumentNullException.ThrowIfNull(sources);
+        if (sources.Count == 0)
+            throw new ArgumentException("Choose at least one package.", nameof(sources));
+
         token.ThrowIfCancellationRequested();
-        var contents = AssetPackageArchive.Read(source);
-        var package = new AssetPackageZone(contents.FastFile, contents.ImagePackage, contents.SoundPackage);
+        long revision = Revision;
+        var graph = BuildAssetDependencyIndex(token);
+        ZoneLinkRequest targetRequest;
+        ILookup<AssetKey, WorkspaceAssetCatalogEntry> targetRows;
+        lock (_gate)
+        {
+            RequirePackageRevision(revision);
+            targetRequest = _revision.LinkRequest;
+            targetRows = Document.Rows.Where(row => row.NormalizedName is not null)
+                .ToLookup(r => PackageKey(r.AssetType, r.NormalizedName!));
+        }
+        var local = targetRequest.Assets.Providers.Where(p => !p.IsReferencePlaceholder)
+            .GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.First());
+        var counts = targetRequest.Roots.Where(r => r.Asset is null)
+            .GroupBy(r => (r.SerializedType, r.Intent, r.OpaqueHeader)).ToDictionary(g => g.Key, g => g.Count());
+        var packages = new List<AssetPackageZone>();
+        var items = new List<AssetPackageImportItem>();
+        var selectedRoots = new List<AssetPackageRoot>();
+        var positions = new Dictionary<AssetKey, (int Index, string Name)>();
+        string? dependencyProfile = null;
         try
         {
-            long revision = Revision;
-            var graph = BuildAssetDependencyIndex(token);
+            foreach (var (name, source) in sources)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    ReadPackage(source, name);
+                }
+                catch (Exception ex) when (sources.Count > 1 && ex is
+                    InvalidDataException or IOException or ArgumentException or NotSupportedException or OverflowException)
+                {
+                    throw new InvalidDataException($"{name}: {ex.Message}", ex);
+                }
+            }
+            return new(Document.DocumentId, revision, packages.ToArray(), items.AsReadOnly(), graph,
+                dependencyProfile, selectedRoots.AsReadOnly());
+        }
+        catch
+        {
+            foreach (var package in packages) package.Dispose();
+            throw;
+        }
+
+        void ReadPackage(Stream source, string fileName)
+        {
+            var contents = AssetPackageArchive.Read(source);
+            var package = new AssetPackageZone(contents.FastFile, contents.ImagePackage, contents.SoundPackage);
+            packages.Add(package);
+            selectedRoots.AddRange(contents.SelectedRoots);
+            string prefix = sources.Count > 1 ? $"{fileName}: " : string.Empty;
             var request = package.Request;
             var incoming = request.Assets.Providers.GroupBy(p => p.Key)
                 .ToDictionary(g => g.Key, g => g.FirstOrDefault(p => !p.IsReferencePlaceholder) ?? g.First());
@@ -65,9 +118,8 @@ public sealed partial class FastFileEditingSession
             var definitions = package.Zone.Context.AssetPool.Slots.SelectMany(s => s.Providers)
                 .Where(p => !p.IsReferencePlaceholder).GroupBy(p => PackageKey(p.AssetType, p.Name))
                 .ToDictionary(g => g.Key, g => g.First().Asset);
-            var items = new List<AssetPackageImportItem>();
-            string? dependencyProfile = null;
-            if (!Workspace.IsBlank && Workspace.ZonePlanProfileName is null && declarations.Values.Any(m => !m.Included))
+            if (dependencyProfile is null && !Workspace.IsBlank && Workspace.ZonePlanProfileName is null &&
+                declarations.Values.Any(m => !m.Included))
             {
                 try { dependencyProfile = FastFileOpenProfiles.ResolveForTarget(Workspace.SourcePath); }
                 catch (NotSupportedException) { /* Custom zone names can still use definitions supplied by the user. */ }
@@ -75,11 +127,6 @@ public sealed partial class FastFileEditingSession
             lock (_gate)
             {
                 RequirePackageRevision(revision);
-                var targetRequest = _revision.LinkRequest;
-                var local = targetRequest.Assets.Providers.Where(p => !p.IsReferencePlaceholder)
-                    .GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.First());
-                var targetRows = Document.Rows.Where(row => row.NormalizedName is not null)
-                    .ToLookup(r => PackageKey(r.AssetType, r.NormalizedName!));
                 foreach (var (key, member) in declarations)
                 {
                     token.ThrowIfCancellationRequested();
@@ -150,22 +197,63 @@ public sealed partial class FastFileEditingSession
                     {
                         row = row with { Status = AssetPackageStatus.Blocked, Detail = ex.Message, CanReplace = false };
                     }
-                    items.Add(new(row, root, provider, definition, target ?? active));
+                    AddMember(key, fileName, new(row with { Detail = prefix + row.Detail },
+                        root, provider, definition, target ?? active, package));
                 }
-                var counts = targetRequest.Roots.Where(r => r.Asset is null).GroupBy(r => (r.SerializedType, r.Intent, r.OpaqueHeader))
-                    .ToDictionary(g => g.Key, g => g.Count());
                 foreach (var r in request.Roots.Where(r => r.Asset is null))
                 {
                     var id = (r.SerializedType, r.Intent, r.OpaqueHeader);
                     bool reuse = counts.GetValueOrDefault(id) > 0;
                     if (reuse) counts[id]--;
                     items.Add(new(new(null, r.SerializedType, r.OpaqueHeader is int h ? $"0x{h:X8}" : "Null row",
-                        reuse ? AssetPackageStatus.Reuse : AssetPackageStatus.Add, "Preserve the serialized row", []), r, null, null, null));
+                        reuse ? AssetPackageStatus.Reuse : AssetPackageStatus.Add, prefix + "Preserve the serialized row", []),
+                        r, null, null, null, package));
                 }
             }
-            return new(Document.DocumentId, revision, package, items.AsReadOnly(), graph, dependencyProfile, contents.SelectedRoots);
         }
-        catch { package.Dispose(); throw; }
+
+        // One conflict decision per key. A definition satisfies another package's
+        // reference, and an explicit root takes priority over an embedded copy.
+        void AddMember(AssetKey key, string name, AssetPackageImportItem item)
+        {
+            if (!positions.TryGetValue(key, out var existing))
+            {
+                positions.Add(key, (items.Count, name));
+                items.Add(item);
+                return;
+            }
+
+            var earlier = items[existing.Index];
+            if (earlier.Row.Status == AssetPackageStatus.Blocked && !earlier.Row.IsMissingDependency)
+                return;
+            if (earlier.Row.Type != item.Row.Type ||
+                (earlier.Definition is not null && item.Definition is not null &&
+                 !Fingerprint(earlier).SequenceEqual(Fingerprint(item))))
+            {
+                items[existing.Index] = earlier with
+                {
+                    Row = earlier.Row with
+                    {
+                        Status = AssetPackageStatus.Blocked, CanReplace = false, IsMissingDependency = false,
+                        Detail = $"{existing.Name} and {name} specify different content. Import them separately."
+                    }
+                };
+                return;
+            }
+
+            if ((item.Definition is not null && earlier.Definition is null) ||
+                ((item.Definition is null) == (earlier.Definition is null) &&
+                 ((item.Root is not null && earlier.Root is null) ||
+                  (item.Row.Status == AssetPackageStatus.Add && earlier.Row.Status == AssetPackageStatus.Reuse))))
+            {
+                items[existing.Index] = item;
+                positions[key] = (existing.Index, name);
+            }
+        }
+
+        byte[] Fingerprint(AssetPackageImportItem item) =>
+            PackageFingerprint(item.SourcePackage.Request.Assets, item.Provider!, item.Definition!,
+                item.SourcePackage.Zone, targetRequest.LanguageMask);
     }
 
     /// <summary>Checks the destination's normal load plan for external definitions without replacing the open document.</summary>
@@ -179,7 +267,7 @@ public sealed partial class FastFileEditingSession
             RequirePackageRevision(preview.Revision);
             if (preview.DocumentId != Document.DocumentId)
                 throw new InvalidOperationException("Open the package preview in this fastfile first.");
-            _ = preview.Package;
+            _ = preview.Packages;
             token.ThrowIfCancellationRequested();
         }
 

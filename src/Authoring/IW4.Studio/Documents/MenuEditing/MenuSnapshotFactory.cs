@@ -59,7 +59,10 @@ internal static class MenuSnapshotFactory
                 definition.ExpressionDataValue is not null),
             expressionCodec.Support,
             MenuDebugProgramFactory.Create(definition, identity),
-            true);
+            true)
+        {
+            SourceItems = definition.Items
+        };
     }
 
     public static MenuWindowValue Copy(MenuWindowValue value) => value with

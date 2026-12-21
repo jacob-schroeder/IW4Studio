@@ -21,8 +21,7 @@ public sealed partial class FastFileEditingSession
             RequirePackageRevision(preview.Revision);
             if (Document.DocumentId != preview.DocumentId)
                 throw new InvalidOperationException("Open the package preview in this fastfile first.");
-            var package = preview.Package;
-            var incoming = package.Request;
+            var packages = preview.Packages;
             var previous = _revision.LinkRequest;
             var roots = previous.Roots.ToList();
             var positions = new Dictionary<AssetKey, int>();
@@ -78,15 +77,27 @@ public sealed partial class FastFileEditingSession
             // Named payload offsets belong to the receiving zone. Existing numbered streams keep
             // their identities, and an imported named stream is appended after destination data.
             var streamInputs = install.Where(p => p.Value.Definition is GfxImageAsset or SoundAliasListAsset)
-                .Select(p => new NativeStreamProviderInput(p.Key, p.Value.Definition!, package.Zone,
-                    LoadedZoneLinkExtensions.CreateCapturedProviderSource(package.Zone, p.Value.Definition!, p.Value.Definition!,
+                .Select(p => new NativeStreamProviderInput(p.Key, p.Value.Definition!,
+                    p.Value.SourcePackage.Zone,
+                    LoadedZoneLinkExtensions.CreateCapturedProviderSource(
+                        p.Value.SourcePackage.Zone, p.Value.Definition!, p.Value.Definition!,
                         p.Value.Provider!.OriginalSerializedName, LinkAssetProviderSourceDisposition.AuthoredDetached))).ToArray();
             var sidecars = GetNativeStreamPackageBase();
             var streams = NativeStreamPackageBuilder.Repackage(streamInputs, previous.LanguageMask, sidecars.ImagePackage, sidecars.SoundPackage);
-            var existingProviders = previous.Assets.Providers.Select(p => p.Key).ToHashSet();
-            var referenceKeys = incoming.Assets.Providers.Where(p => p.IsReferencePlaceholder && !existingProviders.Contains(p.Key))
-                .Select(p => p.Key);
-            var selected = incoming.Assets.ForKeys(install.Keys.Concat(referenceKeys));
+            var provided = previous.Assets.Providers.Select(p => p.Key).ToHashSet();
+            provided.UnionWith(install.Keys);
+            var byPackage = install.ToLookup(pair => pair.Value.SourcePackage, pair => pair.Key);
+            var selected = new LinkAssetPool([]);
+            foreach (var package in packages)
+            {
+                var pool = package.Request.Assets;
+                var keys = byPackage[package].ToHashSet();
+                foreach (var provider in pool.Providers)
+                    if (provider.IsReferencePlaceholder && provided.Add(provider.Key))
+                        keys.Add(provider.Key);
+                if (keys.Count > 0)
+                    selected = selected.WithHighestPrecedencePool(pool.ForKeys(keys));
+            }
             if (streams.Sources.Count != 0)
                 selected = selected.WithoutProviders(streams.Sources.Select(s => AssetKey.FromDefinition(s.Definition)))
                     .WithHighestPrecedenceProviders(streams.Sources);

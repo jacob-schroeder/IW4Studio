@@ -149,7 +149,7 @@
                   <MenuItem Header="XModel (.glb)" Click="ImportBlenderModelMenuItem_Click" />
                   <MenuItem Header="Rawfile folder" Click="ImportRawFileFolderMenuItem_Click" />
                   <MenuItem Header=".d3dbsp" Click="ImportD3dbspMenuItem_Click" />
-                  <MenuItem Header="Package" Click="ImportPackageMenuItem_Click" />
+                  <MenuItem Header="Packages (.iw4pkg)" Click="ImportPackageMenuItem_Click" />
                 </MenuFlyout>
               </Button.Flyout>
               <StackPanel Orientation="Horizontal" Spacing="4">
@@ -229,7 +229,7 @@
                     IsVisible="False"
                     Click="ImportRawFileFolderMenuItem_Click" />
           <MenuItem x:Name="ImportPackageMenuItem"
-                    Header="Import Package…"
+                    Header="Import Packages…"
                     IsVisible="False"
                     Click="ImportPackageMenuItem_Click" />
         </MenuFlyout>

@@ -78,7 +78,7 @@
                    Foreground="{DynamicResource StudioTextBrush}" />
       </StackPanel>
 
-      <Grid Grid.Row="4" RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,*"
+      <Grid Grid.Row="4" RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="*,*"
             RowSpacing="4" ColumnSpacing="4">
         <Grid.Styles>
           <Style Selector="Button">
@@ -94,17 +94,23 @@
         <Button Grid.Column="1" Content="Duplicate"
                 Command="{Binding DuplicateItemCommand}"
                 ToolTip.Tip="Duplicate selected item" />
-        <Button Grid.Row="1" Content="Move up"
+        <Button Grid.Row="1" Content="{Binding CopyItemsLabel}"
+                Command="{Binding CopyItemsCommand}"
+                ToolTip.Tip="Copy the selected item. Select Items to copy the whole outline." />
+        <Button Grid.Row="1" Grid.Column="1" Content="Paste"
+                Command="{Binding PasteItemsCommand}"
+                ToolTip.Tip="Paste after the selected item, or at the end of the outline" />
+        <Button Grid.Row="2" Content="Move up"
                 Command="{Binding MoveItemUpCommand}"
                 ToolTip.Tip="Move selected item up" />
-        <Button Grid.Row="1" Grid.Column="1" Content="Move down"
+        <Button Grid.Row="2" Grid.Column="1" Content="Move down"
                 Command="{Binding MoveItemDownCommand}"
                 ToolTip.Tip="Move selected item down" />
-        <Button Grid.Row="2" Content="Change type…"
+        <Button Grid.Row="3" Content="Change type…"
                 IsEnabled="{Binding CanChangeSelectedItemType}"
                 Click="ChangeItemTypeButton_Click"
                 ToolTip.Tip="Choose another type for the selected item" />
-        <Button Grid.Row="2" Grid.Column="1" Content="Remove"
+        <Button Grid.Row="3" Grid.Column="1" Content="Remove"
                 Command="{Binding RemoveItemCommand}"
                 ToolTip.Tip="Remove selected item" />
       </Grid>

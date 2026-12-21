@@ -214,15 +214,13 @@ internal static partial class MenuDocumentCompiler
                         add.Name),
                     rebuildPayload: true,
                     imageTrack: definition.ImageTrack);
-                var items = definition.Items.ToList();
-                items.Insert(index, new ItemDefReference(index, new XPointer<ItemDefAsset>(-1), item));
-                definition = BuildMenu(definition, items: Reindex(items));
-                var identities = identity.Items.ToList();
-                identities.Insert(
-                    index,
-                    new MenuItemIdentity(MenuNodeId.New(), MenuNodeId.New()));
-                nextIdentity = identity.WithItems(identities);
-                break;
+                return InsertItems(definition, identity, index, [item]);
+            }
+
+            case PasteMenuItemsEdit paste:
+            {
+                int index = InsertIndex(paste.InsertIndex, definition.Items.Count);
+                return InsertItems(definition, identity, index, paste.CloneItems(definition));
             }
 
             case RemoveMenuItemEdit remove:
@@ -306,20 +304,7 @@ internal static partial class MenuDocumentCompiler
                     },
                     rebuildPayload: false,
                     imageTrack: definition.ImageTrack);
-                var items = definition.Items.ToList();
-                items.Insert(
-                    insertIndex,
-                    new ItemDefReference(
-                        insertIndex,
-                        new XPointer<ItemDefAsset>(-1),
-                        copiedItem));
-                definition = BuildMenu(definition, items: Reindex(items));
-                var identities = identity.Items.ToList();
-                identities.Insert(
-                    insertIndex,
-                    new MenuItemIdentity(MenuNodeId.New(), MenuNodeId.New()));
-                nextIdentity = identity.WithItems(identities);
-                break;
+                return InsertItems(definition, identity, insertIndex, [copiedItem]);
             }
 
             case ChangeMenuItemTypeEdit change:
@@ -347,6 +332,21 @@ internal static partial class MenuDocumentCompiler
         return new MenuEditResult(
             definition,
             nextIdentity);
+    }
+
+    private static MenuEditResult InsertItems(
+        MenuDefAsset definition, MenuDocumentIdentity identity,
+        int index, IReadOnlyList<ItemDefAsset> additions)
+    {
+        var items = definition.Items.ToList();
+        items.InsertRange(index, additions.Select((item, offset) =>
+            new ItemDefReference(index + offset, new XPointer<ItemDefAsset>(-1), item)));
+        var identities = identity.Items.ToList();
+        identities.InsertRange(index, additions.Select(_ =>
+            new MenuItemIdentity(MenuNodeId.New(), MenuNodeId.New())));
+        return new MenuEditResult(
+            BuildMenu(definition, items: Reindex(items)),
+            identity.WithItems(identities));
     }
 
     /// <summary>

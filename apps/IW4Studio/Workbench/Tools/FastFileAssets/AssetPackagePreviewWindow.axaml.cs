@@ -48,7 +48,8 @@ public sealed partial class AssetPackagePreviewWindow : Window
         bool isImport,
         Func<IReadOnlyDictionary<AssetKey, AssetPackageConflictChoice>, Task>? apply,
         Func<Task<IReadOnlyList<AssetPackageRow>>>? loadDependencies = null,
-        string? menuToRegister = null)
+        string? menuToRegister = null,
+        int packageCount = 1)
     {
         _isImport = isImport;
         _apply = apply;
@@ -57,10 +58,12 @@ public sealed partial class AssetPackagePreviewWindow : Window
         Icon = AppIcon.Create();
         DataContext = this;
         HeadingText.Text = menuToRegister is not null ? $"Import menu “{menuToRegister}”"
-            : isImport ? "Import package" : "Export asset package";
+            : !isImport ? "Export asset package"
+            : packageCount == 1 ? "Import package" : $"Import {packageCount:N0} packages";
         Title = HeadingText.Text;
         ConfirmButton.Content = menuToRegister is not null ? "Import and register"
-            : isImport ? "Import Package" : "Save Package…";
+            : !isImport ? "Save Package…"
+            : packageCount == 1 ? "Import Package" : "Import Packages";
         UpdateRows(rows, showBlockedInitially: true);
         Closing += (_, args) => args.Cancel = _busy;
     }

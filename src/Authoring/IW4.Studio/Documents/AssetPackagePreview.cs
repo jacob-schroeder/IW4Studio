@@ -83,12 +83,14 @@ internal sealed class AssetPackageZone : IDisposable
 }
 
 internal sealed record AssetPackageImportItem(AssetPackageRow Row, LinkRoot? Root,
-    LinkAssetProvider? Provider, BaseAsset? Definition, WorkspaceAssetCatalogEntry? Destination);
+    LinkAssetProvider? Provider, BaseAsset? Definition, WorkspaceAssetCatalogEntry? Destination,
+    AssetPackageZone SourcePackage);
 
 public sealed class AssetPackageImportPreview : IDisposable
 {
-    private AssetPackageZone? _package;
-    internal AssetPackageZone Package => _package ?? throw new ObjectDisposedException(nameof(AssetPackageImportPreview));
+    private AssetPackageZone[]? _packages;
+    internal IReadOnlyList<AssetPackageZone> Packages => _packages ??
+        throw new ObjectDisposedException(nameof(AssetPackageImportPreview));
     internal Guid DocumentId { get; }
     internal long Revision { get; }
     internal WorkspaceAssetDependencyIndex Dependencies { get; }
@@ -98,13 +100,13 @@ public sealed class AssetPackageImportPreview : IDisposable
     public bool CanLoadDependencies => DependencyProfile is not null && Rows.Any(row => row.IsMissingDependency);
     public IReadOnlyList<AssetPackageRoot> SelectedRoots { get; }
 
-    internal AssetPackageImportPreview(Guid documentId, long revision, AssetPackageZone package,
+    internal AssetPackageImportPreview(Guid documentId, long revision, AssetPackageZone[] packages,
         IReadOnlyList<AssetPackageImportItem> items, WorkspaceAssetDependencyIndex dependencies,
         string? dependencyProfile, IReadOnlyList<AssetPackageRoot> selectedRoots)
     {
         DocumentId = documentId;
         Revision = revision;
-        _package = package;
+        _packages = packages;
         Dependencies = dependencies;
         DependencyProfile = dependencyProfile;
         SelectedRoots = selectedRoots;
@@ -118,5 +120,9 @@ public sealed class AssetPackageImportPreview : IDisposable
         Rows = Array.AsReadOnly(items.Select(item => item.Row).ToArray());
     }
 
-    public void Dispose() => Interlocked.Exchange(ref _package, null)?.Dispose();
+    public void Dispose()
+    {
+        foreach (var package in Interlocked.Exchange(ref _packages, null) ?? [])
+            package.Dispose();
+    }
 }

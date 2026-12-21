@@ -48,6 +48,12 @@ public sealed class MenuExchange
         }
     }
 
+    /// <summary>Whether the two menus can share the same indexed expression definitions on export.</summary>
+    public static bool CanShareExpressionDefinitions(
+        ExpressionSupportingData source,
+        ExpressionSupportingData destination) =>
+        MenuSourceWriter.SupportingDataEquivalent(source, destination);
+
     public static BaseAsset ReadSource(TextReader source, XAssetType type, string assetName, string? sourcePath = null)
     {
         ArgumentNullException.ThrowIfNull(source);

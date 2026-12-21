@@ -18,6 +18,10 @@
                 Command="{Binding AddItemCommand}" />
       <MenuItem Header="Duplicate"
                 Command="{Binding DuplicateItemCommand}" />
+      <MenuItem Header="{Binding CopyItemsLabel}"
+                Command="{Binding CopyItemsCommand}" />
+      <MenuItem Header="Paste"
+                Command="{Binding PasteItemsCommand}" />
       <MenuItem Header="Delete"
                 Command="{Binding RemoveItemCommand}" />
     </ContextMenu>

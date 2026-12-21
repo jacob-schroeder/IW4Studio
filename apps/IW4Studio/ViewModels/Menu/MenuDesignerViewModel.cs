@@ -25,6 +25,11 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
     private readonly MenuEditingCoordinator? _coordinator;
     private const float DuplicateItemOffset = 8f;
 
+    // Shared by standalone menus and MenuFile registrations, including newly
+    // opened editors. Only detached item data survives the source editor.
+    private static PasteMenuItemsEdit? _copiedItems;
+    private static event Action? CopiedItemsChanged;
+
     private readonly Func<MenuEdit, MenuEditorSnapshot>? _applyEdit;
     private readonly Func<bool>? _isEditAllowed;
     private readonly Action<InspectorAssetReferencePropertyRowViewModel>?
@@ -45,7 +50,7 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
         _textPreviewStatuses = [];
     private PreviewMaterialResourceKey[] _previewMaterialResources = [];
     private PreviewTextResourceKey[] _previewTextResources = [];
-    private string? _directManipulationError;
+    private string? _operationStatus;
     private MenuEditorSnapshot? _snapshot;
     private IReadOnlyList<MenuOutlineNodeViewModel> _outlineRoots = [];
     private MenuOutlineNodeViewModel? _selectedNode;
@@ -92,6 +97,9 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
         DuplicateItemCommand = new ViewModelCommand(
             DuplicateSelectedItem,
             CanDuplicateSelectedItem);
+        CopyItemsCommand = new ViewModelCommand(CopyItems, CanCopyItems);
+        PasteItemsCommand = new ViewModelCommand(PasteItems,
+            () => _copiedItems is not null && IsEditable && !HasStagedInput);
         RemoveItemCommand = new ViewModelCommand(
             RemoveSelectedItem,
             CanEditSelectedItem);
@@ -102,6 +110,7 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
             MoveSelectedItemDown,
             CanMoveSelectedItemDown);
         ReplaceDocument(snapshot);
+        CopiedItemsChanged += PasteItemsCommand.RaiseCanExecuteChanged;
     }
 
     public MenuEditorSnapshot? Snapshot => _snapshot;
@@ -175,7 +184,7 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
             if (!SetProperty(ref _selectedNode, value))
                 return;
 
-            SetDirectManipulationError(null);
+            SetOperationStatus(null);
             SetInspectorSelection(BuildInspectorSelection(value));
             OnPropertyChanged(nameof(SelectionBreadcrumb));
             NotifySelectionTools();
@@ -218,6 +227,10 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
 
     public ViewModelCommand AddItemCommand { get; }
     public ViewModelCommand DuplicateItemCommand { get; }
+    public ViewModelCommand CopyItemsCommand { get; }
+    public ViewModelCommand PasteItemsCommand { get; }
+    public string CopyItemsLabel => SelectedNode?.Kind is MenuOutlineNodeKind.Menu or MenuOutlineNodeKind.Items
+        ? "Copy all items" : "Copy item";
     public ViewModelCommand RemoveItemCommand { get; }
     public ViewModelCommand MoveItemUpCommand { get; }
     public ViewModelCommand MoveItemDownCommand { get; }
@@ -309,8 +322,8 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
     {
         get
         {
-            if (_directManipulationError is not null)
-                return _directManipulationError;
+            if (_operationStatus is not null)
+                return _operationStatus;
             if (!HasDocument)
                 return "No complete Menu definition is available to preview.";
 
@@ -360,8 +373,8 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
     {
         get
         {
-            if (_directManipulationError is not null)
-                return _directManipulationError;
+            if (_operationStatus is not null)
+                return _operationStatus;
             if (!HasDocument)
                 return PreviewStatus;
 
@@ -465,7 +478,7 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
     /// </summary>
     public void ReplaceDocument(MenuEditorSnapshot? snapshot)
     {
-        SetDirectManipulationError(null);
+        SetOperationStatus(null);
         IReadOnlySet<string>? expandedNodeKeys = _snapshot?.Id == snapshot?.Id ? CaptureExpandedNodeKeys() : null;
         MenuOutlineNodeKind? selectedKind = _selectedNode?.Kind;
         int? selectedItemIndex = _selectedNode?.ItemIndex;
@@ -620,6 +633,59 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
         SelectPreviewNode(duplicateId);
     }
 
+    private bool CanCopyItems() =>
+        !HasStagedInput && _snapshot is { IsComplete: true } snapshot &&
+        (SelectedNode?.Kind switch
+        {
+            MenuOutlineNodeKind.Item => SelectedItem() is { IsResolved: true },
+            MenuOutlineNodeKind.Menu or MenuOutlineNodeKind.Items =>
+                snapshot.Items.Count > 0 && snapshot.Items.All(item => item.IsResolved),
+            _ => false
+        });
+
+    private void CopyItems()
+    {
+        if (_snapshot is null)
+            return;
+        try
+        {
+            _copiedItems = new PasteMenuItemsEdit(_snapshot, SelectedItem()?.Id);
+            CopiedItemsChanged?.Invoke();
+            SetOperationStatus(_copiedItems.Count == 1
+                ? "Copied 1 menu item." : $"Copied {_copiedItems.Count:N0} menu items.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or
+            InvalidOperationException or InvalidDataException or OverflowException)
+        {
+            SetOperationStatus($"Could not copy menu items: {exception.Message}");
+        }
+    }
+
+    private void PasteItems()
+    {
+        if (_copiedItems is not { } copied)
+            return;
+
+        int index = SelectedItemWithIndex() is { } selected ? selected.Index + 1 : ItemCount;
+        MenuEditorSnapshot next;
+        try
+        {
+            next = ApplyCore(copied with { InsertIndex = index });
+        }
+        catch (Exception exception) when (exception is ArgumentException or
+            InvalidOperationException or InvalidDataException or OverflowException)
+        {
+            SetOperationStatus($"Could not paste menu items: {exception.Message}");
+            return;
+        }
+
+        foreach (var node in Flatten(OutlineRoots))
+            if (node.Kind is MenuOutlineNodeKind.Menu or MenuOutlineNodeKind.Items)
+                node.IsExpanded = true;
+        ReplaceDocument(next);
+        SelectPreviewNode(next.Items[index].Id);
+    }
+
     private void RemoveSelectedItem()
     {
         if (SelectedItemWithIndex() is not { } selected)
@@ -772,7 +838,7 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
                    InvalidDataException or
                    OverflowException)
         {
-            SetDirectManipulationError(
+            SetOperationStatus(
                 $"Geometry change was not applied: {exception.Message}");
             return false;
         }
@@ -806,6 +872,7 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
             return;
 
         _disposed = true;
+        CopiedItemsChanged -= PasteItemsCommand.RaiseCanExecuteChanged;
         if (_textResourceResolver is not null)
             _textResourceResolver.Changed -= TextResourceResolver_Changed;
         PreviewDebug.PreviewChanged -= PreviewDebug_PreviewChanged;
@@ -1176,6 +1243,9 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanEditBehavior));
         AddItemCommand.RaiseCanExecuteChanged();
         DuplicateItemCommand.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(CopyItemsLabel));
+        CopyItemsCommand.RaiseCanExecuteChanged();
+        PasteItemsCommand.RaiseCanExecuteChanged();
         RemoveItemCommand.RaiseCanExecuteChanged();
         MoveItemUpCommand.RaiseCanExecuteChanged();
         MoveItemDownCommand.RaiseCanExecuteChanged();
@@ -1218,17 +1288,17 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
         float.IsFinite(value.Width) &&
         float.IsFinite(value.Height);
 
-    private void SetDirectManipulationError(string? value)
+    private void SetOperationStatus(string? value)
     {
         if (string.Equals(
-                _directManipulationError,
+                _operationStatus,
                 value,
                 StringComparison.Ordinal))
         {
             return;
         }
 
-        _directManipulationError = value;
+        _operationStatus = value;
         OnPropertyChanged(nameof(PreviewStatus));
         OnPropertyChanged(nameof(PreviewDetails));
     }

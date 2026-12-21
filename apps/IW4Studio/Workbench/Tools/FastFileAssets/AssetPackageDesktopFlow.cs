@@ -67,8 +67,8 @@ internal static class AssetPackageDesktopFlow
         IReadOnlyList<IStorageFile> files = await owner.StorageProvider.OpenFilePickerAsync(
             new FilePickerOpenOptions
             {
-                Title = requireSingleMenu ? "Import a menu package" : "Import asset package",
-                AllowMultiple = false,
+                Title = requireSingleMenu ? "Import a menu package" : "Import asset packages",
+                AllowMultiple = !requireSingleMenu,
                 FileTypeFilter = [PackageFileType, FilePickerFileTypes.All]
             });
         IStorageFile? source = files.FirstOrDefault();
@@ -77,23 +77,45 @@ internal static class AssetPackageDesktopFlow
 
         CancellationToken token = session.CancellationToken;
         AssetPackageImportPreview preview;
-        await using (var input = await source.OpenReadAsync())
+        if (files.Count == 1)
+        {
+            await using var input = await source.OpenReadAsync();
             preview = await Task.Run(() => session.PreviewAssetPackageImport(input, token), token);
+        }
+        else
+        {
+            var inputs = new List<(string Name, Stream Source)>();
+            try
+            {
+                foreach (var file in files)
+                {
+                    token.ThrowIfCancellationRequested();
+                    inputs.Add((file.Name, await file.OpenReadAsync()));
+                }
+                preview = await Task.Run(() => session.PreviewAssetPackageImport(inputs, token), token);
+            }
+            finally
+            {
+                foreach (var (_, input) in inputs)
+                    await input.DisposeAsync();
+            }
+        }
         using var openedPackage = preview;
         string? menuName = preview.SelectedRoots is [{ Type: XAssetType.Menu, Intent: LinkRootIntent.Owned } menu]
             ? menu.WireName : null;
         if (requireSingleMenu && menuName is null)
-            throw new InvalidDataException("Choose a package exported from a single menu. To import a whole MenuFile or multiple assets, use Import package in Contents.");
+            throw new InvalidDataException("Choose a package exported from a single menu. For a whole MenuFile or multiple packages, use Contents > Import > Packages.");
         var dialog = new AssetPackagePreviewWindow(preview.Rows, isImport: true, choices =>
         {
             token.ThrowIfCancellationRequested();
             int changed = apply(preview, choices);
-            report(changed == 0 ? $"No assets changed when importing {source.Name}." :
-                $"Imported {source.Name}. Changed {changed:N0} target assets.");
+            string selection = files.Count == 1 ? source.Name : $"{files.Count:N0} packages";
+            report(changed == 0 ? $"No assets changed when importing {selection}." :
+                $"Imported {selection}. Changed {changed:N0} target assets.");
             return Task.CompletedTask;
         }, preview.CanLoadDependencies
             ? () => Task.Run(() => session.LoadAssetPackageDependencies(preview, token), token)
-            : null, menuToRegister: requireSingleMenu ? menuName : null);
+            : null, menuToRegister: requireSingleMenu ? menuName : null, packageCount: files.Count);
         return await dialog.ShowDialog<bool>(owner) ? menuName : null;
     }
 

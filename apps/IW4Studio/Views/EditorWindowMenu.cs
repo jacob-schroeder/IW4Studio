@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Editing;
 using CommunityToolkit.Mvvm.Input;
+using IW4.Studio.Desktop.Editors.Menu;
 using IW4.Studio.Desktop.Themes;
 
 namespace IW4.Studio.Desktop.Views;
@@ -280,7 +281,8 @@ internal sealed class EditorClipboardCommands
 
         _target = control.FindAncestorOfType<TextBox>(includeSelf: true) as Control
             ?? control.FindAncestorOfType<TextArea>(includeSelf: true) as Control
-            ?? control.FindAncestorOfType<SelectableTextBlock>(includeSelf: true);
+            ?? control.FindAncestorOfType<SelectableTextBlock>(includeSelf: true) as Control
+            ?? MenuDesignerView.ClipboardTarget(control);
     }
 
     private bool CanCopyOrPaste(bool copy) =>
@@ -290,6 +292,7 @@ internal sealed class EditorClipboardCommands
             TextBox box => copy ? box.CanCopy : box.CanPaste,
             TextArea area => (copy ? AvaloniaEdit.ApplicationCommands.Copy : AvaloniaEdit.ApplicationCommands.Paste).CanExecute(null, area),
             SelectableTextBlock label => copy && label.CanCopy,
+            MenuDesignerView designer => designer.ClipboardCommand(copy)?.CanExecute(null) == true,
             _ => false
         });
 
@@ -308,6 +311,9 @@ internal sealed class EditorClipboardCommands
                 break;
             case SelectableTextBlock label:
                 label.Copy();
+                break;
+            case MenuDesignerView designer:
+                designer.ClipboardCommand(copy)?.Execute(null);
                 break;
         }
     }

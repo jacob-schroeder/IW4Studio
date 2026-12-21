@@ -1,3 +1,4 @@
+using IW4.Game.Assets.Menu;
 using IW4.Studio.Documents.MenuEditing.Behavior;
 using IW4.Studio.Documents.MenuEditing.Behavior.Expressions;
 using IW4.Studio.Documents.MenuEditing.Debugging;
@@ -56,6 +57,9 @@ public sealed class MenuEditorSnapshot
     public MenuSettingsValue Settings { get; }
     public MenuWindowSnapshot Window { get; }
     public IReadOnlyList<MenuItemSnapshot> Items => _items;
+    // Preserve the detached source for lossless copies, including opaque event
+    // handlers that cannot be reconstructed from editable property values.
+    internal IReadOnlyList<ItemDefReference> SourceItems { get; init; } = [];
     public MenuDefinitionBehaviorBindings DefinitionBehavior { get; }
     public MenuBehaviorSummary Behavior { get; }
     public BehaviorExpressionSupport ExpressionSupport { get; }
