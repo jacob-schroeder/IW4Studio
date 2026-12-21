@@ -1,5 +1,9 @@
 using IW4.Formats.RawFile;
+using IW4.Game.Assets;
+using IW4.Game.Assets.Menu;
 using IW4.Game.Assets.RawFile;
+using IW4.Game.Assets.XModel;
+using IW4.Gsc.BuiltIns;
 using IW4.Loaders.Database;
 using IW4.Game.Zone;
 using IW4.Gsc.Syntax;
@@ -101,6 +105,88 @@ public sealed class GscWorkspaceIndexService
         Task.Run(
             () => GetSnapshot(cancellationToken),
             cancellationToken);
+
+    internal IReadOnlyCollection<string> GetArgumentNames(
+        Iw4GscArgumentKind kind,
+        CancellationToken cancellationToken)
+    {
+        XAssetType[] types = kind switch
+        {
+            Iw4GscArgumentKind.Weapon => [XAssetType.Weapon],
+            Iw4GscArgumentKind.Model or Iw4GscArgumentKind.Tag => [XAssetType.XModel],
+            Iw4GscArgumentKind.Menu or Iw4GscArgumentKind.Dvar => [XAssetType.Menu, XAssetType.MenuFile],
+            Iw4GscArgumentKind.Sound => [XAssetType.Sound],
+            Iw4GscArgumentKind.Material or Iw4GscArgumentKind.HeadIcon => [XAssetType.Material],
+            Iw4GscArgumentKind.Fx => [XAssetType.Fx],
+            Iw4GscArgumentKind.Animation => [XAssetType.XAnim],
+            Iw4GscArgumentKind.LocalizedString => [XAssetType.Localize],
+            Iw4GscArgumentKind.StringTable => [XAssetType.StringTable],
+            Iw4GscArgumentKind.Map => [XAssetType.MapEnts],
+            Iw4GscArgumentKind.VisionSet or Iw4GscArgumentKind.ShellShock => [XAssetType.RawFile],
+            _ => []
+        };
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (_sync)
+        {
+            foreach (XAssetSlot slot in _workspace.LoadedZone.Context.AssetPool.Slots)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (types.Contains(slot.AssetType) && !slot.ActiveProvider.IsReferencePlaceholder)
+                    Collect(slot.ActiveProvider.Asset);
+            }
+            foreach (AppliedAssetDefinition applied in _editingSession.CaptureAppliedAssets(types).Definitions)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Collect(applied.Definition);
+            }
+        }
+        return names;
+
+        void Collect(BaseAsset asset)
+        {
+            if (asset is MenuFileAsset file)
+            {
+                foreach (MenuDefReference entry in file.Menus)
+                    if ((entry.CanonicalMenu ?? entry.SourceMenu) is { } menu)
+                        Collect(menu);
+                return;
+            }
+            if (kind == Iw4GscArgumentKind.Dvar && asset is MenuDefAsset definition)
+            {
+                foreach (ItemDefReference item in definition.Items)
+                {
+                    if (item.Item?.DvarString is { Length: > 0 } dvar)
+                        names.Add(dvar);
+                    if (item.Item?.DvarTestString is { Length: > 0 } test)
+                        names.Add(test);
+                }
+                return;
+            }
+            if (kind == Iw4GscArgumentKind.Tag && asset is XModelAsset model)
+            {
+                foreach (var bone in model.BoneNames)
+                    if (bone.Text is { Length: > 0 } tag)
+                        names.Add(tag);
+                return;
+            }
+            if (asset.SerializedAssetName is not { Length: > 0 } serialized)
+                return;
+            string name = XAssetStableIdentity.GetLookupSpelling(serialized);
+            if (kind == Iw4GscArgumentKind.Map)
+                name = Path.GetFileNameWithoutExtension(name.Replace('\\', '/'));
+            if (asset is RawFileAsset)
+            {
+                string folder = kind == Iw4GscArgumentKind.VisionSet ? "vision/" : "shock/";
+                string extension = kind == Iw4GscArgumentKind.VisionSet ? ".vision" : ".shock";
+                name = name.Replace('\\', '/');
+                if (!name.StartsWith(folder, StringComparison.OrdinalIgnoreCase) ||
+                    !name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                    return;
+                name = name[folder.Length..^extension.Length];
+            }
+            names.Add(name);
+        }
+    }
 
     internal static bool IsScriptAssetName(string name)
     {

@@ -105,6 +105,30 @@ internal sealed class GscEditorLanguageSession
                 cancellationToken);
         GscScriptPath currentPath = GetScriptPath(assetName);
         GscAnalysisResult analysis = overlay.Index.GetAnalysis(currentPath);
+        GscArgumentCompletionContext? argument =
+            GscArgumentCompletionContext.Find(
+                source.Text, caretOffset, analysis.Tokens);
+        if (argument is not null && (argument.HasOpeningQuote || !requireAutomaticContext))
+        {
+            // An unfinished quote can leave the overlay with no bound calls.
+            GscWorkspaceSnapshot bound = HasSyntaxErrors(overlay, currentPath)
+                ? baseSnapshot : overlay;
+            IReadOnlyList<GscFunctionDefinition> localCalls =
+                bound.Index.FindFunctionSignatures(
+                    currentPath, argument.Call.Name);
+            if (localCalls.Count == 0)
+            {
+                IReadOnlyList<GscEditorCompletion> values =
+                    GscArgumentCompletionProvider.GetCompletions(
+                        _workspace, bound, argument, cancellationToken);
+                if (values.Count != 0 || argument.HasOpeningQuote)
+                    return values;
+            }
+            else if (argument.HasOpeningQuote)
+            {
+                return [];
+            }
+        }
         GscCompletionContext? context = GscCompletionContextQueries.Find(
             source.Text,
             caretOffset,
@@ -230,6 +254,12 @@ internal sealed class GscEditorLanguageSession
             cancellationToken);
         if (call is null)
             return null;
+        if (call.Qualifier is null && Iw4GscBuiltInCatalog.Multiplayer.FindIntrinsic(call.Name) is { } intrinsic)
+        {
+            return new GscEditorSignatureHelp(
+                [CreateBuiltInSignature(intrinsic, call.ActiveParameter)],
+                call.ActiveParameter);
+        }
 
         GscScriptPath currentPath = GetScriptPath(assetName);
         GscScriptPath? targetPath = ResolveQualifier(currentPath, call.Qualifier);
@@ -263,7 +293,11 @@ internal sealed class GscEditorLanguageSession
             {
                 IReadOnlyList<Iw4GscBuiltInDefinition> builtIns =
                     Iw4GscBuiltInCatalog.Multiplayer.FindCallablesByName(
-                        call.Name);
+                        call.Name)
+                    .Where(builtIn => builtIn.Kind == (call.IsMethod
+                        ? Iw4GscBuiltInKind.Method
+                        : Iw4GscBuiltInKind.Function))
+                    .ToArray();
                 if (builtIns.Count != 0)
                 {
                     return new GscEditorSignatureHelp(
@@ -519,8 +553,7 @@ internal sealed class GscEditorLanguageSession
         int activeParameter) =>
         new(
             builtIn.DisplaySignature,
-            $"Argument {activeParameter + 1}; native registry parameter " +
-            $"metadata is unavailable - Handler: {builtIn.NativeHandler}");
+            $"{builtIn.Description}\n{builtIn.GetParameterHelp(activeParameter)}");
 
     private static Iw4GscBuiltInDefinition[] FindBuiltIns(
         GscWorkspaceSnapshot snapshot,
@@ -532,11 +565,25 @@ internal sealed class GscEditorLanguageSession
         Iw4GscBuiltInDefinition[] builtIns = At(sourceOffset);
         return builtIns.Length == 0 && sourceOffset > 0 ? At(sourceOffset - 1) : builtIns;
 
-        Iw4GscBuiltInDefinition[] At(int offset) => document.References
-            .Where(reference => Contains(reference.Location.Span, offset))
-            .SelectMany(reference => reference.BuiltInTargets)
-            .Distinct()
-            .ToArray();
+        Iw4GscBuiltInDefinition[] At(int offset)
+        {
+            // VM statements are keywords and have no normal function reference.
+            IReadOnlyList<GscToken> tokens = document.Analysis.Tokens;
+            int index = GscEditorTextQueries.FirstTokenAtOrAfter(tokens, offset + 1) - 1;
+            if (index >= 0 && Contains(tokens[index].Span, offset) &&
+                tokens[index].Kind is GscTokenKind.WaitKeyword or GscTokenKind.WaitTillFrameEndKeyword
+                    or GscTokenKind.WaitTillKeyword or GscTokenKind.WaitTillMatchKeyword
+                    or GscTokenKind.NotifyKeyword or GscTokenKind.EndOnKeyword &&
+                Iw4GscBuiltInCatalog.Multiplayer.FindIntrinsic(
+                    document.Snapshot.Source.GetText(tokens[index].Span)) is { } intrinsic)
+                return [intrinsic];
+
+            return document.References
+                .Where(reference => Contains(reference.Location.Span, offset))
+                .SelectMany(reference => reference.BuiltInTargets)
+                .Distinct()
+                .ToArray();
+        }
     }
 
     private static bool Contains(GscTextSpan span, int offset) =>

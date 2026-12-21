@@ -192,6 +192,14 @@ public sealed partial class RawFileEditorView : UserControl, IEditorTextNavigato
             return;
         }
 
+        if (text == "\"")
+        {
+            await ShowGscCompletionAsync(
+                requireAutomaticContext: true,
+                useDelay: false);
+            return;
+        }
+
         if (_completionWindow is null &&
             EndsWithIdentifierCharacter(text))
         {
@@ -283,7 +291,8 @@ public sealed partial class RawFileEditorView : UserControl, IEditorTextNavigato
                 suggestion.Description,
                 suggestion.Kind,
                 filterText: suggestion.FilterText,
-                priority: suggestion.Priority));
+                priority: suggestion.Priority,
+                replacementSuffix: suggestion.ReplacementSuffix));
         }
         window.CompletionList.SelectItem(
             editor.Text[replacementStart..caret]);

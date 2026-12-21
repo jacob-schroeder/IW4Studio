@@ -14,6 +14,7 @@ namespace IW4.Studio.Desktop.Editors.Gsc;
 public sealed class GscCompletionData : ICompletionData
 {
     private readonly string _insertionText;
+    private readonly string _replacementSuffix;
 
     public GscCompletionData(
         string insertionText,
@@ -21,7 +22,8 @@ public sealed class GscCompletionData : ICompletionData
         string description,
         GscEditorCompletionKind kind,
         string? filterText = null,
-        double priority = 0)
+        double priority = 0,
+        string replacementSuffix = "")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(insertionText);
         ArgumentException.ThrowIfNullOrWhiteSpace(displayText);
@@ -30,6 +32,7 @@ public sealed class GscCompletionData : ICompletionData
             ArgumentException.ThrowIfNullOrWhiteSpace(filterText);
 
         _insertionText = insertionText;
+        _replacementSuffix = replacementSuffix;
         Text = filterText ?? insertionText;
         DisplayText = displayText;
         DetailText = description;
@@ -68,7 +71,12 @@ public sealed class GscCompletionData : ICompletionData
     {
         ArgumentNullException.ThrowIfNull(textArea);
         ArgumentNullException.ThrowIfNull(completionSegment);
-        textArea.Document.Replace(completionSegment, _insertionText);
+        int length = completionSegment.Length;
+        if (_replacementSuffix.Length > 0 &&
+            completionSegment.EndOffset + _replacementSuffix.Length <= textArea.Document.TextLength &&
+            textArea.Document.GetText(completionSegment.EndOffset, _replacementSuffix.Length) == _replacementSuffix)
+            length += _replacementSuffix.Length;
+        textArea.Document.Replace(completionSegment.Offset, length, _insertionText);
     }
 
     private static (MaterialIconKind Icon, string Label) GetPresentation(
@@ -82,6 +90,8 @@ public sealed class GscCompletionData : ICompletionData
             (MaterialIconKind.VariableBox, "Field"),
         GscEditorCompletionKind.BuiltIn =>
             (MaterialIconKind.PropertyTag, "Built-in"),
+        GscEditorCompletionKind.Argument =>
+            (MaterialIconKind.PropertyTag, "Argument"),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
     };
 }

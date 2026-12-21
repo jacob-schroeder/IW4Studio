@@ -5,7 +5,8 @@ public enum GscEditorCompletionKind
     Function,
     ObservedFunction,
     Field,
-    BuiltIn
+    BuiltIn,
+    Argument
 }
 
 /// <summary>Pure editor completion result; AvaloniaEdit owns its presentation.</summary>
@@ -16,7 +17,8 @@ public sealed record GscEditorCompletion(
     string FilterText,
     string Description,
     GscEditorCompletionKind Kind = GscEditorCompletionKind.Function,
-    double Priority = 0);
+    double Priority = 0,
+    string ReplacementSuffix = "");
 
 public sealed record GscEditorSignature(
     string Header,

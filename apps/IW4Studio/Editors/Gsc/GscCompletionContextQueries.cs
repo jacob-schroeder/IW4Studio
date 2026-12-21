@@ -312,7 +312,7 @@ internal static class GscCompletionContextQueries
         return callStart;
     }
 
-    private static bool CanEndPrimary(GscTokenKind kind) => kind is
+    internal static bool CanEndPrimary(GscTokenKind kind) => kind is
         GscTokenKind.Identifier or
         GscTokenKind.String or
         GscTokenKind.LocalizedString or
