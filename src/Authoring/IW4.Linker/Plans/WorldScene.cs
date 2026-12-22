@@ -674,7 +674,16 @@ internal sealed class GfxWorldLinkPlan : AssetLinkPlan
             for (int j = 0; j < trees.Count; ++j)
             {
                 var tree = trees[j];
-                if (tree.SModelIndexCount > GfxAabbTree.MaxIndexCount || tree.SurfaceCount > GfxAabbTree.MaxIndexCount)
+                // PS3 visibility event 0x0D descends into children before reading index lists.
+                // Internal rows can aggregate more surfaces and models than one leaf can hold.
+                if (tree.ChildCount != 0)
+                {
+                    int offset = tree.ChildrenOffset;
+                    if (offset <= 0 || offset % GfxAabbTree.SerializedSize != 0 ||
+                        offset / GfxAabbTree.SerializedSize > trees.Count - j - tree.ChildCount)
+                        throw new InvalidDataException($"GfxWorld.CellTrees[{i}].AabbTrees[{j}] has an invalid child range.");
+                }
+                else if (tree.SModelIndexCount > GfxAabbTree.MaxIndexCount || tree.SurfaceCount > GfxAabbTree.MaxIndexCount)
                     throw new InvalidDataException($"GfxWorld.CellTrees[{i}].AabbTrees[{j}] exceeds the PS3 visibility worker's safe index-list limit ({GfxAabbTree.MaxIndexCount}). Coalesce surfaces or split visibility cells before linking.");
                 if (tree.SModelIndexes.Count != tree.SModelIndexCount)
                     throw new InvalidDataException($"GfxWorld.CellTrees[{i}].AabbTrees[{j}].SModelIndexCount disagrees with its index count.");

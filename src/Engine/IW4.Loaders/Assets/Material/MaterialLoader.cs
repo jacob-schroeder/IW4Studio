@@ -623,14 +623,13 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
             throw new InvalidDataException($"Material sub-material name table pointer patched to {tableAddress}, but table loaded at {pointerTableAddress}.");
 
         var pointerCursor = new FastFileCursor(pointerBytes, pointerTableAddress);
-        var pointers = new XPointer<string>[count];
-
-        for (int i = 0; i < pointers.Length; i++)
-            pointers[i] = context.PointerReader.ReadPointer<string>(pointerCursor, XPointerResolutionMode.Direct);
-
         var entries = new MaterialLayerName[count];
-        for (int i = 0; i < pointers.Length; i++)
-            entries[i] = new MaterialLayerName(i, pointers[i], ReadXString(cursor, pointers[i], context));
+        for (int i = 0; i < entries.Length; i++)
+        {
+            // A later layer can reference a string materialized by an earlier layer in this table.
+            var name = ReadXStringPointer(pointerCursor, context);
+            entries[i] = new MaterialLayerName(i, name, ReadXString(cursor, name, context));
+        }
 
         return entries;
     }
