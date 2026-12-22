@@ -28,6 +28,8 @@ public sealed partial class MenuPreviewControl
     private MenuPreviewScene? _activeTextScene;
     private MenuTextResourceRevision? _activeTextRevision;
 
+    // Render can discover a new editing revision after Save As. Both refresh
+    // methods run in that pass, so only async completions request another draw.
     private bool RefreshTextLayouts(bool reportStatuses = false)
     {
         if (!_isAttached)
@@ -68,7 +70,6 @@ public sealed partial class MenuPreviewControl
 
         if (reportStatuses)
             ReportTextStatuses();
-        InvalidateVisual();
         return true;
     }
 
@@ -103,7 +104,6 @@ public sealed partial class MenuPreviewControl
         if (Scene is not { } scene || MaterialResolver is not { } resolver)
         {
             ResetMaterialState();
-            InvalidateVisual();
             return;
         }
 
@@ -159,7 +159,6 @@ public sealed partial class MenuPreviewControl
         }
 
         RefreshMaterialBitmaps();
-        InvalidateVisual();
     }
 
     private void StartMaterialLoad(
@@ -214,6 +213,7 @@ public sealed partial class MenuPreviewControl
             if (resolver.Revision != revision)
             {
                 RefreshMaterials();
+                InvalidateVisual();
                 return;
             }
 
@@ -260,6 +260,7 @@ public sealed partial class MenuPreviewControl
             if (resolver.Revision != revision)
             {
                 RefreshMaterials();
+                InvalidateVisual();
                 return;
             }
 
