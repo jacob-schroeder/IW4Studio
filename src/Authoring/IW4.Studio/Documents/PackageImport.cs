@@ -1,0 +1,491 @@
+using System.Security.Cryptography;
+using IW4.Game.Assets;
+using IW4.Game.Assets.Image;
+using IW4.Game.Assets.Sound;
+using IW4.Game.Zone;
+using IW4.Linker.Contracts;
+using IW4.Linker.Linking;
+using IW4.Linker.Packaging;
+using IW4.Loaders.Database;
+using Item = IW4.Studio.Documents.AssetPackageImportItem;
+using Status = IW4.Studio.Documents.AssetPackageStatus;
+
+namespace IW4.Studio.Documents;
+
+public sealed partial class FastFileEditingSession
+{
+    void RequirePackageRevision(long revision)
+    {
+        ThrowIfDisposedCore();
+        if (revision != _revision.Revision)
+            throw new InvalidOperationException("The target changed. Open the package preview again.");
+    }
+
+    IReadOnlyList<AssetPackageZone> CheckPackage(AssetPackageImportPreview preview, CancellationToken token = default)
+    {
+        RequirePackageRevision(preview.Revision);
+        if (preview.DocumentId != Document.DocumentId)
+            throw new InvalidOperationException("Open the package preview in this fastfile first.");
+        var zones = preview.Packages;
+        token.ThrowIfCancellationRequested();
+        return zones;
+    }
+
+    static Dictionary<AssetKey, BaseAsset> PackageAssets(AssetPackageZone package)
+    {
+        Dictionary<AssetKey, BaseAsset> values = [];
+        foreach (var slot in package.Zone.Context.AssetPool.Slots)
+        foreach (var p in slot.Providers)
+            if (!p.IsReferencePlaceholder) values.TryAdd(PackageKey(p.AssetType, p.Name), p.Asset);
+        return values;
+    }
+
+    byte[] PackageFingerprint(LinkAssetPool originalPool, LinkAssetProvider provider, BaseAsset definition,
+        LoadedXZone? owner, uint languageMask)
+    {
+        var key = provider.Key;
+        Dictionary<AssetKey, XAssetType> names = [];
+        foreach (var d in provider.CaptureDependencies(default))
+            names.TryAdd(PackageKey(d.Type, d.Name), d.Type);
+        names.Remove(key);
+        List<LinkRoot> list = [];
+        foreach (var (child, type) in names.OrderBy(kv => kv.Value)
+            .ThenBy(kv => kv.Key.NormalizedName, StringComparer.Ordinal))
+        {
+            if (!ZoneLinker.SupportsExternalReference(type)) continue;
+            var name = child.NormalizedName;
+            list.Add(new($"ref-{type}-{name}", type, LinkRootIntent.External, child, "," + name, null));
+        }
+        list.Add(new("owned", provider.SerializedType, LinkRootIntent.Owned, key, provider.OriginalSerializedName, null));
+        var one = originalPool.ForKeys([key]);
+        NativeStreamPackageBuildResult? data = null;
+        if (definition is GfxImageAsset or SoundAliasListAsset)
+        {
+            var source = CreateAssetPackageSource(key, definition, owner);
+            data = NativeStreamPackageBuilder.Repackage([new(key, definition, owner, source)], languageMask);
+            if (data.Sources.Count > 0) one = one.WithoutProviders([key]).WithHighestPrecedenceProviders(data.Sources);
+        }
+        var plan = ZoneLinker.ProjectDependencyRootOrder(new(one, list, languageMask, languageMask & (0u - languageMask), []));
+        var result = new ZoneLinker().Link(plan);
+        if (!result.Succeeded) throw new InvalidDataException(string.Join(Environment.NewLine, result.Errors));
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(result.DecodedBytes!.Value.Span);
+        if (data?.ImagePackage != null) hash.AppendData(data.ImagePackage);
+        if (data?.SoundPackage != null) hash.AppendData(data.SoundPackage);
+        return hash.GetHashAndReset();
+    }
+
+    public AssetPackageImportPreview PreviewAssetPackageImport(Stream source, CancellationToken token = default)
+        => PreviewAssetPackageImport([("", source)], token);
+
+    public AssetPackageImportPreview PreviewAssetPackageImport(
+        IReadOnlyList<(string Name, Stream Source)> sources, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        if (sources.Count < 1) throw new ArgumentException("Choose at least one package.", nameof(sources));
+        token.ThrowIfCancellationRequested();
+        var version = Revision;
+        var graph = BuildAssetDependencyIndex(token);
+        ZoneLinkRequest target;
+        ILookup<AssetKey, WorkspaceAssetCatalogEntry> destinations;
+        lock (_gate)
+        {
+            RequirePackageRevision(version);
+            target = _revision.LinkRequest;
+            destinations = Document.Rows.Where(e => e.NormalizedName != null)
+                .ToLookup(e => PackageKey(e.AssetType, e.NormalizedName!));
+        }
+        var existing = PackageInventory(target.Assets);
+        static AssetPackageRoot Shape(LinkRoot r) => new(r.SerializedType, null, r.Intent, r.OpaqueHeader);
+        Dictionary<AssetPackageRoot, int> CountRows(ZoneLinkRequest q) =>
+            q.Roots.Where(r => !r.Asset.HasValue).CountBy(Shape).ToDictionary();
+        static bool Consume(Dictionary<AssetPackageRoot, int> counts, AssetPackageRoot row)
+        {
+            if (counts.GetValueOrDefault(row) == 0) return false;
+            counts[row]--;
+            return true;
+        }
+        var available = CountRows(target);
+        List<AssetPackageZone> zones = [];
+        List<AssetPackageRoot> selection = [];
+        List<Item> results = [];
+        Dictionary<AssetKey, (int, string)> index = [];
+        string? profile = null;
+
+        byte[] Signature(Item item) => PackageFingerprint(item.SourcePackage.Request.Assets, item.Provider!,
+            item.Definition!, item.SourcePackage.Zone, target.LanguageMask);
+
+        void Merge(AssetKey key, string file, Item next)
+        {
+            if (index.TryAdd(key, (results.Count, file)))
+            {
+                results.Add(next);
+                return;
+            }
+            var (i, prior) = index[key];
+            var old = results[i];
+            if (old.Row is { Status: Status.Blocked, IsMissingDependency: false }) return;
+            bool had = old.Definition != null, has = next.Definition != null;
+            if (old.Row.Type != next.Row.Type || had && has && !Signature(old).SequenceEqual(Signature(next)))
+            {
+                var blocked = old.Row with {
+                    Detail = $"{prior} and {file} specify different content. Import them separately.",
+                    IsMissingDependency = false, CanReplace = false, Status = Status.Blocked
+                };
+                results[i] = old with { Row = blocked };
+            }
+            else if (has != had ? has : old.Root == null && next.Root != null ||
+                old.Row.Status == Status.Reuse && next.Row.Status == Status.Add)
+            {
+                results[i] = next;
+                index[key] = (i, file);
+            }
+        }
+
+        void Load(string file, Stream source)
+        {
+            var data = AssetPackageArchive.Read(source);
+            var zone = new AssetPackageZone(data.FastFile, data.ImagePackage, data.SoundPackage);
+            zones.Add(zone);
+            selection.AddRange(data.SelectedRoots);
+            var prefix = sources.Count > 1 ? file + ": " : "";
+            var q = zone.Request;
+            var providers = PackageInventory(q.Assets);
+            var inventory = data.Members.ToDictionary(x => PackageKey(x.Type, x.WireName));
+            var roots = q.Roots.Where(x => x.Asset != null).ToDictionary(x => x.Asset!.Value);
+            foreach (var (key, p) in providers)
+            {
+                if (!PackageMatches(inventory.GetValueOrDefault(key), p))
+                    throw new InvalidDataException($"The package inventory does not match the native provider for {key}.");
+                foreach (var d in p.CaptureDependencies(token))
+                    if (!inventory.ContainsKey(PackageKey(d.Type, d.Name)))
+                        throw new InvalidDataException($"The package does not declare {d.Type} '{d.Name}' used by {key}.");
+            }
+            HashSet<AssetKey> selected = [];
+            var counts = CountRows(q);
+            foreach (var r in data.SelectedRoots)
+            {
+                if (r.WireName == null)
+                {
+                    if (!Consume(counts, r))
+                        throw new InvalidDataException("A selected structural row is absent from the package fastfile.");
+                    continue;
+                }
+                var key = PackageKey(r.Type, r.WireName);
+                if (!selected.Add(key) || !roots.TryGetValue(key, out var row) || row.SerializedType != r.Type
+                    || r.Intent == LinkRootIntent.Owned && row.Intent != LinkRootIntent.Owned)
+                    throw new InvalidDataException($"Selected root {key} does not match the package fastfile.");
+            }
+            if (counts.Values.Any(n => n > 0))
+                throw new InvalidDataException("The package contains undeclared structural rows.");
+            var assets = PackageAssets(zone);
+            if (profile == null && !Workspace.IsBlank && Workspace.ZonePlanProfileName == null && data.Members.Any(x => !x.Included))
+            {
+                try { profile = FastFileOpenProfiles.ResolveForTarget(Workspace.SourcePath); }
+                catch (NotSupportedException) { }
+            }
+
+            Item Compare(AssetKey key, AssetPackageMember m)
+            {
+                var p = providers.GetValueOrDefault(key);
+                var root = roots.GetValueOrDefault(key);
+                var def = assets.GetValueOrDefault(key);
+                if (m.Included && (def == null || p?.IsReferencePlaceholder != false))
+                    throw new InvalidDataException($"The package lacks its declared content for {key}.");
+                var matches = destinations[key].Take(2).ToArray();
+                var row = matches.FirstOrDefault();
+                var active = graph.EffectiveEntry(key);
+                var dest = row ?? active;
+                var prev = existing.GetValueOrDefault(key);
+                if (prev?.IsReferencePlaceholder == true) prev = null;
+                Item Show(Status status, string detail, bool missing = false, IReadOnlyList<string>? consumers = null) =>
+                    new(new AssetPackageRow(key, m.Type, m.WireName, status, prefix + detail, consumers ?? [],
+                        status == Status.Conflict) { IsMissingDependency = missing }, root, p, def, dest, zone);
+                try
+                {
+                    if (matches.Length > 1) return Show(Status.Blocked, "Multiple destination rows have this name.");
+                    if (prev != null && prev.SerializedType != m.Type)
+                        return Show(Status.Blocked, "The destination uses a different serialized type for this asset family.");
+                    if (!m.Included)
+                    {
+                        if (prev == null && active?.HasDefinition != true)
+                            return Show(Status.Blocked, profile == null ?
+                                "Import the package that defines this asset first, or include its definition in the source package." :
+                                "Choose Load dependencies to look for this asset in the destination’s fastfiles.", true);
+                        return root?.Intent == LinkRootIntent.External && row == null && prev == null
+                            ? Show(Status.Add, "Add a reference to the existing provider")
+                            : Show(Status.Reuse, "Required dependency resolved in destination");
+                    }
+                    if (prev == null)
+                        return row != null
+                            ? Show(Status.Conflict, "The destination contains an external reference. Replace to install the definition.")
+                            : Show(Status.Add, root == null ? "Include with its owner" : "Add to this fastfile");
+                    var (value, owner) = ResolveAssetPackageAsset(key, dest, true);
+                    if (value == null) return Show(Status.Blocked, "The destination definition is unavailable.");
+                    if (!PackageFingerprint(target.Assets, prev, value, owner, target.LanguageMask)
+                        .SequenceEqual(PackageFingerprint(q.Assets, p!, def!, zone.Zone, target.LanguageMask)))
+                        return Show(Status.Conflict, "Different content in destination",
+                            consumers: graph.UsedBy(key).Select(x => $"{x.AssetType} - {x.Name}").ToArray());
+                    return selected.Contains(key) && root?.Intent == LinkRootIntent.Owned && row == null
+                        ? Show(Status.Add, "Register the selected embedded asset as a root")
+                        : Show(Status.Reuse, "Matching content in destination");
+                }
+                catch (Exception e) when (e is ArgumentException or OverflowException or InvalidDataException or NotSupportedException)
+                {
+                    return Show(Status.Blocked, e.Message);
+                }
+            }
+
+            lock (_gate)
+            {
+                RequirePackageRevision(version);
+                foreach (var (key, member) in inventory)
+                {
+                    token.ThrowIfCancellationRequested();
+                    Merge(key, file, Compare(key, member));
+                }
+                foreach (var row in q.Roots.Where(r => !r.Asset.HasValue))
+                {
+                    var status = Consume(available, Shape(row)) ? Status.Reuse : Status.Add;
+                    var title = row.OpaqueHeader is int bits ? $"0x{bits:X8}" : "Null row";
+                    results.Add(new(new(null, row.SerializedType, title, status, prefix + "Preserve the serialized row", []),
+                        row, null, null, null, zone));
+                }
+            }
+        }
+
+        try
+        {
+            foreach (var part in sources)
+            {
+                token.ThrowIfCancellationRequested();
+                try { Load(part.Name, part.Source); }
+                catch (Exception e) when (sources.Count > 1 &&
+                    e is ArgumentException or IOException or OverflowException or NotSupportedException or InvalidDataException)
+                {
+                    throw new InvalidDataException($"{part.Name}: {e.Message}", e);
+                }
+            }
+            return new(Document.DocumentId, version, [.. zones], results.AsReadOnly(), graph, profile, selection.AsReadOnly());
+        }
+        catch
+        {
+            foreach (var z in zones) z.Dispose();
+            throw;
+        }
+    }
+
+    public IReadOnlyList<AssetPackageRow> LoadAssetPackageDependencies(
+        AssetPackageImportPreview preview, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        var plan = preview.DependencyProfile ?? throw new InvalidOperationException(
+            "This destination has no additional dependency load plan.");
+        lock (_gate)
+        {
+            CheckPackage(preview, token);
+            if (!preview.CanLoadDependencies) return preview.Rows;
+        }
+        var loader = new FastFileDocumentService(_ => token.ThrowIfCancellationRequested());
+        using var workspace = loader.Open(new(Workspace.SourcePath, new ZonePlan(plan)));
+        var zones = workspace.ActiveZones.Where(z => !z.IsTarget)
+            .ToDictionary(z => z.LoadResult.Context.ZoneOwner, z => Path.GetFileName(z.PhysicalPath));
+        Dictionary<(XAssetType, AssetKey), string?> names = [];
+        foreach (var slot in workspace.LoadedZone.Context.AssetPool.Slots)
+        {
+            var p = slot.ActiveProvider;
+            if (!p.IsReferencePlaceholder && zones.TryGetValue(p.Owner, out var name))
+                names.TryAdd((p.AssetType, PackageKey(p.AssetType, p.Name)), name);
+        }
+
+        Item Resolve(Item value)
+        {
+            var r = value.Row;
+            if (!r.IsMissingDependency || r.Key is not {} key) return value;
+            var file = names.GetValueOrDefault((r.Type, key));
+            bool add = value.Root?.Intent == LinkRootIntent.External && value.Destination?.TargetRowIdentity == null;
+            var replacement = file != null
+                ? r with { IsMissingDependency = false, Status = add ? Status.Add : Status.Reuse,
+                    Detail = add ? $"Add a reference to {file}" : $"Supplied by {file}" }
+                : r with { Detail = "The destination’s loaded fastfiles do not define this asset. Import its defining package first, or include it in the source package." };
+            return value with { Row = replacement };
+        }
+        lock (_gate)
+        {
+            CheckPackage(preview, token);
+            preview.UpdateItems(preview.Items.Select(Resolve).ToArray());
+            return preview.Rows;
+        }
+    }
+
+    public int ImportAssetPackage(AssetPackageImportPreview preview,
+        IReadOnlyDictionary<AssetKey, AssetPackageConflictChoice> choices)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        ArgumentNullException.ThrowIfNull(choices);
+        int count;
+        lock (_gate) count = ApplyPackage(preview, choices);
+        if (count > 0)
+        {
+            NotifyTargetRowsChanged();
+            AppliedAssetsChanged?.Invoke(this, EventArgs.Empty);
+        }
+        return count;
+    }
+
+    int ApplyPackage(AssetPackageImportPreview preview, IReadOnlyDictionary<AssetKey, AssetPackageConflictChoice> choices)
+    {
+        var packages = CheckPackage(preview);
+        var current = _revision.LinkRequest;
+        var roots = current.Roots.ToList();
+        Dictionary<AssetKey, int> positions = [];
+        for (int i = 0; i < roots.Count; ++i)
+            if (roots[i].Asset is {} k) positions.TryAdd(k, i);
+        var full = current.Assets.Providers.Where(x => !x.IsReferencePlaceholder).Select(x => x.Key).ToHashSet();
+        Dictionary<AssetKey, Item> install = [];
+        Dictionary<int, Item> edits = [];
+        foreach (var item in preview.Items)
+        {
+            var r = item.Row;
+            if (r.Status == Status.Blocked)
+                throw new InvalidOperationException($"Resolve {r.Type} {r.Name} before importing. {r.Detail}");
+            if (r.Status == Status.Conflict)
+            {
+                AssetPackageConflictChoice decision = default;
+                if (r.Key is null || !choices.TryGetValue(r.Key.Value, out decision) || !Enum.IsDefined(decision))
+                    throw new InvalidOperationException($"Choose whether to keep or replace {r.Type} {r.Name}.");
+                if (decision == AssetPackageConflictChoice.KeepExisting) continue;
+                if (!r.CanReplace) throw new InvalidOperationException($"{r.Key} cannot be replaced.");
+            }
+            if (r.Key is {} key)
+            {
+                bool put = item.Definition != null && r.Status != Status.Reuse;
+                if (put) install.Add(key, item);
+                if (positions.TryGetValue(key, out var i))
+                {
+                    if (!put) continue;
+                    roots[i] = new(roots[i].EntryId, r.Type, LinkRootIntent.Owned, key, item.Provider!.OriginalSerializedName, null);
+                    edits[i] = item;
+                    continue;
+                }
+                if (item.Root == null || !put && (item.Definition != null || full.Contains(key) || item.Root.Intent != LinkRootIntent.External))
+                    continue;
+            }
+            else if (r.Status != Status.Add) continue;
+            var root = item.Root!;
+            if (root.Asset is {} appended) positions.Add(appended, roots.Count);
+            edits.Add(roots.Count, item);
+            roots.Add(new($"package:{Guid.NewGuid():N}", root.SerializedType, root.Intent, root.Asset,
+                root.OriginalSerializedName, root.OpaqueHeader));
+        }
+        var changes = install.Count + edits.Values.Count(i => i.Row.Key == null || !install.ContainsKey(i.Row.Key.Value));
+        if (changes == 0) return 0;
+
+        List<NativeStreamProviderInput> inputs = [];
+        foreach (var (key, value) in install)
+        {
+            if (value.Definition is not (GfxImageAsset or SoundAliasListAsset)) continue;
+            var asset = value.Definition;
+            var source = value.SourcePackage.Zone;
+            inputs.Add(new(key, asset, source, LoadedZoneLinkExtensions.CreateCapturedProviderSource(
+                source, asset, asset, value.Provider!.OriginalSerializedName, LinkAssetProviderSourceDisposition.AuthoredDetached)));
+        }
+        var prior = GetNativeStreamPackageBase();
+        var streams = NativeStreamPackageBuilder.Repackage(inputs, current.LanguageMask, prior.ImagePackage, prior.SoundPackage);
+        var occupied = current.Assets.Providers.Select(x => x.Key).Concat(install.Keys).ToHashSet();
+        var parts = install.ToLookup(x => x.Value.SourcePackage, x => x.Key);
+        LinkAssetPool additions = new([]);
+        foreach (var src in packages)
+        {
+            var pool = src.Request.Assets;
+            var keys = parts[src].ToHashSet();
+            keys.UnionWith(pool.Providers.Where(p => p.IsReferencePlaceholder && occupied.Add(p.Key)).Select(p => p.Key));
+            if (keys.Count != 0) additions = additions.WithHighestPrecedencePool(pool.ForKeys(keys));
+        }
+        if (streams.Sources.Count > 0)
+            additions = additions.WithoutProviders(streams.Sources.Select(x => AssetKey.FromDefinition(x.Definition)))
+                .WithHighestPrecedenceProviders(streams.Sources);
+        LinkAssetPool Merge(LinkAssetPool basis) => basis.WithoutProviders(install.Keys).WithHighestPrecedencePool(additions);
+        var candidate = ZoneLinker.ProjectDependencyRootOrder(new(Merge(current.Assets), roots,
+            current.LanguageMask, current.SelectedLanguageMask, current.ScriptStrings));
+        var rebuilt = new AssetPackageZone(PackageBytes(candidate, false), streams.ImagePackage ?? prior.ImagePackage,
+            streams.SoundPackage ?? prior.SoundPackage);
+        try
+        {
+            var rows = candidate.Roots.Zip(rebuilt.Workspace.AssetCatalog.TargetEntries, (r, e) => (r.EntryId, e)).ToDictionary();
+            var assets = PackageAssets(rebuilt);
+            if (!install.Keys.All(assets.ContainsKey))
+                throw new InvalidDataException("A selected definition was lost while merging the package.");
+            var registry = AssetAuthoringAdapterRegistry.CreateDefault();
+            var refresh = edits.Keys.ToHashSet();
+            var dirty = install.Where(x => x.Value.Row.Status == Status.Conflict).Select(x => x.Key).ToHashSet();
+            var pending = new Queue<AssetKey>(dirty);
+            while (pending.TryDequeue(out var key))
+            foreach (var usage in preview.Dependencies.UsedBy(key))
+            {
+                var dependent = PackageKey(usage.AssetType, usage.Name);
+                if (!dirty.Add(dependent)) continue;
+                pending.Enqueue(dependent);
+                if (positions.TryGetValue(dependent, out var idx) && roots[idx].Intent == LinkRootIntent.Owned &&
+                    (!_drafts.TryGetValue(new TargetZoneRowIdentity(Document.DocumentId, idx), out var d) || !d.IsChanged))
+                    refresh.Add(idx);
+            }
+
+            (WorkspaceAssetCatalogEntry, DraftState?) Bind(int i)
+            {
+                var root = roots[i];
+                var row = rows[root.EntryId];
+                var dest = root.Intent == LinkRootIntent.External ? edits.GetValueOrDefault(i)?.Destination : null;
+                var resolved = dest?.HasDefinition == true;
+                var entry = new WorkspaceAssetCatalogEntry(new TargetZoneRowIdentity(Document.DocumentId, i),
+                    resolved ? WorkspaceAssetOrigin.TargetResolvedReference : row.Origin, row.Access,
+                    resolved ? WorkspaceAssetContentSource.ResolvedProvider : row.ContentSource,
+                    row.AssetType, row.OriginalName, row.NormalizedName, dest?.Definition ?? row.Definition,
+                    row.RawHeader, row.HeaderKind, dest?.ResolvedProvider, dest?.ProviderZone);
+                if (root.Intent != LinkRootIntent.Owned || entry.Definition == null ||
+                    !registry.TryGetAdapter(entry.AssetType, out var adapter) && entry.AssetType != XAssetType.Techset)
+                    return (entry, null);
+                return (entry, new DraftState(entry, adapter ?? registry.AdapterForNewDefinition(entry.Definition)));
+            }
+            var bindings = refresh.Order().Select(Bind).ToArray();
+            Publish(Merge(_authoredAssets), roots, publishedProviderKeys: install.Keys, validateRootOrder: true);
+            SetNativeStreamPackageBase(streams);
+            foreach (var (entry, draft) in bindings)
+            {
+                var id = entry.TargetRowIdentity!.Value;
+                if (id.SerializedIndex >= Document.Rows.Count)
+                {
+                    Document.AppendPackageRow(entry);
+                    _addedRows.Add(id, _revision.Revision);
+                }
+                else
+                {
+                    Document.ReplaceRow(id, entry);
+                    if (edits.ContainsKey(id.SerializedIndex) && !_addedRows.ContainsKey(id) && !_addedReferenceRows.ContainsKey(id))
+                        _promotedReferenceRows.TryAdd(id, _revision.Revision);
+                }
+                if (draft == null) _drafts.Remove(id);
+                else _drafts[id] = draft;
+            }
+            foreach (var installed in install.Keys)
+            {
+                _packageDefinitions[installed] = assets[installed];
+                _packageDefinitionOwners[installed] = rebuilt.Zone;
+                if (!positions.ContainsKey(installed)) _changedPackageProviders.Add(installed);
+            }
+            if (install.Count > 0)
+            {
+                _packageZones.Add(rebuilt);
+                foreach (var pair in assets)
+                    if (pair.Value is GfxImageAsset or SoundAliasListAsset && _packageDefinitions.ContainsKey(pair.Key))
+                        _packageStreamOwners.AddOrUpdate(pair.Value, rebuilt.Zone);
+            }
+            RebuildChangeSet();
+            return changes;
+        }
+        finally
+        {
+            if (!_packageZones.Contains(rebuilt)) rebuilt.Dispose();
+        }
+    }
+}

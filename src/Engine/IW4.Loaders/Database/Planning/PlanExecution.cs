@@ -1,0 +1,151 @@
+using IW4.Game.Zone;
+using IW4.Runtime.Database;
+
+namespace IW4.Loaders.Database.Planning;
+
+public sealed record DbZonePlanExecutionResult(IReadOnlyList<LoadedXZone> LoadedZones, LoadedXZone Target);
+
+public static class DbLoadPlanExecutor
+{
+    public static DbZonePlanExecutionResult Execute(DbZoneLoadPlan plan, DbLoadSession session,
+        Action<DbZonePlanRequest, LoadedXZone>? onZoneLoaded = null, bool captureTargetZoneObject = true)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(session);
+        var scoped = plan.RequestsInScope;
+        foreach (var row in scoped)
+            if (row.IsLoad && !row.MissingIsNonFatal && !row.FileExists)
+                throw new FileNotFoundException($"Required zone '{row.ZoneInfo.Name}' was not found.", row.FastFilePath);
+
+        var zones = new List<LoadedXZone>();
+        LoadedXZone? target = null;
+        int cursor = 0;
+        foreach (var group in plan.Batches)
+        {
+            if (cursor == scoped.Count) break;
+            var work = group.Requests.Take(scoped.Count - cursor).ToList();
+            cursor += work.Count;
+            var checkpoint = session.LoadHistoryCount;
+            using var batch = session.Runtime.BeginBatchTransaction();
+            try
+            {
+                foreach (var row in work)
+                {
+                    var flags = row.ZoneInfo.FreeFlags;
+                    if (flags != XZoneFlags.None) session.Runtime.DB_FreeXZones(flags);
+                }
+                foreach (var row in work)
+                {
+                    if (!(row.IsLoad && row.FileExists)) continue;
+                    var info = new XZoneInfo(row.ZoneInfo.Name, row.ZoneInfo.AllocFlags, XZoneFlags.None);
+                    var result = session.DB_LoadXZone(row.FastFilePath!, info, captureTargetZoneObject && row.IsTarget);
+                    zones.Add(result);
+                    onZoneLoaded?.Invoke(row, result);
+                    if (row.IsTarget) target = result;
+                }
+                batch.Commit();
+            }
+            catch
+            {
+                session.RollbackLoadHistory(checkpoint);
+                throw;
+            }
+        }
+        return new(zones.AsReadOnly(), target ??
+            throw new InvalidOperationException("The target request did not produce a loaded zone."));
+    }
+}
+
+public enum DbDependencyRequestLoadStatus { Loaded, SkippedOptional }
+public sealed record DbDependencyRequestStatus(string PhysicalPath, DbDependencyRequestLoadStatus Status, bool IsTarget);
+public sealed record DbDependencyLoadedZone(LoadedXZone LoadResult, string PhysicalPath, bool IsTarget, bool IsActive);
+public sealed record DbDependencyLoadExecution(IReadOnlyList<DbDependencyLoadedZone> LoadedZones,
+    IReadOnlyList<DbDependencyRequestStatus> Requests);
+
+public static class DbDefaultZoneDependencyLoader
+{
+    public const string DefaultMpProfile = "default_mp", DefaultSpProfile = "default_sp";
+
+    public static string ResolveProfile(string targetNameOrPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetNameOrPath);
+        if (DefaultMpZoneLoadPlanner.SupportsTarget(targetNameOrPath)) return DefaultMpProfile;
+        if (DefaultSpZoneLoadPlanner.SupportsTarget(targetNameOrPath)) return DefaultSpProfile;
+        var name = DbZoneCatalog.NormalizeZoneName(targetNameOrPath);
+        throw new NotSupportedException($"Zone '{name}' does not match the default multiplayer or single-player dependency lifecycle. Open it in isolation.");
+    }
+
+    public static DbDependencyLoadExecution Execute(DbLoadSession session, string targetPath,
+        string profileName, string dependencyDirectory, IEnumerable<string> additionalDependencyDirectories,
+        Action<LoadedXZone> onTargetLoaded, bool onlyBeforeFurtherZoneChanges = false)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(profileName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(dependencyDirectory);
+        ArgumentNullException.ThrowIfNull(additionalDependencyDirectories);
+        ArgumentNullException.ThrowIfNull(onTargetLoaded);
+
+        var files = new DbZoneCatalog(dependencyDirectory, additionalDependencyDirectories);
+        const DbZonePlanScope scope = DbZonePlanScope.StableRuntime;
+        var plan = profileName switch
+        {
+            DefaultSpProfile => new DefaultSpZoneLoadPlanner(files).Build(targetPath, scope),
+            DefaultMpProfile => new DefaultMpZoneLoadPlanner(files).Build(targetPath, scope),
+            _ => throw new NotSupportedException($"Studio dependency profile '{profileName}' is not available.")
+        };
+        var rows = plan.RequestsInScope;
+        bool notify = !onlyBeforeFurtherZoneChanges || rows.Any(r =>
+            r.Position == DbZonePlanPosition.AfterTarget &&
+            (r.ZoneInfo.FreeFlags != XZoneFlags.None || r.IsLoad && r.FileExists));
+        var run = DbLoadPlanExecutor.Execute(plan, session, (r, zone) =>
+        {
+            if (notify && r.IsTarget) onTargetLoaded(zone);
+        });
+
+        if (rows.Count(r => r.IsLoad && r.FileExists) != run.LoadedZones.Count)
+            throw new InvalidDataException("The dependency-plan execution did not preserve one physical source path for every loaded zone.");
+        var active = session.ActiveZones.Select(z => z.Handle).ToHashSet();
+        var results = new List<DbDependencyLoadedZone>();
+        var statuses = new List<DbDependencyRequestStatus>();
+        foreach (var row in rows.Where(r => r.IsLoad))
+        {
+            var path = row.FastFilePath ?? throw new InvalidDataException(row.FileExists
+                ? "A loaded dependency request has no physical path." : "A dependency request has no physical path.");
+            if (row.FileExists)
+            {
+                var zone = run.LoadedZones[results.Count];
+                results.Add(new(zone, path, ReferenceEquals(zone, run.Target), active.Contains(zone.Context.ZoneOwner)));
+            }
+            else if (!row.MissingIsNonFatal)
+                throw new InvalidDataException("A completed dependency plan contains a missing required request.");
+            statuses.Add(new(path, row.FileExists ? DbDependencyRequestLoadStatus.Loaded :
+                DbDependencyRequestLoadStatus.SkippedOptional, row.IsTarget));
+        }
+        return new(results.AsReadOnly(), statuses.AsReadOnly());
+    }
+
+    public static LoadedXZone LoadDefaultMpCandidateForValidation(DbLoadSession session, string targetZoneName,
+        string candidatePath, string dependencyDirectory, IEnumerable<string> additionalDependencyDirectories)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetZoneName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(candidatePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(dependencyDirectory);
+        ArgumentNullException.ThrowIfNull(additionalDependencyDirectories);
+        var planner = new DefaultMpZoneLoadPlanner(new(dependencyDirectory, additionalDependencyDirectories));
+        var candidate = planner.BuildWithTargetOverride(targetZoneName, candidatePath, DbZonePlanScope.StableRuntime);
+        return DbLoadPlanExecutor.Execute(candidate, session,
+            (_, z) => ValidatePs3VertexShaderCapacity(session, z.Zone.Name), false).Target;
+    }
+
+    public static void ValidatePs3VertexShaderCapacity(DbLoadSession session, string loadedZoneName)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentException.ThrowIfNullOrWhiteSpace(loadedZoneName);
+        int total = session.AssetPool.Slots.Sum(s => s.Providers.Count(p =>
+            !p.IsReferencePlaceholder && p.AssetType == XAssetType.VertexShader));
+        if (total > 1024)
+            throw new InvalidDataException($"PS3 vertex-shader asset capacity was exceeded after loading zone '{loadedZoneName}': {total} full providers are resident; the limit is 1024.");
+    }
+}

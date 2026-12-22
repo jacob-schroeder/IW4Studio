@@ -1,149 +1,140 @@
-using IW4.Runtime.Database;
-using IW4.Game.Zone;
-using IW4.Runtime.Assets;
-using IW4.Game.IO;
 using System.Buffers.Binary;
 using System.Text;
+using IW4.Game.IO;
+using IW4.Game.Zone;
+using IW4.Runtime.Assets;
+using IW4.Runtime.Database;
 
 namespace IW4.Loaders.Database;
 
+internal readonly record struct StreamBlockFrame(XFileBlockType PreviousBlock, int PushedBlockPosition, long PreviousTempEpoch);
 internal readonly record struct CStringMaterializationHandle(long Occurrence);
 
 public sealed class DbStreamState : IXZoneRuntimeMemory
 {
-    private readonly Stack<StreamBlockFrame> _stack = new();
-    private int[] _blockSizes = [];
-    private int[] _positions = [];
-    private int[] _materializedLengths = [];
-    private int[] _pendingMaterializationAlignments = [];
-    private MemoryStream[] _streams = [];
-    internal ZoneObjectCaptureBridge? CaptureBridge { get; set; }
+    // A TEMP pop rewinds Position but leaves every byte up to Length addressable.
+    sealed class Block(byte[] data)
+    {
+        public readonly byte[] Data = data;
+        public int Position, Length, Pending;
 
+        public int TakeAlignment(int minimum = 0)
+        {
+            int result = Math.Max(minimum, Pending);
+            Pending = 0;
+            return result;
+        }
+    }
+
+    Block[] blocks = [];
+    int[] sizes = [];
+    readonly Stack<StreamBlockFrame> saved = new();
+    Block Current => blocks[(int)CurrentBlock];
+
+    internal ZoneObjectCaptureBridge? CaptureBridge { get; set; }
     public XZoneMemory? ZoneMemory { get; private set; }
-    public bool IsReleased => ZoneMemory?.IsReleased == true;
+    public bool IsReleased => ZoneMemory is { IsReleased: true };
     public XFileBlockType CurrentBlock { get; private set; } = XFileBlockType.TEMP;
-    public IReadOnlyList<int> BlockSizes => _blockSizes;
+    public IReadOnlyList<int> BlockSizes => sizes;
     public XBlockAddress CurrentAddress => GetAddress(CurrentBlock);
 
-    /// <summary>
-    /// Binds the DB stream cursors to one zone's already allocated memory.
-    /// XZoneMemory supplies one allocation for each canonical XFile block.
-    /// </summary>
     public void DB_InitStreams(XZoneMemory zoneMemory)
     {
         ArgumentNullException.ThrowIfNull(zoneMemory);
-        if (zoneMemory.Blocks.Count != XZoneMemory.BlockCount)
-        {
-            throw new InvalidDataException(
-                $"XZoneMemory has {zoneMemory.Blocks.Count} block(s); PS3 DB streams require {XZoneMemory.BlockCount}.");
-        }
+        var memory = zoneMemory.Blocks;
+        if (memory.Count != XZoneMemory.BlockCount)
+            throw new InvalidDataException($"XZoneMemory has {memory.Count} block(s); PS3 DB streams require {XZoneMemory.BlockCount}.");
 
         ZoneMemory = zoneMemory;
-        _blockSizes = new int[zoneMemory.Blocks.Count];
-        _positions = new int[_blockSizes.Length];
-        _materializedLengths = new int[_blockSizes.Length];
-        _pendingMaterializationAlignments = new int[_blockSizes.Length];
-        _streams = new MemoryStream[_blockSizes.Length];
-        for (int i = 0; i < _streams.Length; i++)
+        blocks = new Block[memory.Count];
+        sizes = new int[memory.Count];
+        for (int i = 0; i < memory.Count; ++i)
         {
-            XZoneMemoryBlock block = zoneMemory.Blocks[i];
-            if ((int)block.Type != i)
-            {
-                throw new InvalidDataException(
-                    $"XZoneMemory block {i} is {block.Type}; DB streams require canonical XFile block order.");
-            }
-
-            _blockSizes[i] = checked((int)block.Size);
-            _streams[i] = new MemoryStream(
-                block.Data,
-                index: 0,
-                count: block.Data.Length,
-                writable: true,
-                publiclyVisible: true);
+            var part = memory[i];
+            if (part.Type != (XFileBlockType)i)
+                throw new InvalidDataException($"XZoneMemory block {i} is {part.Type}; DB streams require canonical XFile block order.");
+            sizes[i] = checked((int)part.Size);
+            blocks[i] = new(part.Data);
         }
-
+        saved.Clear();
         CurrentBlock = XFileBlockType.TEMP;
-        _stack.Clear();
     }
 
-    /// <summary>
-    /// Releases stream views before their owning XZoneMemory allocations.
-    /// Callers must first retire every provider and runtime side record that
-    /// can still address this zone.
-    /// </summary>
     public void ReleaseZoneMemory(XZoneMemory zoneMemory)
     {
         ArgumentNullException.ThrowIfNull(zoneMemory);
-        if (!ReferenceEquals(ZoneMemory, zoneMemory))
+        if (!ReferenceEquals(zoneMemory, ZoneMemory))
             throw new InvalidOperationException("DB stream state is not bound to the supplied XZoneMemory.");
-        if (zoneMemory.IsReleased)
-            return;
-
-        foreach (MemoryStream stream in _streams)
-            stream?.Dispose();
-
-        _streams = [];
-        _blockSizes = [];
-        _positions = [];
-        _materializedLengths = [];
-        _pendingMaterializationAlignments = [];
-        _stack.Clear();
-        zoneMemory.Release();
+        if (!zoneMemory.IsReleased)
+        {
+            saved.Clear();
+            sizes = [];
+            blocks = [];
+            zoneMemory.Release();
+        }
     }
+
+    Block Lookup(XFileBlockType block) =>
+        unchecked((uint)block) < (uint)blocks.Length ? blocks[(int)block]
+            : throw new ArgumentOutOfRangeException(nameof(block), block, "Invalid XFile block.");
 
     public void Push(XFileBlockType block)
     {
-        _stack.Push(new StreamBlockFrame(CurrentBlock, GetPosition(block), CaptureBridge?.CurrentTempEpoch ?? 1));
+        saved.Push(new(CurrentBlock, GetPosition(block), CaptureBridge?.CurrentTempEpoch ?? 1));
         CaptureBridge?.Push(block);
         CurrentBlock = block;
     }
 
     public void Pop()
     {
-        if (_stack.Count == 0)
+        if (!saved.TryPop(out var prior))
             throw new InvalidOperationException("DB stream block stack underflow.");
-
-        StreamBlockFrame frame = _stack.Pop();
-
         if (CurrentBlock == XFileBlockType.TEMP)
         {
-            _positions[(int)XFileBlockType.TEMP] = frame.PushedBlockPosition;
-            CaptureBridge?.Pop(CurrentBlock, frame.PreviousTempEpoch);
+            Current.Position = prior.PushedBlockPosition;
+            CaptureBridge?.Pop(CurrentBlock, prior.PreviousTempEpoch);
         }
-
-        CurrentBlock = frame.PreviousBlock;
+        CurrentBlock = prior.PreviousBlock;
     }
 
-    public XBlockAddress GetAddress(XFileBlockType block)
+    public XBlockAddress GetAddress(XFileBlockType block) => new(block, GetPosition(block));
+    public int GetPosition(XFileBlockType block) => Lookup(block).Position;
+    public int GetMaterializedLength(XFileBlockType block) => Lookup(block).Length;
+    public byte[] GetBytes(XFileBlockType block)
     {
-        int index = (int)block;
-        if (index < 0 || index >= _positions.Length)
-            throw new ArgumentOutOfRangeException(nameof(block), block, "Invalid XFile block.");
-
-        return new XBlockAddress(block, _positions[index]);
+        var part = Lookup(block);
+        return part.Data.AsSpan(0, part.Length).ToArray();
     }
 
-    /// <summary>
-    /// Returns the current cursor for a block. TEMP rewind semantics mean this
-    /// can be lower than the block's materialized high-water mark.
-    /// </summary>
-    public int GetPosition(XFileBlockType block) =>
-        _positions[GetBlockIndex(block)];
+    void CheckLimit(XFileBlockType block, int length)
+    {
+        if (length < 0) throw new ArgumentOutOfRangeException(nameof(length));
+        int limit = sizes[(int)block];
+        if (length > limit)
+            throw new InvalidOperationException($"Block stream {block} exceeded declared XFile block size: requested length 0x{length:X}, declared length 0x{limit:X}.");
+    }
 
-    /// <summary>
-    /// Returns the highest byte-exclusive offset materialized in a block.
-    /// </summary>
-    public int GetMaterializedLength(XFileBlockType block) =>
-        _materializedLengths[GetBlockIndex(block)];
+    void Move(XFileBlockType type, Block part, int position)
+    {
+        part.Position = position;
+        CheckLimit(type, position);
+        part.Length = Math.Max(position, part.Length);
+    }
 
     public void Advance(int byteCount)
     {
-        if (byteCount < 0)
-            throw new ArgumentOutOfRangeException(nameof(byteCount));
+        if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
+        Move(CurrentBlock, Current, checked(Current.Position + byteCount));
+    }
 
-        int index = (int)CurrentBlock;
-        _positions[index] = checked(_positions[index] + byteCount);
-        EnsureLength(index, _positions[index]);
+    static int RoundUp(int offset, int unit) => checked((offset + unit - 1) / unit * unit);
+
+    public void AlignCurrent(int alignment)
+    {
+        if (alignment < 1) throw new ArgumentOutOfRangeException(nameof(alignment));
+        int aligned = RoundUp(Current.Position, alignment);
+        Current.Pending = Math.Max(alignment, Current.Pending);
+        Move(CurrentBlock, Current, aligned);
     }
 
     public XBlockAddress AllocateCurrent(int alignment)
@@ -152,437 +143,160 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
         return CurrentAddress;
     }
 
-    /// <summary>
-    /// Allocates the durable LARGE cell for ordinary non-provider -2 payload
-    /// pointers. XAsset providers must use
-    /// <see cref="DbLoadExecutionContext.BeginProviderRegistration"/>, which
-    /// records their source occurrence and owns their provider cell.
-    /// </summary>
     public XBlockAddress AllocateInsertPointerCell()
     {
-        int index = GetBlockIndex(XFileBlockType.LARGE);
-        int position = _positions[index];
-        int alignedPosition = checked((position + sizeof(int) - 1) / sizeof(int) * sizeof(int));
-        _positions[index] = alignedPosition;
-        EnsureLength(index, alignedPosition);
-
-        var address = new XBlockAddress(XFileBlockType.LARGE, alignedPosition);
-        WriteInt32(address, 0);
-        _positions[index] = checked(alignedPosition + sizeof(int));
-        EnsureLength(index, _positions[index]);
-        CaptureBridge?.RecordDestination(
-            sizeof(int),
-            address,
-            ConsumePendingMaterializationAlignment(XFileBlockType.LARGE, sizeof(int)),
-            ZoneMaterializationKind.InsertCell);
-        CaptureBridge?.RecordInsertPointerCell(address);
-        return address;
+        const XFileBlockType large = XFileBlockType.LARGE;
+        var part = Lookup(large);
+        int at = RoundUp(part.Position, 4);
+        Move(large, part, at);
+        XBlockAddress cell = new(large, at);
+        WriteInt32(cell, 0);
+        Move(large, part, checked(at + 4));
+        CaptureBridge?.RecordDestination(4, cell, part.TakeAlignment(4), ZoneMaterializationKind.InsertCell);
+        CaptureBridge?.RecordInsertPointerCell(cell);
+        return cell;
     }
 
-    public void AlignCurrent(int alignment)
+    public byte[] Load(FastFileCursor cursor, int byteCount)
     {
-        if (alignment <= 0)
-            throw new ArgumentOutOfRangeException(nameof(alignment));
-
-        int index = (int)CurrentBlock;
-        int position = _positions[index];
-        _positions[index] = checked((position + alignment - 1) / alignment * alignment);
-        _pendingMaterializationAlignments[index] = Math.Max(_pendingMaterializationAlignments[index], alignment);
-        EnsureLength(index, _positions[index]);
+        Transfer(cursor, byteCount, true, out _, out var array);
+        return array!;
     }
 
-    public byte[] Load(
-        FastFileCursor cursor,
-        int byteCount)
-    {
-        if (byteCount < 0)
-            throw new ArgumentOutOfRangeException(nameof(byteCount));
-
-        XBlockAddress destinationAddress = CurrentAddress;
-        if (CurrentBlock is XFileBlockType.RUNTIME or XFileBlockType.VIRTUAL)
-        {
-            // PS3 Load_Stream skips source copying for RUNTIME/VIRTUAL blocks.
-            // RUNTIME calls the zero-fill helper before advancing; VIRTUAL only advances.
-            byte[] zeros = new byte[byteCount];
-            Write(zeros);
-            CaptureBridge?.RecordDestination(byteCount, destinationAddress, ConsumePendingMaterializationAlignment(CurrentBlock), CurrentBlock == XFileBlockType.RUNTIME ? ZoneMaterializationKind.RuntimeZeroFill : ZoneMaterializationKind.VirtualReservation);
-            return zeros;
-        }
-
-        int sourceOffset = cursor.Offset;
-        byte[] bytes = cursor.ReadBytes(byteCount);
-        Write(bytes);
-        CaptureBridge?.RecordLoad(cursor, sourceOffset, byteCount, destinationAddress, ConsumePendingMaterializationAlignment(CurrentBlock), ZoneMaterializationKind.StreamCopy);
-        return bytes;
-    }
-
-    public byte[] Load(
-        FastFileCursor cursor,
-        int byteCount,
-        out XBlockAddress address)
+    public byte[] Load(FastFileCursor cursor, int byteCount, out XBlockAddress address)
     {
         address = CurrentAddress;
         return Load(cursor, byteCount);
     }
 
-    public ReadOnlyMemory<byte> LoadMemory(
-        FastFileCursor cursor,
-        int byteCount,
-        out XBlockAddress address)
-    {
-        if (byteCount < 0)
-            throw new ArgumentOutOfRangeException(nameof(byteCount));
+    public ReadOnlyMemory<byte> LoadMemory(FastFileCursor cursor, int byteCount, out XBlockAddress address) =>
+        Transfer(cursor, byteCount, false, out address, out _);
 
+    ReadOnlyMemory<byte> Transfer(FastFileCursor cursor, int byteCount, bool copy,
+        out XBlockAddress address, out byte[]? array)
+    {
+        if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
         address = CurrentAddress;
-        if (CurrentBlock is XFileBlockType.RUNTIME or XFileBlockType.VIRTUAL)
+        if (CurrentBlock is XFileBlockType.VIRTUAL or XFileBlockType.RUNTIME)
         {
-            byte[] zeros = new byte[byteCount];
-            Write(zeros);
-            CaptureBridge?.RecordDestination(byteCount, address, ConsumePendingMaterializationAlignment(CurrentBlock), CurrentBlock == XFileBlockType.RUNTIME ? ZoneMaterializationKind.RuntimeZeroFill : ZoneMaterializationKind.VirtualReservation);
-            return zeros;
+            array = new byte[byteCount];
+            Write(array);
+            var kind = CurrentBlock == XFileBlockType.VIRTUAL
+                ? ZoneMaterializationKind.VirtualReservation : ZoneMaterializationKind.RuntimeZeroFill;
+            CaptureBridge?.RecordDestination(byteCount, address, Current.TakeAlignment(), kind);
+            return array;
         }
 
-        int sourceOffset = cursor.Offset;
-        ReadOnlyMemory<byte> bytes = cursor.ReadMemory(byteCount);
-        Write(bytes.Span);
-        CaptureBridge?.RecordLoad(cursor, sourceOffset, byteCount, address, ConsumePendingMaterializationAlignment(CurrentBlock), ZoneMaterializationKind.StreamCopy);
-        return bytes;
+        int start = cursor.Offset;
+        array = copy ? cursor.ReadBytes(byteCount) : null;
+        ReadOnlyMemory<byte> payload = copy ? array! : cursor.ReadMemory(byteCount);
+        Write(payload.Span);
+        CaptureBridge?.RecordLoad(cursor, start, byteCount, address, Current.TakeAlignment(), ZoneMaterializationKind.StreamCopy);
+        return payload;
     }
 
-    public string LoadCString(FastFileCursor cursor) => LoadCStringCore(cursor, out _);
+    public string LoadCString(FastFileCursor cursor) => MaterializeString(cursor, cursor.Offset, CurrentAddress, out _);
+    public string LoadCString(FastFileCursor cursor, out XBlockAddress address) =>
+        LoadCString(cursor, out address, out _);
 
-    public string LoadCString(FastFileCursor cursor, out XBlockAddress address)
-    {
-        address = CurrentAddress;
-        return LoadCStringCore(cursor, out _);
-    }
-
-    internal string LoadCString(
-        FastFileCursor cursor,
-        out XBlockAddress address,
+    internal string LoadCString(FastFileCursor cursor, out XBlockAddress address,
         out CStringMaterializationHandle? captureHandle)
     {
         address = CurrentAddress;
-        return LoadCStringCore(cursor, out captureHandle);
+        return MaterializeString(cursor, cursor.Offset, address, out captureHandle);
     }
 
-    private string LoadCStringCore(
-        FastFileCursor cursor,
-        out CStringMaterializationHandle? captureHandle)
+    string MaterializeString(FastFileCursor cursor, int start, XBlockAddress address, out CStringMaterializationHandle? captureHandle)
     {
-        int sourceOffset = cursor.Offset;
-        XBlockAddress destination = CurrentAddress;
-        string value = cursor.ReadCString(out ReadOnlyMemory<byte> serializedBytes);
-        Write(serializedBytes.Span);
-        long? occurrence = CaptureBridge?.RecordLoad(
-            cursor,
-            sourceOffset,
-            serializedBytes.Length,
-            destination,
-            ConsumePendingMaterializationAlignment(CurrentBlock, minimum: 1),
-            ZoneMaterializationKind.CString);
-        captureHandle = occurrence is { } captured
-            ? new CStringMaterializationHandle(captured)
-            : null;
-        return value;
+        var result = cursor.ReadCString(out ReadOnlyMemory<byte> encoded);
+        Write(encoded.Span);
+        var id = CaptureBridge?.RecordLoad(cursor, start, encoded.Length, address, Current.TakeAlignment(1), ZoneMaterializationKind.CString);
+        captureHandle = id.HasValue ? new CStringMaterializationHandle(id.Value) : null;
+        return result;
     }
 
     public void Write(ReadOnlySpan<byte> bytes)
     {
-        int index = (int)CurrentBlock;
-        int end = checked(_positions[index] + bytes.Length);
-        ValidateDeclaredLength(index, end);
-
-        MemoryStream stream = _streams[index];
-        stream.Position = _positions[index];
-        // MemoryStream.Write grows the materialized range itself. Calling
-        // EnsureLength first used to allocate and write an equally sized zero
-        // buffer immediately before overwriting it with the source bytes.
-        stream.Write(bytes);
-        _positions[index] = end;
-        _materializedLengths[index] = Math.Max(_materializedLengths[index], end);
+        Block part = Current;
+        int next = checked(part.Position + bytes.Length);
+        CheckLimit(CurrentBlock, next);
+        bytes.CopyTo(part.Data.AsSpan(part.Position));
+        part.Position = next;
+        part.Length = Math.Max(next, part.Length);
     }
 
-    public int ReadInt32(XBlockAddress address)
+    Span<byte> Reserve(XBlockAddress address, int size)
     {
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int writtenLength = _materializedLengths[index];
-        if (offset < 0 || offset > writtenLength - sizeof(int))
-            throw new InvalidDataException($"Cannot read int32 at {address}; block {address.BlockType} has 0x{writtenLength:X} materialized byte(s).");
-
-        MemoryStream stream = _streams[index];
-        if (!stream.TryGetBuffer(out ArraySegment<byte> segment))
-            throw new InvalidOperationException($"Unable to inspect block {address.BlockType} bytes.");
-
-        return BinaryPrimitives.ReadInt32BigEndian(segment.AsSpan(offset, sizeof(int)));
-    }
-
-    public ushort ReadUInt16(XBlockAddress address)
-    {
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int writtenLength = _materializedLengths[index];
-        if (offset < 0 || offset > writtenLength - sizeof(ushort))
-        {
-            throw new InvalidDataException(
-                $"Cannot read UInt16 at {address}; block {address.BlockType} has 0x{writtenLength:X} materialized byte(s).");
-        }
-
-        MemoryStream stream = _streams[index];
-        if (!stream.TryGetBuffer(out ArraySegment<byte> segment))
-            throw new InvalidOperationException($"Unable to inspect block {address.BlockType} bytes.");
-
-        return BinaryPrimitives.ReadUInt16BigEndian(segment.AsSpan(offset, sizeof(ushort)));
-    }
-
-    public byte ReadByte(XBlockAddress address)
-    {
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int writtenLength = _materializedLengths[index];
-        if (offset < 0 || offset >= writtenLength)
-            throw new InvalidDataException($"Cannot read byte at {address}; block {address.BlockType} has 0x{writtenLength:X} materialized byte(s).");
-
-        MemoryStream stream = _streams[index];
-        if (!stream.TryGetBuffer(out ArraySegment<byte> segment))
-            throw new InvalidOperationException($"Unable to inspect block {address.BlockType} bytes.");
-
-        return segment[offset];
-    }
-
-    public byte[] ReadBytes(XBlockAddress address, int byteCount)
-    {
-        if (byteCount < 0)
-            throw new ArgumentOutOfRangeException(nameof(byteCount));
-
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int writtenLength = _materializedLengths[index];
-        if (offset < 0 || offset > writtenLength - byteCount)
-            throw new InvalidDataException($"Cannot read 0x{byteCount:X} byte(s) at {address}; block {address.BlockType} has 0x{writtenLength:X} materialized byte(s).");
-
-        MemoryStream stream = _streams[index];
-        if (!stream.TryGetBuffer(out ArraySegment<byte> segment))
-            throw new InvalidOperationException($"Unable to inspect block {address.BlockType} bytes.");
-
-        return segment.AsSpan(offset, byteCount).ToArray();
-    }
-
-    public string ReadCString(XBlockAddress address)
-    {
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int writtenLength = _materializedLengths[index];
-        if (offset < 0 || offset >= writtenLength)
-            throw new InvalidDataException($"Cannot read CString at {address}; block {address.BlockType} has 0x{writtenLength:X} materialized byte(s).");
-
-        MemoryStream stream = _streams[index];
-        if (!stream.TryGetBuffer(out ArraySegment<byte> segment))
-            throw new InvalidOperationException($"Unable to inspect block {address.BlockType} bytes.");
-
-        ReadOnlySpan<byte> remaining = segment.AsSpan(offset, writtenLength - offset);
-        int terminator = remaining.IndexOf((byte)0);
-        if (terminator < 0)
-            throw new InvalidDataException($"Cannot read CString at {address}; no null terminator exists before materialized block data ends at 0x{writtenLength:X}.");
-
-        return Encoding.Latin1.GetString(remaining[..terminator]);
+        var part = Lookup(address.BlockType);
+        int next = checked(address.Offset + size);
+        CheckLimit(address.BlockType, next);
+        ArgumentOutOfRangeException.ThrowIfNegative(address.Offset, "value");
+        var result = part.Data.AsSpan(address.Offset, size);
+        part.Length = Math.Max(next, part.Length);
+        return result;
     }
 
     public void WriteInt32(XBlockAddress address, int value)
     {
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int end = checked(offset + sizeof(int));
-        ValidateDeclaredLength(index, end);
-
-        MemoryStream stream = _streams[index];
-        stream.Position = offset;
-        Span<byte> bytes = stackalloc byte[sizeof(int)];
-        BinaryPrimitives.WriteInt32BigEndian(bytes, value);
-        stream.Write(bytes);
-        _materializedLengths[index] = Math.Max(_materializedLengths[index], end);
-        CaptureBridge?.ObservePointerCellWrite(address, value, PendingMaterializationAlignment(CurrentBlock));
+        BinaryPrimitives.WriteInt32BigEndian(Reserve(address, 4), value);
+        CaptureBridge?.ObservePointerCellWrite(address, value, Current.Pending);
     }
 
-    public void WriteUInt16(XBlockAddress address, ushort value)
-    {
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int end = checked(offset + sizeof(ushort));
-        ValidateDeclaredLength(index, end);
+    public void WriteUInt16(XBlockAddress address, ushort value) =>
+        BinaryPrimitives.WriteUInt16BigEndian(Reserve(address, 2), value);
+    public void WriteUInt64(XBlockAddress address, ulong value) =>
+        BinaryPrimitives.WriteUInt64BigEndian(Reserve(address, 8), value);
+    public void WriteBytes(XBlockAddress address, ReadOnlySpan<byte> bytes) =>
+        bytes.CopyTo(Reserve(address, bytes.Length));
 
-        MemoryStream stream = _streams[index];
-        stream.Position = offset;
-        Span<byte> bytes = stackalloc byte[sizeof(ushort)];
-        BinaryPrimitives.WriteUInt16BigEndian(bytes, value);
-        stream.Write(bytes);
-        _materializedLengths[index] = Math.Max(_materializedLengths[index], end);
+    ReadOnlySpan<byte> View(XBlockAddress address, int size, string? kind = null)
+    {
+        var part = Lookup(address.BlockType);
+        if (address.Offset < 0 || address.Offset > part.Length - size)
+            throw new InvalidDataException($"Cannot read {kind ?? $"0x{size:X} byte(s)"} at {address}; block {address.BlockType} has 0x{part.Length:X} materialized byte(s).");
+        return part.Data.AsSpan(address.Offset, part.Length - address.Offset);
     }
 
-    public void WriteUInt64(XBlockAddress address, ulong value)
-    {
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int end = checked(offset + sizeof(ulong));
-        ValidateDeclaredLength(index, end);
+    public int ReadInt32(XBlockAddress address) => BinaryPrimitives.ReadInt32BigEndian(View(address, 4, "int32"));
+    public ushort ReadUInt16(XBlockAddress address) => BinaryPrimitives.ReadUInt16BigEndian(View(address, 2, "UInt16"));
+    public byte ReadByte(XBlockAddress address) => View(address, 1, "byte")[0];
 
-        MemoryStream stream = _streams[index];
-        stream.Position = offset;
-        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
-        BinaryPrimitives.WriteUInt64BigEndian(bytes, value);
-        stream.Write(bytes);
-        _materializedLengths[index] = Math.Max(_materializedLengths[index], end);
+    public byte[] ReadBytes(XBlockAddress address, int byteCount)
+    {
+        if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
+        return View(address, byteCount)[..byteCount].ToArray();
     }
 
-    public void WriteBytes(XBlockAddress address, ReadOnlySpan<byte> bytes)
+    public string ReadCString(XBlockAddress address)
     {
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int end = checked(offset + bytes.Length);
-        ValidateDeclaredLength(index, end);
-
-        MemoryStream stream = _streams[index];
-        stream.Position = offset;
-        stream.Write(bytes);
-        _materializedLengths[index] = Math.Max(_materializedLengths[index], end);
+        var tail = View(address, 1, "CString");
+        int end = tail.IndexOf((byte)0);
+        return end >= 0 ? Encoding.Latin1.GetString(tail[..end])
+            : throw new InvalidDataException($"Cannot read CString at {address}; no null terminator exists before materialized block data ends at 0x{address.Offset + tail.Length:X}.");
     }
 
-    public byte[] GetBytes(XFileBlockType block)
-    {
-        int index = (int)block;
-        if (index < 0 || index >= _streams.Length)
-            throw new ArgumentOutOfRangeException(nameof(block), block, "Invalid XFile block.");
+    public string DescribePositions() => blocks.Length == 0 ? "<uninitialized>" :
+        string.Join(", ", blocks.Take((int)XFileBlockType.COUNT).Select((b, i) => $"{(XFileBlockType)i}=0x{b.Position:X}/0x{sizes[i]:X}"));
 
-        return GetWrittenBytes(index);
+    public void ValidateMaterializedRange(XBlockAddress address, int byteCount, string targetName, int rawPointer)
+    {
+        if (byteCount < 1) throw new ArgumentOutOfRangeException(nameof(byteCount));
+        CheckPointer(address, targetName, rawPointer, byteCount);
     }
 
-    public string DescribePositions()
-    {
-        if (_positions.Length == 0)
-            return "<uninitialized>";
+    public void ValidateMaterializedCString(XBlockAddress address, string targetName, int rawPointer) =>
+        CheckPointer(address, targetName, rawPointer, null);
 
-        var parts = new List<string>();
-        int count = Math.Min(_positions.Length, (int)XFileBlockType.COUNT);
-        for (int i = 0; i < count; i++)
+    void CheckPointer(XBlockAddress address, string name, int raw, int? count)
+    {
+        var part = Lookup(address.BlockType);
+        int start = address.Offset, limit = part.Length;
+        if (start < 0 || start > limit - (count ?? 1))
         {
-            int declared = i < _blockSizes.Length ? _blockSizes[i] : 0;
-            parts.Add($"{(XFileBlockType)i}=0x{_positions[i]:X}/0x{declared:X}");
+            string range = count is int size ? $"; required range is 0x{start:X}..0x{(long)start + size:X}" : "";
+            throw new InvalidDataException($"Offset pointer 0x{raw:X8} to {name} targets {address}, but block {address.BlockType} only has 0x{limit:X} materialized byte(s){range}.");
         }
-
-        return string.Join(", ", parts);
-    }
-
-    public void ValidateMaterializedRange(
-        XBlockAddress address,
-        int byteCount,
-        string targetName,
-        int rawPointer)
-    {
-        if (byteCount <= 0)
-            throw new ArgumentOutOfRangeException(nameof(byteCount));
-
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int writtenLength = _materializedLengths[index];
-        long requiredEnd = (long)offset + byteCount;
-
-        if (offset < 0 || offset > writtenLength - byteCount)
-        {
-            throw new InvalidDataException(
-                $"Offset pointer 0x{rawPointer:X8} to {targetName} targets {address}, " +
-                $"but block {address.BlockType} only has 0x{writtenLength:X} materialized byte(s); " +
-                $"required range is 0x{offset:X}..0x{requiredEnd:X}.");
-        }
-    }
-
-    public void ValidateMaterializedCString(
-        XBlockAddress address,
-        string targetName,
-        int rawPointer)
-    {
-        int index = GetBlockIndex(address.BlockType);
-        int offset = address.Offset;
-        int writtenLength = _materializedLengths[index];
-
-        if (offset < 0 || offset >= writtenLength)
-        {
-            throw new InvalidDataException(
-                $"Offset pointer 0x{rawPointer:X8} to {targetName} targets {address}, " +
-                $"but block {address.BlockType} only has 0x{writtenLength:X} materialized byte(s).");
-        }
-
-        MemoryStream stream = _streams[index];
-        if (!stream.TryGetBuffer(out ArraySegment<byte> segment))
-            throw new InvalidOperationException($"Unable to inspect block {address.BlockType} bytes for pointer validation.");
-
-        ReadOnlySpan<byte> bytes = segment.AsSpan(0, writtenLength);
-        if (bytes[offset..].IndexOf((byte)0) < 0)
-        {
-            throw new InvalidDataException(
-                $"Offset pointer 0x{rawPointer:X8} to {targetName} targets {address}, " +
-                $"but no null terminator exists before the end of materialized block {address.BlockType} data at 0x{writtenLength:X}.");
-        }
-    }
-
-    private int PendingMaterializationAlignment(XFileBlockType block) =>
-        _pendingMaterializationAlignments[GetBlockIndex(block)];
-
-    private int ConsumePendingMaterializationAlignment(XFileBlockType block, int minimum = 0)
-    {
-        int index = GetBlockIndex(block);
-        int alignment = Math.Max(_pendingMaterializationAlignments[index], minimum);
-        _pendingMaterializationAlignments[index] = 0;
-        return alignment;
-    }
-
-    private void EnsureLength(int index, int length)
-    {
-        ValidateDeclaredLength(index, length);
-
-        MemoryStream stream = _streams[index];
-        if (stream.Length >= length)
-        {
-            _materializedLengths[index] = Math.Max(_materializedLengths[index], length);
-            return;
-        }
-
-        // SetLength preserves the runtime-memory zero-fill semantics for
-        // alignment/Advance gaps without allocating a temporary byte array.
-        stream.SetLength(length);
-        _materializedLengths[index] = Math.Max(_materializedLengths[index], length);
-    }
-
-    private void ValidateDeclaredLength(int index, int length)
-    {
-        if (length < 0)
-            throw new ArgumentOutOfRangeException(nameof(length));
-
-        int declaredLength = _blockSizes[index];
-        if (length > declaredLength)
-        {
-            throw new InvalidOperationException(
-                $"Block stream {(XFileBlockType)index} exceeded declared XFile block size: " +
-                $"requested length 0x{length:X}, declared length 0x{declaredLength:X}.");
-        }
-    }
-
-    private int GetBlockIndex(XFileBlockType block)
-    {
-        int index = (int)block;
-        if (index < 0 || index >= _positions.Length)
-            throw new ArgumentOutOfRangeException(nameof(block), block, "Invalid XFile block.");
-
-        return index;
-    }
-
-    private byte[] GetWrittenBytes(int index)
-    {
-        int length = _materializedLengths[index];
-        MemoryStream stream = _streams[index];
-        if (!stream.TryGetBuffer(out ArraySegment<byte> segment))
-            return stream.ToArray().AsSpan(0, length).ToArray();
-
-        return segment.AsSpan(0, length).ToArray();
+        if (!count.HasValue && !part.Data.AsSpan(start, limit - start).Contains((byte)0))
+            throw new InvalidDataException($"Offset pointer 0x{raw:X8} to {name} targets {address}, but no null terminator exists before the end of materialized block {address.BlockType} data at 0x{limit:X}.");
     }
 }

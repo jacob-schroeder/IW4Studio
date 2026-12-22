@@ -1,180 +1,104 @@
-using System.Buffers.Binary;
 using System.Text;
 using IW4.Game.Zone;
+using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace IW4.Game.IO;
 
-public sealed class FastFileCursor
+public sealed class FastFileCursor(ReadOnlyMemory<byte> memory, XBlockAddress? baseAddress = null,
+    int? decodedTapeBaseOffset = null)
 {
-    private readonly ReadOnlyMemory<byte> _memory;
-
-    public FastFileCursor(ReadOnlyMemory<byte> memory, XBlockAddress? baseAddress = null, int? decodedTapeBaseOffset = null)
-    {
-        _memory = memory;
-        BaseAddress = baseAddress;
-        DecodedTapeBaseOffset = decodedTapeBaseOffset;
-    }
-
     public int Offset { get; private set; }
-    public int Length => _memory.Length;
+    public int Length => memory.Length;
     public int Remaining => Length - Offset;
-    public XBlockAddress? BaseAddress { get; }
-    /// <summary>Optional coordinate of this cursor's first byte in the decoded zone tape.</summary>
-    public int? DecodedTapeBaseOffset { get; }
+    public XBlockAddress? BaseAddress { get; } = baseAddress;
+    public int? DecodedTapeBaseOffset { get; } = decodedTapeBaseOffset;
 
-    private ReadOnlySpan<byte> Span => _memory.Span;
-
-    public byte ReadByte()
+    private void Require(int byteCount)
     {
-        EnsureAvailable(sizeof(byte));
-        return Span[Offset++];
-    }
-
-    public ushort ReadUInt16()
-    {
-        EnsureAvailable(sizeof(ushort));
-        ushort value = BinaryPrimitives.ReadUInt16BigEndian(Span.Slice(Offset, sizeof(ushort)));
-        Offset += sizeof(ushort);
-        return value;
-    }
-
-    public ushort PeekUInt16()
-    {
-        EnsureAvailable(sizeof(ushort));
-        return BinaryPrimitives.ReadUInt16BigEndian(Span.Slice(Offset, sizeof(ushort)));
-    }
-
-    public int ReadInt32()
-    {
-        EnsureAvailable(sizeof(int));
-        int value = BinaryPrimitives.ReadInt32BigEndian(Span.Slice(Offset, sizeof(int)));
-        Offset += sizeof(int);
-        return value;
-    }
-
-    internal float ReadSingle()
-    {
-        return BitConverter.Int32BitsToSingle(ReadInt32());
-    }
-
-    public uint ReadUInt32()
-    {
-        EnsureAvailable(sizeof(uint));
-        uint value = BinaryPrimitives.ReadUInt32BigEndian(Span.Slice(Offset, sizeof(uint)));
-        Offset += sizeof(uint);
-        return value;
-    }
-
-    public ulong ReadUInt64()
-    {
-        EnsureAvailable(sizeof(ulong));
-        ulong value = BinaryPrimitives.ReadUInt64BigEndian(Span.Slice(Offset, sizeof(ulong)));
-        Offset += sizeof(ulong);
-        return value;
-    }
-
-    public string ReadFixedString(int length)
-    {
-        EnsureAvailable(length);
-        string value = Encoding.Latin1.GetString(Span.Slice(Offset, length));
-        Offset += length;
-        return value;
-    }
-
-    public string ReadCString()
-    {
-        return ReadCString(out _);
-    }
-
-    public string ReadCString(out ReadOnlyMemory<byte> serializedBytes)
-    {
-        int start = Offset;
-        int terminator = Span[start..].IndexOf((byte)0);
-        if (terminator < 0)
-            throw new EndOfStreamException($"CString at 0x{start:X} has no terminator before buffer length 0x{Length:X}.");
-
-        serializedBytes = _memory.Slice(start, terminator + sizeof(byte));
-        string value = Encoding.Latin1.GetString(serializedBytes.Span[..terminator]);
-        Offset = checked(start + terminator + sizeof(byte));
-        return value;
-    }
-
-    public byte[] ReadBytes(int length)
-    {
-        return ReadMemory(length).ToArray();
+        if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
+        if (Offset + byteCount > Length)
+            throw new EndOfStreamException($"Tried to read 0x{byteCount:X} byte(s) at 0x{Offset:X}, beyond buffer length 0x{Length:X}.");
     }
 
     public ReadOnlyMemory<byte> ReadMemory(int length)
     {
-        EnsureAvailable(length);
-        ReadOnlyMemory<byte> value = _memory.Slice(Offset, length);
+        Require(length);
+        var chunk = memory.Slice(Offset, length);
         Offset += length;
-        return value;
+        return chunk;
     }
 
-    /// <summary>
-    /// Returns a bounded, zero-copy view with coordinates relative to this cursor.
-    /// The source bytes remain read-only and the returned cursor starts at offset zero.
-    /// </summary>
-    internal FastFileCursor Slice(int offset, int length)
+    private ReadOnlySpan<byte> Take(int count, bool advance = true)
     {
-        if (offset < 0 || length < 0 || offset > Length - length)
-            throw new ArgumentOutOfRangeException(nameof(offset));
-
-        return new FastFileCursor(
-            _memory.Slice(offset, length),
-            BaseAddress?.Add(offset),
-            DecodedTapeOffsetAt(offset));
+        Require(count);
+        var part = memory.Span.Slice(Offset, count);
+        if (advance) Offset += count;
+        return part;
     }
 
-    /// <summary>
-    /// Returns an owned copy of a byte range without advancing the cursor.
-    /// Parsers use this when a source envelope must outlive the input cursor.
-    /// </summary>
-    public byte[] CopyBytes(int offset, int length)
-    {
-        if (offset < 0 || length < 0 || offset > Length - length)
-            throw new ArgumentOutOfRangeException(nameof(offset));
+    public byte ReadByte() => Take(1)[0];
+    public ushort ReadUInt16() => ReadUInt16BigEndian(Take(2));
+    public int ReadInt32() => ReadInt32BigEndian(Take(4));
+    public uint ReadUInt32() => ReadUInt32BigEndian(Take(4));
+    public ulong ReadUInt64() => ReadUInt64BigEndian(Take(8));
+    internal float ReadSingle() => ReadSingleBigEndian(Take(4));
+    public ushort PeekUInt16() => ReadUInt16BigEndian(Take(2, false));
 
-        return _memory.Slice(offset, length).ToArray();
+    public byte[] ReadBytes(int length) => ReadMemory(length).ToArray();
+    public string ReadFixedString(int length)
+    {
+        var text = Encoding.Latin1.GetString(Take(length, false));
+        Offset += length;
+        return text;
+    }
+    public string ReadCString() => ReadCString(out _);
+
+    public string ReadCString(out ReadOnlyMemory<byte> serializedBytes)
+    {
+        var tail = memory.Span[Offset..];
+        int count = tail.IndexOf((byte)0);
+        if (count == -1)
+            throw new EndOfStreamException($"CString at 0x{Offset:X} has no terminator before buffer length 0x{Length:X}.");
+        serializedBytes = memory.Slice(Offset, count + 1);
+        var text = Encoding.Latin1.GetString(serializedBytes.Span[..^1]);
+        Offset = checked(Offset + serializedBytes.Length);
+        return text;
     }
 
     public void Skip(int length)
     {
-        EnsureAvailable(length);
+        Require(length);
         Offset += length;
     }
 
     public void Align(int alignment)
     {
-        if (alignment <= 0)
-            throw new ArgumentOutOfRangeException(nameof(alignment));
-
-        int aligned = (Offset + alignment - 1) / alignment * alignment;
-        Skip(aligned - Offset);
+        if (alignment < 1) throw new ArgumentOutOfRangeException(nameof(alignment));
+        int units = (Offset + alignment - 1) / alignment;
+        Skip(units * alignment - Offset);
     }
+
+    private ReadOnlyMemory<byte> Window(int offset, int length)
+    {
+        if (length < 0 || (uint)offset > (uint)Length || length > Length - offset)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+        return memory.Slice(offset, length);
+    }
+
+    public byte[] CopyBytes(int offset, int length) => Window(offset, length).ToArray();
+
+    internal FastFileCursor Slice(int offset, int length) =>
+        new(Window(offset, length), BaseAddress?.Add(offset), checked(DecodedTapeBaseOffset + offset));
 
     public XBlockAddress? AddressAt(int offset)
     {
-        if (offset < 0 || offset > Length)
-            throw new ArgumentOutOfRangeException(nameof(offset));
-
+        Window(offset, 0);
         return BaseAddress?.Add(offset);
     }
 
     public int? DecodedTapeOffsetAt(int offset)
     {
-        if (offset < 0 || offset > Length)
-            throw new ArgumentOutOfRangeException(nameof(offset));
-        return DecodedTapeBaseOffset is { } baseOffset ? checked(baseOffset + offset) : null;
-    }
-
-    private void EnsureAvailable(int byteCount)
-    {
-        if (byteCount < 0)
-            throw new ArgumentOutOfRangeException(nameof(byteCount));
-
-        if (Offset + byteCount > Length)
-            throw new EndOfStreamException($"Tried to read 0x{byteCount:X} byte(s) at 0x{Offset:X}, beyond buffer length 0x{Length:X}.");
+        Window(offset, 0);
+        return checked(DecodedTapeBaseOffset + offset);
     }
 }

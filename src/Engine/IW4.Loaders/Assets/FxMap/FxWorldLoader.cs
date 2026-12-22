@@ -1,610 +1,213 @@
-using IW4.Loaders.Database;
-using IW4.Loaders.Assets.Material;
-using IW4.Loaders.Assets.Physics;
 using IW4.Game.Assets.FxMap;
 using IW4.Game.Assets.Material;
 using IW4.Game.Assets.Physics;
+using IW4.Game.IO;
 using IW4.Game.Math;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
+using IW4.Loaders.Assets.Material;
+using IW4.Loaders.Assets.Physics;
+using IW4.Loaders.Database;
 using IW4.Runtime.Database;
-using IW4.Game.IO;
+using static IW4.Loaders.Assets.MapInput;
 
 namespace IW4.Loaders.Assets.FxMap;
 
-public sealed class FxWorldLoader : XAssetLoader<FxWorldAsset>
+public sealed class FxWorldLoader() : XAssetLoader<FxWorldAsset>(XAssetType.FxMap, FxWorldAsset.SerializedSize, "FxWorld")
 {
-    private readonly MaterialLoader _materialLoader = new();
-    private readonly PhysPresetLoader _physPresetLoader = new();
-
+    readonly MaterialLoader surfaces = new();
+    readonly PhysPresetLoader physics = new();
     protected override bool ValidatePackedPointerRange => false;
 
-    public FxWorldLoader() : base(XAssetType.FxMap, FxWorldAsset.SerializedSize, "FxWorld")
-    {
-    }
+    static int Length(uint value, string name) => value <= int.MaxValue ? (int)value :
+        throw new InvalidDataException($"{name} {value} exceeds supported managed count range.");
 
-    protected override FxWorldAsset ReadBody(
-        FastFileCursor cursor,
-        XBlockAddress expectedRootAddress,
+    static int Round(int n, int unit) => checked((n + unit - 1) & -unit);
+
+    static int Position(FastFileCursor data, string name) =>
+        data.AddressAt(data.Offset)?.Offset ??
+        throw new InvalidDataException($"{name} cursor has no destination block address.");
+
+    protected override FxWorldAsset ReadBody(FastFileCursor cursor, XBlockAddress expectedRootAddress,
         DbLoadExecutionContext context)
     {
-        int sourceOffset = cursor.Offset;
-        byte[] rootBytes = context.Blocks.Load(cursor, FxWorldAsset.SerializedSize, out XBlockAddress rootAddress);
-        if (rootAddress != expectedRootAddress)
-            throw new InvalidDataException($"FxWorld pointer patched to {expectedRootAddress}, but root loaded at {rootAddress}.");
+        int offset = cursor.Offset;
+        var map = new MapInput(cursor, context);
+        var h = map.Root(expectedRootAddress, SerializedSize, AssetName);
+        var name = map.Direct<string>(h);
+        int start = h.Offset;
+        int address = Position(h, nameof(FxGlassSystem));
+        int time = h.ReadInt32(), prev = h.ReadInt32();
+        uint definitions = h.ReadUInt32(), limit = h.ReadUInt32(), words = h.ReadUInt32(),
+            initial = h.ReadUInt32(), cells = h.ReadUInt32(), active = h.ReadUInt32(),
+            free = h.ReadUInt32(), capacity = h.ReadUInt32(), used = h.ReadUInt32(), initialGeo = h.ReadUInt32();
 
-        var rootCursor = new FastFileCursor(rootBytes, rootAddress);
-        XPointer<string> namePointer = context.PointerReader.ReadPointer<string>(rootCursor, XPointerResolutionMode.Direct);
-        FxGlassSystem glassSystem = ReadFxGlassSystemHeader(rootCursor, context);
+        XPointer<T[]> ArrayPointer<T>() => map.Direct<T[]>(h);
+        var defs = ArrayPointer<FxGlassDef>();
+        var places = ArrayPointer<FxGlassPiecePlace>();
+        var states = ArrayPointer<FxGlassPieceState>();
+        var dynamics = ArrayPointer<FxGlassPieceDynamics>();
+        var geo = ArrayPointer<FxGlassGeometryData>();
+        var inUse = ArrayPointer<uint>();
+        var bits = ArrayPointer<uint>();
+        var vis = ArrayPointer<byte>();
+        var origins = ArrayPointer<Vec3>();
+        var thickness = ArrayPointer<float>();
+        var lights = ArrayPointer<ushort>();
+        var initStates = ArrayPointer<FxGlassInitPieceState>();
+        var initGeo = ArrayPointer<FxGlassGeometryData>();
+        byte compact = h.ReadByte(), init = h.ReadByte();
+        var pad = h.ReadUInt16();
+        var chance = h.ReadSingle();
+        var last = h.ReadInt32();
+        Size(nameof(FxGlassSystem), h.Offset - start, FxGlassSystem.SerializedSize);
+        Size(AssetName, h.Offset, SerializedSize);
 
-        if (rootCursor.Offset != FxWorldAsset.SerializedSize)
-            throw new InvalidDataException($"FxWorld consumed 0x{rootCursor.Offset:X} bytes instead of 0x{FxWorldAsset.SerializedSize:X}.");
+        using var block = map.Enter();
+        var title = map.Text(name);
 
-        string? name;
-        context.Blocks.Push(XFileBlockType.LARGE);
-        try
+        byte[] Load(XPointerReference p, int n, int width, int alignment, string field,
+            out XBlockAddress target, bool definition = false)
         {
-            name = context.PointerReader.LoadXString(cursor, namePointer);
-            glassSystem = ReadFxGlassSystemPayloads(cursor, glassSystem, context);
+            string key = "FxGlassSystem." + field;
+            int length;
+            switch (p.Type)
+            {
+                case PointerType.Null:
+                    RequireEmpty(key, n);
+                    if (!definition)
+                    {
+                        target = default;
+                        return [];
+                    }
+                    target = context.Blocks.CurrentAddress;
+                    length = 0;
+                    break;
+                case PointerType.Insert:
+                case PointerType.Inline:
+                    length = definition ? 0 : checked(width * n);
+                    target = context.PointerReader.PatchInlinePointerCell(p, alignment);
+                    if (definition)
+                        length = checked(width * n);
+                    break;
+                case PointerType.Offset:
+                    throw new InvalidDataException($"{key} pointer 0x{p.Raw:X8} is packed, but PS3 Load_FxGlassSystem only proves null/non-null inline array loading.");
+                default:
+                    throw new InvalidDataException($"{key} pointer 0x{p.Raw:X8} is not inline/insert/null.");
+            }
+            var data = context.Blocks.Load(cursor, length, out var actual);
+            if (target != actual)
+                throw new InvalidDataException($"{key} pointer patched to {target}, but array loaded at {actual}.");
+            return data;
         }
-        finally
+
+        T[] Read<T>(XPointer<T[]> ptr, int n, int width, string field, Func<FastFileCursor,T> item, int alignment = 4)
         {
-            context.Blocks.Pop();
+            var data = Load(ptr.Untyped, n, width, alignment, field, out _);
+            return Rows(n, new(data), item);
         }
 
-
-        return new FxWorldAsset
+        T[] Runtime<T>(Func<T[]> read)
         {
-            Offset = sourceOffset,
-            RuntimeAddress = rootAddress,
-            NamePointer = namePointer,
-            Name = name,
-            GlassSystem = glassSystem
-        };
-    }
-
-
-    private static FxGlassSystem ReadFxGlassSystemHeader(
-        FastFileCursor cursor,
-        DbLoadExecutionContext context)
-    {
-        int start = cursor.Offset;
-        XBlockAddress address = cursor.AddressAt(start)
-            ?? throw new InvalidDataException("FxGlassSystem cursor has no destination block address.");
-        int time = cursor.ReadInt32();
-        int prevTime = cursor.ReadInt32();
-        uint defCount = cursor.ReadUInt32();
-        uint pieceLimit = cursor.ReadUInt32();
-        uint pieceWordCount = cursor.ReadUInt32();
-        uint initPieceCount = cursor.ReadUInt32();
-        uint cellCount = cursor.ReadUInt32();
-        uint activePieceCount = cursor.ReadUInt32();
-        uint firstFreePiece = cursor.ReadUInt32();
-        uint geoDataLimit = cursor.ReadUInt32();
-        uint geoDataCount = cursor.ReadUInt32();
-        uint initGeoDataCount = cursor.ReadUInt32();
-        XPointer<FxGlassDef[]> defsPointer = context.PointerReader.ReadPointer<FxGlassDef[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<FxGlassPiecePlace[]> piecePlacesPointer = context.PointerReader.ReadPointer<FxGlassPiecePlace[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<FxGlassPieceState[]> pieceStatesPointer = context.PointerReader.ReadPointer<FxGlassPieceState[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<FxGlassPieceDynamics[]> pieceDynamicsPointer = context.PointerReader.ReadPointer<FxGlassPieceDynamics[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<FxGlassGeometryData[]> geoDataPointer = context.PointerReader.ReadPointer<FxGlassGeometryData[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<uint[]> isInUsePointer = context.PointerReader.ReadPointer<uint[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<uint[]> cellBitsPointer = context.PointerReader.ReadPointer<uint[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<byte[]> visDataPointer = context.PointerReader.ReadPointer<byte[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<Vec3[]> linkOrgPointer = context.PointerReader.ReadPointer<Vec3[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<float[]> halfThicknessPointer = context.PointerReader.ReadPointer<float[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<ushort[]> lightingHandlesPointer = context.PointerReader.ReadPointer<ushort[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<FxGlassInitPieceState[]> initPieceStatesPointer = context.PointerReader.ReadPointer<FxGlassInitPieceState[]>(cursor, XPointerResolutionMode.Direct);
-        XPointer<FxGlassGeometryData[]> initGeoDataPointer = context.PointerReader.ReadPointer<FxGlassGeometryData[]>(cursor, XPointerResolutionMode.Direct);
-        byte needToCompactData = cursor.ReadByte();
-        byte initCount = cursor.ReadByte();
-        ushort pad66 = cursor.ReadUInt16();
-        float effectChanceAccum = cursor.ReadSingle();
-        int lastPieceDeletionTime = cursor.ReadInt32();
-
-        if (cursor.Offset - start != FxGlassSystem.SerializedSize)
-            throw new InvalidDataException($"FxGlassSystem consumed 0x{cursor.Offset - start:X} bytes instead of 0x{FxGlassSystem.SerializedSize:X}.");
-
-        return new FxGlassSystem
-        {
-            Offset = address.Offset,
-            Time = time,
-            PrevTime = prevTime,
-            DefCount = defCount,
-            PieceLimit = pieceLimit,
-            PieceWordCount = pieceWordCount,
-            InitPieceCount = initPieceCount,
-            CellCount = cellCount,
-            ActivePieceCount = activePieceCount,
-            FirstFreePiece = firstFreePiece,
-            GeoDataLimit = geoDataLimit,
-            GeoDataCount = geoDataCount,
-            InitGeoDataCount = initGeoDataCount,
-            DefsPointer = defsPointer,
-            PiecePlacesPointer = piecePlacesPointer,
-            PieceStatesPointer = pieceStatesPointer,
-            PieceDynamicsPointer = pieceDynamicsPointer,
-            GeoDataPointer = geoDataPointer,
-            IsInUsePointer = isInUsePointer,
-            CellBitsPointer = cellBitsPointer,
-            VisDataPointer = visDataPointer,
-            LinkOrgPointer = linkOrgPointer,
-            HalfThicknessPointer = halfThicknessPointer,
-            LightingHandlesPointer = lightingHandlesPointer,
-            InitPieceStatesPointer = initPieceStatesPointer,
-            InitGeoDataPointer = initGeoDataPointer,
-            NeedToCompactData = needToCompactData,
-            InitCount = initCount,
-            Pad66 = pad66,
-            EffectChanceAccum = effectChanceAccum,
-            LastPieceDeletionTime = lastPieceDeletionTime
-        };
-    }
-
-    private FxGlassSystem ReadFxGlassSystemPayloads(
-        FastFileCursor cursor,
-        FxGlassSystem header,
-        DbLoadExecutionContext context)
-    {
-
-        IReadOnlyList<FxGlassDef> defs = ReadFxGlassDefs(cursor, header.DefsPointer.Untyped, Count(header.DefCount, "defCount"), context);
-
-        IReadOnlyList<FxGlassPiecePlace> piecePlaces;
-        IReadOnlyList<FxGlassPieceState> pieceStates;
-        IReadOnlyList<FxGlassPieceDynamics> pieceDynamics;
-        IReadOnlyList<FxGlassGeometryData> geoData;
-        IReadOnlyList<uint> isInUse;
-        IReadOnlyList<uint> cellBits;
-        IReadOnlyList<byte> visData;
-        IReadOnlyList<Vec3> linkOrg;
-        IReadOnlyList<float> halfThickness;
-
-        int pieceLimit = Count(header.PieceLimit, "pieceLimit");
-        int pieceWordCount = Count(header.PieceWordCount, "pieceWordCount");
-        int cellCount = Count(header.CellCount, "cellCount");
-        piecePlaces = ReadPushedRuntime(context, () => ReadPiecePlaces(cursor, header.PiecePlacesPointer.Untyped, pieceLimit, context));
-        pieceStates = ReadPushedRuntime(context, () => ReadPieceStates(cursor, header.PieceStatesPointer.Untyped, pieceLimit, context));
-        pieceDynamics = ReadPushedRuntime(context, () => ReadPieceDynamics(cursor, header.PieceDynamicsPointer.Untyped, pieceLimit, context));
-        geoData = ReadPushedRuntime(context, () => ReadGeometryData(cursor, header.GeoDataPointer.Untyped, Count(header.GeoDataLimit, "geoDataLimit"), context, "FxGlassSystem.geoData"));
-        isInUse = ReadPushedRuntime(context, () => ReadUInt32Array(cursor, header.IsInUsePointer.Untyped, pieceWordCount, 4, context, "FxGlassSystem.isInUse"));
-        cellBits = ReadPushedRuntime(context, () => ReadUInt32Array(cursor, header.CellBitsPointer.Untyped, checked(cellCount * pieceWordCount), 4, context, "FxGlassSystem.cellBits"));
-        visData = ReadPushedRuntime(context, () => ReadByteArray(cursor, header.VisDataPointer.Untyped, Align(pieceLimit, 16), 16, context, "FxGlassSystem.visData"));
-        linkOrg = ReadPushedRuntime(context, () => ReadVec3Array(cursor, header.LinkOrgPointer.Untyped, pieceLimit, context));
-        halfThickness = ReadPushedRuntime(context, () => ReadFloatArray(cursor, header.HalfThicknessPointer.Untyped, Align(pieceLimit, 4), 16, context, "FxGlassSystem.halfThickness"));
-
-        IReadOnlyList<ushort> lightingHandles = ReadUInt16Array(
-            cursor,
-            header.LightingHandlesPointer.Untyped,
-            Count(header.InitPieceCount, "initPieceCount"),
-            2,
-            context,
-            "FxGlassSystem.lightingHandles");
-        IReadOnlyList<FxGlassInitPieceState> initPieceStates = ReadInitPieceStates(
-            cursor,
-            header.InitPieceStatesPointer.Untyped,
-            Count(header.InitPieceCount, "initPieceCount"),
-            context);
-        IReadOnlyList<FxGlassGeometryData> initGeoData = ReadGeometryData(
-            cursor,
-            header.InitGeoDataPointer.Untyped,
-            Count(header.InitGeoDataCount, "initGeoDataCount"),
-            context,
-            "FxGlassSystem.initGeoData");
-
-
-        return new FxGlassSystem
-        {
-            Offset = header.Offset,
-            Time = header.Time,
-            PrevTime = header.PrevTime,
-            DefCount = header.DefCount,
-            PieceLimit = header.PieceLimit,
-            PieceWordCount = header.PieceWordCount,
-            InitPieceCount = header.InitPieceCount,
-            CellCount = header.CellCount,
-            ActivePieceCount = header.ActivePieceCount,
-            FirstFreePiece = header.FirstFreePiece,
-            GeoDataLimit = header.GeoDataLimit,
-            GeoDataCount = header.GeoDataCount,
-            InitGeoDataCount = header.InitGeoDataCount,
-            DefsPointer = header.DefsPointer,
-            Defs = defs,
-            PiecePlacesPointer = header.PiecePlacesPointer,
-            PiecePlaces = piecePlaces,
-            PieceStatesPointer = header.PieceStatesPointer,
-            PieceStates = pieceStates,
-            PieceDynamicsPointer = header.PieceDynamicsPointer,
-            PieceDynamics = pieceDynamics,
-            GeoDataPointer = header.GeoDataPointer,
-            GeoData = geoData,
-            IsInUsePointer = header.IsInUsePointer,
-            IsInUse = isInUse,
-            CellBitsPointer = header.CellBitsPointer,
-            CellBits = cellBits,
-            VisDataPointer = header.VisDataPointer,
-            VisData = visData,
-            LinkOrgPointer = header.LinkOrgPointer,
-            LinkOrg = linkOrg,
-            HalfThicknessPointer = header.HalfThicknessPointer,
-            HalfThickness = halfThickness,
-            LightingHandlesPointer = header.LightingHandlesPointer,
-            LightingHandles = lightingHandles,
-            InitPieceStatesPointer = header.InitPieceStatesPointer,
-            InitPieceStates = initPieceStates,
-            InitGeoDataPointer = header.InitGeoDataPointer,
-            InitGeoData = initGeoData,
-            NeedToCompactData = header.NeedToCompactData,
-            InitCount = header.InitCount,
-            Pad66 = header.Pad66,
-            EffectChanceAccum = header.EffectChanceAccum,
-            LastPieceDeletionTime = header.LastPieceDeletionTime
-        };
-    }
-
-    private IReadOnlyList<FxGlassDef> ReadFxGlassDefs(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
-    {
-        XBlockAddress defsAddress = PatchRequiredInlineArray(pointer, count, context, "FxGlassSystem.defs");
-        int byteCount = checked(count * FxGlassDef.SerializedSize);
-        byte[] bytes = context.Blocks.Load(cursor, byteCount, out XBlockAddress loadedAddress);
-        if (loadedAddress != defsAddress)
-            throw new InvalidDataException($"FxGlassSystem.defs pointer patched to {defsAddress}, but array loaded at {loadedAddress}.");
-
-        var rowCursor = new FastFileCursor(bytes, defsAddress);
-        var defs = new FxGlassDef[count];
-        for (int i = 0; i < defs.Length; i++)
-            defs[i] = ReadFxGlassDef(cursor, rowCursor, context, i);
-
-        return defs;
-    }
-
-    private static T ReadPushedRuntime<T>(
-        DbLoadExecutionContext context,
-        Func<T> read)
-    {
-        context.Blocks.Push(XFileBlockType.RUNTIME);
-        try
-        {
+            using var runtime = map.Enter(XFileBlockType.RUNTIME);
             return read();
         }
-        finally
+
+        int count = Length(definitions, "defCount");
+        var bytes = Load(defs.Untyped, count, FxGlassDef.SerializedSize, 4, "defs", out var first, true);
+        var materials = Rows(count, new(bytes, first), r => Definition(r, cursor, context));
+        int pieces = Length(limit, "pieceLimit"), mask = Length(words, "pieceWordCount"),
+            cellCount = Length(cells, "cellCount");
+
+        var system = new FxGlassSystem
         {
-            context.Blocks.Pop();
-        }
-    }
-
-    private FxGlassDef ReadFxGlassDef(
-        FastFileCursor cursor,
-        FastFileCursor rowCursor,
-        DbLoadExecutionContext context,
-        int index)
-    {
-        int start = rowCursor.Offset;
-        XBlockAddress rowAddress = rowCursor.AddressAt(start)
-            ?? throw new InvalidDataException("FxGlassDef cursor has no destination block address.");
-        float halfThickness = rowCursor.ReadSingle();
-        Vec2 texVec0 = ReadVec2(rowCursor);
-        Vec2 texVec1 = ReadVec2(rowCursor);
-        uint color = rowCursor.ReadUInt32();
-        XPointer<MaterialAsset> materialPointer = context.PointerReader.ReadPointer<MaterialAsset>(rowCursor, XPointerResolutionMode.AliasCell);
-        XPointer<MaterialAsset> materialShatteredPointer = context.PointerReader.ReadPointer<MaterialAsset>(rowCursor, XPointerResolutionMode.AliasCell);
-        XPointer<PhysPresetAsset> physPresetPointer = context.PointerReader.ReadPointer<PhysPresetAsset>(rowCursor, XPointerResolutionMode.AliasCell);
-        float invHighMipRadius = rowCursor.ReadSingle();
-        float shatteredInvHighMipRadius = rowCursor.ReadSingle();
-
-        if (rowCursor.Offset - start != FxGlassDef.SerializedSize)
-            throw new InvalidDataException($"FxGlassDef consumed 0x{rowCursor.Offset - start:X} bytes instead of 0x{FxGlassDef.SerializedSize:X}.");
-
-        int childSourceStart = cursor.Offset;
-
-        PhysPresetAsset? physPreset = _physPresetLoader.LoadFromPointer(
-            cursor,
-            physPresetPointer.Untyped,
-            context);
-        MaterialAsset? material = _materialLoader.LoadFromPointer(
-            cursor,
-            materialPointer.Untyped,
-            context);
-        MaterialAsset? materialShattered = _materialLoader.LoadFromPointer(
-            cursor,
-            materialShatteredPointer.Untyped,
-            context);
-
-        return new FxGlassDef
+            Offset = address, Time = time, PrevTime = prev, DefCount = definitions, PieceLimit = limit,
+            PieceWordCount = words, InitPieceCount = initial, CellCount = cells, ActivePieceCount = active,
+            FirstFreePiece = free, GeoDataLimit = capacity, GeoDataCount = used, InitGeoDataCount = initialGeo,
+            NeedToCompactData = compact, InitCount = init, Pad66 = pad,
+            EffectChanceAccum = chance, LastPieceDeletionTime = last,
+            DefsPointer = defs, Defs = materials,
+            PiecePlacesPointer = places,
+            PiecePlaces = Runtime(() => Read(places, pieces, FxGlassPiecePlace.SerializedSize, "piecePlaces", Place)),
+            PieceStatesPointer = states,
+            PieceStates = Runtime(() => Read(states, pieces, FxGlassPieceState.SerializedSize, "pieceStates", State)),
+            PieceDynamicsPointer = dynamics,
+            PieceDynamics = Runtime(() => Read(dynamics, pieces, FxGlassPieceDynamics.SerializedSize, "pieceDynamics",
+                r => new FxGlassPieceDynamics(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), Vector(r), Vector(r)))),
+            GeoDataPointer = geo,
+            GeoData = Runtime(() => Read(geo, Length(capacity, "geoDataLimit"), FxGlassGeometryData.SerializedSize, "geoData", Geometry)),
+            IsInUsePointer = inUse, IsInUse = Runtime(() => Read(inUse, mask, 4, "isInUse", r => r.ReadUInt32())),
+            CellBitsPointer = bits,
+            CellBits = Runtime(() => Read(bits, checked(cellCount * mask), 4, "cellBits", r => r.ReadUInt32())),
+            VisDataPointer = vis,
+            VisData = Runtime(() => Load(vis.Untyped, Round(pieces, 16), 1, 16, "visData", out _)),
+            LinkOrgPointer = origins,
+            LinkOrg = Runtime(() => Read(origins, pieces, 12, "linkOrg", Vector)),
+            HalfThicknessPointer = thickness,
+            HalfThickness = Runtime(() => Read(thickness, Round(pieces, 4), 4, "halfThickness", r => r.ReadSingle(), 16)),
+            LightingHandlesPointer = lights,
+            LightingHandles = Read(lights, Length(initial, "initPieceCount"), 2, "lightingHandles", r => r.ReadUInt16(), 2),
+            InitPieceStatesPointer = initStates,
+            InitPieceStates = Read(initStates, Length(initial, "initPieceCount"),
+                FxGlassInitPieceState.SerializedSize, "initPieceStates", Initial),
+            InitGeoDataPointer = initGeo,
+            InitGeoData = Read(initGeo, Length(initialGeo, "initGeoDataCount"), FxGlassGeometryData.SerializedSize, "initGeoData", Geometry)
+        };
+        return new()
         {
-            Offset = rowAddress.Offset,
-            HalfThickness = halfThickness,
-            TexVecs = [texVec0, texVec1],
-            Color = color,
-            MaterialPointer = materialPointer,
-            Material = material,
-            MaterialShatteredPointer = materialShatteredPointer,
-            MaterialShattered = materialShattered,
-            PhysPresetPointer = physPresetPointer,
-            PhysPreset = physPreset,
-            InvHighMipRadius = invHighMipRadius,
-            ShatteredInvHighMipRadius = shatteredInvHighMipRadius
+            Offset = offset, RuntimeAddress = expectedRootAddress, NamePointer = name, Name = title, GlassSystem = system
         };
     }
 
-    private static IReadOnlyList<FxGlassPiecePlace> ReadPiecePlaces(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
+    FxGlassDef Definition(FastFileCursor data, FastFileCursor source, DbLoadExecutionContext db)
     {
-        byte[] bytes = LoadInlineArray(cursor, pointer, count, FxGlassPiecePlace.SerializedSize, 4, context, "FxGlassSystem.piecePlaces");
-        var c = new FastFileCursor(bytes);
-        var rows = new FxGlassPiecePlace[count];
-        for (int i = 0; i < rows.Length; i++)
+        int start = data.Offset;
+        int address = Position(data, nameof(FxGlassDef));
+        var half = data.ReadSingle();
+        var u = UV(data);
+        var v = UV(data);
+        var color = data.ReadUInt32();
+        XPointer<T> Alias<T>() => db.PointerReader.ReadPointer<T>(data, XPointerResolutionMode.AliasCell);
+        var normal = Alias<MaterialAsset>();
+        var broken = Alias<MaterialAsset>();
+        var preset = Alias<PhysPresetAsset>();
+        float radius = data.ReadSingle(), shards = data.ReadSingle();
+        Size(nameof(FxGlassDef), data.Offset - start, FxGlassDef.SerializedSize);
+        return new()
         {
-            FxSpatialFrame frame = ReadSpatialFrame(c);
-            float radius = c.ReadSingle();
-            uint nextFree = BitConverter.SingleToUInt32Bits(frame.Quat.X);
-            rows[i] = new FxGlassPiecePlace(frame, radius, nextFree);
-        }
-
-        return rows;
+            Offset = address, HalfThickness = half, TexVecs = [u, v], Color = color,
+            InvHighMipRadius = radius, ShatteredInvHighMipRadius = shards,
+            PhysPresetPointer = preset, PhysPreset = physics.LoadFromPointer(source, preset.Untyped, db),
+            MaterialPointer = normal, Material = surfaces.LoadFromPointer(source, normal.Untyped, db),
+            MaterialShatteredPointer = broken, MaterialShattered = surfaces.LoadFromPointer(source, broken.Untyped, db)
+        };
     }
 
-    private static IReadOnlyList<FxGlassPieceState> ReadPieceStates(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
+    static Vec2 UV(FastFileCursor r) => new(r.ReadSingle(), r.ReadSingle());
+
+    static FxGlassGeometryData Geometry(FastFileCursor r) => new(r.ReadUInt32());
+
+    static FxSpatialFrame Frame(FastFileCursor r) =>
+        new(new FxQuat(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), Vector(r));
+
+    static FxGlassPiecePlace Place(FastFileCursor r)
     {
-        byte[] bytes = LoadInlineArray(cursor, pointer, count, FxGlassPieceState.SerializedSize, 4, context, "FxGlassSystem.pieceStates");
-        var c = new FastFileCursor(bytes);
-        var rows = new FxGlassPieceState[count];
-        for (int i = 0; i < rows.Length; i++)
-        {
-            rows[i] = new FxGlassPieceState
-            {
-                TexCoordOrigin = ReadVec2(c),
-                SupportMask = c.ReadUInt32(),
-                InitIndex = c.ReadUInt16(),
-                GeoDataStart = c.ReadUInt16(),
-                DefIndex = c.ReadByte(),
-                Pad11 = c.ReadBytes(5),
-                VertCount = c.ReadByte(),
-                HoleDataCount = c.ReadByte(),
-                CrackDataCount = c.ReadByte(),
-                FanDataCount = c.ReadByte(),
-                Flags = c.ReadUInt16(),
-                AreaX2 = c.ReadSingle()
-            };
-        }
-
-        return rows;
+        var pose = Frame(r);
+        return new(pose, r.ReadSingle(), BitConverter.SingleToUInt32Bits(pose.Quat.X));
     }
 
-    private static IReadOnlyList<FxGlassPieceDynamics> ReadPieceDynamics(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
+    static FxGlassPieceState State(FastFileCursor r) => new()
     {
-        byte[] bytes = LoadInlineArray(cursor, pointer, count, FxGlassPieceDynamics.SerializedSize, 4, context, "FxGlassSystem.pieceDynamics");
-        var c = new FastFileCursor(bytes);
-        var rows = new FxGlassPieceDynamics[count];
-        for (int i = 0; i < rows.Length; i++)
-        {
-            rows[i] = new FxGlassPieceDynamics(
-                c.ReadInt32(),
-                c.ReadInt32(),
-                c.ReadInt32(),
-                ReadVec3(c),
-                ReadVec3(c));
-        }
+        TexCoordOrigin = UV(r), SupportMask = r.ReadUInt32(), InitIndex = r.ReadUInt16(),
+        GeoDataStart = r.ReadUInt16(), DefIndex = r.ReadByte(), Pad11 = r.ReadBytes(5),
+        VertCount = r.ReadByte(), HoleDataCount = r.ReadByte(), CrackDataCount = r.ReadByte(),
+        FanDataCount = r.ReadByte(), Flags = r.ReadUInt16(), AreaX2 = r.ReadSingle()
+    };
 
-        return rows;
-    }
-
-    private static IReadOnlyList<FxGlassInitPieceState> ReadInitPieceStates(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
+    static FxGlassInitPieceState Initial(FastFileCursor r) => new()
     {
-        byte[] bytes = LoadInlineArray(cursor, pointer, count, FxGlassInitPieceState.SerializedSize, 4, context, "FxGlassSystem.initPieceStates");
-        var c = new FastFileCursor(bytes);
-        var rows = new FxGlassInitPieceState[count];
-        for (int i = 0; i < rows.Length; i++)
-        {
-            rows[i] = new FxGlassInitPieceState
-            {
-                Frame = ReadSpatialFrame(c),
-                Radius = c.ReadSingle(),
-                TexCoordOrigin = ReadVec2(c),
-                SupportMask = c.ReadUInt32(),
-                AreaX2 = c.ReadSingle(),
-                DefIndex = c.ReadByte(),
-                VertCount = c.ReadByte(),
-                FanDataCount = c.ReadByte(),
-                Pad33 = c.ReadByte()
-            };
-        }
-
-        return rows;
-    }
-
-    private static IReadOnlyList<FxGlassGeometryData> ReadGeometryData(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        byte[] bytes = LoadInlineArray(cursor, pointer, count, FxGlassGeometryData.SerializedSize, 4, context, memberName);
-        var c = new FastFileCursor(bytes);
-        var rows = new FxGlassGeometryData[count];
-        for (int i = 0; i < rows.Length; i++)
-            rows[i] = new FxGlassGeometryData(c.ReadUInt32());
-
-        return rows;
-    }
-
-    private static IReadOnlyList<uint> ReadUInt32Array(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        byte[] bytes = LoadInlineArray(cursor, pointer, count, sizeof(uint), alignment, context, memberName);
-        var c = new FastFileCursor(bytes);
-        var values = new uint[count];
-        for (int i = 0; i < values.Length; i++)
-            values[i] = c.ReadUInt32();
-
-        return values;
-    }
-
-    private static IReadOnlyList<ushort> ReadUInt16Array(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        byte[] bytes = LoadInlineArray(cursor, pointer, count, sizeof(ushort), alignment, context, memberName);
-        var c = new FastFileCursor(bytes);
-        var values = new ushort[count];
-        for (int i = 0; i < values.Length; i++)
-            values[i] = c.ReadUInt16();
-
-        return values;
-    }
-
-    private static IReadOnlyList<float> ReadFloatArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        byte[] bytes = LoadInlineArray(cursor, pointer, count, sizeof(float), alignment, context, memberName);
-        var c = new FastFileCursor(bytes);
-        var values = new float[count];
-        for (int i = 0; i < values.Length; i++)
-            values[i] = c.ReadSingle();
-
-        return values;
-    }
-
-    private static IReadOnlyList<byte> ReadByteArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        return LoadInlineArray(cursor, pointer, count, 1, alignment, context, memberName);
-    }
-
-    private static IReadOnlyList<Vec3> ReadVec3Array(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
-    {
-        byte[] bytes = LoadInlineArray(cursor, pointer, count, 0x0C, 4, context, "FxGlassSystem.linkOrg");
-        var c = new FastFileCursor(bytes);
-        var values = new Vec3[count];
-        for (int i = 0; i < values.Length; i++)
-            values[i] = ReadVec3(c);
-
-        return values;
-    }
-
-    private static XBlockAddress PatchRequiredInlineArray(
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        if (pointer.Type == PointerType.Null && count == 0)
-            return context.Blocks.CurrentAddress;
-
-        if (pointer.Type == PointerType.Null)
-            throw new InvalidDataException($"{memberName} is null with non-zero count {count}.");
-
-        if (pointer.Type == PointerType.Offset)
-            throw new InvalidDataException($"{memberName} pointer 0x{pointer.Raw:X8} is packed, but PS3 Load_FxGlassSystem only proves null/non-null inline array loading.");
-
-        if (pointer.Type is not (PointerType.Inline or PointerType.Insert))
-            throw new InvalidDataException($"{memberName} pointer 0x{pointer.Raw:X8} is not inline/insert/null.");
-
-        return context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-    }
-
-    private static byte[] LoadInlineArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int stride,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        if (pointer.Type == PointerType.Null)
-        {
-            if (count != 0)
-                throw new InvalidDataException($"{memberName} is null with non-zero count {count}.");
-
-            return [];
-        }
-
-        if (pointer.Type == PointerType.Offset)
-            throw new InvalidDataException($"{memberName} pointer 0x{pointer.Raw:X8} is packed, but PS3 Load_FxGlassSystem only proves null/non-null inline array loading.");
-
-        if (pointer.Type is not (PointerType.Inline or PointerType.Insert))
-            throw new InvalidDataException($"{memberName} pointer 0x{pointer.Raw:X8} is not inline/insert/null.");
-
-        int byteCount = checked(count * stride);
-        XBlockAddress targetAddress = context.PointerReader.PatchInlinePointerCell(pointer, alignment);
-        byte[] bytes = context.Blocks.Load(cursor, byteCount, out XBlockAddress loadedAddress);
-        if (loadedAddress != targetAddress)
-            throw new InvalidDataException($"{memberName} pointer patched to {targetAddress}, but array loaded at {loadedAddress}.");
-
-        return bytes;
-    }
-
-    private static FxSpatialFrame ReadSpatialFrame(FastFileCursor cursor)
-    {
-        return new FxSpatialFrame(
-            new FxQuat(cursor.ReadSingle(), cursor.ReadSingle(), cursor.ReadSingle(), cursor.ReadSingle()),
-            ReadVec3(cursor));
-    }
-
-    private static Vec3 ReadVec3(FastFileCursor cursor)
-    {
-        return new Vec3(cursor.ReadSingle(), cursor.ReadSingle(), cursor.ReadSingle());
-    }
-
-    private static Vec2 ReadVec2(FastFileCursor cursor)
-    {
-        return new Vec2(cursor.ReadSingle(), cursor.ReadSingle());
-    }
-
-
-    private static int Count(uint value, string name)
-    {
-        if (value > int.MaxValue)
-            throw new InvalidDataException($"{name} {value} exceeds supported managed count range.");
-
-        return (int)value;
-    }
-
-    private static int Align(int value, int alignment)
-    {
-        return checked((value + alignment - 1) / alignment * alignment);
-    }
+        Frame = Frame(r), Radius = r.ReadSingle(), TexCoordOrigin = UV(r),
+        SupportMask = r.ReadUInt32(), AreaX2 = r.ReadSingle(), DefIndex = r.ReadByte(),
+        VertCount = r.ReadByte(), FanDataCount = r.ReadByte(), Pad33 = r.ReadByte()
+    };
 }

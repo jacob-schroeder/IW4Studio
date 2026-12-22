@@ -1,0 +1,180 @@
+using IW4.Game.Database;
+using IW4.Game.Database.Streaming;
+using IW4.Game.IO;
+using IW4.Game.Zone;
+using IW4.Loaders.IO;
+using IW4.Loaders.Streaming.Images;
+using IW4.Loaders.Streaming.Sound;
+using IW4.Runtime.Assets;
+using IW4.Runtime.Assets.Images;
+using IW4.Runtime.Assets.Sound;
+using IW4.Runtime.Database;
+using IW4.Runtime.Diagnostics;
+using IW4.Streaming.Images;
+using IW4.Streaming.Sound;
+using static IW4.Game.Zone.XZoneFlags;
+
+namespace IW4.Loaders.Database;
+
+public sealed record LoadedXZone(string SourceName, XZone Zone, DbLoadContext Context, DbHeader Header,
+    XFile XFile, XAssetListSnapshot XAssetList, IReadOnlyList<XAssetLoadResult> LoadedAssets,
+    ReadOnlyMemory<byte> DecodedZone, IReadOnlyList<string> Warnings, ZoneObjectObservation? Observation)
+{
+    public IGfxImagePayloadResolver ImagePayloadResolver { get; init; } = UnavailableGfxImagePayloadResolver.Instance;
+    public ISoundPayloadResolver SoundPayloadResolver { get; init; } = UnavailableSoundPayloadResolver.Instance;
+    public ReadOnlySpan<byte> ZoneBytes => DecodedZone.Span;
+}
+
+public static class DbRuntimeLoaderExtensions
+{
+    public static DbLoadContext CreateLoadContext(this DbRuntime runtime)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        runtime.ThrowIfFaulted();
+        return new(runtime.AssetPool, runtime.ScriptStrings, runtime.MaterialTechniqueStateCache,
+            runtime.GfxImageRuntimeRegistrationHooks, runtime.AssetRuntimeLifecycle);
+    }
+}
+
+public sealed class DbLoadSession : IDisposable
+{
+    readonly List<LoadedXZone> history = [];
+    readonly IReadOnlyList<LoadedXZone> view;
+    readonly List<(GfxImageStreamResolver Images, StreamedSoundResolver Sounds)> payloads = [];
+    readonly SysFileSystem files = new();
+    readonly DbZoneLoader loader;
+    readonly Action<XAssetLoadProgress>? report;
+    readonly bool ownsDatabase;
+    uint language;
+    int closed;
+
+    public DbLoadSession(Action<XAssetLoadProgress>? assetProgress = null, DbRuntime? runtime = null,
+        uint selectedLanguageMask = 0)
+    {
+        if (selectedLanguageMask is not 0 && !DbLanguageMask.IsSingleLanguage(selectedLanguageMask))
+            throw new ArgumentOutOfRangeException(nameof(selectedLanguageMask),
+                "A selected language must be zero for automatic selection or contain exactly one supported PS3 IW4 language bit.");
+
+        ownsDatabase = runtime is null;
+        loader = new(runtime ?? new DbRuntime());
+        view = history.AsReadOnly();
+        language = selectedLanguageMask;
+        report = assetProgress;
+    }
+
+    void EnsureOpen()
+    {
+        if (Volatile.Read(ref closed) == 1) throw new ObjectDisposedException(nameof(DbLoadSession));
+    }
+
+    public DbRuntime Runtime { get { EnsureOpen(); return loader.Runtime; } }
+    public XAssetPool AssetPool => Runtime.AssetPool;
+    public IReadOnlyList<DbLoadedXZone> ActiveZones => Runtime.Zones;
+    public IReadOnlyList<LoadedXZone> Zones { get { EnsureOpen(); return view; } }
+    public IReadOnlyList<LoadedXZone> LoadHistory => Zones;
+    internal int LoadHistoryCount => Zones.Count;
+
+    internal void RollbackLoadHistory(int count)
+    {
+        var n = LoadHistoryCount;
+        if (count < 0 || count > n) throw new ArgumentOutOfRangeException(nameof(count));
+        if (n > count) history.RemoveRange(count, n - count);
+    }
+
+    DbLoadContext Start(string source, bool capture = true)
+    {
+        var ctx = loader.Runtime.CreateLoadContext();
+        ctx.SelectedLanguageMask = language;
+        ctx.AssetProgress = report;
+        ctx.CurrentFastFileSourceName = source;
+        ctx.CaptureZoneObject = capture;
+        return ctx;
+    }
+
+    LoadedXZone Remember(LoadedXZone zone)
+    {
+        if (language == 0) language = zone.Context.SelectedLanguageMask;
+        history.Add(zone);
+        return zone;
+    }
+
+    public LoadedXZone DB_LoadXZone(byte[] buffer, int length, string sourceName = "<memory>",
+        XZoneFlags flags = None, uint unknown48 = 0)
+    {
+        EnsureOpen();
+        return Remember(loader.DB_LoadXZone(buffer, length, Start(sourceName), sourceName, flags, unknown48, Runtime));
+    }
+
+    public LoadedXZone DB_LoadXZone(byte[] buffer, int length, XZoneInfo zoneInfo)
+    {
+        EnsureOpen();
+        ArgumentException.ThrowIfNullOrWhiteSpace(zoneInfo.Name);
+        return Remember(loader.DB_LoadXZone(buffer, length, zoneInfo, Start(zoneInfo.Name), Runtime));
+    }
+
+    public LoadedXZone DB_LoadXZone(string path, XZoneFlags flags = None, uint unknown48 = 0,
+        bool captureZoneObject = true)
+    {
+        ValidatePath(path);
+        return FromDisk(path, path, captureZoneObject,
+            (f, h, c) => loader.DB_LoadXZone(f, h, c, flags, unknown48, Runtime));
+    }
+
+    public LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo) => DB_LoadXZone(path, zoneInfo, true);
+
+    internal LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo, bool captureZoneObject)
+    {
+        ValidatePath(path);
+        ArgumentException.ThrowIfNullOrWhiteSpace(zoneInfo.Name);
+        return FromDisk(path, zoneInfo.Name, captureZoneObject,
+            (f, h, c) => loader.DB_LoadXZone(f, h, zoneInfo, c, Runtime));
+    }
+
+    void ValidatePath(string path)
+    {
+        EnsureOpen();
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+    }
+
+    LoadedXZone FromDisk(string path, string logicalName, bool capture,
+        Func<DbFile, SysFileHandle, DbLoadContext, LoadedXZone> read)
+    {
+        var ctx = Start(Path.GetFileName(path), capture);
+        using var handle = files.Sys_OpenFile(path);
+        var zone = read(new DbFile(handle.File, Path.GetFileNameWithoutExtension(logicalName)), handle, ctx);
+        var images = new GfxImageStreamResolver(zone.Header, path);
+        var sounds = new StreamedSoundResolver(path);
+        try
+        {
+            zone = zone with
+            {
+                ImagePayloadResolver = new GfxImageStreamPayloadResolver(images),
+                SoundPayloadResolver = new StreamedSoundPayloadResolver(sounds)
+            };
+            payloads.Add((images, sounds));
+        }
+        catch
+        {
+            sounds.Dispose();
+            images.Dispose();
+            throw;
+        }
+        return Remember(zone);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref closed, 1) == 1) return;
+        try
+        {
+            if (ownsDatabase)
+                loader.Runtime.DB_FreeXZones(DB_ZONE_COMMON | DB_ZONE_UI | DB_ZONE_GAME | DB_ZONE_LOAD | DB_ZONE_DEV);
+        }
+        finally
+        {
+            foreach (var pair in payloads) pair.Sounds.Dispose();
+            foreach (var pair in payloads) pair.Images.Dispose();
+            payloads.Clear();
+        }
+    }
+}

@@ -1,0 +1,254 @@
+using IW4.Game.Assets;
+using IW4.Game.Assets.Image;
+using IW4.Game.Assets.Sound;
+using IW4.Game.Database;
+using IW4.Game.Database.Streaming;
+using IW4.Linker.Contracts;
+using IW4.Linker.Packaging;
+using IW4.Loaders.Database;
+using IW4.Runtime.Assets.Images;
+using IW4.Runtime.Assets.Sound;
+
+namespace IW4.Studio.Documents;
+
+public sealed record NativeStreamProviderInput(AssetKey Key, BaseAsset Definition,
+    LoadedXZone? PhysicalOwner, LinkAssetProviderSource Source);
+
+public sealed record NativeStreamPackageBuildResult(
+    IReadOnlyList<LinkAssetProviderSource> Sources, byte[]? ImagePackage, byte[]? SoundPackage);
+
+public sealed record NativeStreamPackageBase(byte[]? ImagePackage, byte[]? SoundPackage)
+{
+    public NativeStreamPackageBase Copy() => new((byte[]?)ImagePackage?.Clone(), (byte[]?)SoundPackage?.Clone());
+}
+
+public sealed partial class FastFileEditingSession
+{
+    private NativeStreamPackageBase? _nativeStreamPackageBase;
+
+    private NativeStreamPackageBase CurrentSidecars()
+    {
+        ThrowIfDisposedCore();
+        if (_nativeStreamPackageBase != null) return _nativeStreamPackageBase;
+        if (Workspace.IsBlank || string.IsNullOrWhiteSpace(Workspace.SourcePath))
+            return _nativeStreamPackageBase = new(null, null);
+
+        var full = Path.GetFullPath(Workspace.SourcePath);
+        var folder = Path.GetDirectoryName(full) ?? Environment.CurrentDirectory;
+        var parent = Directory.GetParent(folder)?.FullName ?? folder;
+        byte[]? Find(string name)
+        {
+            string file = Path.Combine(folder, name);
+            if (File.Exists(file)) return File.ReadAllBytes(file);
+            file = Path.Combine(parent, name);
+            return File.Exists(file) ? File.ReadAllBytes(file) : null;
+        }
+        return _nativeStreamPackageBase = new(Find(NativeStreamPackageBuilder.ImageName(full)),
+            Find(NativeStreamPackageBuilder.SoundName(full)));
+    }
+
+    internal NativeStreamPackageBase GetNativeStreamPackageBase()
+    {
+        lock (_gate) return CurrentSidecars().Copy();
+    }
+
+    private void SetNativeStreamPackageBase(NativeStreamPackageBuildResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        lock (_gate)
+        {
+            var old = CurrentSidecars();
+            _nativeStreamPackageBase = new(result.ImagePackage ?? old.ImagePackage, result.SoundPackage ?? old.SoundPackage);
+        }
+    }
+}
+
+public static class NativeStreamPackageBuilder
+{
+    internal static string ImageName(string file) =>
+        DbHeaderImageStreamEntry.GetPackageFileName(DbHeaderImageStreamEntry.NamedFileIndex, file);
+    internal static string SoundName(string file) =>
+        StreamedSound.GetPackageFileName(StreamedSound.NamedFileIndex, file);
+
+    public static NativeStreamPackageBuildResult Repackage(IReadOnlyList<NativeStreamProviderInput> providers,
+        uint languageMask, byte[]? existingImages = null, byte[]? existingSounds = null)
+    {
+        ArgumentNullException.ThrowIfNull(providers);
+        if (!DbLanguageMask.IsSupported(languageMask)) throw new ArgumentOutOfRangeException(nameof(languageMask));
+
+        List<NativeStreamProviderInput> images = [], sounds = [];
+        foreach (var input in providers)
+        {
+            ArgumentNullException.ThrowIfNull(input);
+            ArgumentNullException.ThrowIfNull(input.Definition);
+            ArgumentNullException.ThrowIfNull(input.Source);
+            switch (input.Definition)
+            {
+                case GfxImageAsset i when i.StreamData.Any(p => p.HasStreamingData):
+                    images.Add(input);
+                    break;
+                case SoundAliasListAsset s when s.Aliases.Any(a =>
+                    a.SoundFiles.Any(f => f.Streamed?.Source is StreamedSoundFileSource)):
+                    sounds.Add(input);
+                    break;
+            }
+        }
+
+        List<LinkAssetProviderSource> replacements = [];
+        var imageBytes = PackImages(images, languageMask, existingImages, replacements);
+        var soundBytes = PackSounds(sounds, existingSounds, replacements);
+        return new(Array.AsReadOnly(replacements.ToArray()), imageBytes, soundBytes);
+    }
+
+    private static LinkAssetProviderSource WithStreams(LinkAssetProviderSource original, BaseAsset definition,
+        IEnumerable<ImageFileStreamLanguageReferences>? tables = null) =>
+        new(definition, original.ImportResolver, tables ?? original.ImageStreamReferences,
+            tables == null ? LinkAssetProviderSourceDisposition.AuthoredDetached : original.Disposition,
+            original.ImportedDefinition, original.SerializedName);
+
+    private static byte[] Join(byte[] prior, int start, ReadOnlySpan<byte> addition, int skip = 0)
+    {
+        var data = new byte[checked(start + addition.Length - skip)];
+        prior.CopyTo(data, 0);
+        addition[skip..].CopyTo(data.AsSpan(start));
+        return data;
+    }
+
+    private static IReadOnlyList<byte[]> ReadParts(LoadedXZone owner, GfxImageAsset image, uint language)
+    {
+        var resolver = owner.ImagePayloadResolver;
+        if (resolver is IGfxImageLanguagePayloadResolver multi)
+        {
+            if (multi.TryResolveStreamParts(image, language, out var parts, out var reason)) return parts;
+            throw new InvalidDataException($"Cannot resolve image '{image.Name}' language 0x{language:X}: {reason}");
+        }
+        if (owner.Header.SelectedLanguageMask == language && resolver.TryResolveStreamParts(image, out var selected, out _))
+            return selected;
+        throw new InvalidDataException($"Image '{image.Name}' requires language 0x{language:X}, but its resolver cannot read language-specific streams.");
+    }
+
+    private static byte[]? PackImages(List<NativeStreamProviderInput> images, uint mask, byte[]? prior,
+        List<LinkAssetProviderSource> output)
+    {
+        List<ReadOnlyMemory<byte>> data = [];
+        var ranges = new Dictionary<NativeStreamProviderInput, Dictionary<uint, int>>();
+        foreach (var input in images)
+        {
+            var image = (GfxImageAsset)input.Definition;
+            var owner = input.PhysicalOwner ?? throw new InvalidDataException($"Streamed image '{image.Name}' has no physical package owner.");
+            var sizes = GfxImageStreamData.ValidateProfileAndComputePartByteCounts(image.StreamData);
+            for (int bit = 0; bit < DbLanguageMask.BitCount; ++bit)
+            {
+                uint lang = 1u << bit;
+                if ((mask & lang) == 0) continue;
+                var pieces = ReadParts(owner, image, lang);
+                if (pieces.Count != GfxImageStreamData.EntryCount)
+                    throw new InvalidDataException($"Image '{image.Name}' language 0x{lang:X} did not resolve four stream parts.");
+                if (!ranges.TryGetValue(input, out var offsets)) ranges[input] = offsets = [];
+                offsets[lang] = data.Count;
+                for (int i = 0; i < pieces.Count; ++i)
+                {
+                    int n = pieces[i].Length;
+                    if (n != sizes[i])
+                        throw new InvalidDataException($"Image '{image.Name}' part {i} resolved {n} bytes; expected {sizes[i]}.");
+                    data.Add(pieces[i]);
+                }
+            }
+        }
+
+        if (!data.Any(p => !p.IsEmpty)) return null;
+        var bundle = new ImageFilePackager().Package(DbHeaderImageStreamEntry.NamedFileIndex, data);
+        const int prefix = DbHeader.UnsignedPrefixLength;
+        if (prior is { Length: < prefix })
+            throw new InvalidDataException("Existing named image package is shorter than its native prefix.");
+        var bytes = prior == null ? bundle.Bytes.Span.ToArray() : Join(prior, prior.Length, bundle.Bytes.Span, prefix);
+        uint shift = (uint)((prior?.Length ?? prefix) - prefix);
+
+        ImageFileStreamReference Adjust(ImageFileStreamReference part)
+        {
+            if (part.IsEmpty) return part;
+            var e = part.Entry;
+            return new(e with { SourceStart = checked(e.SourceStart + shift), SourceEnd = checked(e.SourceEnd + shift) }, part.ByteLength);
+        }
+
+        foreach (var (input, offsets) in ranges)
+        {
+            var merged = input.Source.ImageStreamReferences.Where(t => (t.LanguageMask & mask) == 0)
+                .ToDictionary(t => t.LanguageMask);
+            foreach (var (lang, start) in offsets)
+            {
+                var refs = bundle.References.Skip(start).Take(GfxImageStreamData.EntryCount).Select(Adjust).ToArray();
+                merged[lang] = new(lang, Array.AsReadOnly(refs));
+            }
+            output.Add(WithStreams(input.Source, input.Definition, merged.Values));
+        }
+        return bytes;
+    }
+
+    private static byte[]? PackSounds(List<NativeStreamProviderInput> sounds, byte[]? prior, List<LinkAssetProviderSource> output)
+    {
+        if (sounds.Count == 0) return null;
+        var builder = new SoundFilePackager();
+        List<(LinkAssetProviderSource Source, SoundAliasListAsset Asset)> updates = [];
+        int start = 0;
+        foreach (var input in sounds)
+        {
+            var list = (SoundAliasListAsset)input.Definition;
+            var owner = input.PhysicalOwner ?? throw new InvalidDataException($"Sound '{list.AliasName}' has no physical package owner.");
+
+            SoundFile Repack(SndAlias alias, SoundFile file)
+            {
+                if (file.Streamed is not { Source: StreamedSoundFileSource } sound) return file;
+                if (!owner.SoundPayloadResolver.TryResolvePayload(sound, out var bytes, out var reason))
+                    throw new InvalidDataException($"Cannot resolve streamed sound '{list.AliasName}/{alias.AliasName}': {reason}");
+
+                var changed = builder.AddPayload(bytes);
+                if (prior != null)
+                {
+                    start = checked((prior.Length + 2048 - 1) & -2048);
+                    var segment = changed.StreamFile!;
+                    changed = new StreamedSound
+                    {
+                        FileIndex = StreamedSound.NamedFileIndex,
+                        Source = new StreamedSoundFileSource
+                        {
+                            StreamFileOffset = checked(start + segment.StreamFileOffset),
+                            StreamFileLength = segment.StreamFileLength
+                        }
+                    };
+                }
+                return new() { Type = file.Type, Offset = file.Offset, Exists = file.Exists, Padding = file.Padding, Payload = changed };
+            }
+
+            var aliases = list.Aliases.Select(a => WithFiles(a, a.SoundFiles.Select(f => Repack(a, f)).ToArray())).ToArray();
+            updates.Add((input.Source, new SoundAliasListAsset
+            {
+                Aliases = aliases, Count = aliases.Length, AliasesPointer = list.AliasesPointer,
+                AliasName = list.AliasName, AliasNamePointer = list.AliasNamePointer
+            }));
+        }
+        if (builder.PayloadCount == 0) return null;
+        var packed = builder.ToArray();
+        var package = prior == null ? packed : Join(prior, start, packed);
+        foreach (var (source, asset) in updates) output.Add(WithStreams(source, asset));
+        return package;
+    }
+
+    private static SndAlias WithFiles(SndAlias a, SoundFile[] files) => new()
+    {
+        SoundFiles = files, SoundFilesPointer = a.SoundFilesPointer, SoundFileCount = files.Length,
+        Offset = a.Offset, Sequence = a.Sequence, Flags = a.Flags, StartDelay = a.StartDelay,
+        AliasName = a.AliasName, AliasNamePointer = a.AliasNamePointer,
+        SecondaryAliasName = a.SecondaryAliasName, SecondaryAliasNamePointer = a.SecondaryAliasNamePointer,
+        ChainAliasName = a.ChainAliasName, ChainAliasNamePointer = a.ChainAliasNamePointer,
+        Subtitle = a.Subtitle, SubtitlePointer = a.SubtitlePointer,
+        MixerGroup = a.MixerGroup, MixerGroupPointer = a.MixerGroupPointer,
+        VolumeFalloffCurve = a.VolumeFalloffCurve, VolumeFalloffCurvePointer = a.VolumeFalloffCurvePointer,
+        SpeakerMap = a.SpeakerMap, SpeakerMapPointer = a.SpeakerMapPointer,
+        DistanceMin = a.DistanceMin, DistanceMax = a.DistanceMax, VelocityMin = a.VelocityMin,
+        VolumeMin = a.VolumeMin, VolumeMax = a.VolumeMax, PitchMin = a.PitchMin, PitchMax = a.PitchMax,
+        EnvelopMin = a.EnvelopMin, EnvelopMax = a.EnvelopMax, EnvelopPercentage = a.EnvelopPercentage,
+        SlavePercentage = a.SlavePercentage, Probability = a.Probability,
+        CenterPercentage = a.CenterPercentage, LfePercentage = a.LfePercentage
+    };
+}
