@@ -21,6 +21,7 @@ public sealed record DbLoadedXZone(DbZoneHandle Handle, XZone Zone,
 
 public sealed record DbZoneRetirementResult(IReadOnlyList<DbLoadedXZone> RetiredZones);
 
+// Publish this immutable ownership ledger only after DB_PostLoadXZone succeeds.
 public sealed class DbZoneContributions
 {
     public DbZoneHandle Zone { get; }
@@ -105,6 +106,7 @@ internal sealed class DbZoneContributionBuilder
     }
 }
 
+// This managed session coordinates process-wide assets and strings with one zone contribution ledger.
 public sealed class XAssetLoadSession
 {
     readonly IXAssetProviderRegistrationSink sink;

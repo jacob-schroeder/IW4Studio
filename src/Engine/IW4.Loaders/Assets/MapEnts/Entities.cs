@@ -10,6 +10,7 @@ using static IW4.Loaders.Assets.MapInput;
 
 namespace IW4.Loaders.Assets.MapEnts;
 
+// PS3 loads trigger arrays inline in LARGE. There is no known packed-offset path for these arrays.
 public sealed class MapTriggersLoader
 {
     public MapTriggers ReadHeader(FastFileCursor cursor, DbLoadExecutionContext context)
@@ -26,30 +27,35 @@ public sealed class MapTriggersLoader
     public MapTriggers LoadPayloads(FastFileCursor cursor, MapTriggers trigger, DbLoadExecutionContext context)
     {
         var input = new MapInput(cursor, context);
-        T[] Table<T>(uint length, string countField, XPointer<T[]> ptr, string member, int stride,
-            Func<FastFileCursor,T> read)
+        T[] Table<T>(uint length, string countField, XPointer<T[]> pointer, string member, int stride,
+            Func<FastFileCursor, T> read)
         {
             if (length > int.MaxValue)
                 throw new InvalidDataException($"MapTriggers.{countField} exceeds Int32: 0x{length:X8}.");
-            return input.Records(ptr, "MapTriggers." + member, (int)length, stride, read, "MapTriggers path");
+            return input.Records(pointer, "MapTriggers." + member, (int)length, stride, read, "MapTriggers path");
         }
 
-        var t = trigger;
         return new()
         {
-            Count = t.Count, ModelsPointer = t.ModelsPointer,
-            Models = Table(t.Count, "count", t.ModelsPointer, "models", TriggerModel.SerializedSize,
-                r => new TriggerModel { Contents = r.ReadInt32(), HullCount = r.ReadUInt16(), FirstHull = r.ReadUInt16() }),
-            HullCount = t.HullCount, HullsPointer = t.HullsPointer,
-            Hulls = Table(t.HullCount, "hullCount", t.HullsPointer, "hulls", TriggerHull.SerializedSize,
-                r => new TriggerHull
+            Count = trigger.Count, ModelsPointer = trigger.ModelsPointer,
+            Models = Table(trigger.Count, "count", trigger.ModelsPointer, "models", TriggerModel.SerializedSize,
+                row => new TriggerModel
                 {
-                    Bounds = new Bounds { MidPoint = Vector(r), HalfSize = Vector(r) },
-                    Contents = r.ReadInt32(), SlabCount = r.ReadUInt16(), FirstSlab = r.ReadUInt16()
+                    Contents = row.ReadInt32(), HullCount = row.ReadUInt16(), FirstHull = row.ReadUInt16()
                 }),
-            SlabCount = t.SlabCount, SlabsPointer = t.SlabsPointer,
-            Slabs = Table(t.SlabCount, "slabCount", t.SlabsPointer, "slabs", TriggerSlab.SerializedSize,
-                r => new TriggerSlab { Dir = Vector(r), MidPoint = r.ReadSingle(), HalfSize = r.ReadSingle() })
+            HullCount = trigger.HullCount, HullsPointer = trigger.HullsPointer,
+            Hulls = Table(trigger.HullCount, "hullCount", trigger.HullsPointer, "hulls", TriggerHull.SerializedSize,
+                row => new TriggerHull
+                {
+                    Bounds = new Bounds { MidPoint = Vector(row), HalfSize = Vector(row) },
+                    Contents = row.ReadInt32(), SlabCount = row.ReadUInt16(), FirstSlab = row.ReadUInt16()
+                }),
+            SlabCount = trigger.SlabCount, SlabsPointer = trigger.SlabsPointer,
+            Slabs = Table(trigger.SlabCount, "slabCount", trigger.SlabsPointer, "slabs", TriggerSlab.SerializedSize,
+                row => new TriggerSlab
+                {
+                    Dir = Vector(row), MidPoint = row.ReadSingle(), HalfSize = row.ReadSingle()
+                })
         };
     }
 }
@@ -76,18 +82,20 @@ file sealed class Entities(FastFileCursor source, DbLoadExecutionContext db)
 
     internal Stage[] Stages(XPointer<Stage[]> pointer, byte count)
     {
-        return Input.Records(pointer, "MapEnts.stages", count, Stage.SerializedSize, r =>
+        return Input.Records(pointer, "MapEnts.stages", count, Stage.SerializedSize, row =>
         {
-            var name = Input.Direct<string>(r);
+            var namePointer = Input.Direct<string>(row);
             return new Stage
             {
-                StageNamePointer = name, StageName = Input.Text(name), Origin = Vector(r),
-                TriggerIndex = r.ReadUInt16(), SunPrimaryLightIndex = r.ReadByte(), Pad13 = r.ReadByte()
+                StageNamePointer = namePointer, StageName = Input.Text(namePointer), Origin = Vector(row),
+                TriggerIndex = row.ReadUInt16(), SunPrimaryLightIndex = row.ReadByte(), Pad13 = row.ReadByte()
             };
         });
     }
 }
 
+// Stage the 0x2C-byte root in TEMP. Read the name, entity bytes, triggers, stage rows and stage names
+// from LARGE in that order.
 public sealed class MapEntsLoader() : XAssetLoader<MapEntsAsset>(XAssetType.MapEnts, MapEntsAsset.SerializedSize, "MapEnts")
 {
     protected override MapEntsAsset? HandleUnresolvedReference(XPointerReference pointer,
@@ -97,42 +105,44 @@ public sealed class MapEntsLoader() : XAssetLoader<MapEntsAsset>(XAssetType.MapE
     protected override MapEntsAsset ReadBody(FastFileCursor cursor, XBlockAddress expectedRootAddress,
         DbLoadExecutionContext context)
     {
-        var e = new Entities(cursor, context);
-        var root = e.Input.Root(expectedRootAddress, SerializedSize, AssetName);
-        var header = e.Header(root);
-        var stages = e.Input.Direct<Stage[]>(root);
-        var n = root.ReadByte();
+        var entities = new Entities(cursor, context);
+        var root = entities.Input.Root(expectedRootAddress, SerializedSize, AssetName);
+        var header = entities.Header(root);
+        var stagesPointer = entities.Input.Direct<Stage[]>(root);
+        var stageCount = root.ReadByte();
         var padding = root.ReadBytes(3);
         Size(AssetName, root.Offset, SerializedSize);
 
-        using var block = e.Input.Enter();
-        var content = e.Load(header, false);
+        using var block = entities.Input.Enter();
+        var content = entities.Load(header, addon: false);
         return new()
         {
-            Offset = e.Offset, RuntimeAddress = expectedRootAddress, NamePointer = header.Name,
+            Offset = entities.Offset, RuntimeAddress = expectedRootAddress, NamePointer = header.Name,
             Name = content.Name, EntityStringPointer = header.Text, EntityStringBytes = content.Bytes,
             EntityString = content.Text, NumEntityChars = header.Count, Trigger = content.Trigger,
-            StagesPointer = stages, Stages = e.Stages(stages, n), StageCount = n, Pad29To2B = padding
+            StagesPointer = stagesPointer, Stages = entities.Stages(stagesPointer, stageCount),
+            StageCount = stageCount, Pad29To2B = padding
         };
     }
 }
 
+// The 0x24-byte root is staged in TEMP. Its name, entity bytes, and trigger payloads follow in LARGE.
 public sealed class AddonMapEntsLoader() : XAssetLoader<AddonMapEntsAsset>(
     XAssetType.AddonMapEnts, AddonMapEntsAsset.SerializedSize, "AddonMapEnts")
 {
     protected override AddonMapEntsAsset ReadBody(FastFileCursor cursor, XBlockAddress expectedRootAddress,
         DbLoadExecutionContext context)
     {
-        var e = new Entities(cursor, context);
-        var root = e.Input.Root(expectedRootAddress, SerializedSize, AssetName);
-        var header = e.Header(root);
+        var entities = new Entities(cursor, context);
+        var root = entities.Input.Root(expectedRootAddress, SerializedSize, AssetName);
+        var header = entities.Header(root);
         Size(AssetName, root.Offset, SerializedSize);
 
-        using var block = e.Input.Enter();
-        var content = e.Load(header, true);
+        using var block = entities.Input.Enter();
+        var content = entities.Load(header, addon: true);
         return new()
         {
-            Offset = e.Offset, RuntimeAddress = expectedRootAddress, NamePointer = header.Name,
+            Offset = entities.Offset, RuntimeAddress = expectedRootAddress, NamePointer = header.Name,
             Name = content.Name, EntityStringPointer = header.Text, EntityStringBytes = content.Bytes,
             EntityString = content.Text, NumEntityChars = header.Count, Trigger = content.Trigger
         };

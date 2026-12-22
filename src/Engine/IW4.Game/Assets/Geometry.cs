@@ -66,6 +66,7 @@ namespace IW4.Game.Assets.XModel
         private XPointer<byte[]> active;
         public float Dist { get; init; }
         public ushort NumSurfs { get => count; init => count = value; }
+        // Keep the wire values for relinking after DB registration fixes up the live LOD. Authored LODs leave them null.
         public ushort? SerializedNumSurfs { get; init; }
         public ushort SurfIndex { get => start; init => start = value; }
         public ushort? SerializedSurfIndex { get; init; }
@@ -88,6 +89,7 @@ namespace IW4.Game.Assets.XModel
         public byte NumBones { get; init; }  public byte NumRootBones { get; init; }
         private byte surfaces;
         public byte NumSurfs { get => surfaces; init => surfaces = value; }
+        // The loader saves the original +0x06 byte before canonical LOD fixups change the surface count.
         public byte? SerializedNumSurfs { get; init; }
         public XModelLodRampType LodRampType { get; init; }
         public float Scale { get; init; }

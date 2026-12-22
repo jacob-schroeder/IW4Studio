@@ -4,12 +4,15 @@ namespace IW4.Game.Assets
 {
     public abstract class BaseAsset
     {
+        // Keep the exact wire type and name, including the leading comma on a reference.
         public abstract XAssetType SerializedAssetType { get; }
         public abstract string? SerializedAssetName { get; }
         public int Offset { get; init; }
+        // Load_Stream may reuse this TEMP address for the next asset.
         public XBlockAddress? StagingAddress { get; private set; }
 
         private XRuntimeAddress? current;
+        // DB_AddXAsset replaces the initial block address with the canonical pool address.
         public XRuntimeAddress? RuntimeAddress
         {
             get => current;

@@ -15,6 +15,7 @@ using NameCell = IW4.Game.Pointers.XPointer<string>;
 
 namespace IW4.Loaders.Assets.Vehicle;
 
+// Sound alias cells can share a previously materialized LARGE cell and its decoded string.
 public sealed class VehicleDefLoader() : XAssetLoader<VehicleDefAsset>(
     XAssetType.Vehicle, VehicleDefAsset.SerializedSize, "VehicleDef")
 {
@@ -192,12 +193,12 @@ public sealed class VehicleDefLoader() : XAssetLoader<VehicleDefAsset>(
                 var value = reader.ReadDeferredPointer<string>(root, XPointerResolutionMode.Direct);
                 return db.RegisterMaterialized(at, new SoundAliasCellPayload(value, reader.LoadXString(cursor, value)), label);
             case PointerType.Offset:
-                if (cell.ResolutionMode != XPointerResolutionMode.Direct || cell.PackedAddress is not { } p)
+                if (cell.ResolutionMode != XPointerResolutionMode.Direct || cell.PackedAddress is not { } address)
                     throw new InvalidDataException($"{label} pointer 0x{cell.Raw:X8} is not a packed direct pointer.");
-                db.Blocks.ValidateMaterializedRange(p, 4, label, cell.Raw);
-                if (db.TryGetMaterialized<SoundAliasCellPayload>(p, out var owner) && owner != null)
+                db.Blocks.ValidateMaterializedRange(address, 4, label, cell.Raw);
+                if (db.TryGetMaterialized<SoundAliasCellPayload>(address, out var owner) && owner != null)
                     return owner;
-                throw new InvalidDataException($"Packed snd_alias_list_name target {p} has no earlier materialized semantic owner.");
+                throw new InvalidDataException($"Packed snd_alias_list_name target {address} has no earlier materialized semantic owner.");
             default:
                 throw new NotSupportedException($"{label} 0x{cell.Raw:X8} uses unsupported source sentinel {cell.Type}.");
         }

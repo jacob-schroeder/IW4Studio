@@ -16,6 +16,7 @@ using static IW4.Game.Zone.XZoneFlags;
 
 namespace IW4.Loaders.Database;
 
+// This loader result keeps decoded bytes, semantic assets, and diagnostics beside the engine-shaped XZone.
 public sealed record LoadedXZone(string SourceName, XZone Zone, DbLoadContext Context, DbHeader Header,
     XFile XFile, XAssetListSnapshot XAssetList, IReadOnlyList<XAssetLoadResult> LoadedAssets,
     ReadOnlyMemory<byte> DecodedZone, IReadOnlyList<string> Warnings, ZoneObjectObservation? Observation)
@@ -36,6 +37,8 @@ public static class DbRuntimeLoaderExtensions
     }
 }
 
+// A session owns an ordered load history while each zone retains separate XZoneMemory and shares the
+// runtime asset pool.
 public sealed class DbLoadSession : IDisposable
 {
     readonly List<LoadedXZone> history = [];
@@ -76,9 +79,9 @@ public sealed class DbLoadSession : IDisposable
 
     internal void RollbackLoadHistory(int count)
     {
-        var n = LoadHistoryCount;
-        if (count < 0 || count > n) throw new ArgumentOutOfRangeException(nameof(count));
-        if (n > count) history.RemoveRange(count, n - count);
+        var historyCount = LoadHistoryCount;
+        if (count < 0 || count > historyCount) throw new ArgumentOutOfRangeException(nameof(count));
+        if (historyCount > count) history.RemoveRange(count, historyCount - count);
     }
 
     DbLoadContext Start(string source, bool capture = true)
@@ -117,7 +120,7 @@ public sealed class DbLoadSession : IDisposable
     {
         ValidatePath(path);
         return FromDisk(path, path, captureZoneObject,
-            (f, h, c) => loader.DB_LoadXZone(f, h, c, flags, unknown48, Runtime));
+            (file, handle, context) => loader.DB_LoadXZone(file, handle, context, flags, unknown48, Runtime));
     }
 
     public LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo) => DB_LoadXZone(path, zoneInfo, true);
@@ -127,7 +130,7 @@ public sealed class DbLoadSession : IDisposable
         ValidatePath(path);
         ArgumentException.ThrowIfNullOrWhiteSpace(zoneInfo.Name);
         return FromDisk(path, zoneInfo.Name, captureZoneObject,
-            (f, h, c) => loader.DB_LoadXZone(f, h, zoneInfo, c, Runtime));
+            (file, handle, context) => loader.DB_LoadXZone(file, handle, zoneInfo, context, Runtime));
     }
 
     void ValidatePath(string path)

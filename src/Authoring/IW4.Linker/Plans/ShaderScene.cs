@@ -5,6 +5,8 @@ using IW4.Linker.Contracts;
 
 namespace IW4.Linker.Plans;
 
+// Bytecode publishes through a non-XAsset alias cell, separate from the
+// shader provider identity.
 internal sealed class MaterialShaderLinkPlan : AssetLinkPlan
 {
     internal override LinkStorageSymbol Root { get; }
@@ -71,6 +73,8 @@ internal sealed class MaterialShaderLinkPlan : AssetLinkPlan
     }
 }
 
+// Technique, declaration, argument and literal storage are direct children.
+// Shader fields resolve selected providers instead.
 internal sealed class MaterialTechniqueSetLinkPlan : AssetLinkPlan
 {
     const string Slots = "MaterialTechniqueSet.TechniqueSlots";
@@ -88,7 +92,7 @@ internal sealed class MaterialTechniqueSetLinkPlan : AssetLinkPlan
         {
             if ((byte)format != 0)
                 throw new InvalidDataException("A comma-prefixed MaterialTechniqueSet provider must have a zeroed reference body.");
-            if (ReadSlots(definition.TechniqueSlots).Any(s => s.Technique is not null || s.Pointer.Type != PointerType.Null))
+            if (ReadSlots(definition.TechniqueSlots).Any(slot => slot.Technique is not null || slot.Pointer.Type != PointerType.Null))
                 throw new InvalidDataException("A comma-prefixed MaterialTechniqueSet provider cannot contain techniques.");
             return ExternalAssetLinkPlan.Create(key, XAssetType.Techset, name, freeze);
         }
@@ -101,12 +105,12 @@ internal sealed class MaterialTechniqueSetLinkPlan : AssetLinkPlan
     static MaterialTechniqueSlot[] ReadSlots(IReadOnlyList<MaterialTechniqueSlot> source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        int n = (int)MaterialTechniqueType.Count;
+        int slotCount = (int)MaterialTechniqueType.Count;
         if (source.Count == 0) return [];
-        if (source.Count != n)
-            throw new InvalidDataException($"MaterialTechniqueSet requires exactly {n} technique slots.");
-        var result = new MaterialTechniqueSlot[n];
-        for (int i = 0; i < n; i++)
+        if (source.Count != slotCount)
+            throw new InvalidDataException($"MaterialTechniqueSet requires exactly {slotCount} technique slots.");
+        var result = new MaterialTechniqueSlot[slotCount];
+        for (int i = 0; i < slotCount; i++)
         {
             var slot = source[i] ?? throw new InvalidDataException($"{Slots}[{i}] cannot be null.");
             if (i != slot.Index)
@@ -147,27 +151,27 @@ internal sealed class MaterialTechniqueSetLinkPlan : AssetLinkPlan
     static T[] Copy<T>(IReadOnlyList<T>? items, string path) where T : class
     {
         if (items == null) throw new InvalidDataException($"{path} cannot be null.");
-        return items.Select((x, i) => x ?? throw new InvalidDataException($"{path}[{i}] cannot be null.")).ToArray();
+        return items.Select((item, i) => item ?? throw new InvalidDataException($"{path}[{i}] cannot be null.")).ToArray();
     }
 
     static LinkStorageTarget Technique(LinkAssetFreezeScope scope, XPointerReference pointer,
-        MaterialTechniqueAsset t, string path)
+        MaterialTechniqueAsset technique, string path)
     {
-        var rows = Copy(t.Passes, path + ".Passes");
-        int n = rows.Length;
-        if (n > ushort.MaxValue)
+        var rows = Copy(technique.Passes, path + ".Passes");
+        int passCount = rows.Length;
+        if (passCount > ushort.MaxValue)
             throw new InvalidDataException($"{path} contains too many passes for its UInt16 count.");
-        if (t.PassCount != n)
-            throw new InvalidDataException($"{path}.PassCount declares {t.PassCount}, but retains {n} pass(es).");
-        var text = scope.FreezeOptionalXString(t.Name, t.NamePointer.Untyped, path + ".Name");
+        if (technique.PassCount != passCount)
+            throw new InvalidDataException($"{path}.PassCount declares {technique.PassCount}, but retains {passCount} pass(es).");
+        var text = scope.FreezeOptionalXString(technique.Name, technique.NamePointer.Untyped, path + ".Name");
         var header = new LinkTemplateWriter(MaterialTechniqueAsset.SerializedSize);
         header.Skip(4);
-        header.WriteUInt16((ushort)t.Flags);
-        header.WriteUInt16((ushort)n);
+        header.WriteUInt16((ushort)technique.Flags);
+        header.WriteUInt16((ushort)passCount);
         return scope.FreezeStorage(pointer, header.Complete(), Block, 4, (owner, start) =>
         {
             var links = new List<LinkOperation>(2);
-            if (n > 0)
+            if (passCount > 0)
             {
                 string field = path + ".Passes";
                 var table = scope.FreezeTechniquePassTable(owner, Passes(scope, rows, field), field);
@@ -191,9 +195,9 @@ internal sealed class MaterialTechniqueSetLinkPlan : AssetLinkPlan
             int pos = i * stride;
             IReadOnlyList<MaterialShaderArgumentAsset> args = pass.Args
                 ?? throw new InvalidDataException($"{path}.Args cannot be null.");
-            int n = pass.StableArgCount + pass.PerObjArgCount + pass.PerPrimArgCount;
-            if (n != args.Count)
-                throw new InvalidDataException($"{path} declares {n} shader argument(s), but retains {args.Count}.");
+            int argumentCount = pass.StableArgCount + pass.PerObjArgCount + pass.PerPrimArgCount;
+            if (argumentCount != args.Count)
+                throw new InvalidDataException($"{path} declares {argumentCount} shader argument(s), but retains {args.Count}.");
 
             if (pass.VertexDeclaration is { } decl)
             {
@@ -203,15 +207,15 @@ internal sealed class MaterialTechniqueSetLinkPlan : AssetLinkPlan
                 int count = MaterialVertexDeclarationAsset.RoutingCount;
                 if (routing.Count != count)
                     throw new InvalidDataException($"{route} requires exactly {count} routing pairs.");
-                var b = new LinkTemplateWriter(MaterialVertexDeclarationAsset.SerializedSize);
-                b.WriteByte(decl.StreamCount);
-                b.WriteByte(decl.HasOptionalSourceRaw);
+                var writer = new LinkTemplateWriter(MaterialVertexDeclarationAsset.SerializedSize);
+                writer.WriteByte(decl.StreamCount);
+                writer.WriteByte(decl.HasOptionalSourceRaw);
                 foreach (var pair in routing)
                 {
-                    b.WriteByte((byte)pair.Source);
-                    b.WriteByte((byte)pair.Dest);
+                    writer.WriteByte((byte)pair.Source);
+                    writer.WriteByte((byte)pair.Dest);
                 }
-                var target = scope.FreezeStorage(pass.VertexDeclPointer.Untyped, b.Complete(), Block, 4, null, route);
+                var target = scope.FreezeStorage(pass.VertexDeclPointer.Untyped, writer.Complete(), Block, 4, null, route);
                 links.Add(table => Point(table, pos, target, route));
             }
             if (FreezeProviderDependency(pass.VertexShaderPointer.Untyped, pass.VertexShader,
@@ -220,7 +224,7 @@ internal sealed class MaterialTechniqueSetLinkPlan : AssetLinkPlan
             if (FreezeProviderDependency(pass.PixelShaderPointer.Untyped, pass.PixelShader,
                     XAssetType.PixelShader, path + ".PixelShader") is { } pixel)
                 links.Add(table => ProviderOperation(table, pos + 8, pixel));
-            if (n > 0)
+            if (argumentCount > 0)
             {
                 string list = path + ".Args";
                 var values = Arguments(scope, pass.ArgsPointer.Untyped, Copy(args, list), list);
@@ -238,7 +242,7 @@ internal sealed class MaterialTechniqueSetLinkPlan : AssetLinkPlan
     static LinkStorageTarget Arguments(LinkAssetFreezeScope scope, XPointerReference pointer,
         MaterialShaderArgumentAsset[] args, string field)
     {
-        var b = new LinkTemplateWriter(checked(8 * args.Length));
+        var writer = new LinkTemplateWriter(checked(8 * args.Length));
         var literals = new List<(int Offset, LinkStorageTarget Value, string Field)>();
         for (int i = 0; i < args.Length; i++)
         {
@@ -246,24 +250,24 @@ internal sealed class MaterialTechniqueSetLinkPlan : AssetLinkPlan
             bool literal = arg.Type is MaterialShaderArgumentType.LiteralPixelConst or MaterialShaderArgumentType.LiteralVertexConst;
             if (literal != arg.LiteralConstant.HasValue)
                 throw new InvalidDataException($"{field}[{i}] must retain a Float4 exactly when its type is literal.");
-            b.WriteUInt16((ushort)arg.Type);
-            b.WriteUInt16(arg.Dest);
-            if (arg.LiteralConstant is not { } v)
+            writer.WriteUInt16((ushort)arg.Type);
+            writer.WriteUInt16(arg.Dest);
+            if (arg.LiteralConstant is not { } literalValue)
             {
-                b.WriteInt32(arg.ArgumentRaw);
+                writer.WriteInt32(arg.ArgumentRaw);
                 continue;
             }
-            b.Skip(4);
+            writer.Skip(4);
             string path = $"{field}[{i}].LiteralConstant";
             var bytes = new LinkTemplateWriter(16);
-            bytes.WriteSingle(v.X);
-            bytes.WriteSingle(v.Y);
-            bytes.WriteSingle(v.Z);
-            bytes.WriteSingle(v.W);
+            bytes.WriteSingle(literalValue.X);
+            bytes.WriteSingle(literalValue.Y);
+            bytes.WriteSingle(literalValue.Z);
+            bytes.WriteSingle(literalValue.W);
             var target = scope.FreezeStorage(arg.ArgumentPointer, bytes.Complete(), Block, 16, null, path);
             literals.Add((8 * i + 4, target, path));
         }
-        return scope.FreezeStorage(pointer, b.Complete(), Block, 4, (owner, start) =>
-            literals.Select(l => Point(owner, checked(start + l.Offset), l.Value, l.Field)), field);
+        return scope.FreezeStorage(pointer, writer.Complete(), Block, 4, (owner, start) =>
+            literals.Select(entry => Point(owner, checked(start + entry.Offset), entry.Value, entry.Field)), field);
     }
 }

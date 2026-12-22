@@ -12,6 +12,7 @@ namespace IW4.Game.Assets.ColMap;
 public sealed class ClipMapAsset : BaseAsset
 {
     public const int SerializedSize = 256;
+    // Both map types register in the ColMapMp pool. Preserve the original type when writing the file.
     public XAssetType SerializedType
     {
         get;

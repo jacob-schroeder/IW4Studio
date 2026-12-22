@@ -8,6 +8,8 @@ using XString = IW4.Game.Pointers.XPointer<string>;
 
 namespace IW4.Studio.Documents;
 
+// A detached, lossless copy of one existing weapon. Only changed semantic
+// cells shed their imported pointer provenance.
 public sealed partial class WeaponDraft
 {
     private WeaponAsset _asset;
@@ -111,11 +113,11 @@ public sealed partial class WeaponDraft
         private const BindingFlags Visible = BindingFlags.Instance | BindingFlags.Public;
 
         internal static readonly Dictionary<string, WeaponMember> All = typeof(T).GetProperties(Visible)
-            .Where(p => p.CanRead && p.SetMethod?.IsPublic == true && p.GetIndexParameters().Length == 0)
-            .Select(p => new WeaponMember(p.Name, p.PropertyType, p.GetValue, p.SetValue))
-            .Concat(typeof(T).GetFields(Visible).Where(f => !f.IsInitOnly)
-                .Select(f => new WeaponMember(f.Name, f.FieldType, f.GetValue, f.SetValue)))
-            .ToDictionary(x => x.Name);
+            .Where(property => property.CanRead && property.SetMethod?.IsPublic == true && property.GetIndexParameters().Length == 0)
+            .Select(property => new WeaponMember(property.Name, property.PropertyType, property.GetValue, property.SetValue))
+            .Concat(typeof(T).GetFields(Visible).Where(field => !field.IsInitOnly)
+                .Select(field => new WeaponMember(field.Name, field.FieldType, field.GetValue, field.SetValue)))
+            .ToDictionary(member => member.Name);
 
         internal static readonly (WeaponMember Member, WeaponMember? Target, bool Retain)[] Layout =
             All.Values.Select(Classify).ToArray();
@@ -173,11 +175,11 @@ public sealed partial class WeaponDraft
         if (old.InternalName != value.InternalName) throw new InvalidOperationException("Weapon identity is read-only.");
         void Fixed<T>(Func<WeaponVariantDef, IReadOnlyList<T>> select) =>
             EnsureSameCount(select(old), select(value), nameof(value));
-        Fixed(x => x.HideTags);
-        Fixed(x => x.AnimationNamePointers);
-        Fixed(x => x.AnimationNames);
-        Fixed(x => x.AiVsAiAccuracyGraphKnots);
-        Fixed(x => x.AiVsPlayerAccuracyGraphKnots);
+        Fixed(variant => variant.HideTags);
+        Fixed(variant => variant.AnimationNamePointers);
+        Fixed(variant => variant.AnimationNames);
+        Fixed(variant => variant.AiVsAiAccuracyGraphKnots);
+        Fixed(variant => variant.AiVsPlayerAccuracyGraphKnots);
         WeaponFiniteMutation.Ensure(old, value, nameof(value));
 
         var updated = Rebase(old, value,
@@ -201,13 +203,13 @@ public sealed partial class WeaponDraft
             (nameof(value.AnimationNamePointers), CopyList(value.AnimationNamePointers)),
             (nameof(value.AiVsAiAccuracyGraphKnots), CopyList(replaceAccuracyGraph == true ? graph ?? [] : value.AiVsAiAccuracyGraphKnots)),
             (nameof(value.AiVsPlayerAccuracyGraphKnots), CopyList(replaceAccuracyGraph == false ? graph ?? [] : value.AiVsPlayerAccuracyGraphKnots)));
-        if (replaceAccuracyGraph is bool ai)
+        if (replaceAccuracyGraph is bool isAiVsAi)
         {
             var fields = Members<WeaponVariantDef>.All;
             var pointer = graphName == null ? default : new XPointer<Vec2[]>(-1);
-            fields[ai ? nameof(value.AiVsAiAccuracyGraphKnotCount) : nameof(value.AiVsPlayerAccuracyGraphKnotCount)]
+            fields[isAiVsAi ? nameof(value.AiVsAiAccuracyGraphKnotCount) : nameof(value.AiVsPlayerAccuracyGraphKnotCount)]
                 .Write(result, count);
-            fields[ai ? nameof(value.AiVsAiAccuracyGraphKnotsPointer) : nameof(value.AiVsPlayerAccuracyGraphKnotsPointer)]
+            fields[isAiVsAi ? nameof(value.AiVsAiAccuracyGraphKnotsPointer) : nameof(value.AiVsPlayerAccuracyGraphKnotsPointer)]
                 .Write(result, pointer);
         }
         return result;
@@ -223,24 +225,24 @@ public sealed partial class WeaponDraft
     {
         void Fixed<T>(Func<WeaponDef, IReadOnlyList<T>> select) =>
             EnsureSameCount(select(current), select(value), nameof(value));
-        Fixed(x => x.GunModelPointers);
-        Fixed(x => x.GunModels);
-        Fixed(x => x.RightHandAnimationNamePointers);
-        Fixed(x => x.RightHandAnimationNames);
-        Fixed(x => x.LeftHandAnimationNamePointers);
-        Fixed(x => x.LeftHandAnimationNames);
-        Fixed(x => x.BounceSounds);
-        Fixed(x => x.WorldGunModelPointers);
-        Fixed(x => x.WorldGunModels);
-        Fixed(x => x.Projectile.ParallelBounce);
-        Fixed(x => x.Projectile.PerpendicularBounce);
-        Fixed(x => x.Accuracy.OriginalAiVsAiGraphKnots);
-        Fixed(x => x.Accuracy.OriginalAiVsPlayerGraphKnots);
-        Fixed(x => x.LocationDamageMultipliers);
-        Fixed(x => x.Turret.BarrelSpinUpSounds);
-        Fixed(x => x.Turret.BarrelSpinDownSounds);
-        Fixed(x => x.NoteTrackMaps.SoundMappings);
-        Fixed(x => x.NoteTrackMaps.RumbleMappings);
+        Fixed(weapon => weapon.GunModelPointers);
+        Fixed(weapon => weapon.GunModels);
+        Fixed(weapon => weapon.RightHandAnimationNamePointers);
+        Fixed(weapon => weapon.RightHandAnimationNames);
+        Fixed(weapon => weapon.LeftHandAnimationNamePointers);
+        Fixed(weapon => weapon.LeftHandAnimationNames);
+        Fixed(weapon => weapon.BounceSounds);
+        Fixed(weapon => weapon.WorldGunModelPointers);
+        Fixed(weapon => weapon.WorldGunModels);
+        Fixed(weapon => weapon.Projectile.ParallelBounce);
+        Fixed(weapon => weapon.Projectile.PerpendicularBounce);
+        Fixed(weapon => weapon.Accuracy.OriginalAiVsAiGraphKnots);
+        Fixed(weapon => weapon.Accuracy.OriginalAiVsPlayerGraphKnots);
+        Fixed(weapon => weapon.LocationDamageMultipliers);
+        Fixed(weapon => weapon.Turret.BarrelSpinUpSounds);
+        Fixed(weapon => weapon.Turret.BarrelSpinDownSounds);
+        Fixed(weapon => weapon.NoteTrackMaps.SoundMappings);
+        Fixed(weapon => weapon.NoteTrackMaps.RumbleMappings);
     }
 
     public void SetDefinitionValues(WeaponDef value)

@@ -28,9 +28,9 @@ public sealed partial class FastFileEditingSession
 
     static AssetKey PackageKey(XAssetType type, string name) => AssetPackageArchive.Identity(type, name);
 
-    static IEnumerable<BaseAsset> PackageRegistrations(LoadedXZone z) =>
-        (z.Observation?.Events ?? []).OfType<ZoneProviderRegistered>()
-            .Select(e => e.Provider).Where(a => a.SerializedAssetName != null);
+    static IEnumerable<BaseAsset> PackageRegistrations(LoadedXZone zone) =>
+        (zone.Observation?.Events ?? []).OfType<ZoneProviderRegistered>()
+            .Select(entry => entry.Provider).Where(asset => asset.SerializedAssetName != null);
 
     Dictionary<AssetKey, List<(BaseAsset Definition, LoadedXZone Owner)>> PhysicalDefinitions()
     {
@@ -51,9 +51,9 @@ public sealed partial class FastFileEditingSession
     BaseAsset? OriginalFor(LoadedXZone owner, AssetKey key)
     {
         var captured = PhysicalDefinitions().GetValueOrDefault(key)?
-            .FirstOrDefault(x => ReferenceEquals(owner, x.Owner)).Definition;
-        return captured ?? _additionalPackageOriginals.GetValue(owner, z =>
-            PackageRegistrations(z).DistinctBy(AssetKey.FromDefinition).ToDictionary(AssetKey.FromDefinition))
+            .FirstOrDefault(source => ReferenceEquals(owner, source.Owner)).Definition;
+        return captured ?? _additionalPackageOriginals.GetValue(owner, zone =>
+            PackageRegistrations(zone).DistinctBy(AssetKey.FromDefinition).ToDictionary(AssetKey.FromDefinition))
             .GetValueOrDefault(key);
     }
 
@@ -61,8 +61,8 @@ public sealed partial class FastFileEditingSession
     {
         if (owner == null || definition.SerializedAssetType == XAssetType.XModelSurfs)
             return new LinkAssetProviderSource(definition).AsAuthoredDetached();
-        bool original = PhysicalDefinitions().GetValueOrDefault(key)?.Any(x =>
-            ReferenceEquals(definition, x.Definition) && ReferenceEquals(owner, x.Owner)) == true;
+        bool original = PhysicalDefinitions().GetValueOrDefault(key)?.Any(source =>
+            ReferenceEquals(definition, source.Definition) && ReferenceEquals(owner, source.Owner)) == true;
         return LoadedZoneLinkExtensions.CreateCapturedProviderSource(owner, definition,
             original ? definition : OriginalFor(owner, key) ?? definition,
             definition.SerializedAssetName, LinkAssetProviderSourceDisposition.AuthoredDetached);
@@ -73,7 +73,7 @@ public sealed partial class FastFileEditingSession
         if (ReferenceEquals(_packageDefinitions.GetValueOrDefault(key), definition)
             && _packageDefinitionOwners.TryGetValue(key, out var zone)) return zone;
         return PhysicalDefinitions().GetValueOrDefault(key)?
-            .FirstOrDefault(x => ReferenceEquals(definition, x.Definition)).Owner;
+            .FirstOrDefault(source => ReferenceEquals(definition, source.Definition)).Owner;
     }
 
     Dictionary<AssetKey, WorkspaceAssetCatalogEntry> CurrentPackageRowEntries()
@@ -81,9 +81,9 @@ public sealed partial class FastFileEditingSession
         if (_packageRowEntryRevision != _revision.Revision)
         {
             var index = new Dictionary<AssetKey, WorkspaceAssetCatalogEntry>();
-            foreach (var r in Document.Rows)
-                if (r is { Origin: WorkspaceAssetOrigin.TargetOwnedDefinition, NormalizedName: {} name, HasDefinition: true })
-                    index.TryAdd(PackageKey(r.AssetType, name), r);
+            foreach (var row in Document.Rows)
+                if (row is { Origin: WorkspaceAssetOrigin.TargetOwnedDefinition, NormalizedName: {} name, HasDefinition: true })
+                    index.TryAdd(PackageKey(row.AssetType, name), row);
             _packageRowEntries = index;
             _packageRowEntryRevision = _revision.Revision;
         }
@@ -103,6 +103,8 @@ public sealed partial class FastFileEditingSession
     LoadedXZone? ResolveAssetPackageOwner(AssetKey key, WorkspaceAssetCatalogEntry? selection = null, bool preferTarget = true)
         => ResolveAssetPackageAsset(key, selection, preferTarget).Owner;
 
+    // Resolve through the link request's provider authority. An explicit row
+    // selection can choose its exact physical provider instead.
     (BaseAsset? Definition, LoadedXZone? Owner) ResolveAssetPackageAsset(
         AssetKey key, WorkspaceAssetCatalogEntry? selection, bool preferTarget)
     {
@@ -111,7 +113,7 @@ public sealed partial class FastFileEditingSession
             var value = CurrentPackageDefinitionForRow(row);
             var source = _packageDefinitionOwners.GetValueOrDefault(key) ?? OwnerFor(row.Definition ?? value, key);
             if (explicitRow && source == null && !Workspace.IsBlank &&
-                PhysicalDefinitions().GetValueOrDefault(key)?.Any(x => ReferenceEquals(Workspace.LoadedZone, x.Owner)) == true)
+                PhysicalDefinitions().GetValueOrDefault(key)?.Any(source => ReferenceEquals(Workspace.LoadedZone, source.Owner)) == true)
                 source = Workspace.LoadedZone;
             return (value, source);
         }
@@ -136,17 +138,17 @@ public sealed partial class FastFileEditingSession
             if (group.TryGetValue(key, out var extra) && !IsReferenceProvider(extra))
                 return (extra, OwnerFor(extra, key));
 
-        bool Full(LinkAssetProvider p) => !p.IsReferencePlaceholder && key == p.Key;
+        bool Full(LinkAssetProvider provider) => !provider.IsReferencePlaceholder && key == provider.Key;
         if (preferTarget && !_maskedTargetBaseProviderKeys.Contains(key)
             && _revision.LinkRequest.Assets.Providers.Any(Full) && _targetBaseAssets.Providers.Any(Full)
             && PhysicalDefinitions().TryGetValue(key, out var choices))
         {
-            var pair = choices.FirstOrDefault(x => ReferenceEquals(Workspace.LoadedZone, x.Owner));
+            var pair = choices.FirstOrDefault(source => ReferenceEquals(Workspace.LoadedZone, source.Owner));
             if (pair.Definition != null) return pair;
         }
         if (selection?.Definition is {} known && !IsReferenceProvider(known))
             return (known, OwnerFor(known, key));
-        return PhysicalDefinitions().GetValueOrDefault(key)?.FirstOrDefault(x => !IsReferenceProvider(x.Definition))
+        return PhysicalDefinitions().GetValueOrDefault(key)?.FirstOrDefault(source => !IsReferenceProvider(source.Definition))
             ?? default;
     }
 
@@ -159,8 +161,8 @@ public sealed partial class FastFileEditingSession
         return providers;
     }
 
-    static bool PackageMatches(AssetPackageMember? m, LinkAssetProvider p) =>
-        m != null && m.Type == p.SerializedType && m.Included != p.IsReferencePlaceholder;
+    static bool PackageMatches(AssetPackageMember? member, LinkAssetProvider provider) =>
+        member != null && member.Type == provider.SerializedType && member.Included != provider.IsReferencePlaceholder;
 
     byte[] PackageBytes(ZoneLinkRequest plan, bool export)
     {
@@ -174,7 +176,7 @@ public sealed partial class FastFileEditingSession
             result.LanguageMask, result.SelectedLanguageMask, result.ImageStreamLanguageTables, headerMetadata: metadata);
         if (!image.Succeeded || export && image.Bytes is null)
             throw new InvalidDataException((export ? "Asset package container failed: " : "") +
-                string.Join(separator, image.Errors.Select(x => x.Message)));
+                string.Join(separator, image.Errors.Select(error => error.Message)));
         return image.Bytes!.Value.ToArray();
     }
 
@@ -185,6 +187,7 @@ public sealed partial class FastFileEditingSession
         return ExportRows(selections, null, token);
     }
 
+    // Export this resolved Menu as the package's selected native root.
     public AssetPackageExportPreview PreviewMenuPackageExport(MenuDefAsset menu, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(menu);
@@ -199,12 +202,12 @@ public sealed partial class FastFileEditingSession
             ThrowIfDisposedCore();
             List<AssetPackageRow> rows = [];
             try { return new(rows, CollectPackage(selections, menu, rows, token)); }
-            catch (Exception e) when (e is IOException or ArgumentException or KeyNotFoundException or OverflowException
+            catch (Exception error) when (error is IOException or ArgumentException or KeyNotFoundException or OverflowException
                 or InvalidDataException or NotSupportedException or InvalidOperationException)
             {
-                var r = selections.FirstOrDefault();
-                rows.Add(new(null, menu?.SerializedAssetType ?? r?.AssetType ?? XAssetType.PhysPreset,
-                    menu?.Window.Name ?? r?.OriginalName ?? r?.NormalizedName ?? "Selected rows", Status.Blocked, e.Message, []));
+                var selection = selections.FirstOrDefault();
+                rows.Add(new(null, menu?.SerializedAssetType ?? selection?.AssetType ?? XAssetType.PhysPreset,
+                    menu?.Window.Name ?? selection?.OriginalName ?? selection?.NormalizedName ?? "Selected rows", Status.Blocked, error.Message, []));
                 return new(rows, null);
             }
         }
@@ -224,8 +227,8 @@ public sealed partial class FastFileEditingSession
         Queue<(AssetKey, XAssetType, string)> pending = new();
 
         string Id() => $"package:selected:{roots.Count}";
-        void Own(string id, AssetKey key, BaseAsset a) =>
-            roots.Add(new(id, a.SerializedAssetType, LinkRootIntent.Owned, key, a.SerializedAssetName, null));
+        void Own(string id, AssetKey key, BaseAsset asset) =>
+            roots.Add(new(id, asset.SerializedAssetType, LinkRootIntent.Owned, key, asset.SerializedAssetName, null));
 
         void Include(AssetKey key, BaseAsset value, LoadedXZone? owner)
         {
@@ -322,7 +325,7 @@ public sealed partial class FastFileEditingSession
                 bool owned = value != null && !IsReferenceProvider(value) && allowed;
                 if (!owned)
                     (value, zone) = PhysicalDefinitions().GetValueOrDefault(key)?
-                        .FirstOrDefault(x => zones.Contains(x.Owner) && IsReferenceProvider(x.Definition)) ?? default;
+                        .FirstOrDefault(source => zones.Contains(source.Owner) && IsReferenceProvider(source.Definition)) ?? default;
                 if (value != null)
                 {
                     var source = CreateAssetPackageSource(key, value, zone);
@@ -345,15 +348,15 @@ public sealed partial class FastFileEditingSession
                 var kept = current.Assets.ForKeys(reuse);
                 pool = pool?.WithHighestPrecedencePool(kept) ?? kept;
             }
-            foreach (var p in fresh.Concat(reuse.Select(k => existing[k])))
+            foreach (var provider in fresh.Concat(reuse.Select(key => existing[key])))
             {
-                var key = p.Key;
+                var key = provider.Key;
                 if (!include.TryGetValue(key, out var reason)) continue;
-                var (type, name) = (p.SerializedType, p.OriginalSerializedName);
+                var (type, name) = (provider.SerializedType, provider.OriginalSerializedName);
                 members.Add(key, new(type, name, true));
                 rows.Add(new(key, type, name, Status.Included, reason, []));
-                foreach (var d in p.CaptureDependencies(token))
-                    pending.Enqueue((PackageKey(d.Type, d.Name), d.Type, $"Used by {type} '{name}'"));
+                foreach (var dependency in provider.CaptureDependencies(token))
+                    pending.Enqueue((PackageKey(dependency.Type, dependency.Name), dependency.Type, $"Used by {type} '{name}'"));
                 if (inputs[key].Definition is XAnimPartsAsset anim)
                     foreach (var marker in anim.Notify)
                         if (!string.IsNullOrWhiteSpace(marker.Name.Text) && soundNames.Add(marker.Name.Text))
@@ -365,15 +368,15 @@ public sealed partial class FastFileEditingSession
             {
                 var suffix = "/" + notify;
                 var keys = PhysicalDefinitions().Keys.Concat(_packageDefinitions.Keys)
-                    .Where(k => k.Family.Type == XAssetType.Sound &&
-                        k.NormalizedName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).Distinct().Take(2).ToArray();
+                    .Where(key => key.Family.Type == XAssetType.Sound &&
+                        key.NormalizedName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).Distinct().Take(2).ToArray();
                 if (keys is [var sound] && !seen.Contains(sound))
                     pending.Enqueue((sound, XAssetType.Sound, $"Animation notify '{notify}'"));
             }
         }
 
         static HashSet<AssetKey> Owned(IEnumerable<LinkRoot> list) => list
-            .Where(r => r.Intent == LinkRootIntent.Owned && r.Asset != null).Select(r => r.Asset!.Value).ToHashSet();
+            .Where(root => root.Intent == LinkRootIntent.Owned && root.Asset != null).Select(root => root.Asset!.Value).ToHashSet();
         Dictionary<LoadedXZone, HashSet<AssetKey>> topology = new(ReferenceEqualityComparer.Instance);
         var local = Owned(current.Roots);
         int closure = 0, external = 0;
@@ -381,29 +384,29 @@ public sealed partial class FastFileEditingSession
         {
             if (explicitKeys.Contains(key) || IsReferenceProvider(input.Definition)) continue;
             var registered = local;
-            if (input.PhysicalOwner is {} z && !ReferenceEquals(z, target) && !topology.TryGetValue(z, out registered))
-                topology[z] = registered = Owned(z.FreezeLinkRoots());
+            if (input.PhysicalOwner is {} owner && !ReferenceEquals(owner, target) && !topology.TryGetValue(owner, out registered))
+                topology[owner] = registered = Owned(owner.FreezeLinkRoots());
             if (registered.Contains(key)) Own($"package:closure:{closure++}", key, input.Definition);
         }
         var streams = NativeStreamPackageBuilder.Repackage([.. inputs.Values], current.LanguageMask);
         pool ??= new LinkAssetPool([]);
         if (streams.Sources.Count > 0)
         {
-            var changed = streams.Sources.Select(s => PackageKey(s.Definition.SerializedAssetType,
-                s.SerializedName ?? s.Definition.SerializedAssetName!)).ToArray();
+            var changed = streams.Sources.Select(source => PackageKey(source.Definition.SerializedAssetType,
+                source.SerializedName ?? source.Definition.SerializedAssetName!)).ToArray();
             pool = pool.WithoutProviders(changed).WithHighestPrecedenceProviders(streams.Sources);
         }
-        var knownKeys = pool.Providers.Select(p => p.Key)
-            .Concat(roots.Where(r => r.Asset != null).Select(r => r.Asset!.Value)).ToHashSet();
-        foreach (var p in pool.Providers.Where(p => !p.IsReferencePlaceholder))
-        foreach (var d in p.CaptureNativeDependencies(token))
+        var knownKeys = pool.Providers.Select(provider => provider.Key)
+            .Concat(roots.Where(root => root.Asset != null).Select(root => root.Asset!.Value)).ToHashSet();
+        foreach (var provider in pool.Providers.Where(candidate => !candidate.IsReferencePlaceholder))
+        foreach (var dependency in provider.CaptureNativeDependencies(token))
         {
-            if (d.HasExternalClaim) continue;
-            var key = PackageKey(d.Type, d.Name);
+            if (dependency.HasExternalClaim) continue;
+            var key = PackageKey(dependency.Type, dependency.Name);
             if (!knownKeys.Add(key) || members.GetValueOrDefault(key)?.Included == true) continue;
-            if (!ZoneLinker.SupportsExternalReference(d.Type))
-                throw new InvalidDataException($"{d.Type} '{key.NormalizedName}' requires a full provider.");
-            roots.Add(new($"package:external:{external++}", d.Type, LinkRootIntent.External, key, "," + key.NormalizedName, null));
+            if (!ZoneLinker.SupportsExternalReference(dependency.Type))
+                throw new InvalidDataException($"{dependency.Type} '{key.NormalizedName}' requires a full provider.");
+            roots.Add(new($"package:external:{external++}", dependency.Type, LinkRootIntent.External, key, "," + key.NormalizedName, null));
         }
 
         // Some named dependencies survive only when registered as roots.
@@ -416,8 +419,8 @@ public sealed partial class FastFileEditingSession
             var file = PackageBytes(plan, true);
             using var check = new AssetPackageZone(file, streams.ImagePackage, streams.SoundPackage);
             var found = PackageInventory(check.Request.Assets);
-            foreach (var (key, p) in found)
-                if (!PackageMatches(members.GetValueOrDefault(key), p))
+            foreach (var (key, provider) in found)
+                if (!PackageMatches(members.GetValueOrDefault(key), provider))
                     throw new InvalidDataException($"Native package provider {key} differs from its inventory.");
             int before = roots.Count;
             foreach (var (key, item) in members)

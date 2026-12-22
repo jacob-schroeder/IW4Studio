@@ -9,6 +9,7 @@ public sealed record XAssetTypeRuntimeMetadata(T SerializedType, T CanonicalType
     public bool HasCanonicalRegistration => Disposition == XAssetRuntimeDisposition.Canonical || Disposition == XAssetRuntimeDisposition.CanonicalAlias;
 }
 
+// Registration metadata describes each serialized family and its canonical pool behavior.
 public static class XAssetTypeRuntimeMetadataCatalog
 {
     public static IReadOnlyList<XAssetTypeRuntimeMetadata> All { get; } = new XAssetTypeRuntimeMetadata[]
@@ -26,7 +27,7 @@ public static class XAssetTypeRuntimeMetadataCatalog
         Describe(T.Tracer, 112), Describe(T.Vehicle, 720), Describe(T.AddonMapEnts, 36)
     };
 
-    static readonly Dictionary<T, XAssetTypeRuntimeMetadata> index = All.ToDictionary(x => x.SerializedType);
+    static readonly Dictionary<T, XAssetTypeRuntimeMetadata> index = All.ToDictionary(metadata => metadata.SerializedType);
     static XAssetTypeRuntimeMetadata Describe(T type, int size)
     {
         if (XAssetTypeDispatchCatalog.IsNativeNoOp(type) != (size == 0))

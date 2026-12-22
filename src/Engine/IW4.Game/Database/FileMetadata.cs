@@ -2,6 +2,7 @@ using System.Numerics;
 
 namespace IW4.Game.Database
 {
+    // This descriptor stores the starting offset. Loader I/O owns the live handle.
     public sealed class SysFile(int startOffset)
     {
         public int StartOffset { get; } = startOffset >= 0 ? startOffset : throw new ArgumentOutOfRangeException(nameof(startOffset));

@@ -32,15 +32,15 @@ internal static class MapEntsPlanStorage
 
         for (int i = 0; i < models.Count; ++i)
         {
-            var m = models[i] ?? throw Missing($"Trigger.Models[{i}]");
-            if (m.FirstHull + (uint)m.HullCount > hulls.Count)
+            var model = models[i] ?? throw Missing($"Trigger.Models[{i}]");
+            if (model.FirstHull + (uint)model.HullCount > hulls.Count)
                 throw Error($"Trigger.Models[{i}] hull range exceeds the hull table.");
         }
         for (int i = 0; i < hulls.Count; ++i)
         {
-            var h = hulls[i] ?? throw Missing($"Trigger.Hulls[{i}]");
-            if (h.Bounds == null) throw Missing($"Trigger.Hulls[{i}].Bounds");
-            if (h.FirstSlab + (uint)h.SlabCount > slabs.Count)
+            var hull = hulls[i] ?? throw Missing($"Trigger.Hulls[{i}]");
+            if (hull.Bounds == null) throw Missing($"Trigger.Hulls[{i}].Bounds");
+            if (hull.FirstSlab + (uint)hull.SlabCount > slabs.Count)
                 throw Error($"Trigger.Hulls[{i}] slab range exceeds the slab table.");
         }
         for (int i = 0; i < slabs.Count; ++i)
@@ -58,49 +58,49 @@ internal static class MapEntsPlanStorage
     static LinkStorageSymbol? Table<T>(IReadOnlyList<T> rows, int stride, Action<LinkTemplateWriter,T> put)
     {
         if (rows.Count == 0) return null;
-        var w = new LinkTemplateWriter(checked(stride * rows.Count));
-        foreach (var row in rows) put(w, row);
-        return LinkStorageSymbol.SourceBytes(XFileBlockType.LARGE, w.Complete(), 4);
+        var writer = new LinkTemplateWriter(checked(stride * rows.Count));
+        foreach (var row in rows) put(writer, row);
+        return LinkStorageSymbol.SourceBytes(XFileBlockType.LARGE, writer.Complete(), 4);
     }
 
     public static LinkStorageSymbol? CreateModels(IReadOnlyList<TriggerModel> values) =>
-        Table(values, TriggerModel.SerializedSize, (w, m) =>
+        Table(values, TriggerModel.SerializedSize, (writer, model) =>
         {
-            w.WriteInt32(m.Contents);
-            w.WriteUInt16(m.HullCount);
-            w.WriteUInt16(m.FirstHull);
+            writer.WriteInt32(model.Contents);
+            writer.WriteUInt16(model.HullCount);
+            writer.WriteUInt16(model.FirstHull);
         });
 
     public static LinkStorageSymbol? CreateHulls(IReadOnlyList<TriggerHull> values) =>
-        Table(values, TriggerHull.SerializedSize, (w, h) =>
+        Table(values, TriggerHull.SerializedSize, (writer, hull) =>
         {
-            WriteVec3(w, h.Bounds.MidPoint);
-            WriteVec3(w, h.Bounds.HalfSize);
-            w.WriteInt32(h.Contents);
-            w.WriteUInt16(h.SlabCount);
-            w.WriteUInt16(h.FirstSlab);
+            WriteVec3(writer, hull.Bounds.MidPoint);
+            WriteVec3(writer, hull.Bounds.HalfSize);
+            writer.WriteInt32(hull.Contents);
+            writer.WriteUInt16(hull.SlabCount);
+            writer.WriteUInt16(hull.FirstSlab);
         });
 
     public static LinkStorageSymbol? CreateSlabs(IReadOnlyList<TriggerSlab> values) =>
-        Table(values, TriggerSlab.SerializedSize, (w, s) =>
+        Table(values, TriggerSlab.SerializedSize, (writer, slab) =>
         {
-            WriteVec3(w, s.Dir);
-            WriteFloats(w, s.MidPoint, s.HalfSize);
+            WriteVec3(writer, slab.Dir);
+            WriteFloats(writer, slab.MidPoint, slab.HalfSize);
         });
 
     public static void WriteVec3(LinkTemplateWriter writer, Vec3 value) =>
         WriteFloats(writer, value.X, value.Y, value.Z);
 
-    internal static void WriteFloats(LinkTemplateWriter w, params ReadOnlySpan<float> values)
+    internal static void WriteFloats(LinkTemplateWriter writer, params ReadOnlySpan<float> values)
     {
-        foreach (float f in values) w.WriteSingle(f);
+        foreach (float value in values) writer.WriteSingle(value);
     }
 
     public static void WriteTriggerHeader(LinkTemplateWriter writer, MapTriggers trigger)
     {
-        void Section(uint n)
+        void Section(uint count)
         {
-            writer.WriteUInt32(n);
+            writer.WriteUInt32(count);
             writer.Skip(4);
         }
         Section(trigger.Count);
@@ -112,27 +112,27 @@ internal static class MapEntsPlanStorage
         LinkStorageSymbol target, string fieldPath) =>
         new(new LinkStorageCell(owner, pointerOffset), LinkStorageView.Whole(target), fieldPath);
 
-    internal static LinkStorageSymbol Build(IReadOnlyList<byte> text, int length, MapTriggers t,
+    internal static LinkStorageSymbol Build(IReadOnlyList<byte> text, int length, MapTriggers triggers,
         Func<LinkStorageSymbol, LinkOperation> name, MapEntsAsset? map = null, Func<LinkStorageSymbol?>? stages = null)
     {
         var entity = CreateBytes(text, 1);
-        var models = CreateModels(t.Models);
-        var hulls = CreateHulls(t.Hulls);
-        var slabs = CreateSlabs(t.Slabs);
+        var models = CreateModels(triggers.Models);
+        var hulls = CreateHulls(triggers.Hulls);
+        var slabs = CreateSlabs(triggers.Slabs);
         var table = stages?.Invoke();
         var prefix = map == null ? "AddonMapEnts." : "MapEnts.";
-        var w = new LinkTemplateWriter(map == null ? AddonMapEntsAsset.SerializedSize : MapEntsAsset.SerializedSize);
-        w.Skip(8);
-        w.WriteInt32(length);
-        WriteTriggerHeader(w, t);
+        var writer = new LinkTemplateWriter(map == null ? AddonMapEntsAsset.SerializedSize : MapEntsAsset.SerializedSize);
+        writer.Skip(8);
+        writer.WriteInt32(length);
+        WriteTriggerHeader(writer, triggers);
         if (map != null)
         {
-            w.Skip(4);
-            w.WriteByte(map.StageCount);
-            if (map.Pad29To2B.Count > 0) w.WriteBytes(map.Pad29To2B.ToArray());
-            else w.Skip(3);
+            writer.Skip(4);
+            writer.WriteByte(map.StageCount);
+            if (map.Pad29To2B.Count > 0) writer.WriteBytes(map.Pad29To2B.ToArray());
+            else writer.Skip(3);
         }
-        return LinkStorageSymbol.SourceBytes(XFileBlockType.TEMP, w.Complete(), 4, root =>
+        return LinkStorageSymbol.SourceBytes(XFileBlockType.TEMP, writer.Complete(), 4, root =>
         {
             List<LinkOperation> ops = [name(root)];
             void Put(int offset, string field, LinkStorageSymbol? target)
@@ -149,54 +149,55 @@ internal static class MapEntsPlanStorage
     }
 }
 
+// Stage rows share one direct array, while each stage name retains its own
+// XString occurrence in row order.
 internal sealed class MapEntsLinkPlan : AssetLinkPlan
 {
     internal override LinkStorageSymbol Root { get; }
 
     MapEntsLinkPlan(AssetKey key, string name, MapEntsAsset map, LinkAssetFreezeScope scope)
         : base(key, name, scope.FreezeProviderName(name, 0, "Asset.Name")) =>
-        Root = Build(map.EntityStringBytes, map.NumEntityChars, map.Trigger, r => NameOperation(r, 0),
+        Root = Build(map.EntityStringBytes, map.NumEntityChars, map.Trigger, owner => NameOperation(owner, 0),
             map, () => StageTable(map.Stages, scope));
 
     static LinkStorageSymbol? StageTable(IReadOnlyList<Stage> rows, LinkAssetFreezeScope scope)
     {
         if (rows.Count == 0) return null;
-        var w = new LinkTemplateWriter(checked(Stage.SerializedSize * rows.Count));
+        var writer = new LinkTemplateWriter(checked(Stage.SerializedSize * rows.Count));
         var names = new List<(int Offset, LinkStorageSymbol Symbol, string Path)>();
         for (int i = 0; i < rows.Count; ++i)
         {
-            var s = rows[i];
+            var stage = rows[i];
             var path = $"MapEnts.Stages[{i}].StageName";
-            if (scope.FreezeOptionalXString(s.StageName, s.StageNamePointer.Untyped, path) is {} text)
+            if (scope.FreezeOptionalXString(stage.StageName, stage.StageNamePointer.Untyped, path) is {} text)
                 names.Add((checked(i * Stage.SerializedSize), text, path));
-            w.Skip(4);
-            WriteVec3(w, s.Origin);
-            w.WriteUInt16(s.TriggerIndex);
-            w.WriteByte(s.SunPrimaryLightIndex);
-            w.WriteByte(s.Pad13);
+            writer.Skip(4);
+            WriteVec3(writer, stage.Origin);
+            writer.WriteUInt16(stage.TriggerIndex);
+            writer.WriteByte(stage.SunPrimaryLightIndex);
+            writer.WriteByte(stage.Pad13);
         }
-        return LinkStorageSymbol.SourceBytes(XFileBlockType.LARGE, w.Complete(), 4,
-            owner => names.Select(n => XStringOperation(owner, n.Offset, n.Symbol, n.Path)));
+        return LinkStorageSymbol.SourceBytes(XFileBlockType.LARGE, writer.Complete(), 4,
+            owner => names.Select(entry => XStringOperation(owner, entry.Offset, entry.Symbol, entry.Path)));
     }
 
     public static AssetLinkPlan Freeze(AssetKey key, string originalSerializedName,
         MapEntsAsset definition, LinkAssetFreezeScope freeze)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        var m = definition;
-        ValidateCommon(m.EntityStringBytes, m.EntityString, m.NumEntityChars, m.Trigger, "MapEnts");
-        if (m.Stages == null) throw new InvalidDataException("MapEnts.Stages cannot be null.");
-        if (m.Stages.Count != m.StageCount)
+        ValidateCommon(definition.EntityStringBytes, definition.EntityString, definition.NumEntityChars, definition.Trigger, "MapEnts");
+        if (definition.Stages == null) throw new InvalidDataException("MapEnts.Stages cannot be null.");
+        if (definition.Stages.Count != definition.StageCount)
             throw new InvalidDataException("MapEnts.StageCount must equal the semantic stage count.");
-        if (m.Pad29To2B is not { Count: 0 or 3 })
+        if (definition.Pad29To2B is not { Count: 0 or 3 })
             throw new InvalidDataException("MapEnts.Pad29To2B must contain zero or three bytes.");
-        for (int i = 0; i < m.Stages.Count; ++i)
-            if (m.Stages[i] == null) throw new InvalidDataException($"MapEnts.Stages[{i}] cannot be null.");
+        for (int i = 0; i < definition.Stages.Count; ++i)
+            if (definition.Stages[i] == null) throw new InvalidDataException($"MapEnts.Stages[{i}] cannot be null.");
 
         if (!originalSerializedName.StartsWith(','))
-            return new MapEntsLinkPlan(key, originalSerializedName, m, freeze);
-        if (!IsEmptyCommon(m.EntityStringBytes, m.NumEntityChars, m.Trigger) ||
-            m.Stages.Count > 0 || m.Pad29To2B.Any(b => b != 0))
+            return new MapEntsLinkPlan(key, originalSerializedName, definition, freeze);
+        if (!IsEmptyCommon(definition.EntityStringBytes, definition.NumEntityChars, definition.Trigger) ||
+            definition.Stages.Count > 0 || definition.Pad29To2B.Any(value => value != 0))
             throw new InvalidDataException("A comma-prefixed MapEnts provider must have a zeroed reference body.");
         return ExternalAssetLinkPlan.Create(key, XAssetType.MapEnts, originalSerializedName, freeze);
     }
@@ -208,17 +209,16 @@ internal sealed class AddonMapEntsLinkPlan : AssetLinkPlan
 
     AddonMapEntsLinkPlan(AssetKey key, string name, AddonMapEntsAsset map, LinkAssetFreezeScope scope)
         : base(key, name, scope.FreezeProviderName(name, 0, "Asset.Name")) =>
-        Root = Build(map.EntityStringBytes, map.NumEntityChars, map.Trigger, r => NameOperation(r, 0));
+        Root = Build(map.EntityStringBytes, map.NumEntityChars, map.Trigger, owner => NameOperation(owner, 0));
 
     public static AssetLinkPlan Freeze(AssetKey key, string originalSerializedName,
         AddonMapEntsAsset definition, LinkAssetFreezeScope freeze)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        var m = definition;
-        ValidateCommon(m.EntityStringBytes, m.EntityString, m.NumEntityChars, m.Trigger, "AddonMapEnts");
+        ValidateCommon(definition.EntityStringBytes, definition.EntityString, definition.NumEntityChars, definition.Trigger, "AddonMapEnts");
         if (!originalSerializedName.StartsWith(','))
-            return new AddonMapEntsLinkPlan(key, originalSerializedName, m, freeze);
-        if (!IsEmptyCommon(m.EntityStringBytes, m.NumEntityChars, m.Trigger))
+            return new AddonMapEntsLinkPlan(key, originalSerializedName, definition, freeze);
+        if (!IsEmptyCommon(definition.EntityStringBytes, definition.NumEntityChars, definition.Trigger))
             throw new InvalidDataException("A comma-prefixed AddonMapEnts provider must have a zeroed reference body.");
         return ExternalAssetLinkPlan.Create(key, XAssetType.AddonMapEnts, originalSerializedName, freeze);
     }

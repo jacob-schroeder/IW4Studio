@@ -14,6 +14,7 @@ public readonly record struct ScriptStringHandle(ushort Value)
 public sealed record XScriptStringEntry(int Index, int PointerSerializedOffset,
     XBlockAddress PointerCellAddress, XString Pointer, string? Value, ScriptStringHandle RuntimeHandle);
 
+// Loading replaces the zone-local index with a global script-string handle. Keep the original index for relinking.
 public sealed record ScriptStringReference(ushort RawLocalIndex, string? Text,
     ScriptStringHandle RuntimeHandle, XBlockAddress DestinationCellAddress)
 {

@@ -66,6 +66,7 @@ namespace IW4.Game.Assets.GameMap
 
 namespace IW4.Game.Assets.MapEnts
 {
+    // The header stores three count/pointer pairs in model, hull, slab order. The arrays follow separately.
     public sealed class MapTriggers
     {
         public const int SerializedSize = 24;

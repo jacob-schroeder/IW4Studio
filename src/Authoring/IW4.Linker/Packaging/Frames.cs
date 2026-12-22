@@ -10,13 +10,13 @@ internal static class PackageFormat
 {
     public static void WritePrefix(Span<byte> destination, string magic, XFileVersion version)
     {
-        const int n = DbHeader.MagicByteLength;
+        const int magicLength = DbHeader.MagicByteLength;
         if (destination.Length < DbHeader.UnsignedPrefixLength)
             throw new ArgumentException("PS3 package prefix destination is too small.", nameof(destination));
         ArgumentNullException.ThrowIfNull(magic);
-        if (Encoding.Latin1.GetBytes(magic, destination[..n]) != n)
+        if (Encoding.Latin1.GetBytes(magic, destination[..magicLength]) != magicLength)
             throw new InvalidDataException("PS3 package magic must occupy eight bytes.");
-        BinaryPrimitives.WriteUInt32BigEndian(destination[n..], (uint)version);
+        BinaryPrimitives.WriteUInt32BigEndian(destination[magicLength..], (uint)version);
     }
 }
 
@@ -32,6 +32,8 @@ internal sealed class PackedStream(byte[] bytes, IEnumerable<PackedStreamPage> p
         Array.AsReadOnly(pages?.ToArray() ?? throw new ArgumentNullException(nameof(pages)));
 }
 
+// Encodes 64 KiB logical pages. Compressed frames retain zlib's Adler-32
+// trailer after removing only CMF and FLG from the zlib wrapper.
 internal static class PackedStreamEncoder
 {
     public const int LogicalPageSize = 65536;
@@ -88,8 +90,8 @@ internal static class PackedStreamEncoder
     private static ReadOnlyMemory<byte> Compress(ReadOnlyMemory<byte> page, CompressionLevel level)
     {
         using var stream = new MemoryStream();
-        using (var z = new ZLibStream(stream, level, true))
-            z.Write(page.Span);
+        using (var compressor = new ZLibStream(stream, level, true))
+            compressor.Write(page.Span);
         var frame = stream.GetBuffer().AsMemory(0, checked((int)stream.Length));
         if (frame.Length < 6)
             throw new InvalidDataException("The zlib encoder produced an invalid PS3 packed frame.");

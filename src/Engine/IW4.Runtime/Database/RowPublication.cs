@@ -31,6 +31,7 @@ public enum XAssetProviderRegistrationDisposition { FullDefinition, ReferencePla
 public sealed record XAssetRowMaterialization(XAssetMaterializationDisposition Disposition,
     XAssetProviderMaterialization? RootProvider, XAssetProviderId? ActiveProviderId);
 
+// Keep only the provider identity needed to detach editable content. Pool state owns copied header bytes.
 public sealed record XAssetProviderMaterialization
 {
     public XAssetProviderId ProviderId { get; }

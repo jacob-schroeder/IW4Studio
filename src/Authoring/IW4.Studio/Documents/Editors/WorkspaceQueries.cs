@@ -65,6 +65,7 @@ public sealed partial class AssetEditorSession
             !slot.ActiveProvider.IsReferencePlaceholder && revision == pool.Revision;
     }
 
+    // All loaded XModels using this material must agree on InvHighMipRadius.
     public bool TryResolveWorkspaceXModelMaterialUsage(string? name, out MaterialAsset? material, out ushort invHighMipRadius)
     {
         material = null;
@@ -105,15 +106,15 @@ public sealed partial class AssetEditorSession
     public IReadOnlyList<BaseAsset> CaptureAppliedXModelProviders()
     {
         ThrowIfClosed();
-        return RowIdentity is { } r && _adapter.AssetType == XAssetType.XModel ?
-            _session.CaptureAppliedXModelProviders(r) : [];
+        return RowIdentity is { } row && _adapter.AssetType == XAssetType.XModel ?
+            _session.CaptureAppliedXModelProviders(row) : [];
     }
 
     public IReadOnlyList<BaseAsset> CaptureAppliedWeaponProviders()
     {
         ThrowIfClosed();
-        return RowIdentity is { } r && _adapter.AssetType == XAssetType.Weapon ?
-            _session.CaptureAppliedWeaponProviders(r) : [];
+        return RowIdentity is { } row && _adapter.AssetType == XAssetType.Weapon ?
+            _session.CaptureAppliedWeaponProviders(row) : [];
     }
 
     private string RequireD3dbspGroupName()

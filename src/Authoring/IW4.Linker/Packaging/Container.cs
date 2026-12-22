@@ -8,6 +8,7 @@ using Table = IW4.Game.Database.DbHeaderImageStreamLanguageTable;
 
 namespace IW4.Linker.Packaging;
 
+// Header values supplied by the author, apart from rebuilt tables and sizes.
 public sealed record DbHeaderAuthoringMetadata(string Magic, XFileVersion Version,
     bool AllowOnlineUpdate, ulong FileCreationTimeRaw, uint MaxFileSize)
 {
@@ -51,26 +52,28 @@ public sealed class FastFilePackagingResult
     internal static FastFilePackagingResult Failure(IEnumerable<FastFilePackagingError> errors) => new(null, errors);
 }
 
+// Rebuilds a PS3 header around the decoded zone. Streamed image references
+// require one complete, equal-cardinality table per selected language.
 public sealed class FastFilePackager
 {
     private static bool Contains(uint mask, uint bit) =>
         (mask & bit) != 0 && DbLanguageMask.IsSingleLanguage(bit);
 
-    private static string? Invalid(Entry e)
+    private static string? Invalid(Entry entry)
     {
-        if (e.IsEmpty && (e.FileIndex | e.SourceStart | e.SourceEnd | e.BlockOffset | e.StreamOffset) != 0)
+        if (entry.IsEmpty && (entry.FileIndex | entry.SourceStart | entry.SourceEnd | entry.BlockOffset | entry.StreamOffset) != 0)
             return "An empty image-stream entry must contain five zero wire fields.";
-        if (!e.IsEmpty && e.FileIndex == 0)
+        if (!entry.IsEmpty && entry.FileIndex == 0)
             return "A nonempty image-stream entry must reference an external imagefile with a nonzero file index.";
-        if (!e.IsEmpty && e.SourceStart >= e.SourceEnd)
+        if (!entry.IsEmpty && entry.SourceStart >= entry.SourceEnd)
             return "A nonempty image-stream entry requires a positive physical source range.";
-        if (e.BlockOffset != (e.StreamOffset & ushort.MaxValue))
+        if (entry.BlockOffset != (entry.StreamOffset & ushort.MaxValue))
             return "An image-stream entry block offset must equal the low 16 bits of its stream offset.";
         return null;
     }
 
-    private static Entry Freeze(Entry e) => Invalid(e) is string reason ?
-        throw new InvalidDataException(reason) : e with { SerializedOffset = -1 };
+    private static Entry Freeze(Entry entry) => Invalid(entry) is string reason ?
+        throw new InvalidDataException(reason) : entry with { SerializedOffset = -1 };
 
     public FastFilePackagingResult PackageGreenfield(ReadOnlyMemory<byte> decodedZone, uint languageMask,
         uint selectedLanguageMask, IEnumerable<Table>? imageStreamLanguageTables = null,
@@ -85,11 +88,11 @@ public sealed class FastFilePackager
                 throw new ArgumentOutOfRangeException(nameof(selectedLanguageMask),
                     "The selected language must be one bit present in the language mask.");
 
-            var inputs = imageStreamLanguageTables?.Select(t => t ?? throw new ArgumentException(
+            var inputs = imageStreamLanguageTables?.Select(table => table ?? throw new ArgumentException(
                 "Image stream language tables cannot contain null.", "languageTablesSource")).ToArray() ?? [];
-            var sources = inputs.ToDictionary(t => t.LanguageMask);
+            var sources = inputs.ToDictionary(table => table.LanguageMask);
             int count = BitOperations.PopCount(languageMask);
-            if (sources.Count > 0 && (sources.Count != count || sources.Keys.Any(k => !Contains(languageMask, k))))
+            if (sources.Count > 0 && (sources.Count != count || sources.Keys.Any(mask => !Contains(languageMask, mask))))
                 throw new InvalidDataException("Imagefile references must provide exactly one table for every zone language.");
 
             var tables = new List<Table>(count);
@@ -101,20 +104,20 @@ public sealed class FastFilePackager
                 IEnumerable<Entry> entries = sources.TryGetValue(bit, out var table)
                     ? table.ImageStreamEntries.Select(Freeze) : [];
                 var next = new Table(tables.Count, bit, entries);
-                int n = next.ImageStreamEntries.Length;
-                if (n > DbHeader.MaximumImageStreamEntryCount || n % GfxImageStreamData.EntryCount != 0)
+                int entryCount = next.ImageStreamEntries.Length;
+                if (entryCount > DbHeader.MaximumImageStreamEntryCount || entryCount % GfxImageStreamData.EntryCount != 0)
                     throw new InvalidDataException($"An imagefile reference table requires {GfxImageStreamData.EntryCount} entries per streamed image and at most 0x{DbHeader.MaximumImageStreamEntryCount:X} entries.");
-                if (tables.Count > 0 && n != tables[0].ImageStreamEntries.Length)
+                if (tables.Count > 0 && entryCount != tables[0].ImageStreamEntries.Length)
                     throw new InvalidDataException("Every imagefile reference language table must have equal cardinality.");
                 tables.Add(next);
             }
-            int selected = tables.FindIndex(t => t.LanguageMask == selectedLanguageMask);
+            int selected = tables.FindIndex(table => table.LanguageMask == selectedLanguageMask);
             if (selected == -1)
                 throw new InvalidDataException("Selected language is absent from the rebuilt table order.");
-            var m = headerMetadata ?? DbHeaderAuthoringMetadata.Canonical;
-            var header = new DbHeader(m.Magic, m.Version, m.AllowOnlineUpdate, m.FileCreationTimeRaw,
+            var metadata = headerMetadata ?? DbHeaderAuthoringMetadata.Canonical;
+            var header = new DbHeader(metadata.Magic, metadata.Version, metadata.AllowOnlineUpdate, metadata.FileCreationTimeRaw,
                 languageMask, selectedLanguageMask, checked((uint)count), checked((uint)selected),
-                checked((uint)tables[0].ImageStreamEntries.Length), tables, 0, m.MaxFileSize, 0, [], 0, 0);
+                checked((uint)tables[0].ImageStreamEntries.Length), tables, 0, metadata.MaxFileSize, 0, [], 0, 0);
             return Package(decodedZone, header, policy);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or OverflowException)
@@ -123,23 +126,23 @@ public sealed class FastFilePackager
         }
     }
 
-    private static IEnumerable<FastFilePackagingError> Problems(DbHeader h)
+    private static IEnumerable<FastFilePackagingError> Problems(DbHeader header)
     {
-        if (!DbHeaderAuthoringMetadata.IsSupportedMagic(h.Magic))
+        if (!DbHeaderAuthoringMetadata.IsSupportedMagic(header.Magic))
             yield return new("header.magic", $"PS3 packaging requires the eight-byte magic '{DbHeader.UnsignedMagic}'.");
-        if (!DbHeaderAuthoringMetadata.IsSupportedVersion(h.Version))
+        if (!DbHeaderAuthoringMetadata.IsSupportedVersion(header.Version))
             yield return new("header.version", $"PS3 IW4 packaging requires version {(uint)XFileVersion.ModernWarfare2}.");
-        if (!DbLanguageMask.IsSupported(h.LanguageMask))
+        if (!DbLanguageMask.IsSupported(header.LanguageMask))
             yield return new("header.languageMask", "Language mask must contain supported PS3 language bits.");
-        var tables = h.LanguageTables;
-        if (tables.Length != h.LanguageCount || tables.Length != BitOperations.PopCount(h.LanguageMask)
-            || !Contains(h.LanguageMask, h.SelectedLanguageMask))
+        var tables = header.LanguageTables;
+        if (tables.Length != header.LanguageCount || tables.Length != BitOperations.PopCount(header.LanguageMask)
+            || !Contains(header.LanguageMask, header.SelectedLanguageMask))
             yield return new("header.languageTables", "Language mask, selected language, count, and serialized tables disagree.");
         for (int i = 0; i < tables.Length; ++i)
         {
-            var t = tables[i];
-            var entries = t.ImageStreamEntries;
-            if (i != t.SerializedIndex || !Contains(h.LanguageMask, t.LanguageMask) || h.EntryCount != entries.Length)
+            var table = tables[i];
+            var entries = table.ImageStreamEntries;
+            if (i != table.SerializedIndex || !Contains(header.LanguageMask, table.LanguageMask) || header.EntryCount != entries.Length)
                 yield return new("header.languageTables", $"Language table {i} is not representable in PS3 header order.");
             for (int j = 0; j < entries.Length; ++j)
                 if (Invalid(entries[j]) is string reason)
@@ -166,39 +169,39 @@ public sealed class FastFilePackager
         }
     }
 
-    private static byte[] Assemble(DbHeader h, byte[] body, FastFilePackagingPolicy options)
+    private static byte[] Assemble(DbHeader header, byte[] body, FastFilePackagingPolicy options)
     {
         int boundary = checked(DbHeader.UnsignedPrefixLength + 25 +
-            h.LanguageTables.Length * (int)h.EntryCount * Entry.SerializedSize);
+            header.LanguageTables.Length * (int)header.EntryCount * Entry.SerializedSize);
         // The second physical terminator is outside the declared file size.
         uint length = checked((uint)(boundary + body.Length - (options.EmitDoubleTerminator ? 2 : 0)));
         uint limit = options.MaxFileSizePolicy switch
         {
             FastFileMaxFileSizePolicy.ExactFileSize => length,
-            FastFileMaxFileSizePolicy.AtLeastFileSize => Math.Max(length, h.MaxFileSize),
+            FastFileMaxFileSizePolicy.AtLeastFileSize => Math.Max(length, header.MaxFileSize),
             _ => throw new InvalidDataException($"Unknown FastFileMaxFileSizePolicy '{options.MaxFileSizePolicy}'.")
         };
         var file = new byte[checked(boundary + body.Length)];
-        PackageFormat.WritePrefix(file, h.Magic, h.Version);
+        PackageFormat.WritePrefix(file, header.Magic, header.Version);
         int cursor = DbHeader.UnsignedPrefixLength;
-        file[cursor++] = Convert.ToByte(h.AllowOnlineUpdate);
-        BinaryPrimitives.WriteUInt64BigEndian(file.AsSpan(cursor), h.FileCreationTimeRaw);
+        file[cursor++] = Convert.ToByte(header.AllowOnlineUpdate);
+        BinaryPrimitives.WriteUInt64BigEndian(file.AsSpan(cursor), header.FileCreationTimeRaw);
         cursor += 8;
         void Word(uint value)
         {
             BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(cursor), value);
             cursor += 4;
         }
-        Word(h.LanguageMask);
-        Word(h.EntryCount);
-        foreach (var language in h.LanguageTables)
-        foreach (var e in language.ImageStreamEntries)
+        Word(header.LanguageMask);
+        Word(header.EntryCount);
+        foreach (var language in header.LanguageTables)
+        foreach (var entry in language.ImageStreamEntries)
         {
-            Word(e.FileIndex);
-            Word(e.SourceStart);
-            Word(e.SourceEnd);
-            Word(e.BlockOffset);
-            Word(e.StreamOffset);
+            Word(entry.FileIndex);
+            Word(entry.SourceStart);
+            Word(entry.SourceEnd);
+            Word(entry.BlockOffset);
+            Word(entry.StreamOffset);
         }
         Word(length);
         Word(limit);

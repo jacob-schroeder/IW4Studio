@@ -6,6 +6,8 @@ using IW4.Linker.Contracts;
 
 namespace IW4.Linker.Plans;
 
+// Script-string cells bind through the zone-wide table. Packed streams are
+// materialized from semantic data in their native traversal order.
 internal sealed class XAnimLinkPlan : AssetLinkPlan
 {
     const XFileBlockType Large = XFileBlockType.LARGE;
@@ -26,59 +28,59 @@ internal sealed class XAnimLinkPlan : AssetLinkPlan
         return ExternalAssetLinkPlan.Create(key, XAssetType.XAnim, originalSerializedName, freeze);
     }
 
-    static bool Empty(XAnimPartsAsset a)
+    static bool Empty(XAnimPartsAsset animation)
     {
-        var data = a.PackedDataStreams ?? new();
-        return a is { DataByteCount: 0, DataShortCount: 0, DataIntCount: 0, RandomDataByteCount: 0,
+        var data = animation.PackedDataStreams ?? new();
+        return animation is { DataByteCount: 0, DataShortCount: 0, DataIntCount: 0, RandomDataByteCount: 0,
                 RandomDataIntCount: 0, NumFrames: 0, Flags: 0, DeltaFlags: 0 }
-            && (a.BoneCounts is { Count: 0 } || a.BoneCounts is { Count: 10 } && !a.BoneCounts.Any(b => b != 0))
-            && a is { BoneNameCount: 0, NotifyCount: 0, AssetType: 0, Pad1F: 0, RandomDataShortCount: 0, IndexCount: 0 }
-            && BitConverter.SingleToInt32Bits(a.Framerate) == 0 && BitConverter.SingleToInt32Bits(a.Frequency) == 0
-            && a.Names.Count == 0 && a.Notify.Count == 0 && a.DeltaPart == null
+            && (animation.BoneCounts is { Count: 0 } || animation.BoneCounts is { Count: 10 } && !animation.BoneCounts.Any(count => count != 0))
+            && animation is { BoneNameCount: 0, NotifyCount: 0, AssetType: 0, Pad1F: 0, RandomDataShortCount: 0, IndexCount: 0 }
+            && BitConverter.SingleToInt32Bits(animation.Framerate) == 0 && BitConverter.SingleToInt32Bits(animation.Frequency) == 0
+            && animation.Names.Count == 0 && animation.Notify.Count == 0 && animation.DeltaPart == null
             && data.QuantizedBytes.Count == 0 && data.QuantizedShorts.Count == 0 && data.QuantizedInts.Count == 0
             && data.RandomizedQuantizedShorts.Count == 0 && data.RandomizedQuantizedBytes.Count == 0
-            && data.RandomizedQuantizedInts.Count == 0 && (a.Indices ?? new()).FrameIndices.Count == 0;
+            && data.RandomizedQuantizedInts.Count == 0 && (animation.Indices ?? new()).FrameIndices.Count == 0;
     }
 
     static T Need<T>(T? value, string path) where T : class =>
         value ?? throw new InvalidDataException($"XAnimParts.{path} cannot be null.");
 
-    static void Check(XAnimPartsAsset a)
+    static void Check(XAnimPartsAsset animation)
     {
-        var counts = Need(a.BoneCounts, "BoneCounts");
-        var bones = Need(a.Names, "Names");
-        var events = Need(a.Notify, "Notify");
-        var data = Need(a.PackedDataStreams, "PackedDataStreams");
-        var times = Need(a.Indices, "Indices");
+        var counts = Need(animation.BoneCounts, "BoneCounts");
+        var bones = Need(animation.Names, "Names");
+        var events = Need(animation.Notify, "Notify");
+        var data = Need(animation.PackedDataStreams, "PackedDataStreams");
+        var times = Need(animation.Indices, "Indices");
         if (counts.Count != 10) throw new InvalidDataException("XAnimParts requires exactly ten bone-count bytes.");
 
-        static void Count(string name, int n, int actual)
+        static void Count(string name, int declared, int actual)
         {
-            if (n != actual || n < 0)
-                throw new InvalidDataException($"XAnimParts.{name}Count ({n}) must equal its semantic element count ({actual}).");
+            if (declared != actual || declared < 0)
+                throw new InvalidDataException($"XAnimParts.{name}Count ({declared}) must equal its semantic element count ({actual}).");
         }
 
-        Count("BoneName", a.BoneNameCount, bones.Count);
-        Count("Notify", a.NotifyCount, events.Count);
-        Count("DataByte", a.DataByteCount, data.QuantizedBytes.Count);
-        Count("DataShort", a.DataShortCount, data.QuantizedShorts.Count);
-        Count("DataInt", a.DataIntCount, data.QuantizedInts.Count);
-        Count("RandomDataByte", a.RandomDataByteCount, data.RandomizedQuantizedBytes.Count);
-        Count("RandomDataInt", a.RandomDataIntCount, data.RandomizedQuantizedInts.Count);
-        Count("RandomDataShort", a.RandomDataShortCount, data.RandomizedQuantizedShorts.Count);
-        Count("Index", a.IndexCount, times.FrameIndices.Count);
+        Count("BoneName", animation.BoneNameCount, bones.Count);
+        Count("Notify", animation.NotifyCount, events.Count);
+        Count("DataByte", animation.DataByteCount, data.QuantizedBytes.Count);
+        Count("DataShort", animation.DataShortCount, data.QuantizedShorts.Count);
+        Count("DataInt", animation.DataIntCount, data.QuantizedInts.Count);
+        Count("RandomDataByte", animation.RandomDataByteCount, data.RandomizedQuantizedBytes.Count);
+        Count("RandomDataInt", animation.RandomDataIntCount, data.RandomizedQuantizedInts.Count);
+        Count("RandomDataShort", animation.RandomDataShortCount, data.RandomizedQuantizedShorts.Count);
+        Count("Index", animation.IndexCount, times.FrameIndices.Count);
 
-        for (int n = 0; n < bones.Count; ++n)
-            if (bones[n] == null) throw new InvalidDataException($"XAnimParts.Names[{n}] cannot be null.");
-        for (int n = 0; n < events.Count; ++n)
+        for (int index = 0; index < bones.Count; ++index)
+            if (bones[index] == null) throw new InvalidDataException($"XAnimParts.Names[{index}] cannot be null.");
+        for (int index = 0; index < events.Count; ++index)
         {
-            if (events[n] == null) throw new InvalidDataException($"XAnimParts.Notify[{n}] cannot be null.");
-            if (events[n].Name == null) throw new InvalidDataException($"XAnimParts.Notify[{n}].Name cannot be null.");
+            if (events[index] == null) throw new InvalidDataException($"XAnimParts.Notify[{index}] cannot be null.");
+            if (events[index].Name == null) throw new InvalidDataException($"XAnimParts.Notify[{index}].Name cannot be null.");
         }
 
         void Bounds(IReadOnlyList<ushort> keys, string path)
         {
-            if (a.NumFrames < 256 && keys.Any(t => t >= 256))
+            if (animation.NumFrames < 256 && keys.Any(index => index >= 256))
                 throw new InvalidDataException($"{path} contains an index that cannot use the native byte encoding.");
         }
 
@@ -105,44 +107,44 @@ internal sealed class XAnimLinkPlan : AssetLinkPlan
         }
 
         Bounds(times.FrameIndices, "XAnimParts.Indices");
-        if (a.DeltaPart is not { } delta) return;
-        if (delta.Trans is { } t && Dynamic("translation", t.Size, t.Frame0, t.Frames))
+        if (animation.DeltaPart is not { } delta) return;
+        if (delta.Trans is { } translation && Dynamic("translation", translation.Size, translation.Frame0, translation.Frames))
         {
-            int n = t.Size + 1;
-            Track("Trans", n, t.Frames!.DynamicFrames);
-            bool large = t.SmallTrans == 0;
+            int frameCount = translation.Size + 1;
+            Track("Trans", frameCount, translation.Frames!.DynamicFrames);
+            bool large = translation.SmallTrans == 0;
             bool valid = large
-                ? t.Frames.FramePayload is LargeXAnimTransFramePayload l && l.Frames.Count == n
-                : t.Frames.FramePayload is SmallXAnimTransFramePayload s && s.Frames.Count == n;
+                ? translation.Frames.FramePayload is LargeXAnimTransFramePayload largePayload && largePayload.Frames.Count == frameCount
+                : translation.Frames.FramePayload is SmallXAnimTransFramePayload smallPayload && smallPayload.Frames.Count == frameCount;
             if (!valid)
                 throw new InvalidDataException($"{(large ? "Large" : "Small")} XAnim translation payload count must equal Size + 1.");
         }
         if (delta.Quat2 is { } pair && Dynamic("quat2", pair.Size, pair.Frame0, pair.Frames))
             Track("Quat2", pair.Size + 1, pair.Frames!.DynamicFrames, pair.Frames.Frames.Count);
-        if (delta.Quat is { } q && Dynamic("quat", q.Size, q.Frame0, q.Frames))
-            Track("Quat", q.Size + 1, q.Frames!.DynamicFrames, q.Frames.Frames.Count);
+        if (delta.Quat is { } rotation && Dynamic("quat", rotation.Size, rotation.Frame0, rotation.Frames))
+            Track("Quat", rotation.Size + 1, rotation.Frames!.DynamicFrames, rotation.Frames.Frames.Count);
     }
 
     static byte[] Encode<T>(IReadOnlyList<T> list, int stride, Action<LinkTemplateWriter,T> append)
     {
-        var w = new LinkTemplateWriter(checked(stride * list.Count));
-        for (int n = 0; n < list.Count; ++n) append(w, list[n]);
-        return w.Complete();
+        var writer = new LinkTemplateWriter(checked(stride * list.Count));
+        for (int index = 0; index < list.Count; ++index) append(writer, list[index]);
+        return writer.Complete();
     }
 
-    static void Short(LinkTemplateWriter w, short n) => w.WriteUInt16(unchecked((ushort)n));
-    static void Int(LinkTemplateWriter w, int n) => w.WriteInt32(n);
-    static void Half(LinkTemplateWriter w, XQuat2 q)
+    static void Short(LinkTemplateWriter writer, short value) => writer.WriteUInt16(unchecked((ushort)value));
+    static void Int(LinkTemplateWriter writer, int value) => writer.WriteInt32(value);
+    static void Half(LinkTemplateWriter writer, XQuat2 quat)
     {
-        Short(w, q.Value0);
-        Short(w, q.Value1);
+        Short(writer, quat.Value0);
+        Short(writer, quat.Value1);
     }
-    static void Full(LinkTemplateWriter w, XQuat q)
+    static void Full(LinkTemplateWriter writer, XQuat quat)
     {
-        Short(w, q.Value0);
-        Short(w, q.Value1);
-        Short(w, q.Value2);
-        Short(w, q.Value3);
+        Short(writer, quat.Value0);
+        Short(writer, quat.Value1);
+        Short(writer, quat.Value2);
+        Short(writer, quat.Value3);
     }
 
     static IEnumerable<LinkOperation> Children(LinkStorageSymbol owner, int start,
@@ -152,71 +154,74 @@ internal sealed class XAnimLinkPlan : AssetLinkPlan
             if (target is { } link) yield return DirectOperation(owner, start + offset, link, name);
     }
 
-    XAnimLinkPlan(AssetKey key, string name, XAnimPartsAsset a, LinkAssetFreezeScope scope)
+    XAnimLinkPlan(AssetKey key, string name, XAnimPartsAsset animation, LinkAssetFreezeScope scope)
         : base(key, name, scope.FreezeProviderName(name, 0, "Asset.Name"))
     {
-        var d = a.PackedDataStreams;
-        var p = new Pack(scope, a.NumFrames < 256 ? 1 : 2);
-        var names = p.Strings(a.NamesPointer.Untyped, a.Names, null);
-        var notify = p.Strings(a.NotifyPointer.Untyped, null, a.Notify);
-        var delta = p.Delta(a);
-        var bytes = p.Array(a.DataBytePointer.Untyped, d.QuantizedBytes, "DataByte");
-        var shorts = p.Numbers(a.DataShortPointer.Untyped, d.QuantizedShorts, 2, Short, "DataShort");
-        var ints = p.Numbers(a.DataIntPointer.Untyped, d.QuantizedInts, 4, Int, "DataInt");
-        var randomS = p.Numbers(a.RandomDataShortPointer.Untyped, d.RandomizedQuantizedShorts, 2, Short, "RandomDataShort");
-        var randomB = p.Array(a.RandomDataBytePointer.Untyped, d.RandomizedQuantizedBytes, "RandomDataByte");
-        var randomI = p.Numbers(a.RandomDataIntPointer.Untyped, d.RandomizedQuantizedInts, 4, Int, "RandomDataInt");
-        var indices = p.Times(a.IndicesPointer.Untyped, a.Indices.FrameIndices);
+        var streams = animation.PackedDataStreams;
+        var pack = new Pack(scope, animation.NumFrames < 256 ? 1 : 2);
+        var names = pack.Strings(animation.NamesPointer.Untyped, animation.Names, null);
+        var notify = pack.Strings(animation.NotifyPointer.Untyped, null, animation.Notify);
+        var delta = pack.Delta(animation);
+        var bytes = pack.Array(animation.DataBytePointer.Untyped, streams.QuantizedBytes, "DataByte");
+        var shorts = pack.Numbers(animation.DataShortPointer.Untyped, streams.QuantizedShorts, 2, Short, "DataShort");
+        var ints = pack.Numbers(animation.DataIntPointer.Untyped, streams.QuantizedInts, 4, Int, "DataInt");
+        var randomShorts = pack.Numbers(animation.RandomDataShortPointer.Untyped,
+            streams.RandomizedQuantizedShorts, 2, Short, "RandomDataShort");
+        var randomBytes = pack.Array(animation.RandomDataBytePointer.Untyped,
+            streams.RandomizedQuantizedBytes, "RandomDataByte");
+        var randomInts = pack.Numbers(animation.RandomDataIntPointer.Untyped,
+            streams.RandomizedQuantizedInts, 4, Int, "RandomDataInt");
+        var indices = pack.Times(animation.IndicesPointer.Untyped, animation.Indices.FrameIndices);
 
-        var w = new LinkTemplateWriter(XAnimPartsAsset.SerializedSize);
-        w.Skip(4);
-        w.WriteUInt16(a.DataByteCount);
-        w.WriteUInt16(a.DataShortCount);
-        w.WriteUInt16(a.DataIntCount);
-        w.WriteUInt16(a.RandomDataByteCount);
-        w.WriteUInt16(a.RandomDataIntCount);
-        w.WriteUInt16(a.NumFrames);
-        w.WriteByte(a.Flags);
-        w.WriteByte(a.DeltaFlags);
-        w.WriteBytes(a.BoneCounts.ToArray());
-        w.WriteByte(a.BoneNameCount);
-        w.WriteByte(a.NotifyCount);
-        w.WriteByte((byte)a.AssetType);
-        w.WriteByte(a.Pad1F);
-        w.WriteInt32(a.RandomDataShortCount);
-        w.WriteInt32(a.IndexCount);
-        w.WriteSingle(a.Framerate);
-        w.WriteSingle(a.Frequency);
-        w.Skip(40);
+        var writer = new LinkTemplateWriter(XAnimPartsAsset.SerializedSize);
+        writer.Skip(4);
+        writer.WriteUInt16(animation.DataByteCount);
+        writer.WriteUInt16(animation.DataShortCount);
+        writer.WriteUInt16(animation.DataIntCount);
+        writer.WriteUInt16(animation.RandomDataByteCount);
+        writer.WriteUInt16(animation.RandomDataIntCount);
+        writer.WriteUInt16(animation.NumFrames);
+        writer.WriteByte(animation.Flags);
+        writer.WriteByte(animation.DeltaFlags);
+        writer.WriteBytes(animation.BoneCounts.ToArray());
+        writer.WriteByte(animation.BoneNameCount);
+        writer.WriteByte(animation.NotifyCount);
+        writer.WriteByte((byte)animation.AssetType);
+        writer.WriteByte(animation.Pad1F);
+        writer.WriteInt32(animation.RandomDataShortCount);
+        writer.WriteInt32(animation.IndexCount);
+        writer.WriteSingle(animation.Framerate);
+        writer.WriteSingle(animation.Frequency);
+        writer.Skip(40);
 
-        Root = LinkStorageSymbol.SourceBytes(XFileBlockType.TEMP, w.Complete(), 4, root =>
+        Root = LinkStorageSymbol.SourceBytes(XFileBlockType.TEMP, writer.Complete(), 4, root =>
             Children(root, 0x30, (0, names, "XAnimParts.Names"), (32, notify, "XAnimParts.Notify"),
                 (36, delta, DeltaPath), (4, bytes, "XAnimParts.DataByte"), (8, shorts, "XAnimParts.DataShort"),
-                (12, ints, "XAnimParts.DataInt"), (16, randomS, "XAnimParts.RandomDataShort"),
-                (20, randomB, "XAnimParts.RandomDataByte"), (24, randomI, "XAnimParts.RandomDataInt"),
+                (12, ints, "XAnimParts.DataInt"), (16, randomShorts, "XAnimParts.RandomDataShort"),
+                (20, randomBytes, "XAnimParts.RandomDataByte"), (24, randomInts, "XAnimParts.RandomDataInt"),
                 (28, indices, "XAnimParts.Indices")).Prepend(NameOperation(root, 0)));
     }
 
     sealed class Pack(LinkAssetFreezeScope scope, int width)
     {
-        LinkStorageTarget Save(XPointerReference ptr, byte[] bytes, int alignment, string path) =>
-            scope.FreezeStorage(ptr, bytes, Large, alignment, null, path);
+        LinkStorageTarget Save(XPointerReference pointer, byte[] bytes, int alignment, string path) =>
+            scope.FreezeStorage(pointer, bytes, Large, alignment, null, path);
 
-        public LinkStorageTarget? Array(XPointerReference ptr, IReadOnlyList<byte> values, string label) =>
-            values.Count == 0 ? null : Save(ptr, values.ToArray(), 1, "XAnimParts." + label);
+        public LinkStorageTarget? Array(XPointerReference pointer, IReadOnlyList<byte> values, string label) =>
+            values.Count == 0 ? null : Save(pointer, values.ToArray(), 1, "XAnimParts." + label);
 
-        public LinkStorageTarget? Numbers<T>(XPointerReference ptr, IReadOnlyList<T> values, int stride,
+        public LinkStorageTarget? Numbers<T>(XPointerReference pointer, IReadOnlyList<T> values, int stride,
             Action<LinkTemplateWriter,T> write, string label) =>
-            values.Count == 0 ? null : Save(ptr, Encode(values, stride, write), stride, "XAnimParts." + label);
+            values.Count == 0 ? null : Save(pointer, Encode(values, stride, write), stride, "XAnimParts." + label);
 
         byte[] Keys(IReadOnlyList<ushort> values) => width == 1
-            ? Encode(values, 1, static (w, v) => w.WriteByte(checked((byte)v)))
-            : Encode(values, 2, static (w, v) => w.WriteUInt16(v));
+            ? Encode(values, 1, static (writer, value) => writer.WriteByte(checked((byte)value)))
+            : Encode(values, 2, static (writer, value) => writer.WriteUInt16(value));
 
-        public LinkStorageTarget? Times(XPointerReference ptr, IReadOnlyList<ushort> values) =>
-            values.Count == 0 ? null : Save(ptr, Keys(values), width, "XAnimParts.Indices");
+        public LinkStorageTarget? Times(XPointerReference pointer, IReadOnlyList<ushort> values) =>
+            values.Count == 0 ? null : Save(pointer, Keys(values), width, "XAnimParts.Indices");
 
-        public LinkStorageTarget? Strings(XPointerReference ptr, IReadOnlyList<ScriptStringReference>? names,
+        public LinkStorageTarget? Strings(XPointerReference pointer, IReadOnlyList<ScriptStringReference>? names,
             IReadOnlyList<XAnimNotifyInfo>? events)
         {
             int count = names?.Count ?? events!.Count;
@@ -227,86 +232,101 @@ internal sealed class XAnimLinkPlan : AssetLinkPlan
             if (events == null) bytes = new byte[checked(count * 2)];
             else
             {
-                var w = new LinkTemplateWriter(checked(count * stride));
-                for (int n = 0; n < count; ++n)
+                var writer = new LinkTemplateWriter(checked(count * stride));
+                for (int index = 0; index < count; ++index)
                 {
-                    w.Skip(4);
-                    w.WriteSingle(events[n]?.Time ?? throw new InvalidDataException($"{label}[{n}] cannot be null."));
+                    writer.Skip(4);
+                    writer.WriteSingle(events[index]?.Time ?? throw new InvalidDataException($"{label}[{index}] cannot be null."));
                 }
-                bytes = w.Complete();
+                bytes = writer.Complete();
             }
-            return scope.FreezeStorage(ptr, bytes, Large, events == null ? 2 : 4,
-                (owner, start) => Enumerable.Range(0, count).Select(n => new ScriptStringLinkOperation(
-                    new LinkStorageCell(owner, checked(start + n * stride)),
-                    events == null ? names![n] : events[n].Name,
-                    events == null ? $"{label}[{n}]" : $"{label}[{n}].Name")), label);
+            return scope.FreezeStorage(pointer, bytes, Large, events == null ? 2 : 4,
+                (owner, start) => Enumerable.Range(0, count).Select(index => new ScriptStringLinkOperation(
+                    new LinkStorageCell(owner, checked(start + index * stride)),
+                    events == null ? names![index] : events[index].Name,
+                    events == null ? $"{label}[{index}]" : $"{label}[{index}].Name")), label);
         }
 
-        public LinkStorageTarget? Delta(XAnimPartsAsset a)
+        public LinkStorageTarget? Delta(XAnimPartsAsset animation)
         {
-            if (a.DeltaPart is not { } d) return null;
+            if (animation.DeltaPart is not { } delta) return null;
             const string move = DeltaPath + ".Trans", pair = DeltaPath + ".Quat2", quat = DeltaPath + ".Quat";
-            LinkStorageTarget? t = d.Trans is { } tr
-                ? Track(move, d.TransPointer.Untyped, tr.Size, tr.SmallTrans, tr.Pad3, Translation(move, tr)) : null;
-            LinkStorageTarget? r2 = d.Quat2 is { } xy
-                ? Track(pair, d.Quat2Pointer.Untyped, xy.Size, xy.Pad2, xy.Pad3,
-                    xy.Frames is { } h ? Sequence(pair, h.DynamicFrames, h.FramesPointer.Untyped, Encode(h.Frames, 4, Half))
-                        : Single(Encode<XQuat2>([xy.Frame0!], 4, Half))) : null;
-            LinkStorageTarget? r = d.Quat is { } rot
-                ? Track(quat, d.QuatPointer.Untyped, rot.Size, rot.Pad2, rot.Pad3,
-                    rot.Frames is { } q ? Sequence(quat, q.DynamicFrames, q.FramesPointer.Untyped, Encode(q.Frames, 8, Full))
-                        : Single(Encode<XQuat>([rot.Frame0!], 8, Full))) : null;
-            return scope.FreezeStorage(a.DeltaPartPointer.Untyped, new byte[12], Large, 4,
-                (s, n) => Children(s, n, (0, t, move), (4, r2, pair), (8, r, quat)), DeltaPath);
+            LinkStorageTarget? translationTarget = delta.Trans is { } translation
+                ? Track(move, delta.TransPointer.Untyped, translation.Size, translation.SmallTrans, translation.Pad3,
+                    Translation(move, translation))
+                : null;
+            LinkStorageTarget? pairTarget = delta.Quat2 is { } rotationPair
+                ? Track(pair, delta.Quat2Pointer.Untyped, rotationPair.Size, rotationPair.Pad2, rotationPair.Pad3,
+                    rotationPair.Frames is { } pairFrames
+                        ? Sequence(pair, pairFrames.DynamicFrames, pairFrames.FramesPointer.Untyped,
+                            Encode(pairFrames.Frames, 4, Half))
+                        : Single(Encode<XQuat2>([rotationPair.Frame0!], 4, Half)))
+                : null;
+            LinkStorageTarget? rotationTarget = delta.Quat is { } rotation
+                ? Track(quat, delta.QuatPointer.Untyped, rotation.Size, rotation.Pad2, rotation.Pad3,
+                    rotation.Frames is { } quatFrames
+                        ? Sequence(quat, quatFrames.DynamicFrames, quatFrames.FramesPointer.Untyped,
+                            Encode(quatFrames.Frames, 8, Full))
+                        : Single(Encode<XQuat>([rotation.Frame0!], 8, Full)))
+                : null;
+            return scope.FreezeStorage(animation.DeltaPartPointer.Untyped, new byte[12], Large, 4,
+                (owner, start) => Children(owner, start,
+                    (0, translationTarget, move), (4, pairTarget, pair), (8, rotationTarget, quat)), DeltaPath);
         }
 
-        LinkStorageTarget Track(string field, XPointerReference ptr, ushort size, byte a, byte b, LinkStorageSymbol child)
+        LinkStorageTarget Track(string field, XPointerReference pointer, ushort size, byte smallTransOrPad, byte pad3,
+            LinkStorageSymbol child)
         {
-            var w = new LinkTemplateWriter(4);
-            w.WriteUInt16(size);
-            w.WriteByte(a);
-            w.WriteByte(b);
+            var writer = new LinkTemplateWriter(4);
+            writer.WriteUInt16(size);
+            writer.WriteByte(smallTransOrPad);
+            writer.WriteByte(pad3);
             var path = field + (size == 0 ? ".Frame0" : ".Frames");
-            return scope.FreezeStorage(ptr, w.Complete(), Large, 4,
+            return scope.FreezeStorage(pointer, writer.Complete(), Large, 4,
                 (_, _) => [new MaterializeStorageLinkOperation(child, path)], field);
         }
 
         static LinkStorageSymbol Single(byte[] bytes) => LinkStorageSymbol.SourceBytes(Large, bytes, 4);
 
-        LinkStorageSymbol Translation(string field, XAnimPartTrans t)
+        LinkStorageSymbol Translation(string field, XAnimPartTrans translation)
         {
-            if (t.Frame0 is { } v)
+            if (translation.Frame0 is { } frame)
             {
-                var w = new LinkTemplateWriter(12);
-                w.WriteSingle(v.X);
-                w.WriteSingle(v.Y);
-                w.WriteSingle(v.Z);
-                return Single(w.Complete());
+                var writer = new LinkTemplateWriter(12);
+                writer.WriteSingle(frame.X);
+                writer.WriteSingle(frame.Y);
+                writer.WriteSingle(frame.Z);
+                return Single(writer.Complete());
             }
 
-            var f = t.Frames!;
+            var frames = translation.Frames!;
             var header = new LinkTemplateWriter(28);
-            foreach (var vec in new[] { f.Mins, f.Size })
+            foreach (var vec in new[] { frames.Mins, frames.Size })
             {
                 header.WriteSingle(vec.X);
                 header.WriteSingle(vec.Y);
                 header.WriteSingle(vec.Z);
             }
             header.Skip(4);
-            var bytes = f.FramePayload is SmallXAnimTransFramePayload small
-                ? Encode(small.Frames, 3, static (w, x) => { w.WriteByte(x.X); w.WriteByte(x.Y); w.WriteByte(x.Z); })
-                : Encode(((LargeXAnimTransFramePayload)f.FramePayload).Frames, 6,
-                    static (w, x) => { Short(w, x.X); Short(w, x.Y); Short(w, x.Z); });
-            return Sequence(field, f.DynamicFrames, f.FramesPointer.Untyped, bytes,
-                t.SmallTrans == 0 ? 4 : 1, header.Complete());
+            var bytes = frames.FramePayload is SmallXAnimTransFramePayload small
+                ? Encode(small.Frames, 3, static (writer, point) =>
+                    {
+                        writer.WriteByte(point.X);
+                        writer.WriteByte(point.Y);
+                        writer.WriteByte(point.Z);
+                    })
+                : Encode(((LargeXAnimTransFramePayload)frames.FramePayload).Frames, 6,
+                    static (writer, point) => { Short(writer, point.X); Short(writer, point.Y); Short(writer, point.Z); });
+            return Sequence(field, frames.DynamicFrames, frames.FramesPointer.Untyped, bytes,
+                translation.SmallTrans == 0 ? 4 : 1, header.Complete());
         }
 
-        LinkStorageSymbol Sequence(string channel, XAnimDynamicFrames keys, XPointerReference ptr,
+        LinkStorageSymbol Sequence(string channel, XAnimDynamicFrames keys, XPointerReference pointer,
             byte[] bytes, int alignment = 4, byte[]? header = null)
         {
             var path = channel + ".Frames.";
             var indices = LinkStorageSymbol.SourceBytes(Large, Keys(keys.FrameIndices), width);
-            var payload = Save(ptr, bytes, alignment, path + "Payload");
+            var payload = Save(pointer, bytes, alignment, path + "Payload");
             return LinkStorageSymbol.SourceBytes(Large, header ?? new byte[4], 4, owner => [
                 new MaterializeStorageLinkOperation(indices, path + "DynamicFrames"),
                 DirectOperation(owner, header == null ? 0 : 24, payload, path + "Payload")

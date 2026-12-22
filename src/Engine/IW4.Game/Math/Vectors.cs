@@ -8,6 +8,7 @@ namespace IW4.Game.Math;
 public record struct Vec2
 {
     [JsonIgnore, FieldOffset(0)] public InlineArray2<float> V;
+    // Weapon source files serialize a and b. X and Y are aliases over the same floats.
     [FieldOffset(0)] public float a;
     [FieldOffset(4)] public float b;
 
@@ -36,6 +37,7 @@ public record struct Vec3
 [StructLayout(LayoutKind.Explicit)]
 public record struct Vec4
 {
+    // The array, position components and color channels all share the same four floats.
     [JsonIgnore, FieldOffset(0)] public InlineArray4<float> V;
 
     [field: FieldOffset(0)] public float X { readonly get; set; }

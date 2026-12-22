@@ -24,7 +24,7 @@ namespace IW4.Runtime.Assets.Lifecycle
             }
             var all = routes.Values.AsEnumerable();
             if (fallback != null) all = all.Append(fallback);
-            StateServices = Array.AsReadOnly(all.SelectMany(p => p.StateServices)
+            StateServices = Array.AsReadOnly(all.SelectMany(policy => policy.StateServices)
                 .Distinct<IXAssetRuntimeStateService>(ReferenceEqualityComparer.Instance).ToArray());
         }
 
@@ -59,6 +59,7 @@ namespace IW4.Runtime.Assets.Lifecycle
             Find(context.AssetType).RetirePoolAllocation(context);
     }
 
+    // An uncommitted transaction restores each participating runtime service snapshot.
     public sealed class XAssetRuntimeLifecycleTransaction : IDisposable
     {
         XAssetRuntimeLifecycleDispatcher? owner;
@@ -67,7 +68,7 @@ namespace IW4.Runtime.Assets.Lifecycle
             IEnumerable<IXAssetRuntimeStateService> services)
         {
             owner = dispatcher;
-            undo = services.ToArray().Select(s => (s, s.CaptureSnapshot())).ToArray();
+            undo = services.ToArray().Select(service => (service, service.CaptureSnapshot())).ToArray();
         }
 
         XAssetRuntimeLifecycleDispatcher Active =>
@@ -171,6 +172,7 @@ namespace IW4.Runtime.Assets.Lifecycle.Policies
         }
     }
 
+    // An active BSP blocks GfxWorld release until its renderer state is detached.
     public sealed class GfxWorldGuardLifecyclePolicy(IGfxWorldRuntimeState state) : XAssetRuntimeLifecyclePolicyBase
     {
         public const string InUseMessage = "Cannot unload bsp while it is in use";

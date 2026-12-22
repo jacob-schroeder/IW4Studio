@@ -5,6 +5,7 @@ namespace IW4.Loaders.Database.Planning;
 
 public sealed record DbZonePlanExecutionResult(IReadOnlyList<LoadedXZone> LoadedZones, LoadedXZone Target);
 
+// Each DB_LoadXAssets batch applies all free flags before loading any named row.
 public static class DbLoadPlanExecutor
 {
     public static DbZonePlanExecutionResult Execute(DbZoneLoadPlan plan, DbLoadSession session,
@@ -95,20 +96,20 @@ public static class DbDefaultZoneDependencyLoader
             _ => throw new NotSupportedException($"Studio dependency profile '{profileName}' is not available.")
         };
         var rows = plan.RequestsInScope;
-        bool notify = !onlyBeforeFurtherZoneChanges || rows.Any(r =>
-            r.Position == DbZonePlanPosition.AfterTarget &&
-            (r.ZoneInfo.FreeFlags != XZoneFlags.None || r.IsLoad && r.FileExists));
-        var run = DbLoadPlanExecutor.Execute(plan, session, (r, zone) =>
+        bool notify = !onlyBeforeFurtherZoneChanges || rows.Any(request =>
+            request.Position == DbZonePlanPosition.AfterTarget &&
+            (request.ZoneInfo.FreeFlags != XZoneFlags.None || request.IsLoad && request.FileExists));
+        var run = DbLoadPlanExecutor.Execute(plan, session, (request, zone) =>
         {
-            if (notify && r.IsTarget) onTargetLoaded(zone);
+            if (notify && request.IsTarget) onTargetLoaded(zone);
         });
 
-        if (rows.Count(r => r.IsLoad && r.FileExists) != run.LoadedZones.Count)
+        if (rows.Count(request => request.IsLoad && request.FileExists) != run.LoadedZones.Count)
             throw new InvalidDataException("The dependency-plan execution did not preserve one physical source path for every loaded zone.");
-        var active = session.ActiveZones.Select(z => z.Handle).ToHashSet();
+        var active = session.ActiveZones.Select(zone => zone.Handle).ToHashSet();
         var results = new List<DbDependencyLoadedZone>();
         var statuses = new List<DbDependencyRequestStatus>();
-        foreach (var row in rows.Where(r => r.IsLoad))
+        foreach (var row in rows.Where(request => request.IsLoad))
         {
             var path = row.FastFilePath ?? throw new InvalidDataException(row.FileExists
                 ? "A loaded dependency request has no physical path." : "A dependency request has no physical path.");
@@ -136,15 +137,15 @@ public static class DbDefaultZoneDependencyLoader
         var planner = new DefaultMpZoneLoadPlanner(new(dependencyDirectory, additionalDependencyDirectories));
         var candidate = planner.BuildWithTargetOverride(targetZoneName, candidatePath, DbZonePlanScope.StableRuntime);
         return DbLoadPlanExecutor.Execute(candidate, session,
-            (_, z) => ValidatePs3VertexShaderCapacity(session, z.Zone.Name), false).Target;
+            (_, zone) => ValidatePs3VertexShaderCapacity(session, zone.Zone.Name), false).Target;
     }
 
     public static void ValidatePs3VertexShaderCapacity(DbLoadSession session, string loadedZoneName)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentException.ThrowIfNullOrWhiteSpace(loadedZoneName);
-        int total = session.AssetPool.Slots.Sum(s => s.Providers.Count(p =>
-            !p.IsReferencePlaceholder && p.AssetType == XAssetType.VertexShader));
+        int total = session.AssetPool.Slots.Sum(slot => slot.Providers.Count(provider =>
+            !provider.IsReferencePlaceholder && provider.AssetType == XAssetType.VertexShader));
         if (total > 1024)
             throw new InvalidDataException($"PS3 vertex-shader asset capacity was exceeded after loading zone '{loadedZoneName}': {total} full providers are resident; the limit is 1024.");
     }

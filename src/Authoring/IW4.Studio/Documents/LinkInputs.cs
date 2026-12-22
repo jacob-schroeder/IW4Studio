@@ -13,6 +13,8 @@ using static IW4.Runtime.Database.XAssetMaterializationDisposition;
 
 namespace IW4.Studio.Documents;
 
+// Freeze all-language header references without opening imagefile packages.
+// The five native wire fields are preserved as read-only input.
 internal sealed class LinkGfxImageStreamSource(DbHeader header)
 {
     private readonly DbHeader source = header ?? throw new ArgumentNullException(nameof(header));
@@ -24,7 +26,7 @@ internal sealed class LinkGfxImageStreamSource(DbHeader header)
         if (index < 0)
             throw new InvalidDataException($"Streamed GfxImage '{image.Name}' has no valid native stream index.");
         var sizes = GfxImageStreamData.ValidateProfileAndComputePartByteCounts(image.StreamData);
-        if (!sizes.Any(n => n != 0))
+        if (!sizes.Any(size => size != 0))
             throw new InvalidDataException($"Streamed GfxImage '{image.Name}' has no stream payload bytes.");
 
         return Array.AsReadOnly(source.LanguageTables.Select(table =>
@@ -51,6 +53,8 @@ public static partial class LoadedZoneLinkExtensions
         return ZoneObjectObservationTranslator.Translate(source).ObjectFile;
     }
 
+    // Rebuild ordered linker roots from XAsset rows. A packed alias row is
+    // rejected instead of being given a new canonical root policy.
     public static IReadOnlyList<LinkRoot> FreezeLinkRoots(this LoadedXZone zone)
     {
         var rows = zone.XAssetList.Assets;
@@ -107,16 +111,16 @@ public static partial class LoadedZoneLinkExtensions
             $"Zone '{zone.SourceName}' was loaded without canonical linker capture.");
         var import = ZoneObjectObservationTranslator.Translate(observation);
         IReadOnlyList<ImageFileStreamLanguageReferences> streams = [];
-        if (definition is GfxImageAsset image && image.StreamData.Any(s => s.HasStreamingData))
+        if (definition is GfxImageAsset image && image.StreamData.Any(part => part.HasStreamingData))
             streams = new LinkGfxImageStreamSource(zone.Header).Freeze(image);
         return new(definition, import.Resolver, streams, disposition, importedDefinition, serializedName: serializedName);
     }
 
-    private static LinkAssetProviderSource Source(LoadedXZone zone, XAssetProviderContribution p)
+    private static LinkAssetProviderSource Source(LoadedXZone zone, XAssetProviderContribution provider)
     {
-        var name = TargetProviderName(p);
-        return CreateCapturedProviderSource(zone, p.Asset, p.Asset, name,
-            name == p.Asset.SerializedAssetName
+        var name = TargetProviderName(provider);
+        return CreateCapturedProviderSource(zone, provider.Asset, provider.Asset, name,
+            name == provider.Asset.SerializedAssetName
                 ? LinkAssetProviderSourceDisposition.PreserveImportedIdentity
                 : LinkAssetProviderSourceDisposition.AuthoredDetached);
     }
@@ -125,12 +129,12 @@ public static partial class LoadedZoneLinkExtensions
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(targetZone);
-        if (!session.LoadHistory.Any(z => ReferenceEquals(targetZone, z)))
+        if (!session.LoadHistory.Any(loaded => ReferenceEquals(targetZone, loaded)))
             throw new ArgumentException("The target zone was not loaded by this session.", nameof(targetZone));
 
         var context = targetZone.Context;
-        var match = session.Runtime.Zones.SingleOrDefault(z =>
-            z.Handle == context.ZoneOwner && ReferenceEquals(context, z.Context));
+        var match = session.Runtime.Zones.SingleOrDefault(resident =>
+            resident.Handle == context.ZoneOwner && ReferenceEquals(context, resident.Context));
         return match ?? throw new InvalidOperationException(
             $"Target zone '{targetZone.SourceName}' is not active in the runtime registry.");
     }
@@ -140,15 +144,15 @@ public static partial class LoadedZoneLinkExtensions
         Registration(session, targetZone).Contributions.ProviderContributions;
 
     private static LinkAssetPool TargetPool(LoadedXZone target, IEnumerable<XAssetProviderContribution> ordered)
-        => new(ordered.Select(p => Source(target, p)), target.Context.Diagnostics.Warn);
+        => new(ordered.Select(provider => Source(target, provider)), target.Context.Diagnostics.Warn);
 
     internal static LinkAssetPool PrepareTargetProviders(this LoadedXZone targetZone,
         IReadOnlyList<XAssetProviderContribution> providers)
     {
         ArgumentNullException.ThrowIfNull(targetZone);
         ArgumentNullException.ThrowIfNull(providers);
-        foreach (var p in providers)
-            if (p == null || p.Owner != targetZone.Context.ZoneOwner)
+        foreach (var provider in providers)
+            if (provider == null || provider.Owner != targetZone.Context.ZoneOwner)
                 throw new ArgumentException("Target provider occurrences must belong to the loaded target zone.", nameof(providers));
         return TargetPool(targetZone, providers);
     }
@@ -167,28 +171,28 @@ public static partial class LoadedZoneLinkExtensions
                 throw new InvalidOperationException($"The runtime XAssetPool changed while {stage}.");
         }
         IEnumerable<XAssetProviderContribution> Contributions() =>
-            session.AssetPool.Slots.SelectMany(s => s.Providers);
+            session.AssetPool.Slots.SelectMany(slot => slot.Providers);
 
         if (!all)
         {
             var owner = Registration(session, zone!).Handle;
-            var pool = TargetPool(zone!, Contributions().Where(p => p.Owner == owner).OrderBy(p => p.RegistrationSequence));
+            var pool = TargetPool(zone!, Contributions().Where(provider => provider.Owner == owner).OrderBy(provider => provider.RegistrationSequence));
             Check("target-prioritized providers were being frozen");
             return pool;
         }
 
-        var zones = session.LoadHistory.Where(z => !z.Context.ZoneOwner.IsNone).ToDictionary(z => z.Context.ZoneOwner);
-        var ordered = Contributions().OrderBy(p => p.RegistrationSequence).ToArray();
+        var zones = session.LoadHistory.Where(loaded => !loaded.Context.ZoneOwner.IsNone).ToDictionary(loaded => loaded.Context.ZoneOwner);
+        var ordered = Contributions().OrderBy(provider => provider.RegistrationSequence).ToArray();
         Check("its provider order was being captured");
-        var snapshot = new LinkAssetPool(Array.ConvertAll(ordered, p =>
+        var snapshot = new LinkAssetPool(Array.ConvertAll(ordered, provider =>
         {
-            if (p.Owner.IsNone)
+            if (provider.Owner.IsNone)
                 throw new NotSupportedException(
-                    $"Runtime provider {p.Id} has no zone capture. Pass authored BaseAsset definitions directly as LinkAssetProviderSource values.");
-            if (!zones.TryGetValue(p.Owner, out var loaded))
+                    $"Runtime provider {provider.Id} has no zone capture. Pass authored BaseAsset definitions directly as LinkAssetProviderSource values.");
+            if (!zones.TryGetValue(provider.Owner, out var loaded))
                 throw new InvalidOperationException(
-                    $"Runtime provider {p.Id} belongs to zone {p.Owner}, but this load session has no matching captured LoadedXZone.");
-            return Source(loaded, p);
+                    $"Runtime provider {provider.Id} belongs to zone {provider.Owner}, but this load session has no matching captured LoadedXZone.");
+            return Source(loaded, provider);
         }));
         Check("its providers were being frozen");
         return snapshot;

@@ -6,6 +6,8 @@ using IW4.Loaders.Pointers;
 
 namespace IW4.Loaders.Database;
 
+// Capture the serialized provider source before body loading, since TEMP reuse can overwrite its source
+// address.
 public readonly record struct ProviderRegistrationOccurrence(XBlockAddress SourcePointerCell, long SourceEpoch,
     XBlockAddress? InsertProviderCell);
 
@@ -126,6 +128,8 @@ internal sealed class ZoneObjectObservationBuilder(ReadOnlyMemory<byte> tape, XF
     }
 }
 
+// Stream-bound pointer writes are observed here so manual loaders and pointer helpers share the same
+// capture boundary.
 internal sealed class ZoneObjectCaptureBridge(ReadOnlyMemory<byte> decodedTape, XFile layout)
 {
     readonly ZoneObjectObservationBuilder journal = new(decodedTape, layout);

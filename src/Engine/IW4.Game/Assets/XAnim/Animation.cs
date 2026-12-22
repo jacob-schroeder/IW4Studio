@@ -8,6 +8,8 @@ namespace IW4.Game.Assets.XAnim;
 [Flags]
 public enum XAnimFlags : byte { None = 0, Loop = 1, Delta = 2, Delta3D = 4 }
 public enum XAnimAssetType : byte { Absolute, Relative, Delta, Additive = 6, Delta3D }
+
+// PS3 uses a different order for the ten middle bone-count buckets than the PC layout.
 public enum XAnimPartType
 {
     NoQuat, SimpleQuat, NormalQuat, PrecisionQuat,
@@ -32,11 +34,12 @@ public sealed class XAnimPartsAsset : BaseAsset
     public byte Flags { get; init; }
     public XAnimFlags AnimationFlags => (XAnimFlags)Flags;
 
-    // The first and last bone buckets live outside BoneCounts on PS3.
+    // DeltaFlags is the NoQuat count (bucket 0). BoneNameCount holds the total (bucket 11).
     public byte DeltaFlags { get; init; }
     public IReadOnlyList<byte> BoneCounts { get; init; } = Array.Empty<byte>();
     public byte BoneNameCount { get; init; }
     public byte NotifyCount { get; init; }
+    // The native getanimassettype reads the whole byte at +0x1E. Keep unlisted values intact.
     public XAnimAssetType AssetType { get; init; }
     public byte Pad1F { get; init; }
     public int RandomDataShortCount { get; init; }

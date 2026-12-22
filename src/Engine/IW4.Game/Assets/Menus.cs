@@ -38,6 +38,7 @@ namespace IW4.Game.Assets.Menu
         public XString GroupPointer { get; init; }  public string? Group { get; set; }
         public WindowStyle Style { get; init; }
         public WindowBorder Border { get; init; }
+        // OwnerDraw selects the paint routine. The observed PS3 and Xbox 360 visibility checks accept every mask.
         public WindowOwnerDraw OwnerDraw { get; init; }  public int OwnerDrawFlags { get; init; }
         public float BorderSize { get; init; }
         public WindowStaticFlags StaticFlags { get; init; }
@@ -105,6 +106,7 @@ namespace IW4.Game.Assets.Menu
         public override string? SerializedAssetName => Name;
         public int MenuCount { get; init; }
         public XPointer<XPointer<MenuDefAsset>[]> MenusPointer { get; init; }
+        // DB_AddXAsset may resolve a menu reference to an existing canonical entry.
         public IReadOnlyList<MenuDefReference> Menus { get; init; } = [];
     }
 }

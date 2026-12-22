@@ -4,6 +4,7 @@ using IW4.Runtime.Database;
 
 namespace IW4.Runtime.Strings;
 
+// Map serialized ushort indices to process-wide script-string handles for this zone.
 public sealed class ZoneScriptStringTable
 {
     private bool[] used = [];
@@ -66,6 +67,7 @@ public sealed class ScriptStringTableTransaction : IDisposable
     }
 }
 
+// Handles are opaque, deterministic within this runtime, and shared across loaded zones.
 public sealed class ScriptStringTable
 {
     private readonly Dictionary<ushort, ScriptStringTableEntry> slots = [];
@@ -167,8 +169,8 @@ public sealed class ScriptStringTable
     internal ScriptStringTableState CaptureState() => new(
         new Dictionary<string, ScriptStringTableEntry>(texts, StringComparer.Ordinal),
         new Dictionary<ushort, ScriptStringTableEntry>(slots),
-        claims.ToDictionary(p => p.Key, p => new HashSet<ushort>(p.Value)),
-        owners.ToDictionary(p => p.Key, p => new HashSet<DbZoneHandle>(p.Value)),
+        claims.ToDictionary(pair => pair.Key, pair => new HashSet<ushort>(pair.Value)),
+        owners.ToDictionary(pair => pair.Key, pair => new HashSet<DbZoneHandle>(pair.Value)),
         new HashSet<ushort>(permanent), next);
 
     internal void RestoreState(ScriptStringTableState state)
@@ -179,10 +181,10 @@ public sealed class ScriptStringTable
         claims.Clear();
         owners.Clear();
         permanent.Clear();
-        foreach (var p in state.EntriesByHandle) slots.Add(p.Key, p.Value);
-        foreach (var p in state.EntriesByText) texts.Add(p.Key, p.Value);
-        foreach (var p in state.HandlesByZone) claims.Add(p.Key, new(p.Value));
-        foreach (var p in state.ZonesByHandle) owners.Add(p.Key, new(p.Value));
+        foreach (var pair in state.EntriesByHandle) slots.Add(pair.Key, pair.Value);
+        foreach (var pair in state.EntriesByText) texts.Add(pair.Key, pair.Value);
+        foreach (var pair in state.HandlesByZone) claims.Add(pair.Key, new(pair.Value));
+        foreach (var pair in state.ZonesByHandle) owners.Add(pair.Key, new(pair.Value));
         permanent.UnionWith(state.PersistentHandles);
         next = state.NextHandle;
     }

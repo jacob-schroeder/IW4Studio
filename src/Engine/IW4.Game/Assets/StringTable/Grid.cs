@@ -13,8 +13,8 @@ public sealed class StringTableCell
     public static int CalculateHash(string? value)
     {
         int result = 0;
-        foreach (var c in value.AsSpan())
-            result = unchecked(31 * result + ((uint)(c - 'A') < 26 ? c | 32 : c));
+        foreach (var character in value.AsSpan())
+            result = unchecked(31 * result + ((uint)(character - 'A') < 26 ? character | 32 : character));
         return result;
     }
 }

@@ -23,24 +23,26 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
         if (start != expectedRootAddress)
             throw new InvalidDataException($"XAnim pointer patched to {expectedRootAddress}, but root loaded at {start}.");
 
-        var c = new FastFileCursor(bytes, start);
+        var header = new FastFileCursor(bytes, start);
         var data = new Payload(cursor, context);
-        var name = data.Pointer<string>(c);
-        var (b, s, i) = (c.ReadUInt16(), c.ReadUInt16(), c.ReadUInt16());
-        var (rb, ri, frames) = (c.ReadUInt16(), c.ReadUInt16(), c.ReadUInt16());
-        var (flags, first) = (c.ReadByte(), c.ReadByte());
-        var counts = c.ReadBytes(10);
-        var (bones, events, type, pad) = (c.ReadByte(), c.ReadByte(), c.ReadByte(), c.ReadByte());
-        var (rs, indices) = (c.ReadInt32(), c.ReadInt32());
-        var (rate, freq) = (c.ReadSingle(), c.ReadSingle());
-        var names = data.Pointer<ushort[]>(c);
-        var (pb, ps, pi) = (data.Pointer<byte[]>(c), data.Pointer<short[]>(c), data.Pointer<int[]>(c));
-        var (prs, prb, pri) = (data.Pointer<short[]>(c), data.Pointer<byte[]>(c), data.Pointer<int[]>(c));
-        var times = data.Pointer<object>(c);
-        var notify = data.Pointer<XAnimNotifyInfo[]>(c);
-        var delta = data.Pointer<XAnimDeltaPart>(c);
-        if (c.Offset != length)
-            throw new InvalidDataException($"XAnimParts consumed 0x{c.Offset:X} bytes instead of 0x{length:X}.");
+        var name = data.Pointer<string>(header);
+        var (byteCount, shortCount, intCount) = (header.ReadUInt16(), header.ReadUInt16(), header.ReadUInt16());
+        var (randomByteCount, randomIntCount, frames) = (header.ReadUInt16(), header.ReadUInt16(), header.ReadUInt16());
+        var (flags, first) = (header.ReadByte(), header.ReadByte());
+        var counts = header.ReadBytes(10);
+        var (bones, events, type, pad) = (header.ReadByte(), header.ReadByte(), header.ReadByte(), header.ReadByte());
+        var (randomShortCount, indices) = (header.ReadInt32(), header.ReadInt32());
+        var (frameRate, frequency) = (header.ReadSingle(), header.ReadSingle());
+        var names = data.Pointer<ushort[]>(header);
+        var (bytePointer, shortPointer, intPointer) =
+            (data.Pointer<byte[]>(header), data.Pointer<short[]>(header), data.Pointer<int[]>(header));
+        var (randomShortPointer, randomBytePointer, randomIntPointer) =
+            (data.Pointer<short[]>(header), data.Pointer<byte[]>(header), data.Pointer<int[]>(header));
+        var times = data.Pointer<object>(header);
+        var notify = data.Pointer<XAnimNotifyInfo[]>(header);
+        var delta = data.Pointer<XAnimDeltaPart>(header);
+        if (header.Offset != length)
+            throw new InvalidDataException($"XAnimParts consumed 0x{header.Offset:X} bytes instead of 0x{length:X}.");
 
         data.Width = frames < 256 ? 1 : 2;
         context.Blocks.Push(XFileBlockType.LARGE);
@@ -49,14 +51,16 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             return new XAnimPartsAsset
             {
                 Offset = offset, RuntimeAddress = start, NamePointer = name,
-                DataByteCount = b, DataShortCount = s, DataIntCount = i,
-                RandomDataByteCount = rb, RandomDataIntCount = ri, RandomDataShortCount = rs,
+                DataByteCount = byteCount, DataShortCount = shortCount, DataIntCount = intCount,
+                RandomDataByteCount = randomByteCount, RandomDataIntCount = randomIntCount, RandomDataShortCount = randomShortCount,
                 NumFrames = frames, Flags = flags, DeltaFlags = first, BoneCounts = counts,
                 BoneNameCount = bones, NotifyCount = events, AssetType = (XAnimAssetType)type, Pad1F = pad,
-                IndexCount = indices, Framerate = rate, Frequency = freq,
+                IndexCount = indices, Framerate = frameRate, Frequency = frequency,
                 NamesPointer = names, NotifyPointer = notify, DeltaPartPointer = delta, IndicesPointer = times,
-                DataBytePointer = pb, DataShortPointer = ps, DataIntPointer = pi,
-                RandomDataBytePointer = prb, RandomDataShortPointer = prs, RandomDataIntPointer = pri,
+                DataBytePointer = bytePointer, DataShortPointer = shortPointer, DataIntPointer = intPointer,
+                RandomDataBytePointer = randomBytePointer,
+                RandomDataShortPointer = randomShortPointer,
+                RandomDataIntPointer = randomIntPointer,
 
                 Name = context.PointerReader.LoadXString(cursor, name),
                 Names = data.Strings(names.Untyped, bones, 2, static (key, _) => key),
@@ -64,12 +68,15 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
                 DeltaPart = data.Delta(delta.Untyped),
                 PackedDataStreams = new()
                 {
-                    QuantizedBytes = data.Raw(pb.Untyped, b, 1, "XAnimParts.DataByte"),
-                    QuantizedShorts = data.Series(ps.Untyped, s, 2, "XAnimParts.DataShort", Signed),
-                    QuantizedInts = data.Series(pi.Untyped, i, 4, "XAnimParts.DataInt", static src => src.ReadInt32()),
-                    RandomizedQuantizedShorts = data.Series(prs.Untyped, rs, 2, "XAnimParts.RandomDataShort", Signed),
-                    RandomizedQuantizedBytes = data.Raw(prb.Untyped, rb, 1, "XAnimParts.RandomDataByte"),
-                    RandomizedQuantizedInts = data.Series(pri.Untyped, ri, 4, "XAnimParts.RandomDataInt", static src => src.ReadInt32())
+                    QuantizedBytes = data.Raw(bytePointer.Untyped, byteCount, 1, "XAnimParts.DataByte"),
+                    QuantizedShorts = data.Series(shortPointer.Untyped, shortCount, 2, "XAnimParts.DataShort", Signed),
+                    QuantizedInts = data.Series(intPointer.Untyped, intCount, 4, "XAnimParts.DataInt", static src => src.ReadInt32()),
+                    RandomizedQuantizedShorts = data.Series(randomShortPointer.Untyped, randomShortCount, 2,
+                        "XAnimParts.RandomDataShort", Signed),
+                    RandomizedQuantizedBytes = data.Raw(randomBytePointer.Untyped, randomByteCount, 1,
+                        "XAnimParts.RandomDataByte"),
+                    RandomizedQuantizedInts = data.Series(randomIntPointer.Untyped, randomIntCount, 4,
+                        "XAnimParts.RandomDataInt", static src => src.ReadInt32())
                 },
                 Indices = data.Times(times.Untyped, indices)
             };
@@ -86,7 +93,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
     {
         var items = new T[count];
         var src = new FastFileCursor(bytes);
-        for (int n = 0; n < count; ++n) items[n] = read(src);
+        for (int index = 0; index < count; ++index) items[index] = read(src);
         return items;
     }
 
@@ -96,57 +103,57 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
         DbLoadExecutionContext db = context;
         public int Width;
 
-        XBlockAddress Patch(XPointerReference p, int bytes, int alignment, string label)
+        XBlockAddress Patch(XPointerReference pointer, int bytes, int alignment, string label)
         {
-            switch (p.Type)
+            switch (pointer.Type)
             {
                 case PointerType.Inline:
-                    return db.PointerReader.PatchInlinePointerCell(p, alignment);
+                    return db.PointerReader.PatchInlinePointerCell(pointer, alignment);
                 case PointerType.Offset:
-                    db.PointerReader.ValidateOffsetPointerRange(p, bytes, label);
-                    return p.PackedAddress ?? throw new InvalidDataException($"Offset pointer 0x{p.Raw:X8} has no packed address for {label}.");
+                    db.PointerReader.ValidateOffsetPointerRange(pointer, bytes, label);
+                    return pointer.PackedAddress ?? throw new InvalidDataException($"Offset pointer 0x{pointer.Raw:X8} has no packed address for {label}.");
                 default:
-                    throw new NotSupportedException($"XAnim {label} pointer 0x{p.Raw:X8} uses unsupported source sentinel {p.Type}.");
+                    throw new NotSupportedException($"XAnim {label} pointer 0x{pointer.Raw:X8} uses unsupported source sentinel {pointer.Type}.");
             }
         }
 
-        public byte[] Raw(XPointerReference p, int length, int alignment, string label)
+        public byte[] Raw(XPointerReference pointer, int length, int alignment, string label)
         {
             if (length < 0) throw new InvalidDataException($"Invalid negative byte count {length} for {label}.");
-            if (p.Type == PointerType.Null) return [];
-            Patch(p, length, alignment, label);
+            if (pointer.Type == PointerType.Null) return [];
+            Patch(pointer, length, alignment, label);
             return db.Blocks.Load(input, length);
         }
 
-        public T[] Series<T>(XPointerReference p, int count, int stride, string field, Func<FastFileCursor, T> read) =>
-            Decode(Raw(p, checked(count * stride), stride, field), count, read);
+        public T[] Series<T>(XPointerReference pointer, int count, int stride, string field, Func<FastFileCursor, T> read) =>
+            Decode(Raw(pointer, checked(count * stride), stride, field), count, read);
 
-        public T[] Strings<T>(XPointerReference p, byte count, int stride, Func<ScriptStringReference, FastFileCursor, T> make)
+        public T[] Strings<T>(XPointerReference pointer, byte count, int stride, Func<ScriptStringReference, FastFileCursor, T> make)
         {
-            if (count == 0 || p.Type == PointerType.Null) return [];
+            if (count == 0 || pointer.Type == PointerType.Null) return [];
             bool eventName = stride == 8;
-            var start = Patch(p, stride * count, eventName ? 4 : 2, eventName ? "XAnimNotifyInfo[]" : "XAnimParts.Names");
+            var start = Patch(pointer, stride * count, eventName ? 4 : 2, eventName ? "XAnimNotifyInfo[]" : "XAnimParts.Names");
             var src = new FastFileCursor(db.Blocks.Load(input, count * stride), start);
             var result = new T[count];
-            for (int n = 0; n < count; n++)
+            for (int index = 0; index < count; index++)
             {
-                var cell = start.Add(n * stride);
-                var label = eventName ? $"XAnimParts.Notify[{n}].Name" : $"XAnimParts.Names[{n}]";
+                var cell = start.Add(index * stride);
+                var label = eventName ? $"XAnimParts.Notify[{index}].Name" : $"XAnimParts.Names[{index}]";
                 var key = db.ZoneScriptStrings.Resolve(src.ReadUInt16(), cell, label);
                 db.Blocks.WriteUInt16(cell, key.RuntimeHandle.Value);
                 if (eventName) src.Skip(2);
-                result[n] = make(key, src);
+                result[index] = make(key, src);
             }
             return result;
         }
 
         ushort[] Indices(byte[] bytes, int count) => Width == 1
-            ? Decode(bytes, count, static c => (ushort)c.ReadByte())
-            : Decode(bytes, count, static c => c.ReadUInt16());
+            ? Decode(bytes, count, static row => (ushort)row.ReadByte())
+            : Decode(bytes, count, static row => row.ReadUInt16());
 
-        public XAnimFrameIndexStream Times(XPointerReference p, int count)
+        public XAnimFrameIndexStream Times(XPointerReference pointer, int count)
         {
-            var buffer = Raw(p, checked(Width * count), Width, "XAnimIndices");
+            var buffer = Raw(pointer, checked(Width * count), Width, "XAnimIndices");
             return new() { IsByteEncoded = Width == 1, EncodedByteCount = buffer.Length, FrameIndices = Indices(buffer, count) };
         }
 
@@ -164,90 +171,90 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
 
         public XPointer<T> Pointer<T>(FastFileCursor src) => db.PointerReader.ReadDeferredPointer<T>(src, XPointerResolutionMode.Direct);
 
-        public XAnimDeltaPart? Delta(XPointerReference p)
+        public XAnimDeltaPart? Delta(XPointerReference pointer)
         {
-            if (p.Type == PointerType.Null) return null;
-            var start = Patch(p, 12, 4, "XAnimDeltaPart");
-            var src = new FastFileCursor(db.Blocks.Load(input, 12), start);
-            var t = Pointer<XAnimPartTrans>(src);
-            var xy = Pointer<XAnimDeltaPartQuat2>(src);
-            var q = Pointer<XAnimDeltaPartQuat>(src);
+            if (pointer.Type == PointerType.Null) return null;
+            var start = Patch(pointer, 12, 4, "XAnimDeltaPart");
+            var deltaHeader = new FastFileCursor(db.Blocks.Load(input, 12), start);
+            var translationPointer = Pointer<XAnimPartTrans>(deltaHeader);
+            var pairPointer = Pointer<XAnimDeltaPartQuat2>(deltaHeader);
+            var rotationPointer = Pointer<XAnimDeltaPartQuat>(deltaHeader);
             return new()
             {
-                TransPointer = t, Quat2Pointer = xy, QuatPointer = q,
-                Trans = Translation(t.Untyped), Quat2 = Two(xy.Untyped), Quat = Four(q.Untyped)
+                TransPointer = translationPointer, Quat2Pointer = pairPointer, QuatPointer = rotationPointer,
+                Trans = Translation(translationPointer.Untyped), Quat2 = Two(pairPointer.Untyped), Quat = Four(rotationPointer.Untyped)
             };
         }
 
-        (ushort, byte, byte) Header(XPointerReference p, string label)
+        (ushort, byte, byte) Header(XPointerReference pointer, string label)
         {
-            var location = Patch(p, 4, 4, label);
-            var src = new FastFileCursor(db.Blocks.Load(input, 4), location);
-            return (src.ReadUInt16(), src.ReadByte(), src.ReadByte());
+            var location = Patch(pointer, 4, 4, label);
+            var trackHeader = new FastFileCursor(db.Blocks.Load(input, 4), location);
+            return (trackHeader.ReadUInt16(), trackHeader.ReadByte(), trackHeader.ReadByte());
         }
 
-        XAnimPartTrans? Translation(XPointerReference p)
+        XAnimPartTrans? Translation(XPointerReference pointer)
         {
-            if (p.Type == PointerType.Null) return null;
-            var (size, small, pad) = Header(p, "XAnimPartTrans");
+            if (pointer.Type == PointerType.Null) return null;
+            var (size, small, pad) = Header(pointer, "XAnimPartTrans");
             if (size == 0)
             {
-                var v = Vector(new FastFileCursor(db.Blocks.Load(input, 12)));
-                return new() { SmallTrans = small, Pad3 = pad, Frame0 = new(v.X, v.Y, v.Z) };
+                var origin = Vector(new FastFileCursor(db.Blocks.Load(input, 12)));
+                return new() { SmallTrans = small, Pad3 = pad, Frame0 = new(origin.X, origin.Y, origin.Z) };
             }
 
             int count = size + 1;
-            var src = Inline(28);
-            var (min, range) = (Vector(src), Vector(src));
-            var ptr = Pointer<byte[]>(src);
+            var frameHeader = Inline(28);
+            var (min, range) = (Vector(frameHeader), Vector(frameHeader));
+            var framesPointer = Pointer<byte[]>(frameHeader);
             var times = Dynamic(count);
-            var bytes = Raw(ptr.Untyped, count * (small == 0 ? 6 : 3), small == 0 ? 4 : 1, "XAnimPartTransFrames.Frames");
+            var bytes = Raw(framesPointer.Untyped, count * (small == 0 ? 6 : 3), small == 0 ? 4 : 1, "XAnimPartTransFrames.Frames");
             XAnimTransFramePayload payload = bytes.Length == 0 ? new EmptyXAnimTransFramePayload() :
                 small == 0 ? new LargeXAnimTransFramePayload
                 {
-                    Frames = Decode(bytes, count, static c => new LargeXAnimTransFrame(Signed(c), Signed(c), Signed(c)))
+                    Frames = Decode(bytes, count, static row => new LargeXAnimTransFrame(Signed(row), Signed(row), Signed(row)))
                 } : new SmallXAnimTransFramePayload
                 {
-                    Frames = Decode(bytes, count, static c => new SmallXAnimTransFrame(c.ReadByte(), c.ReadByte(), c.ReadByte()))
+                    Frames = Decode(bytes, count, static row => new SmallXAnimTransFrame(row.ReadByte(), row.ReadByte(), row.ReadByte()))
                 };
             return new()
             {
                 Size = size, SmallTrans = small, Pad3 = pad,
-                Frames = new() { Mins = min, Size = range, FramesPointer = ptr, DynamicFrames = times, FramePayload = payload }
+                Frames = new() { Mins = min, Size = range, FramesPointer = framesPointer, DynamicFrames = times, FramePayload = payload }
             };
         }
 
         (XPointer<T[]>, XAnimDynamicFrames, T[]) Keys<T>(int count, int stride, string field, Func<FastFileCursor,T> read)
         {
-            var ptr = Pointer<T[]>(Inline(4));
+            var framesPointer = Pointer<T[]>(Inline(4));
             var times = Dynamic(count);
-            return (ptr, times, Decode(Raw(ptr.Untyped, count * stride, 4, field), count, read));
+            return (framesPointer, times, Decode(Raw(framesPointer.Untyped, count * stride, 4, field), count, read));
         }
 
-        XAnimDeltaPartQuat2? Two(XPointerReference p)
+        XAnimDeltaPartQuat2? Two(XPointerReference pointer)
         {
-            if (p.Type == PointerType.Null) return null;
-            var (size, a, b) = Header(p, "XAnimDeltaPartQuat2");
-            if (size == 0) return new() { Pad2 = a, Pad3 = b, Frame0 = Pair(new(db.Blocks.Load(input, 4))) };
-            var (ptr, times, values) = Keys(size + 1, 4, "XAnimDeltaPartQuatDataFrames2.Frames", Pair);
+            if (pointer.Type == PointerType.Null) return null;
+            var (size, pad2, pad3) = Header(pointer, "XAnimDeltaPartQuat2");
+            if (size == 0) return new() { Pad2 = pad2, Pad3 = pad3, Frame0 = Pair(new(db.Blocks.Load(input, 4))) };
+            var (framesPointer, times, values) = Keys(size + 1, 4, "XAnimDeltaPartQuatDataFrames2.Frames", Pair);
             return new()
             {
-                Size = size, Pad2 = a, Pad3 = b,
-                Frames = new() { FramesPointer = ptr, FrameCount = values.Length, DynamicFrames = times,
+                Size = size, Pad2 = pad2, Pad3 = pad3,
+                Frames = new() { FramesPointer = framesPointer, FrameCount = values.Length, DynamicFrames = times,
                     DynamicIndexByteCount = times.EncodedByteCount, Frames = values }
             };
         }
 
-        XAnimDeltaPartQuat? Four(XPointerReference p)
+        XAnimDeltaPartQuat? Four(XPointerReference pointer)
         {
-            if (p.Type == PointerType.Null) return null;
-            var (size, a, b) = Header(p, "XAnimDeltaPartQuat");
-            if (size == 0) return new() { Pad2 = a, Pad3 = b, Frame0 = Rotation(new(db.Blocks.Load(input, 8))) };
-            var (ptr, times, values) = Keys(size + 1, 8, "XAnimDeltaPartQuatDataFrames.Frames", Rotation);
+            if (pointer.Type == PointerType.Null) return null;
+            var (size, pad2, pad3) = Header(pointer, "XAnimDeltaPartQuat");
+            if (size == 0) return new() { Pad2 = pad2, Pad3 = pad3, Frame0 = Rotation(new(db.Blocks.Load(input, 8))) };
+            var (framesPointer, times, values) = Keys(size + 1, 8, "XAnimDeltaPartQuatDataFrames.Frames", Rotation);
             return new()
             {
-                Size = size, Pad2 = a, Pad3 = b,
-                Frames = new() { FramesPointer = ptr, FrameCount = values.Length, DynamicFrames = times,
+                Size = size, Pad2 = pad2, Pad3 = pad3,
+                Frames = new() { FramesPointer = framesPointer, FrameCount = values.Length, DynamicFrames = times,
                     DynamicIndexByteCount = times.EncodedByteCount, Frames = values }
             };
         }

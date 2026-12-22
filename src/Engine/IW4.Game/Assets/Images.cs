@@ -51,12 +51,15 @@ public sealed class GfxImageAsset : BaseAsset
     public GfxImageFormat FormatEncoding => new GfxImageFormat(Format);
     public byte LevelCount { get; init; }
     public GfxImageDimension DimensionCount { get; init; }
+    // Preserve the raw cubemap byte even when it falls outside the usual boolean range.
     public byte MultiFaceControl { get; init; }
     public bool IsCubemap => MultiFaceControl is not 0;
+    // The low 24 bits also participate in the native image storage key.
     public uint TextureControl1 { get; init; }
     public GfxImageTextureRemap TextureRemap => new GfxImageTextureRemap(TextureControl1);
     public ushort Width { get; init; }  public ushort Height { get; init; }
     public ushort Depth { get; init; }
+    // Registration can relocate the pixels. Relinking needs the original memory location and offset.
     public GfxImageMemoryLocation MemoryLocation
     {
         get => inMainMemory ? GfxImageMemoryLocation.Main : SerializedMemoryLocation;
@@ -70,6 +73,7 @@ public sealed class GfxImageAsset : BaseAsset
     public MapType MapType { get; init; }
     public TextureSemantic TextureSemantic { get; init; }
     public ImageCategory Category { get; init; }
+    // Only bit 0 controls RSX gamma reads. Round trips must keep the entire byte.
     public byte UseSrgbReads { get; init; }
     public bool UsesSrgbReads => (UseSrgbReads & 1) == 1;
     public uint CardMemory { get; init; }
@@ -77,6 +81,7 @@ public sealed class GfxImageAsset : BaseAsset
     public ushort BaseDepth { get; init; }
     public byte BaseLevelCount { get; init; }
     public GfxImageCached Cached { get; init; }
+    // The word at +0x28 signals pixel presence. Four inline stream records precede the name at +0x4C.
     public XPointerReference PayloadPointer { get; init; }  public IReadOnlyList<GfxImageStreamData> StreamData { get; init; } = [];
     public int? StreamImageIndex { get; init; }
     public IReadOnlyList<DbHeaderImageStreamEntry> StreamEntries { get; init; } = [];

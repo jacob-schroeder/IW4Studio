@@ -18,7 +18,7 @@ public sealed class XAnimNativeExchange
         ArgumentNullException.ThrowIfNull(animation);
         var id = NormalizeOwnedAssetName(animation.Name, "XAnim");
         var content = NativeXAnimCodec.Serialize(animation, id);
-        return new SourceOutput(sourceDirectory).WriteTextBatch([($"xanim_native/{id}.json", w => w.WriteLine(content))]);
+        return new SourceOutput(sourceDirectory).WriteTextBatch([($"xanim_native/{id}.json", writer => writer.WriteLine(content))]);
     }
 }
 
@@ -29,9 +29,10 @@ public sealed class XAnimExchange
         ArgumentNullException.ThrowIfNull(asset);
         var id = NormalizeOwnedAssetName(asset.Name, "XAnim");
         var clip = ConsoleXAnimReader.Read(asset, id);
-        return new SourceOutput(sourceDirectory).WriteBinaryBatch([($"xanim/{id}", s => CompiledXAnimWriter.Write(s, clip))]);
+        return new SourceOutput(sourceDirectory).WriteBinaryBatch([($"xanim/{id}", stream => CompiledXAnimWriter.Write(stream, clip))]);
     }
 
+    // The preview samples bone poses from the decoded streams. Root motion stays in separate delta tracks.
     public XAnimPlaybackClip Decode(XAnimPartsAsset asset)
     {
         ArgumentNullException.ThrowIfNull(asset);

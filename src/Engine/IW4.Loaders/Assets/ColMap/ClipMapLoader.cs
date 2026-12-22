@@ -10,6 +10,7 @@ public sealed class ClipMapLoader
 {
     readonly ClipMapAssetLoader single = new(XAssetType.ColMapSp), multi = new(XAssetType.ColMapMp);
 
+    // ColMapSp and ColMapMp share the serialized loader.
     public ClipMapAsset LoadFromAssetPointer(FastFileCursor cursor, XPointerReference pointer,
         DbLoadExecutionContext context, XAssetType serializedType = XAssetType.ColMapMp)
     {

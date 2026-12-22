@@ -3,6 +3,7 @@ using IW4.Game.Assets.StringTable;
 
 namespace IW4.Formats.SourceFormat.StringTable;
 
+// The OpenAssetTools CSV format treats every record as data. Cell hashes are recomputed on import.
 public sealed class StringTableExchange
 {
     public StringTableAsset ReadCsv(TextReader reader, string? assetName, bool allowEmpty = false)
@@ -65,8 +66,8 @@ public sealed class StringTableExchange
         foreach (var values in rows)
             for (int i = 0; i < width; ++i)
             {
-                var s = i >= values.Count ? "" : values[i];
-                result[pos++] = new() { String = s, Hash = StringTableCell.CalculateHash(s) };
+                var value = i >= values.Count ? "" : values[i];
+                result[pos++] = new() { String = value, Hash = StringTableCell.CalculateHash(value) };
             }
 
         return new() { Name = assetName, RowCount = rows.Count, ColumnCount = width, Cells = result };
@@ -87,7 +88,7 @@ public sealed class StringTableExchange
     public IReadOnlyList<string> Unlink(string sourceDirectory, StringTableAsset asset)
     {
         var path = ValidateTable(asset, false);
-        return new SourceOutput(sourceDirectory).WriteTextBatch([(path, w => Emit(w, asset))]);
+        return new SourceOutput(sourceDirectory).WriteTextBatch([(path, writer => Emit(writer, asset))]);
     }
 
     public void WriteCsv(TextWriter writer, StringTableAsset asset)
@@ -102,11 +103,11 @@ public sealed class StringTableExchange
         ArgumentNullException.ThrowIfNull(asset);
         var path = SourceOutput.NormalizeOwnedAssetName(asset.Name, "StringTable");
         var label = $"StringTable '{path}'";
-        int h = asset.RowCount, w = asset.ColumnCount;
-        if (h < 0 || w < 0) throw new InvalidDataException($"{label} has negative dimensions {h}x{w}.");
+        int rowCount = asset.RowCount, columnCount = asset.ColumnCount;
+        if (rowCount < 0 || columnCount < 0) throw new InvalidDataException($"{label} has negative dimensions {rowCount}x{columnCount}.");
         int count;
         try { count = asset.CellCount; }
-        catch (OverflowException e) { throw new InvalidDataException($"{label} dimensions overflow its cell count.", e); }
+        catch (OverflowException error) { throw new InvalidDataException($"{label} dimensions overflow its cell count.", error); }
         if (count != asset.Cells.Count)
             throw new InvalidDataException($"{label} has {asset.Cells.Count} cells; expected {count}.");
         for (int i = 0; i < count; ++i)
@@ -115,7 +116,7 @@ public sealed class StringTableExchange
             if (cell.String?.Contains('\0') == true)
                 throw new InvalidDataException($"{label} cell {i} contains an embedded null.");
         }
-        if (standalone && (h == 0 ^ w == 0))
+        if (standalone && (rowCount == 0 ^ columnCount == 0))
             throw new InvalidDataException($"{label} has dimensions that CSV cannot represent.");
         return path;
     }
@@ -123,19 +124,19 @@ public sealed class StringTableExchange
     private static void Emit(TextWriter output, StringTableAsset table)
     {
         int pos = 0;
-        for (int r = 0; r < table.RowCount; ++r)
+        for (int row = 0; row < table.RowCount; ++row)
         {
-            for (int c = 0; c < table.ColumnCount; ++c)
+            for (int column = 0; column < table.ColumnCount; ++column)
             {
-                if (c > 0) output.Write(',');
-                var s = table.Cells[pos++].String ?? "";
-                if (s.AsSpan().ContainsAny(",\r\n\""))
+                if (column > 0) output.Write(',');
+                var value = table.Cells[pos++].String ?? "";
+                if (value.AsSpan().ContainsAny(",\r\n\""))
                 {
                     output.Write('"');
-                    output.Write(s.Replace("\"", "\"\""));
+                    output.Write(value.Replace("\"", "\"\""));
                     output.Write('"');
                 }
-                else output.Write(s);
+                else output.Write(value);
             }
             output.WriteLine();
         }

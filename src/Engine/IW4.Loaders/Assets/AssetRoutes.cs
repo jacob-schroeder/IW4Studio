@@ -35,6 +35,7 @@ using Kind = IW4.Game.Zone.XAssetType;
 
 namespace IW4.Loaders.Assets;
 
+// Classify top-level headers here so the row reader and dispatcher agree on pointer handling.
 public static class XAssetTopLevelDispatch
 {
     public static XAssetTopLevelDispatchKind Classify(XAssetType assetType) =>
@@ -43,6 +44,7 @@ public static class XAssetTopLevelDispatch
         XAssetTopLevelDispatchKind.PointerWrapper;
 }
 
+// Native no-op asset types retain their opaque header word without body loading or canonical registration.
 public sealed class XAssetDispatcher
 {
     readonly PhysPresetLoader presets = new();
@@ -83,42 +85,78 @@ public sealed class XAssetDispatcher
 
     internal static Route? Lookup(Kind type) => type switch
     {
-        Kind.PhysPreset => (d,c,p,x) => d.presets.LoadFromAssetPointer(c,p,x),
-        Kind.PhysCollmap => (d,c,p,x) => d.physics.LoadFromAssetPointer(c,p,x),
-        Kind.XAnim => (d,c,p,x) => d.animations.LoadFromAssetPointer(c,p,x),
-        Kind.XModelSurfs => (d,c,p,x) => d.surfaces.LoadFromAssetPointer(c,p,x),
-        Kind.XModel => (d,c,p,x) => d.models.LoadFromAssetPointer(c,p,x),
-        Kind.Material => (d,c,p,x) => d.materials.LoadFromAssetPointer(c,p,x),
-        Kind.PixelShader => (d,c,p,x) => d.shaders.LoadFromAssetPointer(c,p,MaterialShaderKind.Pixel,x),
-        Kind.VertexShader => (d,c,p,x) => d.shaders.LoadFromAssetPointer(c,p,MaterialShaderKind.Vertex,x),
-        Kind.Techset => (d,c,p,x) => d.techniques.LoadFromAssetPointer(c,p,x),
-        Kind.Image => (d,c,p,x) => d.images.LoadFromAssetPointer(c,p,x),
-        Kind.Sound => (d,c,p,x) => d.aliases.LoadFromAssetPointer(c,p,x),
-        Kind.LoadedSound => (d,c,p,x) => d.audio.LoadFromAssetPointer(c,p,x),
-        Kind.SndCurve => (d,c,p,x) => d.curves.LoadFromAssetPointer(c,p,x),
-        Kind.ColMapSp => (d,c,p,x) => d.collision.LoadFromAssetPointer(c,p,x,Kind.ColMapSp),
-        Kind.ColMapMp => (d,c,p,x) => d.collision.LoadFromAssetPointer(c,p,x,Kind.ColMapMp),
-        Kind.ComMap => (d,c,p,x) => d.common.LoadFromAssetPointer(c,p,x),
-        Kind.GameMapMp => (d,c,p,x) => d.multi.LoadFromAssetPointer(c,p,x),
-        Kind.GameMapSp => (d,c,p,x) => d.single.LoadFromAssetPointer(c,p,x),
-        Kind.MapEnts => (d,c,p,x) => d.entities.LoadFromAssetPointer(c,p,x),
-        Kind.AddonMapEnts => (d,c,p,x) => d.addons.LoadFromAssetPointer(c,p,x),
-        Kind.FxMap => (d,c,p,x) => d.worldFx.LoadFromAssetPointer(c,p,x),
-        Kind.GfxMap => (d,c,p,x) => d.world.LoadFromAssetPointer(c,p,x),
-        Kind.LightDef => (d,c,p,x) => d.lights.LoadFromAssetPointer(c,p,x),
-        Kind.Font => (d,c,p,x) => d.fonts.LoadFromAssetPointer(c,p,x),
-        Kind.MenuFile => (d,c,p,x) => d.menus.LoadFromAssetPointer(c,p,x),
-        Kind.Menu => (_,c,p,x) => new MenuDefLoader().LoadFromAssetPointer(c,p,x),
-        Kind.Localize => (d,c,p,x) => d.translations.LoadFromAssetPointer(c,p,x),
-        Kind.Weapon => (d,c,p,x) => d.weapons.LoadFromAssetPointer(c,p,x),
-        Kind.Fx => (d,c,p,x) => d.effects.LoadFromAssetPointer(c,p,x),
-        Kind.ImpactFx => (d,c,p,x) => d.impacts.LoadFromAssetPointer(c,p,x),
-        Kind.RawFile => (d,c,p,x) => d.files.LoadFromAssetPointer(c,p,x),
-        Kind.StringTable => (d,c,p,x) => d.tables.LoadFromAssetPointer(c,p,x),
-        Kind.LeaderboardDef => (d,c,p,x) => d.leaderboards.LoadFromAssetPointer(c,p,x),
-        Kind.StructuredDataDef => (d,c,p,x) => d.schemas.LoadFromAssetPointer(c,p,x),
-        Kind.Tracer => (d,c,p,x) => d.tracers.LoadFromAssetPointer(c,p,x),
-        Kind.Vehicle => (d,c,p,x) => d.vehicles.LoadFromAssetPointer(c,p,x),
+        Kind.PhysPreset => (dispatcher, cursor, pointer, context) =>
+            dispatcher.presets.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.PhysCollmap => (dispatcher, cursor, pointer, context) =>
+            dispatcher.physics.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.XAnim => (dispatcher, cursor, pointer, context) =>
+            dispatcher.animations.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.XModelSurfs => (dispatcher, cursor, pointer, context) =>
+            dispatcher.surfaces.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.XModel => (dispatcher, cursor, pointer, context) =>
+            dispatcher.models.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Material => (dispatcher, cursor, pointer, context) =>
+            dispatcher.materials.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.PixelShader => (dispatcher, cursor, pointer, context) =>
+            dispatcher.shaders.LoadFromAssetPointer(cursor, pointer, MaterialShaderKind.Pixel, context),
+        Kind.VertexShader => (dispatcher, cursor, pointer, context) =>
+            dispatcher.shaders.LoadFromAssetPointer(cursor, pointer, MaterialShaderKind.Vertex, context),
+        Kind.Techset => (dispatcher, cursor, pointer, context) =>
+            dispatcher.techniques.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Image => (dispatcher, cursor, pointer, context) =>
+            dispatcher.images.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Sound => (dispatcher, cursor, pointer, context) =>
+            dispatcher.aliases.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.LoadedSound => (dispatcher, cursor, pointer, context) =>
+            dispatcher.audio.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.SndCurve => (dispatcher, cursor, pointer, context) =>
+            dispatcher.curves.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.ColMapSp => (dispatcher, cursor, pointer, context) =>
+            dispatcher.collision.LoadFromAssetPointer(cursor, pointer, context, Kind.ColMapSp),
+        Kind.ColMapMp => (dispatcher, cursor, pointer, context) =>
+            dispatcher.collision.LoadFromAssetPointer(cursor, pointer, context, Kind.ColMapMp),
+        Kind.ComMap => (dispatcher, cursor, pointer, context) =>
+            dispatcher.common.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.GameMapMp => (dispatcher, cursor, pointer, context) =>
+            dispatcher.multi.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.GameMapSp => (dispatcher, cursor, pointer, context) =>
+            dispatcher.single.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.MapEnts => (dispatcher, cursor, pointer, context) =>
+            dispatcher.entities.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.AddonMapEnts => (dispatcher, cursor, pointer, context) =>
+            dispatcher.addons.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.FxMap => (dispatcher, cursor, pointer, context) =>
+            dispatcher.worldFx.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.GfxMap => (dispatcher, cursor, pointer, context) =>
+            dispatcher.world.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.LightDef => (dispatcher, cursor, pointer, context) =>
+            dispatcher.lights.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Font => (dispatcher, cursor, pointer, context) =>
+            dispatcher.fonts.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.MenuFile => (dispatcher, cursor, pointer, context) =>
+            dispatcher.menus.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Menu => (_, cursor, pointer, context) =>
+            new MenuDefLoader().LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Localize => (dispatcher, cursor, pointer, context) =>
+            dispatcher.translations.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Weapon => (dispatcher, cursor, pointer, context) =>
+            dispatcher.weapons.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Fx => (dispatcher, cursor, pointer, context) =>
+            dispatcher.effects.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.ImpactFx => (dispatcher, cursor, pointer, context) =>
+            dispatcher.impacts.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.RawFile => (dispatcher, cursor, pointer, context) =>
+            dispatcher.files.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.StringTable => (dispatcher, cursor, pointer, context) =>
+            dispatcher.tables.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.LeaderboardDef => (dispatcher, cursor, pointer, context) =>
+            dispatcher.leaderboards.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.StructuredDataDef => (dispatcher, cursor, pointer, context) =>
+            dispatcher.schemas.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Tracer => (dispatcher, cursor, pointer, context) =>
+            dispatcher.tracers.LoadFromAssetPointer(cursor, pointer, context),
+        Kind.Vehicle => (dispatcher, cursor, pointer, context) =>
+            dispatcher.vehicles.LoadFromAssetPointer(cursor, pointer, context),
         _ => null
     };
 

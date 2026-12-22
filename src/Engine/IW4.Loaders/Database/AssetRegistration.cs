@@ -29,6 +29,7 @@ public partial class DbLoadExecutionContext
     static InvalidDataException MissingStaging(string kind) =>
         new($"{kind} has no staging block address for DB_AddXAsset canonicalization.");
 
+    // Use the common canonical path only when the native pool copy equals the serialized root.
     public TAsset DB_AddXAsset<TAsset>(XAssetType serializedType, string? name, TAsset asset,
         ProviderRegistrationOccurrence providerRegistration) where TAsset : BaseAsset
     {
@@ -100,6 +101,7 @@ public partial class DbLoadExecutionContext
         Root(tracer, XAssetType.Tracer, TracerDefAsset.SerializedSize, providerRegistration, "TracerDef");
     public TracerDefAsset? ResolveTracerDef(XPointerReference pointer) => Lookup<TracerDefAsset>(pointer, XAssetType.Tracer);
 
+    // Serialized ColMapSp and ColMapMp both canonicalize as ColMapMp after marking the staged root in use.
     public ClipMapAsset DB_AddXAsset(XAssetType serializedType, ClipMapAsset clipMap,
         ProviderRegistrationOccurrence providerRegistration)
     {
@@ -129,6 +131,8 @@ public partial class DbLoadExecutionContext
 
     public WeaponAsset? ResolveWeapon(XPointerReference pointer) => Lookup<WeaponAsset>(pointer, XAssetType.Weapon);
 
+    // WeaponVariantDef has a 0x74-byte serialized body and a 0x684-byte native pool copy from the
+    // TEMP scratch window.
     public WeaponAsset DB_AddXAsset(WeaponAsset weapon, ProviderRegistrationOccurrence providerRegistration)
     {
         var address = Staging(weapon, "Weapon");

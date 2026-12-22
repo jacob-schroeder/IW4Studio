@@ -4,6 +4,7 @@ using IW4.Game.Zone;
 
 namespace IW4.Linker.Plans;
 
+// A TEMP address can be reused. Identify each allocation by its capture event.
 public readonly record struct CaptureOccurrence(long Value)
 {
     internal static CaptureOccurrence Create(long value)
@@ -89,12 +90,15 @@ public sealed record AssetProviderReference(AssetProviderSymbol Symbol, int Adde
 public enum SerializedByteOrder { BigEndian }
 public enum SerializedPointerForm { Null, Inline, Insert, PackedDirect, PackedAlias }
 
+// The source allocation lifetime may differ from the ambient TEMP lifetime
+// when a parent pointer is patched while a nested TEMP body is active.
 public sealed record PointerRelocation(CaptureOccurrence Occurrence, int TapeOffset, int Width,
     SerializedByteOrder ByteOrder, int CapturedRaw, SerializedPointerForm Form,
     XPointerResolutionMode ResolutionMode, AllocationReference? Source, long AmbientTempEpoch,
     long? SourceAllocationTempEpoch, long? TargetTempEpoch, SymbolReference? Target,
     AliasCellReference? PublicationCell);
 
+// Frozen object graph with symbolic allocation and provider identities.
 public sealed class ZoneObjectFile
 {
     public ReadOnlyMemory<byte> DecodedTape { get; }

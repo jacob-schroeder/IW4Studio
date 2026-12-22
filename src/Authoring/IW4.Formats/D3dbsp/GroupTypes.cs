@@ -5,6 +5,7 @@ namespace IW4.Formats.D3dbsp;
 public static class D3dbspAssetTypeFacts
 {
     private const string Extension = ".d3dbsp";
+    // One multiplayer D3DBSP (version 22) supplies this whole group. Each asset uses the same owned .d3dbsp name.
     public static IReadOnlyList<XAssetType> MultiplayerTypes { get; } = Array.AsReadOnly<XAssetType>(
         [XAssetType.ColMapMp, XAssetType.ComMap, XAssetType.GameMapMp,
          XAssetType.MapEnts, XAssetType.FxMap, XAssetType.GfxMap]);

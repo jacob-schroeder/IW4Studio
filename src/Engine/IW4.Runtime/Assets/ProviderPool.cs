@@ -7,6 +7,8 @@ using static IW4.Runtime.Assets.XAssetStableIdentity;
 
 namespace IW4.Runtime.Assets;
 
+// Lookup identity keeps the canonical family and normalized name while callers retain the original
+// spelling separately.
 public readonly record struct XAssetStableIdentity
 {
     public XAssetType SerializedType { get; }
@@ -50,6 +52,8 @@ public sealed record XAssetProviderContribution(XAssetProviderId Id, DbZoneHandl
     XAssetType AssetType, string Name, BaseAsset Asset, XBlockAddress StagingAddress, byte[] HeaderBytes,
     byte[] NativePoolCopyBytes, int NativePoolCopyCapturedLength, bool IsReferencePlaceholder, IXAssetSourceMemory? SourceBlocks);
 
+// NativePoolCopyBytes spans the full native copy. Only the first NativePoolCopyCapturedLength
+// bytes came from staging memory.
 public sealed record XAssetPoolEntry(XAssetPoolAddress Address, XAssetType AssetType, string Name, BaseAsset Asset,
     XBlockAddress StagingAddress, byte[] HeaderBytes, bool IsReferencePlaceholder = false, IXAssetSourceMemory? SourceBlocks = null)
 {
@@ -57,6 +61,7 @@ public sealed record XAssetPoolEntry(XAssetPoolAddress Address, XAssetType Asset
     public int NativePoolCopyCapturedLength { get; init; } = HeaderBytes.Length;
 }
 
+// A canonical identity keeps one stable slot and an ordered chain of zone-owned providers.
 public sealed class XAssetSlot
 {
     readonly List<Provider> chain;
@@ -86,10 +91,10 @@ public sealed class XAssetSlot
     internal static Provider? Choose(IEnumerable<Provider> candidates)
     {
         Provider? first = null;
-        foreach (var p in candidates)
+        foreach (var provider in candidates)
         {
-            if (!p.IsReferencePlaceholder) return p;
-            first ??= p;
+            if (!provider.IsReferencePlaceholder) return provider;
+            first ??= provider;
         }
         return first;
     }
@@ -109,9 +114,9 @@ public sealed class XAssetSlot
     internal IReadOnlyList<Provider> RemoveProviders(DbZoneHandle owner)
     {
         if (owner.IsNone) throw new ArgumentOutOfRangeException(nameof(owner));
-        var retired = chain.FindAll(p => p.Owner == owner);
+        var retired = chain.FindAll(provider => provider.Owner == owner);
         if (retired.Count == 0) return [];
-        chain.RemoveAll(p => p.Owner == owner);
+        chain.RemoveAll(provider => provider.Owner == owner);
         return retired.AsReadOnly();
     }
 
@@ -130,6 +135,7 @@ public sealed class XAssetSlot
     }
 }
 
+// The process-wide pool retains stable slot addresses while providers can be replaced or retired.
 public sealed partial class XAssetPool
 {
     Dictionary<(XAssetType, string), XAssetSlot> names = new(new XAssetIdentityComparer());
@@ -138,9 +144,10 @@ public sealed partial class XAssetPool
     int ordinal;
     long nextId = 1, sequence = 1, revision;
 
+    // Captured frames use this revision to detect canonical provider replacement.
     public long Revision => revision;
-    IEnumerable<XAssetSlot> Ordered => pointers.Values.OrderBy(s => s.Address.Slot);
-    public IReadOnlyCollection<XAssetPoolEntry> Entries => Array.AsReadOnly(Ordered.Select(s => s.ToActiveEntry()).ToArray());
+    IEnumerable<XAssetSlot> Ordered => pointers.Values.OrderBy(slot => slot.Address.Slot);
+    public IReadOnlyCollection<XAssetPoolEntry> Entries => Array.AsReadOnly(Ordered.Select(slot => slot.ToActiveEntry()).ToArray());
     public IReadOnlyCollection<XAssetSlot> Slots => Array.AsReadOnly(Ordered.ToArray());
 
     public static bool IsReferenceName(string name) => XAssetStableIdentity.IsReferenceName(name);
@@ -213,7 +220,7 @@ public sealed partial class XAssetPool
 
     internal Provider GetProvider(XAssetPoolAddress address, XAssetProviderId providerId) =>
         TryGetSlot(address, out var slot)
-            ? slot!.Providers.SingleOrDefault(p => p.Id == providerId) ??
+            ? slot!.Providers.SingleOrDefault(provider => provider.Id == providerId) ??
                 throw new InvalidDataException($"XAsset pool slot {address} has no provider {providerId}.")
             : throw new InvalidDataException($"XAsset pool address {address} has no registered slot.");
 
@@ -239,7 +246,7 @@ public sealed partial class XAssetPool
 
     public bool TryResolve<TAsset>(XAssetHandle<TAsset> handle, out TAsset? asset) where TAsset : BaseAsset
     {
-        asset = !handle.IsNone && TryGetSlot(handle.Address, out var s) ? s!.CanonicalAsset as TAsset : null;
+        asset = !handle.IsNone && TryGetSlot(handle.Address, out var slot) ? slot!.CanonicalAsset as TAsset : null;
         return asset is not null;
     }
 
@@ -257,7 +264,7 @@ public sealed partial class XAssetPool
     public XAssetHandle<TAsset> CreateHandle<TAsset>(TAsset asset) where TAsset : BaseAsset
     {
         var address = AddressOf(asset);
-        if (Lookup(address.RawValue, address.AssetType)?.Providers.Any(p => ReferenceEquals(asset, p.Asset)) != true)
+        if (Lookup(address.RawValue, address.AssetType)?.Providers.Any(provider => ReferenceEquals(asset, provider.Asset)) != true)
             throw new InvalidOperationException($"{typeof(TAsset).Name} points at {address}, but is not a provider of that canonical slot.");
         return new(address);
     }

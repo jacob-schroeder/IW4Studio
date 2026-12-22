@@ -8,6 +8,7 @@ namespace IW4.Linker.Plans;
 internal readonly record struct AssetDependency(AssetKey Key, XAssetType SerializedType,
     string FieldPath, string? ExternalSerializedName = null);
 
+// One frozen storage graph is the source of native layout and traversal order.
 internal abstract class AssetLinkPlan
 {
     internal abstract LinkStorageSymbol Root { get; }
@@ -58,12 +59,14 @@ internal abstract class AssetLinkPlan
     private static AssetKey ParseName(XAssetType type, string name, string field, string kind)
     {
         try { return AssetKey.FromWireName(CanonicalAssetFamily.FromSerializedType(type), name); }
-        catch (ArgumentException e)
+        catch (ArgumentException error)
         {
-            throw new InvalidDataException($"{field} has invalid {kind} name '{name}'.", e);
+            throw new InvalidDataException($"{field} has invalid {kind} name '{name}'.", error);
         }
     }
 
+    // A name-bearing field emits its XString even when it also identifies a
+    // dependency. That dependency does not own a pointer relocation.
     protected static IEnumerable<LinkOperation> IndirectXStringOperations(LinkStorageSymbol owner,
         int pointerOffset, LinkStorageSymbol? textStorage, string? assetName, XAssetType serializedType,
         string fieldPath)
@@ -79,10 +82,10 @@ internal abstract class AssetLinkPlan
     {
         XAssetType actual;
         try { actual = asset.SerializedAssetType; }
-        catch (InvalidOperationException e) { throw new InvalidDataException($"{path} has an invalid provider type.", e); }
+        catch (InvalidOperationException error) { throw new InvalidDataException($"{path} has an invalid provider type.", error); }
         if (actual != type) throw new InvalidDataException($"{path} resolves {actual}, expected {type}.");
         try { return AssetKey.FromDefinition(asset); }
-        catch (ArgumentException e) { throw new InvalidDataException($"{path} has an invalid provider identity.", e); }
+        catch (ArgumentException error) { throw new InvalidDataException($"{path} has an invalid provider identity.", error); }
     }
 
     protected static AssetDependency? FreezeProviderDependency(XPointerReference retainedPointer,
@@ -137,19 +140,19 @@ internal abstract class AssetLinkPlan
                 cancellationToken.ThrowIfCancellationRequested();
                 switch (op)
                 {
-                    case ProviderLinkOperation p: visitProviderDependency(p.Dependency); break;
-                    case ScriptStringLinkOperation s: visitScriptString(s); break;
-                    case DependencyOnlyLinkOperation d: visitDependencyOnly(d.Dependency); break;
-                    case MaterializeStorageLinkOperation m: Walk(m.Storage); break;
-                    case XStringLinkOperation x: Walk(x.Target.Storage); break;
-                    case PresenceStorageLinkOperation u: Walk(u.Target.Storage); break;
+                    case ProviderLinkOperation provider: visitProviderDependency(provider.Dependency); break;
+                    case ScriptStringLinkOperation scriptString: visitScriptString(scriptString); break;
+                    case DependencyOnlyLinkOperation dependency: visitDependencyOnly(dependency.Dependency); break;
+                    case MaterializeStorageLinkOperation materialize: Walk(materialize.Storage); break;
+                    case XStringLinkOperation xstring: Walk(xstring.Target.Storage); break;
+                    case PresenceStorageLinkOperation presence: Walk(presence.Target.Storage); break;
                     case DirectStorageLinkOperation direct:
                         Walk(direct.Target.Storage);
                         if (direct.StandaloneValue != null) Walk(direct.StandaloneValue);
                         break;
-                    case AliasCellStorageLinkOperation a:
-                        Walk(a.AliasCell.Target.Storage);
-                        if (a.FirstPublicationMaterialization != null) Walk(a.FirstPublicationMaterialization);
+                    case AliasCellStorageLinkOperation alias:
+                        Walk(alias.AliasCell.Target.Storage);
+                        if (alias.FirstPublicationMaterialization != null) Walk(alias.FirstPublicationMaterialization);
                         break;
                 }
             }

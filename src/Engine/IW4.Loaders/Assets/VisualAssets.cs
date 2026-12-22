@@ -32,20 +32,20 @@ namespace IW4.Loaders.Assets.Image
             var root = OpenRoot(cursor, rootAddress, context);
             byte format = root.ReadByte(), levels = root.ReadByte(), dimensions = root.ReadByte(), faces = root.ReadByte();
             uint control = root.ReadUInt32();
-            ushort w = root.ReadUInt16(), h = root.ReadUInt16(), d = root.ReadUInt16();
+            ushort width = root.ReadUInt16(), height = root.ReadUInt16(), depth = root.ReadUInt16();
             byte memory = root.ReadByte(), lod = root.ReadByte();
             uint pitch = root.ReadUInt32(), offset = root.ReadUInt32();
             var map = (MapType)root.ReadByte();
             var semantic = (TextureSemantic)root.ReadByte();
             byte category = root.ReadByte(), srgb = root.ReadByte();
             uint card = root.ReadUInt32();
-            ushort bw = root.ReadUInt16(), bh = root.ReadUInt16(), bd = root.ReadUInt16();
+            ushort baseWidth = root.ReadUInt16(), baseHeight = root.ReadUInt16(), baseDepth = root.ReadUInt16();
             byte baseLevels = root.ReadByte(), cache = root.ReadByte();
             var pixels = context.PointerReader.ReadCell(root, XPointerResolutionMode.Direct);
 
             var parts = new GfxImageStreamData[GfxImageStreamData.EntryCount];
-            for (int n = 0; n < parts.Length; ++n)
-                parts[n] = new(root.ReadUInt16(), root.ReadUInt16(), root.ReadUInt32());
+            for (int partIndex = 0; partIndex < parts.Length; ++partIndex)
+                parts[partIndex] = new(root.ReadUInt16(), root.ReadUInt16(), root.ReadUInt32());
             var sizes = GfxImageStreamData.ValidateProfileAndComputePartByteCounts(parts);
             var index = context.AllocateGfxImageStreamIndex(sizes.Any(size => size != 0));
             var streams = context.GetGfxImageStreamEntries(index);
@@ -55,11 +55,12 @@ namespace IW4.Loaders.Assets.Image
             using var data = new AssetBlock(context);
             var name = context.PointerReader.LoadXString(cursor, key);
             byte[] bytes = [];
-            // The pixel word signals presence even when it resembles a packed offset.
+            // GfxImage +0x28 is a presence field. Every nonzero value owns pixel bytes, even
+            // if it resembles a packed pointer.
             if (pixels.Raw != 0)
             {
                 int size = GfxImagePixelLayout.ComputePayloadByteCount(new GfxImageFormat(format), levels,
-                    faces != 0, new GfxImageTextureRemap(control), w, h, d);
+                    faces != 0, new GfxImageTextureRemap(control), width, height, depth);
                 var cell = pixels.CellAddress ?? throw new InvalidDataException(
                     $"GfxImage payload pointer 0x{pixels.Raw:X8} has no destination cell address.");
                 using var storage = new AssetBlock(context,
@@ -73,11 +74,11 @@ namespace IW4.Loaders.Assets.Image
             {
                 RuntimeAddress = rootAddress, Offset = start, NamePointer = key, Name = name,
                 Format = format, LevelCount = levels, DimensionCount = (GfxImageDimension)dimensions,
-                MultiFaceControl = faces, TextureControl1 = control, Width = w, Height = h, Depth = d,
+                MultiFaceControl = faces, TextureControl1 = control, Width = width, Height = height, Depth = depth,
                 MemoryLocation = (GfxImageMemoryLocation)memory, MinLodControl = lod,
                 RenderTargetPitch = pitch, PixelsOffset = offset, MapType = map, TextureSemantic = semantic,
                 Category = (ImageCategory)category, UseSrgbReads = srgb, CardMemory = card,
-                BaseWidth = bw, BaseHeight = bh, BaseDepth = bd, BaseLevelCount = baseLevels,
+                BaseWidth = baseWidth, BaseHeight = baseHeight, BaseDepth = baseDepth, BaseLevelCount = baseLevels,
                 Cached = (GfxImageCached)cache, PayloadPointer = pixels, PayloadBytes = bytes,
                 PayloadByteCount = bytes.Length, StreamData = parts, StreamImageIndex = index, StreamEntries = streams
             };
@@ -142,21 +143,21 @@ namespace IW4.Loaders.Assets.Font
             };
         }
 
-        static FontGlyph[] DecodeGlyphs(FastFileCursor source, DbLoadExecutionContext db, XPointerReference p, int count)
+        static FontGlyph[] DecodeGlyphs(FastFileCursor source, DbLoadExecutionContext db, XPointerReference pointer, int count)
         {
             if (count < 0) throw new InvalidDataException($"Invalid negative Font glyph count {count}.");
             int stride = FontAsset.GlyphSerializedSize;
             int size = checked(stride * count);
-            if (p.Type == PointerType.Offset)
-                db.PointerReader.ValidateOffsetPointerRange<FontGlyph[]>(p, size, "FontGlyph[]");
-            if (p.Type is not (PointerType.Inline or PointerType.Insert)) return [];
-            var buffer = AssetData.InlineBytes(db, source, p, size, 4, out var address);
+            if (pointer.Type == PointerType.Offset)
+                db.PointerReader.ValidateOffsetPointerRange<FontGlyph[]>(pointer, size, "FontGlyph[]");
+            if (pointer.Type is not (PointerType.Inline or PointerType.Insert)) return [];
+            var buffer = AssetData.InlineBytes(db, source, pointer, size, 4, out var address);
             var row = new FastFileCursor(buffer, address);
             var result = new FontGlyph[count];
-            for (int n = 0; n < count; ++n)
+            for (int index = 0; index < count; ++index)
             {
                 int at = row.Offset;
-                result[n] = new(row.ReadUInt16(), unchecked((sbyte)row.ReadByte()), unchecked((sbyte)row.ReadByte()),
+                result[index] = new(row.ReadUInt16(), unchecked((sbyte)row.ReadByte()), unchecked((sbyte)row.ReadByte()),
                     row.ReadByte(), row.ReadByte(), row.ReadByte(), row.ReadByte(),
                     row.ReadSingle(), row.ReadSingle(), row.ReadSingle(), row.ReadSingle());
                 AssetData.Check("FontGlyph", row.Offset - at, stride);
@@ -168,6 +169,7 @@ namespace IW4.Loaders.Assets.Font
 
 namespace IW4.Loaders.Assets.Tracer
 {
+    // Top-level tracers and nested WeaponDef.tracer references use the same canonical type 0x27.
     public sealed class TracerDefLoader() : XAssetLoader<TracerDefAsset>(XAssetType.Tracer, TracerDefAsset.SerializedSize, "TracerDef")
     {
         readonly MaterialLoader materials = new();
@@ -186,8 +188,8 @@ namespace IW4.Loaders.Assets.Tracer
             float speed = root.ReadSingle(), length = root.ReadSingle(), width = root.ReadSingle();
             float radius = root.ReadSingle(), step = root.ReadSingle();
             var palette = new TracerColor[TracerDefAsset.ColorCount];
-            for (int n = 0; n < palette.Length; ++n)
-                palette[n] = new(root.ReadSingle(), root.ReadSingle(), root.ReadSingle(), root.ReadSingle());
+            for (int index = 0; index < palette.Length; ++index)
+                palette[index] = new(root.ReadSingle(), root.ReadSingle(), root.ReadSingle(), root.ReadSingle());
             CheckRoot(root);
             using var data = new AssetBlock(context);
             return new()

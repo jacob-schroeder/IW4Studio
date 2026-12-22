@@ -47,6 +47,7 @@ namespace IW4.Game.Assets.Weapon
 
     public sealed class WeaponAsset : BaseAsset
     {
+        // NativePoolCopySize is the DB_AddXAsset copy window. Only the 0x74-byte variant root is serialized here.
         public const int SerializedSize = WeaponVariantDef.SerializedSize, NativePoolCopySize = 1668;
         public override XAssetType SerializedAssetType => XAssetType.Weapon;
         public WeaponVariantDef Variant { get; init; } = new();

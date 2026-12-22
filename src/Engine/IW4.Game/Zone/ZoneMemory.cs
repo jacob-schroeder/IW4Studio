@@ -7,6 +7,7 @@ public readonly record struct XZoneInfo(string? Name, XZoneFlags AllocFlags, XZo
     public const int Ps3NativeSize = 12;
 }
 
+// PS3 XZone has a 0x8C stride. The word at +0x48 precedes flags, allocator type and memory at +0x54.
 public sealed class XZone(DbFile file, uint unknown48, XZoneFlags flags, int allocType, XZoneMemory memory)
 {
     public const int Ps3NativeSize = 140, MemoryOffset = 84;
@@ -18,6 +19,7 @@ public sealed class XZone(DbFile file, uint unknown48, XZoneFlags flags, int all
     public XZoneMemory Memory { get; } = memory ?? throw new ArgumentNullException(nameof(memory));
 }
 
+// The decoded PS3 header is 0x24 bytes. Two size words precede the seven block sizes in stream order.
 public sealed class XFile(uint size, uint externalSize, IEnumerable<uint> blockSizes)
 {
     public const int SerializedSize = 36, BlockCount = (int)XFileBlockType.COUNT;
@@ -58,6 +60,7 @@ public sealed class XZoneMemory
         }
     }
 
+    // Retire registry entries, runtime state and script-string owners before releasing the backing blocks.
     public void Release()
     {
         if (!IsReleased)

@@ -7,6 +7,8 @@ using Resolver = System.Action<IW4.Linker.Plans.AssetDependency, IW4.Game.Zone.X
 
 namespace IW4.Linker.Plans;
 
+// Writes one source tape while advancing seven independent native destination
+// cursors. TEMP scope exit rewinds its destination cursor.
 internal sealed class ZoneEmissionWriter
 {
     private const int Temp = (int)Block.TEMP;
@@ -54,24 +56,24 @@ internal sealed class ZoneEmissionWriter
         if (!BitOperations.IsPow2(alignment)) throw new ArgumentOutOfRangeException(nameof(alignment));
     }
 
-    private static int Round(int n, int step) => checked((int)((n + (long)step - 1) & -(long)step));
+    private static int Round(int value, int step) => checked((int)((value + (long)step - 1) & -(long)step));
 
     public XBlockAddress Allocate(Block block, int byteCount, int alignment)
     {
-        int k = (int)block;
-        if (k < 0 || k >= cursors.Length) throw new ArgumentOutOfRangeException(nameof(block));
+        int blockIndex = (int)block;
+        if (blockIndex < 0 || blockIndex >= cursors.Length) throw new ArgumentOutOfRangeException(nameof(block));
         if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
         Validate(alignment);
-        if (k == Temp && marks.Count == 0)
+        if (blockIndex == Temp && marks.Count == 0)
             throw new InvalidOperationException("TEMP allocations require an active lifetime scope.");
 
         const int limit = (1 << 28) - 1;
-        int start = Round(cursors[k], alignment);
+        int start = Round(cursors[blockIndex], alignment);
         int next = checked(start + byteCount);
         if (start >= limit || next > limit)
             throw new OverflowException($"{block} allocation exceeds the packed-pointer block range.");
-        extents[k] = Math.Max((uint)next, extents[k]);
-        cursors[k] = next;
+        extents[blockIndex] = Math.Max((uint)next, extents[blockIndex]);
+        cursors[blockIndex] = next;
         return new(block, start);
     }
 
@@ -163,18 +165,18 @@ internal sealed class LinkStorageEmissionState
         finally { PopTempScope(); }
     }
 
-    private static XBlockAddress Shift(XBlockAddress start, int n) =>
-        new(start.BlockType, checked(start.Offset + n));
+    private static XBlockAddress Shift(XBlockAddress start, int distance) =>
+        new(start.BlockType, checked(start.Offset + distance));
 
     private (XBlockAddress Address, int Position) Locate(LinkStorageCell source, int size = 4)
     {
         if (!bodies.TryGetValue(source.Owner, out var body))
             throw new InvalidDataException("A relocation source storage has not been materialized.");
         int baseOffset = body.Tape ?? throw new InvalidDataException("A source-free allocation cannot own a serialized relocation cell.");
-        int n = source.Offset;
-        if (n < 0 || size > source.Owner.Definition.ByteLength - n)
+        int sourceOffset = source.Offset;
+        if (sourceOffset < 0 || size > source.Owner.Definition.ByteLength - sourceOffset)
             throw new InvalidDataException("A relocation cell lies outside its source storage.");
-        return (Shift(body.Start, n), checked(baseOffset + n));
+        return (Shift(body.Start, sourceOffset), checked(baseOffset + sourceOffset));
     }
 
     private XBlockAddress Place(LinkStorageSymbol symbol, Resolver? resolve, int? alignment = null)
@@ -205,38 +207,38 @@ internal sealed class LinkStorageEmissionState
             {
                 case DependencyOnlyLinkOperation:
                     break;
-                case MaterializeStorageLinkOperation m:
-                    if (bodies.ContainsKey(m.Storage))
-                        throw new InvalidDataException($"{m.FieldPath} selected a second physical materialization.");
-                    Place(m.Storage, resolve);
+                case MaterializeStorageLinkOperation materialize:
+                    if (bodies.ContainsKey(materialize.Storage))
+                        throw new InvalidDataException($"{materialize.FieldPath} selected a second physical materialization.");
+                    Place(materialize.Storage, resolve);
                     break;
-                case ScriptStringLinkOperation s:
-                    int slot = Locate(s.Cell, 2).Position;
-                    if (!strings.TryGetValue(new(s.Text), out var id))
-                        throw new InvalidDataException($"{s.FieldPath} value is absent from the rebuilt script-string table.");
+                case ScriptStringLinkOperation scriptString:
+                    int slot = Locate(scriptString.Cell, 2).Position;
+                    if (!strings.TryGetValue(new(scriptString.Text), out var id))
+                        throw new InvalidDataException($"{scriptString.FieldPath} value is absent from the rebuilt script-string table.");
                     Output.PatchUInt16(slot, id);
                     break;
-                case ProviderLinkOperation p:
-                    if (resolve == null) throw new InvalidDataException($"{p.Dependency.FieldPath} has no provider resolver.");
-                    var (address, offset) = Locate(p.Cell);
-                    resolve(p.Dependency, address, offset);
+                case ProviderLinkOperation provider:
+                    if (resolve == null) throw new InvalidDataException($"{provider.Dependency.FieldPath} has no provider resolver.");
+                    var (address, offset) = Locate(provider.Cell);
+                    resolve(provider.Dependency, address, offset);
                     break;
-                case AliasCellStorageLinkOperation a:
-                    BindAlias(a, resolve);
+                case AliasCellStorageLinkOperation alias:
+                    BindAlias(alias, resolve);
                     break;
-                case PresenceStorageLinkOperation u:
-                    Point(u.Cell, u.Target, u.FieldPath, true, true);
+                case PresenceStorageLinkOperation presence:
+                    Point(presence.Cell, presence.Target, presence.FieldPath, true, true);
                     break;
-                case XStringLinkOperation x:
-                    Point(x.Cell, x.Target, x.FieldPath, x.CanMaterializeRoot);
+                case XStringLinkOperation xstring:
+                    Point(xstring.Cell, xstring.Target, xstring.FieldPath, xstring.CanMaterializeRoot);
                     break;
-                case DirectStorageLinkOperation d:
-                    bool fallback = d.StandaloneValue != null && !bodies.ContainsKey(d.Target.Storage);
-                    var view = fallback ? LinkStorageView.Whole(d.StandaloneValue!) : d.Target;
-                    var actual = Point(d.Cell, view, d.FieldPath, fallback || d.CanMaterializeRoot);
-                    int required = d.RequiredAddressAlignment;
+                case DirectStorageLinkOperation direct:
+                    bool fallback = direct.StandaloneValue != null && !bodies.ContainsKey(direct.Target.Storage);
+                    var view = fallback ? LinkStorageView.Whole(direct.StandaloneValue!) : direct.Target;
+                    var actual = Point(direct.Cell, view, direct.FieldPath, fallback || direct.CanMaterializeRoot);
+                    int required = direct.RequiredAddressAlignment;
                     if (required > 1 && actual.Offset % required != 0)
-                        throw new InvalidDataException($"{d.FieldPath} at {actual} requires {required}-byte alignment. Reorder preceding assets to align the payload.");
+                        throw new InvalidDataException($"{direct.FieldPath} at {actual} requires {required}-byte alignment. Reorder preceding assets to align the payload.");
                     break;
                 default:
                     throw new InvalidDataException($"Unsupported link operation {step.GetType().Name}.");

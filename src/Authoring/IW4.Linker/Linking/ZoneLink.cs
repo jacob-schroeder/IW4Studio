@@ -9,6 +9,7 @@ namespace IW4.Linker.Linking;
 
 public sealed record ZoneScriptStringRow(int Index, string? Text, int AssetUseCount);
 
+// Linking returns a complete decoded zone or errors without a partial result.
 public sealed class ZoneLinkResult
 {
     public bool Succeeded { get; }
@@ -25,9 +26,9 @@ public sealed class ZoneLinkResult
         Succeeded = bytes != null;
         DecodedBytes = bytes != null ? new ReadOnlyMemory<byte>(bytes) : null;
         (XFile, LanguageMask, SelectedLanguageMask) = (file, languages, selected);
-        ImageStreamLanguageTables = Array.AsReadOnly(imageStreamLanguageTables.Select(t => t == null
+        ImageStreamLanguageTables = Array.AsReadOnly(imageStreamLanguageTables.Select(table => table == null
             ? throw new ArgumentException("Image-stream language tables cannot contain null.", nameof(imageStreamLanguageTables))
-            : new DbHeaderImageStreamLanguageTable(t.SerializedIndex, t.LanguageMask, t.ImageStreamEntries)).ToArray());
+            : new DbHeaderImageStreamLanguageTable(table.SerializedIndex, table.LanguageMask, table.ImageStreamEntries)).ToArray());
         Errors = Array.AsReadOnly(messages);
     }
 
@@ -37,6 +38,7 @@ public sealed class ZoneLinkResult
         => new(decodedBytes, xfile, languageMask, selectedLanguageMask, imageStreamLanguageTables, []);
 }
 
+// Selects providers by logical identity and emits each frozen plan once.
 public sealed class ZoneLinker
 {
     public static bool SupportsExternalReference(XAssetType serializedType)
@@ -110,17 +112,17 @@ public sealed class ZoneLinker
                 throw new InvalidDataException($"Roots select more than one authoritative provider for {node.Key}.");
         }
 
-        internal Node? Find(Node owner, AssetDependency d, bool required)
+        internal Node? Find(Node owner, AssetDependency dependency, bool required)
         {
-            var key = d.Key;
+            var key = dependency.Key;
             var result = authority.GetValueOrDefault(key) ?? owned.GetValueOrDefault(key)
                 ?? references.GetValueOrDefault(key);
-            if (result == null && d.ExternalSerializedName is string wire)
-                result = External(key, d.SerializedType, wire, "dependencies");
+            if (result == null && dependency.ExternalSerializedName is string wire)
+                result = External(key, dependency.SerializedType, wire, "dependencies");
             if (result == null && required)
-                throw new InvalidDataException($"{d.FieldPath} on provider {owner.Key} depends on {key}, but the pool contains no provider.");
-            if (result != null && result.Type != d.SerializedType)
-                throw new InvalidDataException($"{d.FieldPath} on provider {owner.Key} expects dependency {key} as {d.SerializedType}, but its selected provider uses {result.Type}.");
+                throw new InvalidDataException($"{dependency.FieldPath} on provider {owner.Key} depends on {key}, but the pool contains no provider.");
+            if (result != null && result.Type != dependency.SerializedType)
+                throw new InvalidDataException($"{dependency.FieldPath} on provider {owner.Key} expects dependency {key} as {dependency.SerializedType}, but its selected provider uses {result.Type}.");
             return result;
         }
     }
@@ -128,16 +130,16 @@ public sealed class ZoneLinker
     private static void CheckIntents(IReadOnlyList<LinkRoot> roots)
     {
         Dictionary<AssetKey, LinkRootIntent> intents = [];
-        foreach (var r in roots)
+        foreach (var root in roots)
         {
-            bool opaque = XAssetTypeDispatchCatalog.IsNativeNoOp(r.SerializedType);
-            if (opaque && r.Intent != LinkRootIntent.OpaqueNative)
-                throw new InvalidDataException($"Native no-op root '{r.EntryId}' ({r.SerializedType}) must preserve its opaque stock XAssetHeader word.");
-            if (!opaque && r.Intent == LinkRootIntent.OpaqueNative)
-                throw new InvalidDataException($"Root '{r.EntryId}' uses opaque-native intent for provider-backed type {r.SerializedType}.");
-            if (r.Intent is LinkRootIntent.External or LinkRootIntent.Owned && r.Asset is AssetKey key &&
-                !intents.TryAdd(key, r.Intent) && intents[key] != r.Intent)
-                throw new InvalidDataException($"Roots for {key} cannot mix {intents[key]} and {r.Intent} intent.");
+            bool opaque = XAssetTypeDispatchCatalog.IsNativeNoOp(root.SerializedType);
+            if (opaque && root.Intent != LinkRootIntent.OpaqueNative)
+                throw new InvalidDataException($"Native no-op root '{root.EntryId}' ({root.SerializedType}) must preserve its opaque stock XAssetHeader word.");
+            if (!opaque && root.Intent == LinkRootIntent.OpaqueNative)
+                throw new InvalidDataException($"Root '{root.EntryId}' uses opaque-native intent for provider-backed type {root.SerializedType}.");
+            if (root.Intent is LinkRootIntent.External or LinkRootIntent.Owned && root.Asset is AssetKey key &&
+                !intents.TryAdd(key, root.Intent) && intents[key] != root.Intent)
+                throw new InvalidDataException($"Roots for {key} cannot mix {intents[key]} and {root.Intent} intent.");
         }
     }
 
@@ -189,8 +191,8 @@ public sealed class ZoneLinker
                     Follow(next);
                 }, edge =>
                 {
-                    if (onImpactDependency == null && resolver.Find(item, edge, false) is Node n)
-                        targets.TryAdd(edge, n);
+                    if (onImpactDependency == null && resolver.Find(item, edge, false) is Node target)
+                        targets.TryAdd(edge, target);
                 }, _ => { }, storage);
             }
         }
@@ -232,23 +234,23 @@ public sealed class ZoneLinker
 
             void Append(int root)
             {
-                if (Nodes[root] is Node n)
+                if (Nodes[root] is Node node)
                 {
-                    if (project && written.Contains(n)) return;
-                    Plan(n, root);
-                    if (!written.Add(n))
-                        throw new InvalidDataException($"Root '{Roots[root].EntryId}' cannot own an inline row because provider {n.Key} was already scheduled.");
+                    if (project && written.Contains(node)) return;
+                    Plan(node, root);
+                    if (!written.Add(node))
+                        throw new InvalidDataException($"Root '{Roots[root].EntryId}' cannot own an inline row because provider {node.Key} was already scheduled.");
                 }
                 Order[next++] = root;
             }
 
-            void Plan(Node n, int root)
+            void Plan(Node node, int root)
             {
-                if (!started.Add(n)) return;
-                active.Add(n);
-                n.Plan.VisitReferences(d =>
+                if (!started.Add(node)) return;
+                active.Add(node);
+                node.Plan.VisitReferences(dependency =>
                 {
-                    var child = Target(n, d);
+                    var child = Target(node, dependency);
                     if (!positions.TryGetValue(child, out int other) || other == root)
                         Plan(child, root);
                     else if (project)
@@ -260,7 +262,7 @@ public sealed class ZoneLinker
                     else if (other > root)
                         throw new InvalidDataException($"Root '{Roots[root].EntryId}' reaches provider {child.Key} before its later root '{Roots[other].EntryId}'. Move the dependency root before its owner, or remove it as an explicit root, so every canonical top-level provider row remains inline.");
                 }, _ => { }, _ => { }, storage);
-                active.Remove(n);
+                active.Remove(node);
             }
         }
 
@@ -276,7 +278,7 @@ public sealed class ZoneLinker
             {
                 if (!seen.Add(node)) return;
                 enter?.Invoke(node, row);
-                node.Plan.VisitReferences(d => Visit(Target(node, d), row), _ => { },
+                node.Plan.VisitReferences(dependency => Visit(Target(node, dependency), row), _ => { },
                     op => script?.Invoke(node, op), shared);
             }
         }
@@ -311,6 +313,8 @@ public sealed class ZoneLinker
         return graph.WithOrder(graph.Order.Select(i => request.Roots[i]).ToList());
     }
 
+    // Authored ImpactFx roots follow their explicit native provider dependencies.
+    // Other roots keep their relative order.
     public static ZoneLinkRequest ProjectImpactFxRootOrder(ZoneLinkRequest request, IReadOnlySet<AssetKey> authoredImpactFx)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -348,7 +352,7 @@ public sealed class ZoneLinker
         foreach (var text in graph.Input.ScriptStrings) Include(new(text), fresh);
         if (rank.Count - (rank.ContainsKey(new(null)) ? 1 : 0) > ushort.MaxValue)
             throw new InvalidDataException("The selected asset graph exceeds the 16-bit script-string handle range.");
-        return rank.OrderBy(p => p.Value).Select(p => p.Key).ToArray();
+        return rank.OrderBy(pair => pair.Value).Select(pair => pair.Key).ToArray();
     }
 
     public IReadOnlyList<ZoneScriptStringRow> InspectScriptStrings(ZoneLinkRequest request)
@@ -391,10 +395,10 @@ public sealed class ZoneLinker
             graph.CheckPublication();
             return Serialize(graph, Strings(graph));
         }
-        catch (Exception e) when (e is ArgumentException or KeyNotFoundException or InvalidDataException
+        catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidDataException
             or InvalidOperationException or NotSupportedException or OverflowException)
         {
-            return ZoneLinkResult.Failure(e.Message);
+            return ZoneLinkResult.Failure(error.Message);
         }
     }
 
@@ -452,7 +456,7 @@ public sealed class ZoneLinker
         for (int i = 0; i < blocks.Length; ++i) writer.PatchUInt32(8 + 4 * i, blocks[i]);
         var file = new XFile(size, 0, blocks);
         return ZoneLinkResult.Success(writer.CompletePadded(65536), file, request.LanguageMask,
-            request.SelectedLanguageMask, streams.Select((p, i) => new DbHeaderImageStreamLanguageTable(i, p.Key, p.Value)));
+            request.SelectedLanguageMask, streams.Select((group, i) => new DbHeaderImageStreamLanguageTable(i, group.Key, group.Value)));
 
         void Publish(Node node, XBlockAddress cell, int at)
         {
@@ -471,7 +475,7 @@ public sealed class ZoneLinker
             writer.PatchInt32(at, cell.BlockType == large ? -1 : -2);
             if (node.Plan is GfxImageLinkPlan { StreamReferences.Count: > 0 } image)
             {
-                var byMask = image.StreamReferences.ToDictionary(r => r.LanguageMask);
+                var byMask = image.StreamReferences.ToDictionary(reference => reference.LanguageMask);
                 if (byMask.Count != streams.Count || !streams.Keys.All(byMask.ContainsKey))
                     throw new InvalidDataException($"Streamed GfxImage provider {node.Key} does not carry exactly the zone's requested language tables.");
                 foreach (var (mask, rows) in streams)

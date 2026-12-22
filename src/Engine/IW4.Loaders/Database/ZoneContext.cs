@@ -105,12 +105,12 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
         if (imageIndex is not int i) return [];
         var header = Header ?? throw new InvalidDataException("Cannot bind GfxImage stream entries before the DB header is loaded.");
         var entries = header.ImageStreamEntries;
-        int n = GfxImageStreamData.EntryCount;
-        int start = checked(i * n);
-        int stop = checked(start + n);
+        int partCount = GfxImageStreamData.EntryCount;
+        int start = checked(i * partCount);
+        int stop = checked(start + partCount);
         if (stop > entries.Length)
             throw new InvalidDataException($"GfxImage stream index 0x{i:X} requires DB header entries 0x{start:X}..0x{stop - 1:X}, but the table contains 0x{entries.Length:X} entries.");
-        return entries.Slice(start, n);
+        return entries.Slice(start, partCount);
     }
 
     public void RegisterGfxImage(GfxImageAsset? image, XBlockAddress? pointerCellAddress)

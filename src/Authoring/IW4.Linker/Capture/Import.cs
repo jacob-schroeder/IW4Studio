@@ -17,6 +17,7 @@ public sealed class ZoneObjectImport
         => (ObjectFile, Resolver) = (objectFile, resolver);
 }
 
+// Each load event gets its own identity so two uses of a TEMP address remain distinguishable.
 public static class ZoneObjectObservationTranslator
 {
     private static readonly ConditionalWeakTable<ZoneObjectObservation, ZoneObjectImport> cache = new();
@@ -43,31 +44,33 @@ public static class ZoneObjectObservationTranslator
         {
             switch (fact)
             {
-                case ZoneMaterialized m:
-                    ids.Add(m.Id, log.RecordMaterialization(m.DecodedOffset, m.Length, m.Destination,
-                        m.Alignment, Kind(m.Kind), m.TempEpoch));
+                case ZoneMaterialized materialized:
+                    ids.Add(materialized.Id, log.RecordMaterialization(materialized.DecodedOffset,
+                        materialized.Length, materialized.Destination, materialized.Alignment, Kind(materialized.Kind), materialized.TempEpoch));
                     break;
-                case ZonePointerRead p:
-                    var offset = p.DecodedOffset;
-                    if (p.Cell is { } address) offset ??= log.FindTapeOffset(address, p.CellTempEpoch);
-                    ids.Add(p.Id, log.RecordPointer(offset, p.Cell, p.Raw, p.ResolutionMode, p.TemporalEpoch, p.CellTempEpoch));
+                case ZonePointerRead pointerRead:
+                    var offset = pointerRead.DecodedOffset;
+                    if (pointerRead.Cell is { } address) offset ??= log.FindTapeOffset(address, pointerRead.CellTempEpoch);
+                    ids.Add(pointerRead.Id, log.RecordPointer(offset, pointerRead.Cell, pointerRead.Raw,
+                        pointerRead.ResolutionMode, pointerRead.TemporalEpoch, pointerRead.CellTempEpoch));
                     break;
-                case ZoneValidatedTargetBound v:
-                    log.BindValidatedTarget(ids[v.PointerId], v.Target, v.Length, v.TargetTempEpoch);
+                case ZoneValidatedTargetBound validated:
+                    log.BindValidatedTarget(ids[validated.PointerId], validated.Target, validated.Length, validated.TargetTempEpoch);
                     break;
-                case ZoneInlineTargetBound b:
-                    log.BindInlineTarget(ids[b.PointerId], b.Target, b.Alignment, b.TargetTempEpoch);
+                case ZoneInlineTargetBound inlineTarget:
+                    log.BindInlineTarget(ids[inlineTarget.PointerId], inlineTarget.Target,
+                        inlineTarget.Alignment, inlineTarget.TargetTempEpoch);
                     break;
-                case ZoneInsertCellStaged s:
-                    log.RecordInsertPointerCell(s.Cell, s.TempEpoch);
+                case ZoneInsertCellStaged insertCell:
+                    log.RecordInsertPointerCell(insertCell.Cell, insertCell.TempEpoch);
                     break;
-                case ZoneXStringMarked x:
-                    log.MarkXString(ids[x.MaterializationId]);
+                case ZoneXStringMarked marked:
+                    log.MarkXString(ids[marked.MaterializationId]);
                     break;
-                case ZoneProviderRegistered r:
-                    var registration = log.RecordProviderRegistration(ids[r.PointerId], r.Materialization,
-                        r.IncomingIdentity, r.ActiveIdentity, r.InsertCell);
-                    if (!roots.TryAdd(r.Provider, registration))
+                case ZoneProviderRegistered registered:
+                    var registration = log.RecordProviderRegistration(ids[registered.PointerId], registered.Materialization,
+                        registered.IncomingIdentity, registered.ActiveIdentity, registered.InsertCell);
+                    if (!roots.TryAdd(registered.Provider, registration))
                         throw new InvalidDataException("One provider object was registered by more than one captured source occurrence.");
                     break;
                 case TempEpochEntered begin:
@@ -86,6 +89,8 @@ public static class ZoneObjectObservationTranslator
     }
 }
 
+// Physical coordinates are only lookup data for pointer occurrences. They
+// never become identities in the canonical link request.
 internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
 {
     private sealed class Node
@@ -122,7 +127,7 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
     {
         ArgumentNullException.ThrowIfNull(objectFile);
         ArgumentNullException.ThrowIfNull(providerOccurrences);
-        var available = objectFile.LocalAssetProviders.ToDictionary(s => s.Occurrence);
+        var available = objectFile.LocalAssetProviders.ToDictionary(provider => provider.Occurrence);
         foreach (var pair in providerOccurrences)
         {
             if (!available.TryGetValue(pair.Value, out var symbol))
@@ -148,9 +153,9 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
             if (node.RootFields != null) Index(node.RootFields, src.Addend, item);
             var next = item.Target switch
             {
-                AliasCellReference c => c.Symbol.Allocation,
-                XStringReference t => t.Symbol.Allocation,
-                AllocationReference a => a.Symbol,
+                AliasCellReference cell => cell.Symbol.Allocation,
+                XStringReference text => text.Symbol.Allocation,
+                AllocationReference allocation => allocation.Symbol,
                 _ => null
             };
             if (next != null) node.Edges.Add(next);
@@ -158,9 +163,10 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
 
         foreach (var region in objectFile.Allocations)
         {
-            var a = region.Allocation;
-            if (a.Length > 0 && !spans.TryAdd((a.DestinationBlock, a.TempEpoch, a.DestinationOffset), region))
-                throw new InvalidDataException($"More than one positive allocation begins at {a.DestinationBlock}:0x{a.DestinationOffset:X} in TEMP epoch {a.TempEpoch}.");
+            var allocation = region.Allocation;
+            if (allocation.Length > 0 &&
+                !spans.TryAdd((allocation.DestinationBlock, allocation.TempEpoch, allocation.DestinationOffset), region))
+                throw new InvalidDataException($"More than one positive allocation begins at {allocation.DestinationBlock}:0x{allocation.DestinationOffset:X} in TEMP epoch {allocation.TempEpoch}.");
         }
     }
 

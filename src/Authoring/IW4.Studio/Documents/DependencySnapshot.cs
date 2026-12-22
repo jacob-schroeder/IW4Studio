@@ -7,6 +7,8 @@ namespace IW4.Studio.Documents;
 
 public sealed partial class FastFileEditingSession
 {
+    // Snapshot the applied revision before traversing providers so indexing
+    // does not hold the editing lock.
     public WorkspaceAssetDependencyIndex BuildAssetDependencyIndex(CancellationToken cancellationToken)
     {
         var current = new Dictionary<long, Entry>();
@@ -28,7 +30,7 @@ public sealed partial class FastFileEditingSession
 
         void IncludePool()
         {
-            var owners = Workspace.LoadedZones.ToDictionary(z => z.LoadResult.Context.ZoneOwner);
+            var owners = Workspace.LoadedZones.ToDictionary(zone => zone.LoadResult.Context.ZoneOwner);
             var first = new Dictionary<BaseAsset, Entry>(ReferenceEqualityComparer.Instance);
             foreach (var row in snapshot)
                 if (row.Definition is { } asset) first.TryAdd(asset, row);
@@ -36,19 +38,19 @@ public sealed partial class FastFileEditingSession
             foreach (var slot in Workspace.LoadedZone.Context.AssetPool.Slots)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var p = slot.ActiveProvider;
-                if (p.IsReferencePlaceholder) continue;
-                long id = p.Id.Value;
-                var zone = owners.GetValueOrDefault(p.Owner);
+                var provider = slot.ActiveProvider;
+                if (provider.IsReferencePlaceholder) continue;
+                long id = provider.Id.Value;
+                var zone = owners.GetValueOrDefault(provider.Owner);
                 filenames[id] = zone == null ? "Unknown fastfile" : Path.GetFileName(zone.PhysicalPath);
 
-                if (!first.TryGetValue(p.Asset, out var match))
+                if (!first.TryGetValue(provider.Asset, out var match))
                 {
                     var owner = new WorkspaceAssetProviderZone(zone?.LogicalZoneName, zone?.IsTarget == true);
                     var family = CanonicalAssetFamily.FromSerializedType(slot.AssetType);
                     match = new(null, WorkspaceAssetOrigin.DependencyOnly, WorkspaceAssetAccess.ReadOnly,
                         WorkspaceAssetContentSource.ResolvedProvider, slot.AssetType, slot.Name,
-                        AssetKey.FromWireName(family, slot.Name).NormalizedName, p.Asset,
+                        AssetKey.FromWireName(family, slot.Name).NormalizedName, provider.Asset,
                         resolvedProvider: new(id, owner),
                         dependencyIdentity: new WorkspaceDependencyAssetIdentity(Document.DocumentId, id));
                     snapshot.Add(match);

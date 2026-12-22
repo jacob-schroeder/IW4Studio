@@ -31,6 +31,8 @@ public sealed class AssetPackageContents(byte[] fastFile, byte[]? imagePackage, 
     }
 }
 
+// Bounded ZIP for a native fastfile and optional same-stem sidecars. Native
+// stream ranges require consumers to place the entries beside one another.
 public static class AssetPackageArchive
 {
     public const string FastFileEntryName = "zone.ff", ImagePackageEntryName = "zone.pak",
@@ -57,27 +59,27 @@ public static class AssetPackageArchive
 
     static void Validate(AssetPackageContents data)
     {
-        long n = data.FastFile.Length;
-        Check(n > 0 && n + (data.ImagePackage?.Length ?? 0) + (data.SoundPackage?.Length ?? 0) <= Limit,
+        long fastFileLength = data.FastFile.Length;
+        Check(fastFileLength > 0 && fastFileLength + (data.ImagePackage?.Length ?? 0) + (data.SoundPackage?.Length ?? 0) <= Limit,
             "native payload is empty or too large.");
         Check(data.SelectedRoots.Count > 0, "has no selected rows.");
-        foreach (var r in data.SelectedRoots)
+        foreach (var root in data.SelectedRoots)
         {
-            Check(r != null && Enum.IsDefined(r.Type) && Enum.IsDefined(r.Intent), "has an invalid selected row.");
-            if (r!.Intent is LinkRootIntent.External or LinkRootIntent.Owned)
+            Check(root != null && Enum.IsDefined(root.Type) && Enum.IsDefined(root.Intent), "has an invalid selected row.");
+            if (root!.Intent is LinkRootIntent.External or LinkRootIntent.Owned)
             {
-                Check(r.WireName != null && !r.OpaqueHeader.HasValue, "asset row lacks a valid wire name.");
-                _ = new LinkRoot("package:validation", r.Type, r.Intent, Identity(r.Type, r.WireName!), r.WireName, null);
+                Check(root.WireName != null && !root.OpaqueHeader.HasValue, "asset row lacks a valid wire name.");
+                _ = new LinkRoot("package:validation", root.Type, root.Intent, Identity(root.Type, root.WireName!), root.WireName, null);
             }
-            else Check(r.WireName == null && (r.Intent == LinkRootIntent.Null) == !r.OpaqueHeader.HasValue,
+            else Check(root.WireName == null && (root.Intent == LinkRootIntent.Null) == !root.OpaqueHeader.HasValue,
                 "structural row is malformed.");
         }
         HashSet<AssetKey> seen = [];
-        foreach (var m in data.Members)
+        foreach (var member in data.Members)
         {
-            Check(m?.WireName != null && Enum.IsDefined(m.Type) && m.Included != m.WireName.StartsWith(','),
+            Check(member?.WireName != null && Enum.IsDefined(member.Type) && member.Included != member.WireName.StartsWith(','),
                 "has an invalid member.");
-            Check(seen.Add(Identity(m!.Type, m.WireName)), "repeats one logical member.");
+            Check(seen.Add(Identity(member!.Type, member.WireName)), "repeats one logical member.");
         }
     }
 
@@ -92,7 +94,7 @@ public static class AssetPackageArchive
         Dictionary<string, byte[]> parts = new() { [FastFileEntryName] = contents.FastFile };
         if (contents.ImagePackage != null) parts.Add(ImagePackageEntryName, contents.ImagePackage);
         if (contents.SoundPackage != null) parts.Add(SoundPackageEntryName, contents.SoundPackage);
-        var info = parts.Select(p => new Payload(p.Key, p.Value.Length, Digest(p.Value))).ToArray();
+        var info = parts.Select(part => new Payload(part.Key, part.Value.Length, Digest(part.Value))).ToArray();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new Inventory(Id, "iw4", "ps3",
             [.. contents.SelectedRoots], [.. contents.Members], info), Json);
         Check(bytes.Length <= IndexLimit, "manifest is too large.");
@@ -145,8 +147,8 @@ public static class AssetPackageArchive
 
         using var zip = new ZipArchive(copy ?? source, ZipArchiveMode.Read, true);
         HashSet<string> paths = [];
-        Check(zip.Entries.Count is >= 2 and <= 4 && zip.Entries.All(e =>
-            (e.FullName == Index || IsPayload(e.FullName)) && paths.Add(e.FullName)),
+        Check(zip.Entries.Count is >= 2 and <= 4 && zip.Entries.All(entry =>
+            (entry.FullName == Index || IsPayload(entry.FullName)) && paths.Add(entry.FullName)),
             "has unexpected or duplicate ZIP entries.");
         var document = zip.GetEntry(Index) ?? throw new InvalidDataException("Asset package has no manifest.");
         Inventory inv;
@@ -162,28 +164,28 @@ public static class AssetPackageArchive
         Check((inv.Format, inv.Game, inv.Platform) == (Id, "iw4", "ps3"), "is not an IW4 PS3 package.");
         Check(inv.Files != null && inv.Members != null && inv.SelectedRoots != null, "manifest omits required fields.");
         paths.Clear();
-        Check(inv.Files!.Length + 1 == zip.Entries.Count && inv.Files.All(p => p != null && paths.Add(p.Name)),
+        Check(inv.Files!.Length + 1 == zip.Entries.Count && inv.Files.All(payload => payload != null && paths.Add(payload.Name)),
             "manifest file inventory is invalid.");
         long remaining = Limit;
         Dictionary<string, byte[]> parts = [];
-        foreach (var p in inv.Files)
+        foreach (var descriptor in inv.Files)
         {
-            Check(IsPayload(p.Name) && p.Length is >= 0 and <= Limit && p.Sha256?.Length == 64,
+            Check(IsPayload(descriptor.Name) && descriptor.Length is >= 0 and <= Limit && descriptor.Sha256?.Length == 64,
                 "has an invalid native file entry.");
-            var payload = zip.GetEntry(p.Name) ?? throw new InvalidDataException($"Asset package is missing '{p.Name}'.");
+            var payload = zip.GetEntry(descriptor.Name) ?? throw new InvalidDataException($"Asset package is missing '{descriptor.Name}'.");
             var data = Unpack(payload, remaining);
             remaining = checked(remaining - data.Length);
-            Check(p.Length == data.Length && StringComparer.OrdinalIgnoreCase.Equals(Digest(data), p.Sha256),
-                $"file '{p.Name}' failed its SHA-256 check.");
-            parts[p.Name] = data;
+            Check(descriptor.Length == data.Length && StringComparer.OrdinalIgnoreCase.Equals(Digest(data), descriptor.Sha256),
+                $"file '{descriptor.Name}' failed its SHA-256 check.");
+            parts[descriptor.Name] = data;
         }
-        Check(parts.TryGetValue(FastFileEntryName, out var ff), "has no native fastfile.");
-        var result = new AssetPackageContents(ff!, parts.GetValueOrDefault(ImagePackageEntryName),
+        Check(parts.TryGetValue(FastFileEntryName, out var fastFile), "has no native fastfile.");
+        var result = new AssetPackageContents(fastFile!, parts.GetValueOrDefault(ImagePackageEntryName),
             parts.GetValueOrDefault(SoundPackageEntryName), inv.SelectedRoots!, inv.Members!);
         try { Validate(result); }
-        catch (Exception e) when (e is OverflowException or ArgumentException)
+        catch (Exception error) when (error is OverflowException or ArgumentException)
         {
-            throw new InvalidDataException("Asset package manifest contains an invalid asset identity.", e);
+            throw new InvalidDataException("Asset package manifest contains an invalid asset identity.", error);
         }
         return result;
     }
@@ -271,7 +273,7 @@ public sealed class AssetPackageImportPreview : IDisposable
     internal IReadOnlyList<AssetPackageImportItem> Items { get; private set; }
     public IReadOnlyList<AssetPackageRow> Rows { get; private set; }
     internal string? DependencyProfile { get; }
-    public bool CanLoadDependencies => DependencyProfile != null && Rows.Any(r => r.IsMissingDependency);
+    public bool CanLoadDependencies => DependencyProfile != null && Rows.Any(row => row.IsMissingDependency);
     public IReadOnlyList<AssetPackageRoot> SelectedRoots { get; }
 
     internal AssetPackageImportPreview(Guid documentId, long revision, AssetPackageZone[] packages,
@@ -284,7 +286,7 @@ public sealed class AssetPackageImportPreview : IDisposable
     }
 
     static IReadOnlyList<AssetPackageRow> Display(IEnumerable<AssetPackageImportItem> list) =>
-        Array.AsReadOnly(list.Select(i => i.Row).ToArray());
+        Array.AsReadOnly(list.Select(item => item.Row).ToArray());
 
     internal void UpdateItems(AssetPackageImportItem[] items) =>
         (Items, Rows) = (Array.AsReadOnly(items), Display(items));

@@ -31,7 +31,7 @@ public readonly record struct XRuntimeAddress
     public static implicit operator XRuntimeAddress(XBlockAddress address) => new(address);
 
     public int RawValue => AssetPoolAddress?.RawValue ??
-        (BlockAddress is XBlockAddress b ? XPointerCodec.Encode(b)
+        (BlockAddress is XBlockAddress address ? XPointerCodec.Encode(address)
             : throw new InvalidOperationException("Runtime address has no backing address value."));
 
     public override string ToString()
@@ -53,6 +53,7 @@ public static class XAssetTypeFamilyCatalog
         Defined(serializedType) == XAssetType.ColMapSp ? XAssetType.ColMapMp : serializedType;
 }
 
+// Native no-op rows preserve their opaque header word and never register a provider.
 public static class XAssetTypeDispatchCatalog
 {
     public static bool IsNativeNoOp(XAssetType serializedType) =>

@@ -15,10 +15,12 @@ internal static class LinkInput
         [CallerArgumentExpression(nameof(items))] string? param = null) where T : class
     {
         ArgumentNullException.ThrowIfNull(items, param);
-        return items.Select(x => x ?? throw new ArgumentException(error, param)).ToArray();
+        return items.Select(item => item ?? throw new ArgumentException(error, param)).ToArray();
     }
 }
 
+// Root occurrence order and provider precedence are part of the link input.
+// Native provider pointers need an earlier publishable body in that order.
 public sealed class ZoneLinkRequest
 {
     readonly Lazy<LinkAssetPool> pool;
@@ -48,7 +50,7 @@ public sealed class ZoneLinkRequest
 
         Roots = Array.AsReadOnly(LinkInput.Copy(roots, "Link roots cannot contain null."));
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        if (Roots.Any(r => !ids.Add(r.EntryId)))
+        if (Roots.Any(root => !ids.Add(root.EntryId)))
             throw new ArgumentException("Link root entry IDs must be unique.", nameof(roots));
 
         ScriptStrings = Array.AsReadOnly(scriptStrings.ToArray());
@@ -61,6 +63,8 @@ public sealed class ZoneLinkRequest
 }
 
 public enum LinkAssetProviderSourceDisposition { PreserveImportedIdentity, AuthoredDetached }
+
+// Object identity distinguishes captures without retaining loader addresses or provider IDs.
 public sealed class LinkAssetImportIdentityScope { }
 
 public interface ILinkAssetImportResolver
@@ -73,6 +77,7 @@ public interface ILinkAssetImportResolver
     SymbolReference? ResolveAliasCellValue(AliasCellSymbol aliasCell, string fieldPath);
 }
 
+// Resolve pointers against the original import while emitting field values from the edited clone.
 public sealed class LinkAssetProviderSource
 {
     public BaseAsset Definition { get; }
@@ -105,6 +110,7 @@ public sealed class LinkAssetProviderSource
     }
 }
 
+// Keep the five DB header fields. The destination file determines the new header offset.
 public sealed class ImageFileStreamReference
 {
     public DbHeaderImageStreamEntry Entry { get; }

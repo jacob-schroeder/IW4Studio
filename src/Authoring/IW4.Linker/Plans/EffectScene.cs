@@ -8,6 +8,8 @@ using static IW4.Linker.Plans.MapEntsPlanStorage;
 
 namespace IW4.Linker.Plans;
 
+// Glass definitions and initial states consume source bytes. Mutable working
+// arrays are source-free RUNTIME allocations in the PS3 loader.
 internal sealed class FxWorldLinkPlan : AssetLinkPlan
 {
     const string Path = "FxMap.GlassSystem.";
@@ -37,29 +39,29 @@ internal sealed class FxWorldLinkPlan : AssetLinkPlan
         });
     }
 
-    static byte[] Header(FxGlassSystem g)
+    static byte[] Header(FxGlassSystem glass)
     {
-        var w = new LinkTemplateWriter(FxWorldAsset.SerializedSize);
-        w.Skip(4);
-        w.WriteInt32(g.Time);
-        w.WriteInt32(g.PrevTime);
-        w.WriteUInt32(g.DefCount);
-        w.WriteUInt32(g.PieceLimit);
-        w.WriteUInt32(g.PieceWordCount);
-        w.WriteUInt32(g.InitPieceCount);
-        w.WriteUInt32(g.CellCount);
-        w.WriteUInt32(g.ActivePieceCount);
-        w.WriteUInt32(g.FirstFreePiece);
-        w.WriteUInt32(g.GeoDataLimit);
-        w.WriteUInt32(g.GeoDataCount);
-        w.WriteUInt32(g.InitGeoDataCount);
-        w.Skip(Fields.Length * 4);
-        w.WriteByte(g.NeedToCompactData);
-        w.WriteByte(g.InitCount);
-        w.WriteUInt16(g.Pad66);
-        w.WriteSingle(g.EffectChanceAccum);
-        w.WriteInt32(g.LastPieceDeletionTime);
-        return w.Complete();
+        var writer = new LinkTemplateWriter(FxWorldAsset.SerializedSize);
+        writer.Skip(4);
+        writer.WriteInt32(glass.Time);
+        writer.WriteInt32(glass.PrevTime);
+        writer.WriteUInt32(glass.DefCount);
+        writer.WriteUInt32(glass.PieceLimit);
+        writer.WriteUInt32(glass.PieceWordCount);
+        writer.WriteUInt32(glass.InitPieceCount);
+        writer.WriteUInt32(glass.CellCount);
+        writer.WriteUInt32(glass.ActivePieceCount);
+        writer.WriteUInt32(glass.FirstFreePiece);
+        writer.WriteUInt32(glass.GeoDataLimit);
+        writer.WriteUInt32(glass.GeoDataCount);
+        writer.WriteUInt32(glass.InitGeoDataCount);
+        writer.Skip(Fields.Length * 4);
+        writer.WriteByte(glass.NeedToCompactData);
+        writer.WriteByte(glass.InitCount);
+        writer.WriteUInt16(glass.Pad66);
+        writer.WriteSingle(glass.EffectChanceAccum);
+        writer.WriteInt32(glass.LastPieceDeletionTime);
+        return writer.Complete();
     }
 
     static InvalidDataException Error(string text) => new(Path + text);
@@ -69,125 +71,125 @@ internal sealed class FxWorldLinkPlan : AssetLinkPlan
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(freeze);
-        var g = definition.GlassSystem ?? throw new InvalidDataException("FxMap.GlassSystem cannot be null.");
-        int?[] counts = [g.Defs?.Count, g.PiecePlaces?.Count, g.PieceStates?.Count, g.PieceDynamics?.Count,
-            g.GeoData?.Count, g.IsInUse?.Count, g.CellBits?.Count, g.VisData?.Count, g.LinkOrg?.Count,
-            g.HalfThickness?.Count, g.LightingHandles?.Count, g.InitPieceStates?.Count, g.InitGeoData?.Count];
+        var glass = definition.GlassSystem ?? throw new InvalidDataException("FxMap.GlassSystem cannot be null.");
+        int?[] counts = [glass.Defs?.Count, glass.PiecePlaces?.Count, glass.PieceStates?.Count, glass.PieceDynamics?.Count,
+            glass.GeoData?.Count, glass.IsInUse?.Count, glass.CellBits?.Count, glass.VisData?.Count, glass.LinkOrg?.Count,
+            glass.HalfThickness?.Count, glass.LightingHandles?.Count, glass.InitPieceStates?.Count, glass.InitGeoData?.Count];
         if (originalSerializedName.StartsWith(','))
         {
-            if (BitConverter.SingleToInt32Bits(g.EffectChanceAccum) != 0 || Header(g).Any(b => b != 0) ||
-                g.DefsPointer.Raw != 0 || g.PiecePlacesPointer.Raw != 0 ||
-                g.PieceStatesPointer.Raw != 0 || g.PieceDynamicsPointer.Raw != 0 || g.GeoDataPointer.Raw != 0 ||
-                g.IsInUsePointer.Raw != 0 || g.CellBitsPointer.Raw != 0 || g.VisDataPointer.Raw != 0 ||
-                g.LinkOrgPointer.Raw != 0 || g.HalfThicknessPointer.Raw != 0 || g.LightingHandlesPointer.Raw != 0 ||
-                g.InitPieceStatesPointer.Raw != 0 || g.InitGeoDataPointer.Raw != 0 ||
-                counts.Any(n => (n ?? throw new NullReferenceException()) != 0))
+            if (BitConverter.SingleToInt32Bits(glass.EffectChanceAccum) != 0 || Header(glass).Any(value => value != 0) ||
+                glass.DefsPointer.Raw != 0 || glass.PiecePlacesPointer.Raw != 0 ||
+                glass.PieceStatesPointer.Raw != 0 || glass.PieceDynamicsPointer.Raw != 0 || glass.GeoDataPointer.Raw != 0 ||
+                glass.IsInUsePointer.Raw != 0 || glass.CellBitsPointer.Raw != 0 || glass.VisDataPointer.Raw != 0 ||
+                glass.LinkOrgPointer.Raw != 0 || glass.HalfThicknessPointer.Raw != 0 || glass.LightingHandlesPointer.Raw != 0 ||
+                glass.InitPieceStatesPointer.Raw != 0 || glass.InitGeoDataPointer.Raw != 0 ||
+                counts.Any(count => (count ?? throw new NullReferenceException()) != 0))
                 throw new InvalidDataException("A comma-prefixed FxMap provider must have a zeroed reference body.");
             return ExternalAssetLinkPlan.Create(key, XAssetType.FxMap, originalSerializedName, freeze);
         }
 
-        int[] sizes = CheckCounts(g, counts);
-        CheckRuntime(g);
+        int[] sizes = CheckCounts(glass, counts);
+        CheckRuntime(glass);
         var links = new List<Link>(Fields.Length);
-        void Reserve(int slot, XPointerReference p, int stride = 4, int alignment = 4)
+        void Reserve(int slot, XPointerReference pointer, int stride = 4, int alignment = 4)
         {
             var length = sizes[slot];
-            if (length == 0 && p.Type == PointerType.Null) return;
-            if (p.CellAddress is not null && p.Type is not (PointerType.Insert or PointerType.Inline))
-                throw Error(Fields[slot] + (p.Type == PointerType.Null
+            if (length == 0 && pointer.Type == PointerType.Null) return;
+            if (pointer.CellAddress is not null && pointer.Type is not (PointerType.Insert or PointerType.Inline))
+                throw Error(Fields[slot] + (pointer.Type == PointerType.Null
                     ? " retains a captured null pointer with non-empty semantic storage."
-                    : $" retains an unsupported captured {p.Type} pointer."));
+                    : $" retains an unsupported captured {pointer.Type} pointer."));
             var symbol = LinkStorageSymbol.SourceFree(XFileBlockType.RUNTIME, checked(length * stride),
                 alignment, LinkMaterializationKind.RuntimeZeroFill);
             links.Add(new(slot, null, symbol));
         }
 
-        void Table(int slot, XPointerReference p, int stride, Action<LinkTemplateWriter,int> write,
+        void Table(int slot, XPointerReference pointer, int stride, Action<LinkTemplateWriter,int> write,
             Func<LinkStorageSymbol, int, IEnumerable<LinkOperation>>? relocate = null)
         {
-            int n = sizes[slot];
-            if (n == 0 && p.Type == PointerType.Null) return;
+            int count = sizes[slot];
+            if (count == 0 && pointer.Type == PointerType.Null) return;
             var path = Path + Fields[slot];
-            var w = new LinkTemplateWriter(checked(stride * n));
-            for (int i = 0; i < n; ++i) write(w, i);
-            var storage = freeze.FreezeStorage(p, w.Complete(), XFileBlockType.LARGE,
+            var writer = new LinkTemplateWriter(checked(stride * count));
+            for (int i = 0; i < count; ++i) write(writer, i);
+            var storage = freeze.FreezeStorage(pointer, writer.Complete(), XFileBlockType.LARGE,
                 slot == 10 ? 2 : 4, relocate, path);
             links.Add(new(slot, storage, null));
         }
 
         var deps = new List<(int Offset, AssetDependency Dependency)>();
-        Table(0, g.DefsPointer.Untyped, FxGlassDef.SerializedSize,
-            (w, i) => Definition(w, g.Defs![i], i, deps),
-            (table, start) => deps.Select(d => ProviderOperation(table, checked(start + d.Offset), d.Dependency)));
+        Table(0, glass.DefsPointer.Untyped, FxGlassDef.SerializedSize,
+            (writer, i) => Definition(writer, glass.Defs![i], i, deps),
+            (table, start) => deps.Select(dependency => ProviderOperation(table, checked(start + dependency.Offset), dependency.Dependency)));
 
-        Reserve(1, g.PiecePlacesPointer.Untyped, FxGlassPiecePlace.SerializedSize);
-        Reserve(2, g.PieceStatesPointer.Untyped, FxGlassPieceState.SerializedSize);
-        Reserve(3, g.PieceDynamicsPointer.Untyped, FxGlassPieceDynamics.SerializedSize);
-        Reserve(4, g.GeoDataPointer.Untyped, FxGlassGeometryData.SerializedSize);
-        Reserve(5, g.IsInUsePointer.Untyped);
-        Reserve(6, g.CellBitsPointer.Untyped);
-        Reserve(7, g.VisDataPointer.Untyped, 1, 16);
-        Reserve(8, g.LinkOrgPointer.Untyped, 12);
-        Reserve(9, g.HalfThicknessPointer.Untyped, 4, 16);
-        Table(10, g.LightingHandlesPointer.Untyped, 2, (w, i) => w.WriteUInt16(g.LightingHandles![i]));
-        Table(11, g.InitPieceStatesPointer.Untyped, FxGlassInitPieceState.SerializedSize,
-            (w, i) => Initial(w, g.InitPieceStates![i] ?? throw Error($"InitPieceStates[{i}] cannot be null.")));
-        Table(12, g.InitGeoDataPointer.Untyped, FxGlassGeometryData.SerializedSize,
-            (w, i) => w.WriteUInt32(g.InitGeoData![i].PackedValue));
-        return new FxWorldLinkPlan(key, originalSerializedName, freeze, Header(g), links);
+        Reserve(1, glass.PiecePlacesPointer.Untyped, FxGlassPiecePlace.SerializedSize);
+        Reserve(2, glass.PieceStatesPointer.Untyped, FxGlassPieceState.SerializedSize);
+        Reserve(3, glass.PieceDynamicsPointer.Untyped, FxGlassPieceDynamics.SerializedSize);
+        Reserve(4, glass.GeoDataPointer.Untyped, FxGlassGeometryData.SerializedSize);
+        Reserve(5, glass.IsInUsePointer.Untyped);
+        Reserve(6, glass.CellBitsPointer.Untyped);
+        Reserve(7, glass.VisDataPointer.Untyped, 1, 16);
+        Reserve(8, glass.LinkOrgPointer.Untyped, 12);
+        Reserve(9, glass.HalfThicknessPointer.Untyped, 4, 16);
+        Table(10, glass.LightingHandlesPointer.Untyped, 2, (writer, i) => writer.WriteUInt16(glass.LightingHandles![i]));
+        Table(11, glass.InitPieceStatesPointer.Untyped, FxGlassInitPieceState.SerializedSize,
+            (writer, i) => Initial(writer, glass.InitPieceStates![i] ?? throw Error($"InitPieceStates[{i}] cannot be null.")));
+        Table(12, glass.InitGeoDataPointer.Untyped, FxGlassGeometryData.SerializedSize,
+            (writer, i) => writer.WriteUInt32(glass.InitGeoData![i].PackedValue));
+        return new FxWorldLinkPlan(key, originalSerializedName, freeze, Header(glass), links);
     }
 
-    static void Definition(LinkTemplateWriter w, FxGlassDef d, int i, List<(int,AssetDependency)> refs)
+    static void Definition(LinkTemplateWriter writer, FxGlassDef definition, int i, List<(int,AssetDependency)> refs)
     {
         var name = Path + $"Defs[{i}]";
-        if (d == null) throw new InvalidDataException(name + " cannot be null.");
-        var uv = d.TexVecs ?? throw new InvalidDataException(name + ".TexVecs cannot be null.");
+        if (definition == null) throw new InvalidDataException(name + " cannot be null.");
+        var uv = definition.TexVecs ?? throw new InvalidDataException(name + ".TexVecs cannot be null.");
         if (uv.Count != 2) throw new InvalidDataException(name + ".TexVecs requires exactly two rows.");
 
         void Bind(int offset, AssetDependency? dependency)
         {
             if (dependency is {} dep) refs.Add((checked(i * FxGlassDef.SerializedSize + offset), dep));
         }
-        Bind(32, FreezeProviderDependency(d.PhysPresetPointer.Untyped, d.PhysPreset,
+        Bind(32, FreezeProviderDependency(definition.PhysPresetPointer.Untyped, definition.PhysPreset,
             XAssetType.PhysPreset, name + ".PhysPreset"));
-        Bind(24, FreezeProviderDependency(d.MaterialPointer.Untyped, d.Material,
+        Bind(24, FreezeProviderDependency(definition.MaterialPointer.Untyped, definition.Material,
             XAssetType.Material, name + ".Material"));
-        Bind(28, FreezeProviderDependency(d.MaterialShatteredPointer.Untyped, d.MaterialShattered,
+        Bind(28, FreezeProviderDependency(definition.MaterialShatteredPointer.Untyped, definition.MaterialShattered,
             XAssetType.Material, name + ".MaterialShattered"));
-        WriteFloats(w, d.HalfThickness, uv[0].X, uv[0].Y, uv[1].X, uv[1].Y);
-        w.WriteUInt32(d.Color);
-        w.Skip(12);
-        WriteFloats(w, d.InvHighMipRadius, d.ShatteredInvHighMipRadius);
+        WriteFloats(writer, definition.HalfThickness, uv[0].X, uv[0].Y, uv[1].X, uv[1].Y);
+        writer.WriteUInt32(definition.Color);
+        writer.Skip(12);
+        WriteFloats(writer, definition.InvHighMipRadius, definition.ShatteredInvHighMipRadius);
     }
 
-    static void Initial(LinkTemplateWriter w, FxGlassInitPieceState v)
+    static void Initial(LinkTemplateWriter writer, FxGlassInitPieceState state)
     {
-        var q = v.Frame.Quat;
-        WriteFloats(w, q.X, q.Y, q.Z, q.W);
-        WriteVec3(w, v.Frame.Origin);
-        WriteFloats(w, v.Radius, v.TexCoordOrigin.X, v.TexCoordOrigin.Y);
-        w.WriteUInt32(v.SupportMask);
-        w.WriteSingle(v.AreaX2);
-        w.WriteByte(v.DefIndex);
-        w.WriteByte(v.VertCount);
-        w.WriteByte(v.FanDataCount);
-        w.WriteByte(v.Pad33);
+        var rotation = state.Frame.Quat;
+        WriteFloats(writer, rotation.X, rotation.Y, rotation.Z, rotation.W);
+        WriteVec3(writer, state.Frame.Origin);
+        WriteFloats(writer, state.Radius, state.TexCoordOrigin.X, state.TexCoordOrigin.Y);
+        writer.WriteUInt32(state.SupportMask);
+        writer.WriteSingle(state.AreaX2);
+        writer.WriteByte(state.DefIndex);
+        writer.WriteByte(state.VertCount);
+        writer.WriteByte(state.FanDataCount);
+        writer.WriteByte(state.Pad33);
     }
 
-    static int[] CheckCounts(FxGlassSystem g, int?[] counts)
+    static int[] CheckCounts(FxGlassSystem glass, int?[] counts)
     {
         for (int i = 0; i < counts.Length; ++i)
             if (!counts[i].HasValue) throw Error(Fields[i] + " cannot be null.");
 
-        static int Size(uint n, string name) =>
-            n <= int.MaxValue ? (int)n : throw Error(name + " exceeds Int32.");
-        var defs = Size(g.DefCount, "DefCount");
-        var limit = Size(g.PieceLimit, "PieceLimit");
-        var words = Size(g.PieceWordCount, "PieceWordCount");
-        var initial = Size(g.InitPieceCount, "InitPieceCount");
-        var cells = Size(g.CellCount, "CellCount");
-        var geo = Size(g.GeoDataLimit, "GeoDataLimit");
-        var initGeo = Size(g.InitGeoDataCount, "InitGeoDataCount");
+        static int Size(uint count, string name) =>
+            count <= int.MaxValue ? (int)count : throw Error(name + " exceeds Int32.");
+        var defs = Size(glass.DefCount, "DefCount");
+        var limit = Size(glass.PieceLimit, "PieceLimit");
+        var words = Size(glass.PieceWordCount, "PieceWordCount");
+        var initial = Size(glass.InitPieceCount, "InitPieceCount");
+        var cells = Size(glass.CellCount, "CellCount");
+        var geo = Size(glass.GeoDataLimit, "GeoDataLimit");
+        var initGeo = Size(glass.InitGeoDataCount, "InitGeoDataCount");
 
         int bits, vis, thickness;
         var field = "CellBits count";
@@ -211,15 +213,15 @@ internal sealed class FxWorldLinkPlan : AssetLinkPlan
         for (int i = 0; i < sizes.Length; ++i)
             if (counts[i] != sizes[i])
                 throw Error($"{Fields[i]} contains {counts[i]} row(s), but its native count requires {sizes[i]}.");
-        if (g.GeoDataCount > g.GeoDataLimit) throw Error("GeoDataCount cannot exceed GeoDataLimit.");
-        if (g.ActivePieceCount > g.PieceLimit) throw Error("ActivePieceCount cannot exceed PieceLimit.");
+        if (glass.GeoDataCount > glass.GeoDataLimit) throw Error("GeoDataCount cannot exceed GeoDataLimit.");
+        if (glass.ActivePieceCount > glass.PieceLimit) throw Error("ActivePieceCount cannot exceed PieceLimit.");
         return sizes;
     }
 
-    static void CheckRuntime(FxGlassSystem g)
+    static void CheckRuntime(FxGlassSystem glass)
     {
-        static bool Nonzero(float x) => BitConverter.SingleToInt32Bits(x) != 0;
-        static bool Vector(Vec3 v) => Nonzero(v.X) || Nonzero(v.Y) || Nonzero(v.Z);
+        static bool Nonzero(float value) => BitConverter.SingleToInt32Bits(value) != 0;
+        static bool Vector(Vec3 vector) => Nonzero(vector.X) || Nonzero(vector.Y) || Nonzero(vector.Z);
         static void Check<T>(int slot, IReadOnlyList<T> rows, Func<T,int,bool> used)
         {
             for (int i = 0; i < rows.Count; ++i)
@@ -229,27 +231,27 @@ internal sealed class FxWorldLinkPlan : AssetLinkPlan
                 if (used(row, i)) throw Error(Fields[slot] + " is RUNTIME storage and must be bitwise zero-filled.");
             }
         }
-        Check(1, g.PiecePlaces, (p, _) =>
+        Check(1, glass.PiecePlaces, (placement, _) =>
         {
-            var q = p.Frame.Quat;
-            return Nonzero(q.X) || Nonzero(q.Y) || Nonzero(q.Z) || Nonzero(q.W) ||
-                Vector(p.Frame.Origin) || Nonzero(p.Radius) || p.NextFree != 0;
+            var rotation = placement.Frame.Quat;
+            return Nonzero(rotation.X) || Nonzero(rotation.Y) || Nonzero(rotation.Z) || Nonzero(rotation.W) ||
+                Vector(placement.Frame.Origin) || Nonzero(placement.Radius) || placement.NextFree != 0;
         });
-        Check(2, g.PieceStates, (s, i) =>
+        Check(2, glass.PieceStates, (state, i) =>
         {
-            var pad = s.Pad11 ?? throw Error($"PieceStates[{i}].Pad11 cannot be null.");
-            return pad.Count != 5 || pad.Any(b => b != 0) || Nonzero(s.TexCoordOrigin.X) ||
-                Nonzero(s.TexCoordOrigin.Y) || s.SupportMask != 0 || s.InitIndex != 0 ||
-                s.GeoDataStart != 0 || s.DefIndex != 0 || s.VertCount != 0 || s.HoleDataCount != 0 ||
-                s.CrackDataCount != 0 || s.FanDataCount != 0 || s.Flags != 0 || Nonzero(s.AreaX2);
+            var pad = state.Pad11 ?? throw Error($"PieceStates[{i}].Pad11 cannot be null.");
+            return pad.Count != 5 || pad.Any(value => value != 0) || Nonzero(state.TexCoordOrigin.X) ||
+                Nonzero(state.TexCoordOrigin.Y) || state.SupportMask != 0 || state.InitIndex != 0 ||
+                state.GeoDataStart != 0 || state.DefIndex != 0 || state.VertCount != 0 || state.HoleDataCount != 0 ||
+                state.CrackDataCount != 0 || state.FanDataCount != 0 || state.Flags != 0 || Nonzero(state.AreaX2);
         });
-        Check(3, g.PieceDynamics, (d, _) => d.FallTime != 0 || d.PhysObjId != 0 ||
-            d.PhysJointId != 0 || Vector(d.Vel) || Vector(d.AVel));
-        Check(4, g.GeoData, (v, _) => v.PackedValue != 0);
-        Check(5, g.IsInUse, (v, _) => v != 0);
-        Check(6, g.CellBits, (v, _) => v != 0);
-        Check(7, g.VisData, (v, _) => v != 0);
-        Check(8, g.LinkOrg, (v, _) => Vector(v));
-        Check(9, g.HalfThickness, (v, _) => Nonzero(v));
+        Check(3, glass.PieceDynamics, (dynamics, _) => dynamics.FallTime != 0 || dynamics.PhysObjId != 0 ||
+            dynamics.PhysJointId != 0 || Vector(dynamics.Vel) || Vector(dynamics.AVel));
+        Check(4, glass.GeoData, (geometry, _) => geometry.PackedValue != 0);
+        Check(5, glass.IsInUse, (word, _) => word != 0);
+        Check(6, glass.CellBits, (bits, _) => bits != 0);
+        Check(7, glass.VisData, (visibility, _) => visibility != 0);
+        Check(8, glass.LinkOrg, (origin, _) => Vector(origin));
+        Check(9, glass.HalfThickness, (thickness, _) => Nonzero(thickness));
     }
 }

@@ -34,7 +34,7 @@ internal sealed class SourceOutput
         var path = CheckName(name, assetType).Replace('\\', '/');
         if (path.StartsWith(','))
             throw new InvalidDataException($"A comma-prefixed {assetType} reference has no source body to unlink.");
-        if (path.Split('/').Any(s => s is "" or "." or ".."))
+        if (path.Split('/').Any(part => part is "" or "." or ".."))
             throw new InvalidDataException($"{assetType} asset name '{name}' cannot be mapped to a source-relative path.");
         return path;
     }
@@ -87,12 +87,12 @@ internal sealed class SourceOutput
     {
         ArgumentNullException.ThrowIfNull(files);
         var batch = files.ToArray();
-        if (batch.Any(x => x.Write == null))
+        if (batch.Any(item => item.Write == null))
             throw new ArgumentException("Source output writers cannot contain null.", nameof(files));
         if (batch.Length == 0) return [];
         var names = new HashSet<string>(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
             ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        var items = Array.ConvertAll(batch, f => Prepare(f.RelativePath, names));
+        var items = Array.ConvertAll(batch, file => Prepare(file.RelativePath, names));
         bool success = false;
         try
         {
@@ -112,7 +112,7 @@ internal sealed class SourceOutput
                 item.Installed = true;
             }
             success = true;
-            return Array.AsReadOnly(Array.ConvertAll(items, i => i.Path));
+            return Array.AsReadOnly(Array.ConvertAll(items, item => item.Path));
         }
         catch (Exception cause)
         {
@@ -125,7 +125,7 @@ internal sealed class SourceOutput
                     if (item.Installed && File.Exists(item.Path)) File.Delete(item.Path);
                     if (item.Replaced && File.Exists(item.Backup)) File.Move(item.Backup, item.Path, true);
                 }
-                catch (Exception e) { errors.Add(e); }
+                catch (Exception error) { errors.Add(error); }
             }
             if (errors.Count > 1)
                 throw new AggregateException("Source output failed and one or more prior files could not be restored.", errors);
@@ -144,6 +144,6 @@ internal sealed class SourceOutput
     private static void Remove(string path)
     {
         try { File.Delete(path); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 }

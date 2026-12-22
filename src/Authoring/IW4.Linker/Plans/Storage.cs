@@ -10,6 +10,8 @@ namespace IW4.Linker.Plans;
 
 internal enum LinkMaterializationKind { SourceBytes, RuntimeZeroFill, VirtualReservation, VertexReservation }
 
+// Request-scoped physical identity. Equal names, values or bytes do not imply
+// shared storage, and pending symbols support native forward and cyclic links.
 internal sealed class LinkStorageSymbol
 {
     public LinkStorageDefinition Definition { get; }
@@ -147,6 +149,7 @@ internal readonly record struct LinkStorageCell
     }
 }
 
+// A non-XAsset publication cell, distinct from its target bytes and provider.
 internal sealed class LinkAliasCellSymbol(LinkStorageView target)
 {
     public LinkStorageView Target { get; } = target;
@@ -181,6 +184,7 @@ internal readonly record struct LinkStorageView
     }
 }
 
+// Keep adjacent segments separate when the loader recorded distinct allocations.
 internal sealed class LinkStorageRange
 {
     public int ByteLength { get; }
@@ -191,9 +195,9 @@ internal sealed class LinkStorageRange
         ArgumentNullException.ThrowIfNull(segments);
         var parts = segments.ToArray();
         if (parts.Length < 2) throw new ArgumentException("A composite storage range requires at least two physical segments.", nameof(segments));
-        if (Array.Exists(parts, s => s.CompositeRange != null))
+        if (Array.Exists(parts, part => part.CompositeRange != null))
             throw new ArgumentException("Composite storage ranges cannot be nested.", nameof(segments));
-        if (byteLength < 1 || byteLength != parts.Sum(s => s.Length))
+        if (byteLength < 1 || byteLength != parts.Sum(part => part.Length))
             throw new ArgumentOutOfRangeException(nameof(byteLength), "Composite segment lengths must exactly cover the logical direct range.");
         (Segments, ByteLength) = (Array.AsReadOnly(parts), byteLength);
     }
@@ -256,6 +260,7 @@ internal sealed record ScriptStringLinkOperation : LinkOperation
 }
 
 internal sealed record ProviderLinkOperation(LinkStorageCell Cell, AssetDependency Dependency) : LinkOperation;
+// A logical name dependency has no relocation cell or materialized body.
 internal sealed record DependencyOnlyLinkOperation(AssetDependency Dependency) : LinkOperation;
 internal sealed record MaterializeStorageLinkOperation(LinkStorageSymbol Storage, string FieldPath) : LinkOperation;
 internal sealed record PresenceStorageLinkOperation(LinkStorageCell Cell, LinkStorageView Target, string FieldPath) : LinkOperation;

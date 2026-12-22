@@ -10,6 +10,8 @@ using IW4.Runtime.Database;
 
 namespace IW4.Loaders.Assets;
 
+// XAssetList is a separate loader object. Its root is not retained in TEMP. Only child payloads enter
+// block streams.
 public sealed class XAssetListReader
 {
     public XAssetListSnapshot Read(FastFileCursor cursor, DbLoadContext context)
@@ -71,18 +73,18 @@ public sealed class XAssetListReader
 
         // Capture every cell before replacing its serialized word with an interned handle.
         var refs = new XPointerReference[count];
-        for (int n = 0; n < count; ++n)
-            refs[n] = db.PointerReader.ReadCell(table, XPointerResolutionMode.Direct);
+        for (int index = 0; index < count; ++index)
+            refs[index] = db.PointerReader.ReadCell(table, XPointerResolutionMode.Direct);
 
         var result = new XScriptStringEntry[count];
-        for (int n = 0; n < count; ++n)
+        for (int index = 0; index < count; ++index)
         {
-            var p = refs[n];
-            var text = db.PointerReader.LoadXString(source, p);
-            var cell = p.CellAddress ?? throw new InvalidDataException($"Script string pointer {n} has no destination cell address.");
+            var pointer = refs[index];
+            var text = db.PointerReader.LoadXString(source, pointer);
+            var cell = pointer.CellAddress ?? throw new InvalidDataException($"Script string pointer {index} has no destination cell address.");
             var id = text == null ? ScriptStringHandle.Null : db.InternZoneString(text, ScriptStringUser.XZone).Handle;
             db.Blocks.WriteInt32(cell, id.Value);
-            result[n] = new(n, first + 4 * n, cell, p.AsPointer<string>(), text, id);
+            result[index] = new(index, first + 4 * index, cell, pointer.AsPointer<string>(), text, id);
         }
         return result;
     }
@@ -94,7 +96,7 @@ public sealed class XAssetListReader
         if (table is null) return [];
 
         var result = new XAssetListEntrySnapshot[count];
-        for (int n = 0; n < count; ++n)
+        for (int index = 0; index < count; ++index)
         {
             int pos = table.Offset;
             var type = (XAssetType)table.ReadInt32();
@@ -103,8 +105,8 @@ public sealed class XAssetListReader
                 ? XPointerReference.FromRaw(table.ReadInt32(), XPointerResolutionMode.AliasCell, table.AddressAt(pos + 4))
                 : db.PointerReader.ReadCell(table, XPointerResolutionMode.AliasCell);
             AssetData.Check("XAsset row", table.Offset - pos, 8);
-            var cell = word.CellAddress ?? throw new InvalidDataException($"XAsset row {n} pointer has no destination cell address.");
-            result[n] = new(n, first + pos, cell, type, word.AsPointer<BaseAsset>(),
+            var cell = word.CellAddress ?? throw new InvalidDataException($"XAsset row {index} pointer has no destination cell address.");
+            result[index] = new(index, first + pos, cell, type, word.AsPointer<BaseAsset>(),
                 opaque ? XAssetHeaderKind.Opaque : XAssetHeaderKind.Pointer);
         }
         return result;

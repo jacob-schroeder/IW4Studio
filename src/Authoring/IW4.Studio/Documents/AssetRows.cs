@@ -20,6 +20,7 @@ public readonly record struct WorkspaceDependencyAssetIdentity(Guid DocumentId, 
 public sealed record WorkspaceAssetProviderZone(string? LogicalZoneName, bool IsTarget = false);
 public sealed record WorkspaceAssetResolvedProvider(long ProviderId, WorkspaceAssetProviderZone Zone);
 
+// One serialized row, including structural rows without an asset name.
 public sealed class WorkspaceAssetCatalogEntry
 {
     private readonly (FastFileDocument Document, int Index)? binding;
@@ -44,7 +45,8 @@ public sealed class WorkspaceAssetCatalogEntry
     public bool HasDefinition => Definition != null;
     internal BaseAsset? Definition { get; }
     internal bool HasTargetProvider => binding.HasValue;
-    internal LinkAssetProvider? TargetProvider => binding is { } b ? b.Document.TargetProviderAt(b.Index) : null;
+    internal LinkAssetProvider? TargetProvider =>
+        binding is { } targetBinding ? targetBinding.Document.TargetProviderAt(targetBinding.Index) : null;
 
     internal WorkspaceAssetCatalogEntry(TargetZoneRowIdentity? targetRowIdentity, WorkspaceAssetOrigin origin,
         WorkspaceAssetAccess access, WorkspaceAssetContentSource contentSource, XAssetType assetType,
@@ -82,7 +84,7 @@ public sealed class TargetZoneDocument
     {
         ArgumentNullException.ThrowIfNull(workspace);
         (DocumentId, rows) = (workspace.Document.DocumentId, workspace.AssetCatalog.TargetEntries.ToList());
-        lookup = rows.ToDictionary(e => e.TargetRowIdentity!.Value);
+        lookup = rows.ToDictionary(entry => entry.TargetRowIdentity!.Value);
     }
 
     public Guid DocumentId { get; }
@@ -132,12 +134,12 @@ public sealed class TargetZoneDocument
         foreach (var asset in definitions)
             assets.Add(asset ?? throw new ArgumentException("New asset definitions cannot contain null.", nameof(definitions)));
 
-        var additions = assets.Select((a, i) =>
+        var additions = assets.Select((asset, i) =>
         {
-            var wire = a.SerializedAssetName ??
+            var wire = asset.SerializedAssetName ??
                 throw new ArgumentException("A new asset requires a serialized name.", nameof(definitions));
             return new WorkspaceAssetCatalogEntry(Next(i), TargetOwnedDefinition, Editable, TargetAuthoredBaseline,
-                a.SerializedAssetType, wire, AssetKey.FromDefinition(a).NormalizedName, a);
+                asset.SerializedAssetType, wire, AssetKey.FromDefinition(asset).NormalizedName, asset);
         }).ToArray();
         foreach (var added in additions) AppendPackageRow(added);
         return Array.AsReadOnly(additions);

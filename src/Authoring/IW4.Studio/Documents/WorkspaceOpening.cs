@@ -12,12 +12,14 @@ using IW4.Runtime.Diagnostics;
 namespace IW4.Studio.Documents;
 
 public abstract record FastFileOpenMode;
+// Open exactly the selected fastfile.
 public sealed record Isolated : FastFileOpenMode
 {
     public static Isolated Instance { get; } = new();
     private Isolated() { }
 }
 
+// Open the target through a default engine dependency lifecycle.
 public sealed record ZonePlan : FastFileOpenMode
 {
     public string ProfileName { get; }
@@ -59,7 +61,7 @@ public sealed class FastFileDependencyGraph
     {
         ArgumentNullException.ThrowIfNull(nodes);
         Nodes = Array.AsReadOnly(nodes.ToArray());
-        if (Nodes.Count(n => n.IsTarget) != 1)
+        if (Nodes.Count(node => node.IsTarget) != 1)
             throw new ArgumentException("A dependency graph requires exactly one target node.", nameof(nodes));
     }
 }
@@ -142,15 +144,15 @@ public sealed class FastFileDocumentService(Action<XAssetLoadProgress>? assetPro
                             captured = session.CaptureTargetProviders(loaded);
                             pool = loaded.PrepareTargetProviders(captured);
                         }, onlyBeforeFurtherZoneChanges: true);
-                    zones = run.LoadedZones.Select(z =>
-                        new WorkspaceZone(z.LoadResult, z.PhysicalPath, z.IsTarget, z.IsActive)).ToArray();
-                    graph = new(run.Requests.Select(r => new FastFileDependencyNode(r.PhysicalPath, r.Status, r.IsTarget)));
+                    zones = run.LoadedZones.Select(zone =>
+                        new WorkspaceZone(zone.LoadResult, zone.PhysicalPath, zone.IsTarget, zone.IsActive)).ToArray();
+                    graph = new(run.Requests.Select(request => new FastFileDependencyNode(request.PhysicalPath, request.Status, request.IsTarget)));
                     break;
                 default:
                     throw new NotSupportedException("The requested fastfile open mode is not supported.");
             }
 
-            var target = zones.Single(z => z.IsTarget);
+            var target = zones.Single(zone => zone.IsTarget);
             var document = new FastFileDocument(request, target, captured ?? session.CaptureTargetProviders(target.LoadResult), pool);
             return new FastFileWorkspace(document, session, zones, profile, graph);
         }
@@ -162,6 +164,7 @@ public sealed class FastFileDocumentService(Action<XAssetLoadProgress>? assetPro
     }
 }
 
+// Immutable view of one successfully loaded target and its ordered wire roots.
 public sealed class FastFileDocument
 {
     private readonly FastFileDocumentOpenRequest? open;
@@ -205,14 +208,14 @@ public sealed class FastFileDocument
 
         var byKey = new Dictionary<AssetKey, int>();
         int index = 0;
-        foreach (var p in providers)
+        foreach (var provider in providers)
         {
-            if (!p.IsReferencePlaceholder && p.AssetType is XAssetType.PhysPreset or XAssetType.PhysCollmap
+            if (!provider.IsReferencePlaceholder && provider.AssetType is XAssetType.PhysPreset or XAssetType.PhysCollmap
                 or XAssetType.XModelSurfs or XAssetType.Tracer or XAssetType.SndCurve or XAssetType.LoadedSound
                 or XAssetType.VertexShader or XAssetType.PixelShader)
             {
-                var key = AssetKey.FromWireName(CanonicalAssetFamily.FromSerializedType(p.AssetType),
-                    LoadedZoneLinkExtensions.TargetProviderName(p));
+                var key = AssetKey.FromWireName(CanonicalAssetFamily.FromSerializedType(provider.AssetType),
+                    LoadedZoneLinkExtensions.TargetProviderName(provider));
                 if (!byKey.TryAdd(key, index)) byKey[key] = -1;
             }
             index++;

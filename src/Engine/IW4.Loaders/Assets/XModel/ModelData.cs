@@ -55,7 +55,7 @@ internal static class XModelPayloadReader
         }
         reader.ValidateOffsetPointerRange<byte[]>(pointer, byteCount, "byte[]");
         runtimeAddress = pointer.PackedAddress;
-        return runtimeAddress is { } p ? context.Blocks.ReadBytes(p, byteCount) : [];
+        return runtimeAddress is { } address ? context.Blocks.ReadBytes(address, byteCount) : [];
     }
 
     internal static IReadOnlyList<ushort> ReadUInt16Array(FastFileCursor cursor, XPointerReference pointer,
@@ -71,6 +71,7 @@ internal static class XModelPayloadReader
     }
 }
 
+// The canonical XModel receives LOD surface fixups after registration and before its TEMP staging scope ends.
 public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel, 0x120, "XModel")
 {
     readonly MaterialLoader materials = new();
@@ -136,13 +137,13 @@ public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel
         var name = ReadXString(cursor, title, context);
         var boneNames = Names(cursor, context, names.Untyped, bones);
         var parentData = Payload(parents.Untyped, parts);
-        var quats = Rows(rotations.Untyped, parts * 4, 2, static r => unchecked((short)r.ReadUInt16()), 2);
-        var trans = Rows(translations.Untyped, parts * 3, 4, static r => r.ReadSingle());
+        var quats = Rows(rotations.Untyped, parts * 4, 2, static row => unchecked((short)row.ReadUInt16()), 2);
+        var trans = Rows(translations.Untyped, parts * 3, 4, static row => row.ReadSingle());
         var classification = Payload(classes.Untyped, bones);
-        var matrices = Rows(transforms.Untyped, bones, DObjAnimMat.SerializedSize, static r =>
-            new DObjAnimMat(new DObjQuat(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), ReadVec3(r), r.ReadSingle()));
+        var matrices = Rows(transforms.Untyped, bones, DObjAnimMat.SerializedSize, static row =>
+            new DObjAnimMat(new DObjQuat(row.ReadSingle(), row.ReadSingle(), row.ReadSingle(), row.ReadSingle()), ReadVec3(row), row.ReadSingle()));
         var refs = Handles(cursor, context, handles.Untyped, surfaces);
-        var resolved = Array.ConvertAll(refs, p => materials.LoadFromPointer(cursor, p.Untyped, context));
+        var resolved = Array.ConvertAll(refs, pointer => materials.LoadFromPointer(cursor, pointer.Untyped, context));
         var lodData = new FastFileCursor(bytes, targetAddress);
         lodData.Skip(firstLod);
         var lods = new XModelLodInfo[4];
@@ -161,10 +162,10 @@ public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel
             MaterialPointers = refs, Materials = resolved, Lods = lods,
             MaxLoadedLod = loaded, NumLods = levels, CollLod = collisionLod, Flags = flags,
             CollSurfsPointer = collision, NumCollSurfs = count, Contents = contents,
-            CollSurfs = Rows(collision.Untyped, count, XModelCollSurf.SerializedSize, static r =>
-                new XModelCollSurf(Box(r), r.ReadInt32(), (CollisionContents)r.ReadInt32(), (CollisionSurfaceFlags)r.ReadInt32())),
+            CollSurfs = Rows(collision.Untyped, count, XModelCollSurf.SerializedSize, static row =>
+                new XModelCollSurf(Box(row), row.ReadInt32(), (CollisionContents)row.ReadInt32(), (CollisionSurfaceFlags)row.ReadInt32())),
             BoneInfoPointer = info,
-            BoneInfo = Rows(info.Untyped, bones, XBoneInfo.SerializedSize, static r => new XBoneInfo(Box(r), r.ReadSingle())),
+            BoneInfo = Rows(info.Untyped, bones, XBoneInfo.SerializedSize, static row => new XBoneInfo(Box(row), row.ReadSingle())),
             Radius = radius, Bounds = bounds, InvHighMipRadiusPointer = mips,
             InvHighMipRadius = ReadUInt16Array(cursor, mips.Untyped, surfaces, context, out _), MemUsage = memory,
             PhysPresetPointer = preset, PhysPreset = presets.LoadFromPointer(cursor, preset.Untyped, context),
@@ -172,12 +173,12 @@ public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel
         };
     }
 
-    static Bounds Box(FastFileCursor r) => new() { MidPoint = ReadVec3(r), HalfSize = ReadVec3(r) };
+    static Bounds Box(FastFileCursor row) => new() { MidPoint = ReadVec3(row), HalfSize = ReadVec3(row) };
 
-    static uint[] Mask(FastFileCursor r)
+    static uint[] Mask(FastFileCursor row)
     {
         var bits = new uint[6];
-        for (int n = 0; n < bits.Length; ++n) bits[n] = r.ReadUInt32();
+        for (int index = 0; index < bits.Length; ++index) bits[index] = row.ReadUInt32();
         return bits;
     }
 
@@ -200,8 +201,8 @@ public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel
             runtime = canonical.ReadInt32();
             canonical.Skip(4);
             mask = Mask(canonical);
-            for (int n = 0; n < mask.Length; ++n)
-                db.Blocks.WriteInt32(address.Add(12 + 4 * n), unchecked((int)mask[n]));
+            for (int wordIndex = 0; wordIndex < mask.Length; ++wordIndex)
+                db.Blocks.WriteInt32(address.Add(12 + 4 * wordIndex), unchecked((int)mask[wordIndex]));
             db.Blocks.WriteInt32(cell, runtime);
         }
         return new XModelLodInfo

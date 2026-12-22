@@ -11,6 +11,7 @@ using IW4.Runtime.Strings;
 
 namespace IW4.Loaders.Database;
 
+// Coordinates a single DB_LoadXZone call. The outer planner owns free-before-load batch ordering.
 public sealed class DbZoneLoader(DbRuntime? runtime = null)
 {
     DbRuntime? database = runtime;
@@ -23,6 +24,7 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
 
     public DbRuntime Runtime => database ??= new DbRuntime();
 
+    // COMMON, LOAD, and DEV use allocator 0. Other exact values, including combined masks, use allocator 1.
     public static int DB_GetZoneAllocType(XZoneFlags zoneFlags) => zoneFlags switch
     {
         XZoneFlags.DB_ZONE_COMMON or XZoneFlags.DB_ZONE_DEV or XZoneFlags.DB_ZONE_LOAD => 0,
@@ -138,6 +140,8 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
         return Atomic(context, null, () => Materialize(zoneMemory, file, loadState, context, zone));
     }
 
+    // A batch retains global snapshots through publication. Standalone loads keep their own
+    // transaction boundary.
     static LoadedXZone Atomic(DbLoadContext ctx, DbRuntime? db, Func<LoadedXZone> load)
     {
         // A batch already holds the three global snapshots through publication.

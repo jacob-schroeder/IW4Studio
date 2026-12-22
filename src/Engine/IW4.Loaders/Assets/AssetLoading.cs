@@ -44,10 +44,11 @@ internal static class AssetData
         return data;
     }
 
-    internal static InvalidDataException Unsupported(XPointerReference p, string label) =>
-        new($"{label} pointer 0x{unchecked((uint)p.Raw):X8} has unsupported type {p.Type}.");
+    internal static InvalidDataException Unsupported(XPointerReference pointer, string label) =>
+        new($"{label} pointer 0x{unchecked((uint)pointer.Raw):X8} has unsupported type {pointer.Type}.");
 }
 
+// Asset references go through provider registration. Each loader resolves its own nested data pointers.
 public abstract class XAssetLoader<TAsset> where TAsset : BaseAsset
 {
     protected XAssetLoader(XAssetType assetType, int serializedSize, string assetName) =>
@@ -69,12 +70,12 @@ public abstract class XAssetLoader<TAsset> where TAsset : BaseAsset
     public TAsset? LoadFromPointer(FastFileCursor cursor, XPointerReference pointer, DbLoadExecutionContext context) =>
         pointer.Type == PointerType.Null ? null : Decode(cursor, pointer, context, false);
 
-    TAsset? Decode(FastFileCursor input, XPointerReference p, DbLoadExecutionContext db, bool required) =>
-        p.Type switch
+    TAsset? Decode(FastFileCursor input, XPointerReference pointer, DbLoadExecutionContext db, bool required) =>
+        pointer.Type switch
         {
-            PointerType.Inline or PointerType.Insert => LoadInline(input, p, db),
-            PointerType.Offset => ResolvePackedPointer(p, db, required),
-            _ => throw AssetData.Unsupported(p, AssetName)
+            PointerType.Inline or PointerType.Insert => LoadInline(input, pointer, db),
+            PointerType.Offset => ResolvePackedPointer(pointer, db, required),
+            _ => throw AssetData.Unsupported(pointer, AssetName)
         };
 
     protected virtual TAsset? ResolvePackedPointer(XPointerReference pointer, DbLoadExecutionContext context, bool requireAsset)
@@ -88,6 +89,7 @@ public abstract class XAssetLoader<TAsset> where TAsset : BaseAsset
         return resolved ?? HandleUnresolvedReference(pointer, context, requireAsset);
     }
 
+    // A nullable source pointer does not make an unresolved non-null asset reference valid.
     protected virtual TAsset? HandleUnresolvedReference(XPointerReference pointer, DbLoadExecutionContext context,
         bool requireAsset) => throw new InvalidDataException(
             $"{AssetName} pointer 0x{unchecked((uint)pointer.Raw):X8} does not resolve to a canonical {AssetName} asset.");

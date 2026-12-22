@@ -8,6 +8,8 @@ using IW4.Loaders.Database;
 
 namespace IW4.Loaders.Assets.Sound
 {
+    // The 0x1C-byte root is staged in TEMP. The seek table loads in LARGE and codec bytes in
+    // PHYSICAL at 64-byte alignment.
     public sealed class LoadedSoundLoader() : XAssetLoader<LoadedSound>(XAssetType.LoadedSound, LoadedSound.SerializedSize, "LoadedSound")
     {
         protected override LoadedSound? HandleUnresolvedReference(XPointerReference pointer,
@@ -52,23 +54,23 @@ namespace IW4.Loaders.Assets.Sound
             };
         }
 
-        static byte[]? Bytes(DbLoadExecutionContext db, FastFileCursor input, XPointerReference p,
+        static byte[]? Bytes(DbLoadExecutionContext db, FastFileCursor input, XPointerReference pointer,
             int size, int alignment, string label)
         {
             if (size < 0) throw new InvalidDataException($"{label} has invalid negative byte count {size}.");
-            switch (p.Type)
+            switch (pointer.Type)
             {
-                case PointerType.Offset when p.PackedAddress == db.Blocks.CurrentAddress:
+                case PointerType.Offset when pointer.PackedAddress == db.Blocks.CurrentAddress:
                     return db.Blocks.Load(input, size);
                 case PointerType.Offset when size > 0:
-                    db.PointerReader.ValidateOffsetPointerRange<byte[]>(p, size, label);
+                    db.PointerReader.ValidateOffsetPointerRange<byte[]>(pointer, size, label);
                     return null;
                 case PointerType.Offset or PointerType.Null:
                     return null;
                 case PointerType.Inline or PointerType.Insert:
-                    return AssetData.InlineBytes(db, input, p, size, alignment, out _);
+                    return AssetData.InlineBytes(db, input, pointer, size, alignment, out _);
                 default:
-                    throw AssetData.Unsupported(p, label);
+                    throw AssetData.Unsupported(pointer, label);
             }
         }
     }
@@ -89,8 +91,8 @@ namespace IW4.Loaders.Assets.Sound
             var key = root.Direct<string>(context);
             ushort count = root.ReadUInt16(), pad = root.ReadUInt16();
             var points = new SndCurveKnot[SndCurve.MaxKnotCount];
-            for (int n = 0; n < points.Length; ++n)
-                points[n] = new(root.ReadSingle(), root.ReadSingle());
+            for (int index = 0; index < points.Length; ++index)
+                points[index] = new(root.ReadSingle(), root.ReadSingle());
             CheckRoot(root);
             using var data = new AssetBlock(context);
             return new()

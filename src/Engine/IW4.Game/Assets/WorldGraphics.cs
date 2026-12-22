@@ -17,6 +17,7 @@ public sealed class GfxWorldAsset : BaseAsset
     public int SurfaceCount { get; init; }
     public uint SkyCount { get; init; }
     public XPointer<GfxSky[]> SkiesPointer { get; init; }  public IReadOnlyList<GfxSky> Skies { get; init; } = [];
+    // Shadow geometry starts at the sun index. The first non-sun candidate follows it.
     public int SunPrimaryLightIndex { get; init; }  public int PrimaryLightCount { get; init; }
     public int SortKeyLitDecal { get; init; }  public int SortKeyEffectDecal { get; init; }
     public int SortKeyEffectAuto { get; init; }  public int SortKeyDistortion { get; init; }
@@ -29,6 +30,7 @@ public sealed class GfxWorldAsset : BaseAsset
     public GfxLightGrid LightGrid { get; init; } = new();
     public int ModelCount { get; init; }
     public XPointer<GfxBrushModel[]> ModelsPointer { get; init; }  public IReadOnlyList<GfxBrushModel> Models { get; init; } = [];
+    // Despite the historical names, the bounds at +0xE4 store the midpoint in Mins and the half-size in Maxs.
     public IReadOnlyList<float> Mins { get; init; } = [];  public IReadOnlyList<float> Maxs { get; init; } = [];
     public uint Checksum { get; init; }
     public int MaterialMemoryCount { get; init; }
@@ -61,6 +63,7 @@ public sealed class GfxWorldAsset : BaseAsset
     public IReadOnlyList<GfxHeroOnlyLight> HeroOnlyLights { get; init; } = [];
     public FogTypesAllowed FogTypesAllowed { get; init; }
     public IReadOnlyList<byte> Pad279To27B { get; init; } = [];
+    // Each alternating upload arena reserves an extra 0x1000 bytes beyond its usable capacity.
     public int FragmentProgramUploadCapacity { get; init; }
     public XPointer<byte[]> FragmentProgramUploadArenaAPointer { get; init; }
     public IReadOnlyList<byte> FragmentProgramUploadArenaA { get; init; } = [];
@@ -114,6 +117,7 @@ public sealed class GfxLightGrid
 public sealed class GfxWorldVertexData
 {
     public const int SerializedSize = 12;
+    // The loader records the block address here until renderer post-load translates it to a buffer and offset.
     public XPointer<byte[]> VerticesPointer { get; init; }  public XBlockAddress? VerticesAddress { get; init; }
     public IReadOnlyList<byte> PackedVertices { get; init; } = [];
     public int WorldVbHandle { get; init; }  public int WorldVbOffset { get; init; }
@@ -122,6 +126,7 @@ public sealed class GfxWorldVertexData
 public sealed class GfxWorldVertexLayerData
 {
     public const int SerializedSize = 12;
+    // The local-memory helper consumes this PHYSICAL address before Event20 binds the layer stream.
     public XPointer<byte[]> DataPointer { get; init; }  public XBlockAddress? DataAddress { get; init; }
     public IReadOnlyList<byte> PackedLayerData { get; init; } = [];
     public int LayerVbHandle { get; init; }  public int LayerVbOffset { get; init; }
@@ -131,6 +136,7 @@ public sealed class GfxWorldDraw
 {
     public const int SerializedSize = 84;
     private IReadOnlyList<GfxTexture> probes = [], primary = [], secondary = [];
+    // This is the staging root at GfxWorld +0x50. The GfxMap pool slot owns the runtime identity.
     public XBlockAddress? StagingAddress { get; init; }
     public uint ReflectionProbeCount { get; init; }
     public XPointer<GfxImageAsset[]> ReflectionProbeImagesPointer { get; init; }
@@ -140,6 +146,7 @@ public sealed class GfxWorldDraw
     public IReadOnlyList<GfxReflectionProbe> ReflectionProbeOrigins { get; init; } = [];
     public XPointer<GfxTexture[]> ReflectionProbeTexturesPointer { get; init; }
     public XBlockAddress? ReflectionProbeTexturesAddress { get; init; }
+    // Each runtime texture copies the first 0x18 bytes of its probe image and retains no image pointer.
     public IReadOnlyList<GfxTexture> ReflectionProbeTextures { get => probes; init => probes = CopyRows(value); }
     public int LightmapCount { get; init; }
     public XPointer<GfxLightmapArray[]> LightmapsPointer { get; init; }
@@ -150,6 +157,7 @@ public sealed class GfxWorldDraw
     public XPointer<GfxTexture[]> LightmapSecondaryTexturesPointer { get; init; }
     public XBlockAddress? LightmapSecondaryTexturesAddress { get; init; }
     public IReadOnlyList<GfxTexture> LightmapSecondaryTextures { get => secondary; init => secondary = CopyRows(value); }
+    // World loading clears both serialized image cells before reusing them as non-owning override caches.
     public XPointer<GfxImageAsset> LightmapOverridePrimaryPointer { get; init; }
     public GfxImageAsset? LightmapOverridePrimary { get; init; }
     public XPointer<GfxImageAsset> LightmapOverrideSecondaryPointer { get; init; }
@@ -217,6 +225,7 @@ public sealed class GfxWorldDpvsStatic
     public IReadOnlyList<GfxStaticModelInst> SModelInsts { get; init; } = [];
     public XPointer<GfxSurface[]> SurfacesPointer { get; init; }  public XBlockAddress? SurfacesAddress { get; init; }
     public IReadOnlyList<GfxSurface> Surfaces { get; set; } = [];
+    // Surface sorting changes the runtime order. Use this map to recover the authored index for each slot.
     public IReadOnlyList<int> AuthoredSurfaceIndexByRuntimeSlot { get; set; } = [];
     public XPointer<GfxSurfaceBounds[]> SurfaceBoundsPointer { get; init; }
     public XBlockAddress? SurfaceBoundsAddress { get; init; }
@@ -225,6 +234,7 @@ public sealed class GfxWorldDpvsStatic
     public IReadOnlyList<GfxStaticModelDrawInst> SModelDrawInsts { get; init; } = [];
     public XPointer<GfxMapDrawSurf[]> SurfaceMaterialsPointer { get; init; }
     public XBlockAddress? SurfaceMaterialsAddress { get; init; }
+    // The PS3 post-load sort rebuilds these draw keys from the surface materials.
     public IReadOnlyList<GfxMapDrawSurf> SurfaceMaterials { get; set; } = [];
     public XPointer<uint[]> SurfaceCastsSunShadowPointer { get; init; }
     public XBlockAddress? SurfaceCastsSunShadowAddress { get; init; }

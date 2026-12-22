@@ -13,6 +13,7 @@ public static class XPointerCodec
         0 => PointerType.Null, _ => PointerType.Offset
     };
 
+    // The low 28 bits store offset + 1 so the first byte of block zero has a nonzero pointer.
     public static int BlockIndex(int value) => value >>> Shift;
     public static int Offset(int value) => (value & Mask) - 1;
 

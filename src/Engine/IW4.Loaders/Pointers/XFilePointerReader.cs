@@ -12,6 +12,7 @@ namespace IW4.Loaders.Pointers;
 internal readonly record struct XPointerReadHandle(long Occurrence);
 internal readonly record struct XPointerRead(XPointerReference Pointer, XPointerReadHandle? CaptureHandle);
 
+// Serialized pointer cells may be copied into a block or read from an external loader object.
 public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPool)
 {
     const XPointerNullability Default = XPointerNullability.Unspecified;
@@ -21,12 +22,12 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
     static (string Name, int? Size) Describe(Type? type)
     {
         if (type is null) return ("untyped pointer target", null);
-        return Metadata.GetOrAdd(type, static t =>
+        return Metadata.GetOrAdd(type, static assetType =>
         {
-            if (t.IsArray) return ((t.GetElementType()?.Name ?? "unknown") + "[]", null);
-            if (t == typeof(string)) return (t.Name, null);
-            var size = t.GetField("SerializedSize", BindingFlags.Static | BindingFlags.Public | BindingFlags.FlattenHierarchy);
-            return (t.Name, size?.FieldType == typeof(int) ? (int?)size.GetRawConstantValue() : null);
+            if (assetType.IsArray) return ((assetType.GetElementType()?.Name ?? "unknown") + "[]", null);
+            if (assetType == typeof(string)) return (assetType.Name, null);
+            var size = assetType.GetField("SerializedSize", BindingFlags.Static | BindingFlags.Public | BindingFlags.FlattenHierarchy);
+            return (assetType.Name, size?.FieldType == typeof(int) ? (int?)size.GetRawConstantValue() : null);
         });
     }
 
@@ -36,10 +37,10 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
             throw new ArgumentOutOfRangeException(nameof(nullability), nullability, "Unknown pointer nullability contract.");
     }
 
-    static void Require(XPointerReference p, Type? type, XPointerNullability rule)
+    static void Require(XPointerReference pointer, Type? type, XPointerNullability rule)
     {
-        if (rule == XPointerNullability.Required && p.Type == PointerType.Null)
-            throw new InvalidDataException($"Required {Describe(type).Name} pointer at {p.CellAddress?.ToString() ?? "an unknown cell"} is null.");
+        if (rule == XPointerNullability.Required && pointer.Type == PointerType.Null)
+            throw new InvalidDataException($"Required {Describe(type).Name} pointer at {pointer.CellAddress?.ToString() ?? "an unknown cell"} is null.");
     }
 
     void PoolEntry(int raw, XAssetPoolEntry asset, Type? type, string? name, int? count)
@@ -53,27 +54,27 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
             throw new InvalidDataException($"Runtime pointer 0x{raw:X8} resolves to canonical {asset.AssetType} header with 0x{length:X} bytes; requested 0x{required:X} bytes for {name}.");
     }
 
-    void Check(XPointerReference p, Type? type, int? byteCount = null, string? target = null,
+    void Check(XPointerReference pointer, Type? type, int? byteCount = null, string? target = null,
         XPointerNullability rule = Default, XPointerReadHandle? capture = null)
     {
         if (byteCount is < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
         if (rule != Default) CheckContract(rule);
 
-        int raw = p.Raw;
+        int raw = pointer.Raw;
         if (assetPool.TryResolve(raw, out XAssetPoolEntry? entry))
         {
             PoolEntry(raw, entry, type, target, byteCount);
             return;
         }
-        if (p.PackedAddress is not { } address)
+        if (pointer.PackedAddress is not { } address)
         {
-            if (p.Type == PointerType.Offset)
+            if (pointer.Type == PointerType.Offset)
                 throw new InvalidDataException($"Runtime pointer 0x{raw:X8} is neither a registered XAsset-pool address nor an XBlockAddress.");
             return;
         }
 
         string name = target ?? Describe(type).Name;
-        bool alias = p.ResolutionMode == XPointerResolutionMode.AliasCell;
+        bool alias = pointer.ResolutionMode == XPointerResolutionMode.AliasCell;
         if (alias)
         {
             blocks.ValidateMaterializedRange(address, 4, name + " alias cell", raw);
@@ -81,7 +82,7 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
             if (raw == 0)
             {
                 if (rule == XPointerNullability.Required)
-                    throw new InvalidDataException($"Required {name} pointer at {p.CellAddress?.ToString() ?? "an unknown cell"} resolves through alias cell {address} to a null object pointer.");
+                    throw new InvalidDataException($"Required {name} pointer at {pointer.CellAddress?.ToString() ?? "an unknown cell"} resolves through alias cell {address} to a null object pointer.");
                 return;
             }
             if (assetPool.TryResolve(raw, out entry))
@@ -102,7 +103,7 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
         if (extent != 0) blocks.ValidateMaterializedRange(address, extent, name, raw);
         // The relocation for an alias encodes the intermediary cell, not the final target.
         if (!alias && byteCount.HasValue)
-            blocks.CaptureBridge?.BindValidatedTarget(p, address, extent, capture);
+            blocks.CaptureBridge?.BindValidatedTarget(pointer, address, extent, capture);
     }
 
     public void ValidateOffsetPointer<T>(XPointerReference pointer) => Check(pointer, typeof(T));
@@ -130,9 +131,9 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
 
     public XPointerReference FromRaw(int raw, XPointerResolutionMode resolutionMode = None, XBlockAddress? cellAddress = null)
     {
-        var p = XPointerReference.FromRaw(raw, resolutionMode, cellAddress);
-        Check(p, null);
-        return p;
+        var pointer = XPointerReference.FromRaw(raw, resolutionMode, cellAddress);
+        Check(pointer, null);
+        return pointer;
     }
 
     public XPointer<T> FromRaw<T>(int raw, XPointerResolutionMode resolutionMode = None, XBlockAddress? cellAddress = null) =>
@@ -141,9 +142,9 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
     public XPointer<T> FromRaw<T>(int raw, XPointerResolutionMode resolutionMode, XBlockAddress? cellAddress, XPointerNullability nullability)
     {
         CheckContract(nullability);
-        var p = XPointerReference.FromRaw(raw, resolutionMode, cellAddress);
-        Require(p, typeof(T), nullability);
-        Check(p, typeof(T), rule: nullability);
+        var pointer = XPointerReference.FromRaw(raw, resolutionMode, cellAddress);
+        Require(pointer, typeof(T), nullability);
+        Check(pointer, typeof(T), rule: nullability);
         return new(raw, resolutionMode, cellAddress);
     }
 
@@ -154,15 +155,15 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
         int offset = cursor.Offset;
         var bits = cursor.ReadInt32();
         if (!deferred && rule != Default) CheckContract(rule);
-        var p = XPointerReference.FromRaw(bits, mode, cursor.AddressAt(offset));
-        if (deferred) Require(p, type, rule);
-        long? id = blocks.CaptureBridge?.RecordPointer(cursor, offset, p.CellAddress, p.Raw, p.ResolutionMode);
+        var pointer = XPointerReference.FromRaw(bits, mode, cursor.AddressAt(offset));
+        if (deferred) Require(pointer, type, rule);
+        long? id = blocks.CaptureBridge?.RecordPointer(cursor, offset, pointer.CellAddress, pointer.Raw, pointer.ResolutionMode);
         if (!deferred)
         {
-            Require(p, type, rule);
-            Check(p, type, rule: rule);
+            Require(pointer, type, rule);
+            Check(pointer, type, rule: rule);
         }
-        return new(p, id.HasValue ? new XPointerReadHandle(id.Value) : null);
+        return new(pointer, id.HasValue ? new XPointerReadHandle(id.Value) : null);
     }
 
     public XPointerReference ReadCell(FastFileCursor cursor, XPointerResolutionMode resolutionMode = None) =>
@@ -203,10 +204,10 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
 
     internal XBlockAddress BeginInlinePayload(XPointerRead pointer, int alignment)
     {
-        var p = pointer.Pointer;
-        return p.Type is PointerType.Inline or PointerType.Insert
-            ? Relocate(p.CellAddress, alignment, pointer.CaptureHandle)
-            : throw new InvalidDataException($"Pointer 0x{p.Raw:X8} is not an inline/insert source sentinel.");
+        var reference = pointer.Pointer;
+        return reference.Type is PointerType.Inline or PointerType.Insert
+            ? Relocate(reference.CellAddress, alignment, pointer.CaptureHandle)
+            : throw new InvalidDataException($"Pointer 0x{reference.Raw:X8} is not an inline/insert source sentinel.");
     }
 
     public string? LoadXString(FastFileCursor cursor, XBlockAddress pointerCellAddress, XPointer<string> pointer, int alignment = 0) =>
@@ -218,18 +219,18 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
     public string? LoadXString(FastFileCursor cursor, XPointerReference pointer, int alignment = 0) =>
         StringAt(cursor, pointer, alignment, null);
 
-    string? StringAt(FastFileCursor cursor, XPointerReference p, int alignment, XBlockAddress? cell)
+    string? StringAt(FastFileCursor cursor, XPointerReference pointer, int alignment, XBlockAddress? cell)
     {
-        switch (p.Type)
+        switch (pointer.Type)
         {
             case PointerType.Null: return null;
             case PointerType.Offset:
-                Check(p, typeof(string));
-                return p.PackedAddress is { } address ? blocks.ReadCString(address) : null;
+                Check(pointer, typeof(string));
+                return pointer.PackedAddress is { } address ? blocks.ReadCString(address) : null;
             default:
-                if (!p.ConsumesSource) return null;
-                if (cell is { } destination) PatchInlinePointerCell(destination, p.Raw, alignment);
-                else PatchInlinePointerCell(p, alignment);
+                if (!pointer.ConsumesSource) return null;
+                if (cell is { } destination) PatchInlinePointerCell(destination, pointer.Raw, alignment);
+                else PatchInlinePointerCell(pointer, alignment);
                 return LoadXStringPayload(cursor);
         }
     }

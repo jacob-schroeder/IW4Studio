@@ -10,6 +10,7 @@ using IW4.Runtime.Database;
 
 namespace IW4.Loaders.Assets.Localize
 {
+    // The TEMP root is copied only after both XStrings have been materialized in LARGE.
     public sealed class LocalizeLoader() : XAssetLoader<LocalizeAsset>(XAssetType.Localize, LocalizeAsset.SerializedSize, "Localize")
     {
         protected override LocalizeAsset RegisterAsset(LocalizeAsset asset,
@@ -37,6 +38,7 @@ namespace IW4.Loaders.Assets.Localize
 
 namespace IW4.Loaders.Assets.RawFile
 {
+    // The TEMP root precedes its name and buffer payload in LARGE.
     public sealed class RawFileLoader() : XAssetLoader<RawFileAsset>(XAssetType.RawFile, RawFileAsset.SerializedSize, "RawFile")
     {
         protected override RawFileAsset RegisterAsset(RawFileAsset asset,
@@ -114,13 +116,13 @@ namespace IW4.Loaders.Assets.StringTable
                 throw new InvalidDataException($"StringTable cells pointer patched to {start}, but Load_Stream wrote the array at {actual}.");
             var table = new FastFileCursor(bytes, start);
             var result = new StringTableCell[count];
-            for (int n = 0; n < count; ++n)
+            for (int index = 0; index < count; ++index)
             {
                 int pos = table.Offset;
-                var p = table.Direct<string>(db);
+                var pointer = table.Direct<string>(db);
                 int code = table.ReadInt32();
                 AssetData.Check("StringTableCell", table.Offset - pos, stride);
-                result[n] = new() { Hash = code, StringPointer = p, String = db.PointerReader.LoadXString(input, p) };
+                result[index] = new() { Hash = code, StringPointer = pointer, String = db.PointerReader.LoadXString(input, pointer) };
             }
             return result;
         }
@@ -180,12 +182,12 @@ namespace IW4.Loaders.Assets.Menu
             var table = new FastFileCursor(memory, address);
             var result = new MenuDefReference[count];
             context.RegisterMaterialized(address, result, label);
-            for (int n = 0; n < count; ++n)
+            for (int index = 0; index < count; ++index)
             {
                 var link = reader.ReadPointer<MenuDefAsset>(table, XPointerResolutionMode.AliasCell, XPointerNullability.Required);
                 var decoder = new MenuDefLoader();
                 var asset = decoder.LoadFromPointer(cursor, link.Untyped, context);
-                result[n] = new(n, link, asset) { SourceMenu = decoder.SourceMenu };
+                result[index] = new(index, link, asset) { SourceMenu = decoder.SourceMenu };
             }
             return result;
         }

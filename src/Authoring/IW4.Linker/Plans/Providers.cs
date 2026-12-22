@@ -32,6 +32,8 @@ using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace IW4.Linker.Plans;
 
+// Stock comma-reference bodies begin as zeroed TEMP roots. The schema-proven
+// name cell is the only inline XString, apart from Vehicle script-string cells.
 internal sealed class ExternalAssetLinkPlan : AssetLinkPlan
 {
     static int Size(Kind type) => type switch
@@ -93,24 +95,24 @@ internal sealed class ExternalAssetLinkPlan : AssetLinkPlan
         int length = Size(type);
         if (length < 0)
             throw new InvalidDataException($"{type} has no provider-backed stock external-reference shape.");
-        int at = type switch { Kind.Image => 0x4c, Kind.Localize => 4, _ => 0 };
-        Symbol storage = scope is {} capture ? capture.FreezeProviderName(name, at, "Asset.Name")
+        int nameOffset = type switch { Kind.Image => 0x4c, Kind.Localize => 4, _ => 0 };
+        Symbol storage = scope is { } capture ? capture.FreezeProviderName(name, nameOffset, "Asset.Name")
             : Symbol.CString(name, "Asset.Name");
-        return new(key, name, storage, at, length, type == Kind.Vehicle, tags);
+        return new(key, name, storage, nameOffset, length, type == Kind.Vehicle, tags);
     }
 
     internal override Symbol Root { get; }
 
-    ExternalAssetLinkPlan(AssetKey key, string name, Symbol storage, int at, int length,
+    ExternalAssetLinkPlan(AssetKey key, string name, Symbol storage, int nameOffset, int length,
         bool vehicle, IReadOnlyList<ScriptStringReference>? tags) : base(key, name, storage, true)
     {
-        if (length < at + 4)
+        if (length < nameOffset + 4)
             throw new InvalidDataException("External XAsset reference shape has an invalid name cell.");
         int count = vehicle ? VehicleDefAsset.ScriptStringCount : 0;
         Root = Symbol.SourceBytes(XFileBlockType.TEMP, new byte[length], 4, owner =>
         {
             var fields = new LinkOperation[count + 1];
-            fields[0] = NameOperation(owner, at);
+            fields[0] = NameOperation(owner, nameOffset);
             for (int i = 0; i < count; ++i)
                 fields[i + 1] = VehicleLinkPlan.TrophyTagOperation(owner, i,
                     tags?.Count > 0 ? tags[i] : null);
@@ -119,20 +121,22 @@ internal sealed class ExternalAssetLinkPlan : AssetLinkPlan
     }
 }
 
+// Follow the native field order. Localize stores its value at offset 0 and its name at +4,
+// so the value must be emitted first. The other plans here start with the name.
 internal abstract class NamedPlan : AssetLinkPlan
 {
     internal override Symbol Root { get; }
 
     protected NamedPlan(AssetKey key, string name, LinkAssetFreezeScope scope, byte[] data,
-        Action<Symbol, List<LinkOperation>>? populate = null, int at = 0)
-        : base(key, name, scope.FreezeProviderName(name, at, "Asset.Name"))
+        Action<Symbol, List<LinkOperation>>? populate = null, int nameOffset = 0)
+        : base(key, name, scope.FreezeProviderName(name, nameOffset, "Asset.Name"))
     {
         Root = Symbol.SourceBytes(XFileBlockType.TEMP, data, 4, owner =>
         {
             var links = new List<LinkOperation>();
-            if (at == 0) links.Add(NameOperation(owner, at));
+            if (nameOffset == 0) links.Add(NameOperation(owner, nameOffset));
             populate?.Invoke(owner, links);
-            if (at != 0) links.Add(NameOperation(owner, at));
+            if (nameOffset != 0) links.Add(NameOperation(owner, nameOffset));
             return links;
         });
     }
@@ -140,21 +144,23 @@ internal abstract class NamedPlan : AssetLinkPlan
     protected static InvalidDataException ReferenceError(Kind type, string requirement = "a zeroed reference body") =>
         new($"A comma-prefixed {type} provider must have {requirement}.");
 
-    protected static void Floats(byte[] data, int at, params ReadOnlySpan<float> values)
+    protected static void Floats(byte[] data, int offset, params ReadOnlySpan<float> values)
     {
-        foreach (float f in values)
+        foreach (float value in values)
         {
-            WriteSingleBigEndian(data.AsSpan(at), f);
-            at += 4;
+            WriteSingleBigEndian(data.AsSpan(offset), value);
+            offset += 4;
         }
     }
 }
 
-internal sealed class LocalizeLinkPlan(AssetKey k, string n, LinkAssetFreezeScope f, Symbol? value)
-    : NamedPlan(k, n, f, new byte[LocalizeAsset.SerializedSize], (owner, links) =>
+internal sealed class LocalizeLinkPlan(
+    AssetKey assetKey, string serializedName, LinkAssetFreezeScope freezeScope,
+    Symbol? value)
+    : NamedPlan(assetKey, serializedName, freezeScope, new byte[LocalizeAsset.SerializedSize], (owner, links) =>
     {
         if (value != null) links.Add(XStringOperation(owner, 0, value, "Localize.Value"));
-    }, 4)
+    }, nameOffset: 4)
 {
     public static AssetLinkPlan Freeze(AssetKey key, string originalSerializedName,
         LocalizeAsset definition, LinkAssetFreezeScope freeze)
@@ -168,8 +174,10 @@ internal sealed class LocalizeLinkPlan(AssetKey k, string n, LinkAssetFreezeScop
     }
 }
 
-internal sealed class PhysPresetLinkPlan(AssetKey k, string n, LinkAssetFreezeScope f, byte[] data, Symbol? prefix)
-    : NamedPlan(k, n, f, data, (owner, links) =>
+internal sealed class PhysPresetLinkPlan(
+    AssetKey assetKey, string serializedName, LinkAssetFreezeScope freezeScope,
+    byte[] data, Symbol? prefix)
+    : NamedPlan(assetKey, serializedName, freezeScope, data, (owner, links) =>
     {
         if (prefix != null) links.Add(XStringOperation(owner, 28, prefix, "PhysPreset.SndAliasPrefix"));
     })
@@ -178,27 +186,28 @@ internal sealed class PhysPresetLinkPlan(AssetKey k, string n, LinkAssetFreezeSc
         PhysPresetAsset definition, LinkAssetFreezeScope freeze)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        var d = definition;
         byte[] body = new byte[PhysPresetAsset.SerializedSize];
-        WriteInt32BigEndian(body.AsSpan(4), d.SoundClassIndex);
-        Floats(body, 8, d.Mass, d.Bounce, d.Friction, d.BulletForceScale, d.ExplosiveForceScale);
-        Floats(body, 32, d.PiecesSpreadFraction, d.PiecesUpwardVelocity);
-        body[40] = d.TempDefaultToCylinder;
-        body[41] = d.PerSurfaceSndAlias;
-        WriteUInt16BigEndian(body.AsSpan(42), d.Pad2A);
+        WriteInt32BigEndian(body.AsSpan(4), definition.SoundClassIndex);
+        Floats(body, 8, definition.Mass, definition.Bounce, definition.Friction, definition.BulletForceScale, definition.ExplosiveForceScale);
+        Floats(body, 32, definition.PiecesSpreadFraction, definition.PiecesUpwardVelocity);
+        body[40] = definition.TempDefaultToCylinder;
+        body[41] = definition.PerSurfaceSndAlias;
+        WriteUInt16BigEndian(body.AsSpan(42), definition.Pad2A);
         if (originalSerializedName.StartsWith(','))
         {
-            if (d.SndAliasPrefix != null || body.AsSpan().ContainsAnyExcept((byte)0))
+            if (definition.SndAliasPrefix != null || body.AsSpan().ContainsAnyExcept((byte)0))
                 throw ReferenceError(Kind.PhysPreset);
             return ExternalAssetLinkPlan.Create(key, Kind.PhysPreset, originalSerializedName, freeze);
         }
         return new PhysPresetLinkPlan(key, originalSerializedName, freeze, body, freeze.FreezeOptionalXString(
-            d.SndAliasPrefix, d.SndAliasPrefixPointer.Untyped, "PhysPreset.SndAliasPrefix"));
+            definition.SndAliasPrefix, definition.SndAliasPrefixPointer.Untyped, "PhysPreset.SndAliasPrefix"));
     }
 }
 
-internal sealed class SndCurveLinkPlan(AssetKey k, string n, LinkAssetFreezeScope f, byte[] data)
-    : NamedPlan(k, n, f, data)
+internal sealed class SndCurveLinkPlan(
+    AssetKey assetKey, string serializedName, LinkAssetFreezeScope freezeScope,
+    byte[] data)
+    : NamedPlan(assetKey, serializedName, freezeScope, data)
 {
     public static AssetLinkPlan Freeze(AssetKey key, string originalSerializedName,
         SndCurve definition, LinkAssetFreezeScope freeze)
@@ -228,31 +237,32 @@ internal sealed class SndCurveLinkPlan(AssetKey k, string n, LinkAssetFreezeScop
     }
 }
 
-internal sealed class TracerLinkPlan(AssetKey k, string n, LinkAssetFreezeScope f, byte[] data, AssetDependency? material)
-    : NamedPlan(k, n, f, data, (owner, links) =>
+internal sealed class TracerLinkPlan(
+    AssetKey assetKey, string serializedName, LinkAssetFreezeScope freezeScope,
+    byte[] data, AssetDependency? material)
+    : NamedPlan(assetKey, serializedName, freezeScope, data, (owner, links) =>
     {
-        if (material is {} m) links.Add(ProviderOperation(owner, 4, m));
+        if (material is { } dependency) links.Add(ProviderOperation(owner, 4, dependency));
     })
 {
     public static AssetLinkPlan Freeze(AssetKey key, string originalSerializedName,
         TracerDefAsset definition, LinkAssetFreezeScope freeze)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        var d = definition;
-        IReadOnlyList<TracerColor> rows = d.Colors ?? throw new InvalidDataException("Tracer colors cannot be null.");
+        IReadOnlyList<TracerColor> rows = definition.Colors ?? throw new InvalidDataException("Tracer colors cannot be null.");
         bool external = originalSerializedName.StartsWith(',');
-        if (external && (d.Material != null || d.MaterialPointer.Raw != 0 || d.DrawInterval != 0))
+        if (external && (definition.Material != null || definition.MaterialPointer.Raw != 0 || definition.DrawInterval != 0))
             throw ReferenceError(Kind.Tracer, "a null Material and zero draw interval");
         if (rows.Count != TracerDefAsset.ColorCount && !(external && rows.Count == 0))
             throw external ? ReferenceError(Kind.Tracer, "zero or five color rows")
                 : new InvalidDataException($"Tracer requires exactly {TracerDefAsset.ColorCount} serialized color rows.");
 
-        AssetDependency? dependency = external ? null : FreezeProviderDependency(d.MaterialPointer.Untyped,
-            d.Material, Kind.Material, "Tracer.Material",
-            allowExternalReference: freeze.IsAuthoredDetached && d.Material?.SerializedAssetName?.StartsWith(',') == true);
+        AssetDependency? dependency = external ? null : FreezeProviderDependency(definition.MaterialPointer.Untyped,
+            definition.Material, Kind.Material, "Tracer.Material",
+            allowExternalReference: freeze.IsAuthoredDetached && definition.Material?.SerializedAssetName?.StartsWith(',') == true);
         byte[] body = new byte[TracerDefAsset.SerializedSize];
-        WriteUInt32BigEndian(body.AsSpan(8), d.DrawInterval);
-        Floats(body, 12, d.Speed, d.BeamLength, d.BeamWidth, d.ScrewRadius, d.ScrewDistance);
+        WriteUInt32BigEndian(body.AsSpan(8), definition.DrawInterval);
+        Floats(body, 12, definition.Speed, definition.BeamLength, definition.BeamWidth, definition.ScrewRadius, definition.ScrewDistance);
         for (int i = 0; i < rows.Count; i++)
         {
             var color = rows[i];
@@ -265,12 +275,13 @@ internal sealed class TracerLinkPlan(AssetKey k, string n, LinkAssetFreezeScope 
     }
 }
 
-internal sealed class LoadedSoundLinkPlan(AssetKey k, string n, LinkAssetFreezeScope f, byte[] data,
-    LinkStorageTarget? table, LinkStorageTarget? samples)
-    : NamedPlan(k, n, f, data, (owner, links) =>
+internal sealed class LoadedSoundLinkPlan(
+    AssetKey assetKey, string serializedName, LinkAssetFreezeScope freezeScope,
+    byte[] data, LinkStorageTarget? table, LinkStorageTarget? samples)
+    : NamedPlan(assetKey, serializedName, freezeScope, data, (owner, links) =>
     {
-        if (table is {} t) links.Add(DirectOperation(owner, 20, t, "LoadedSound.SeekTable"));
-        if (samples is {} s) links.Add(DirectOperation(owner, 24, s, "LoadedSound.PhysicalData"));
+        if (table is { } seekTable) links.Add(DirectOperation(owner, 20, seekTable, "LoadedSound.SeekTable"));
+        if (samples is { } sampleData) links.Add(DirectOperation(owner, 24, sampleData, "LoadedSound.PhysicalData"));
     })
 {
     public static AssetLinkPlan Freeze(AssetKey key, string originalSerializedName,
@@ -278,33 +289,32 @@ internal sealed class LoadedSoundLinkPlan(AssetKey k, string n, LinkAssetFreezeS
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(freeze);
-        var d = definition;
-        var tableBytes = d.SeekTable?.ToArray();
-        var sampleBytes = d.PhysicalData?.ToArray();
-        int length = d.PhysicalDataByteCount;
+        var tableBytes = definition.SeekTable?.ToArray();
+        var sampleBytes = definition.PhysicalData?.ToArray();
+        int length = definition.PhysicalDataByteCount;
         if (length < 0) throw new InvalidDataException("LoadedSound physical-data byte count cannot be negative.");
-        Check(sampleBytes, length, d.PhysicalDataPointer.Type, false);
-        Check(tableBytes, d.SeekTableCount, d.SeekTablePointer.Type, true);
+        Check(sampleBytes, length, definition.PhysicalDataPointer.Type, false);
+        Check(tableBytes, definition.SeekTableCount, definition.SeekTablePointer.Type, true);
 
         byte[] body = new byte[LoadedSound.SerializedSize];
         WriteInt32BigEndian(body.AsSpan(4), length);
-        ReadOnlySpan<ushort> header = [d.DurationMilliseconds, d.ChannelCount, d.SampleRate,
-            d.InitialSkipSamples, d.EndTrimSamples, d.SeekTableCount];
+        ReadOnlySpan<ushort> header = [definition.DurationMilliseconds, definition.ChannelCount, definition.SampleRate,
+            definition.InitialSkipSamples, definition.EndTrimSamples, definition.SeekTableCount];
         for (int i = 0; i < header.Length; i++)
             WriteUInt16BigEndian(body.AsSpan(8 + i * 2), header[i]);
 
         if (originalSerializedName.StartsWith(','))
         {
-            if (sampleBytes != null || tableBytes != null || d.SeekTablePointer.Raw != 0 ||
-                d.PhysicalDataPointer.Raw != 0 || body.AsSpan().ContainsAnyExcept((byte)0))
+            if (sampleBytes != null || tableBytes != null || definition.SeekTablePointer.Raw != 0 ||
+                definition.PhysicalDataPointer.Raw != 0 || body.AsSpan().ContainsAnyExcept((byte)0))
                 throw ReferenceError(Kind.LoadedSound);
             return ExternalAssetLinkPlan.Create(key, Kind.LoadedSound, originalSerializedName, freeze);
         }
 
         LinkStorageTarget? seek = tableBytes == null ? null : freeze.FreezeStorage(
-            d.SeekTablePointer.Untyped, tableBytes, XFileBlockType.LARGE, 4, operations: null, "LoadedSound.SeekTable");
+            definition.SeekTablePointer.Untyped, tableBytes, XFileBlockType.LARGE, 4, operations: null, "LoadedSound.SeekTable");
         LinkStorageTarget? audio = sampleBytes == null ? null : freeze.FreezeStorage(
-            d.PhysicalDataPointer.Untyped, sampleBytes, XFileBlockType.PHYSICAL, 64, operations: null, "LoadedSound.PhysicalData");
+            definition.PhysicalDataPointer.Untyped, sampleBytes, XFileBlockType.PHYSICAL, 64, operations: null, "LoadedSound.PhysicalData");
         return new LoadedSoundLinkPlan(key, originalSerializedName, freeze, body, seek, audio);
     }
 
@@ -329,8 +339,10 @@ internal sealed class LoadedSoundLinkPlan(AssetKey k, string n, LinkAssetFreezeS
     }
 }
 
-internal sealed class StringTableLinkPlan(AssetKey k, string n, LinkAssetFreezeScope f, byte[] data, Symbol? rows)
-    : NamedPlan(k, n, f, data, (owner, links) =>
+internal sealed class StringTableLinkPlan(
+    AssetKey assetKey, string serializedName, LinkAssetFreezeScope freezeScope,
+    byte[] data, Symbol? rows)
+    : NamedPlan(assetKey, serializedName, freezeScope, data, (owner, links) =>
     {
         if (rows != null) links.Add(PresenceOperation(owner, 12, rows, "StringTable.Cells"));
     })
@@ -377,7 +389,7 @@ internal sealed class StringTableLinkPlan(AssetKey k, string n, LinkAssetFreezeS
             IEnumerable<LinkOperation> References(Symbol storage)
             {
                 for (int i = 0; i < values.Length; i++)
-                    if (values[i] is {} text) yield return XStringOperation(storage, i * stride, text, Path(i));
+                    if (values[i] is { } text) yield return XStringOperation(storage, i * stride, text, Path(i));
             }
             static string Path(int i) => $"StringTable.Cells[{i}].String";
         }

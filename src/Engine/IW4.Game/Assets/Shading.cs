@@ -60,12 +60,14 @@ namespace IW4.Game.Assets.TechniqueSet
     public sealed class MaterialShaderAsset : BaseAsset
     {
         public const int PixelShaderSerializedSize = 24, VertexShaderSerializedSize = 12, ShaderLoadDefSerializedSize = 8;
+        // The asset pool determines the shader kind. The serialized root has no kind field.
         public MaterialShaderKind Kind { get; init; }
         public override XAssetType SerializedAssetType => Kind is MaterialShaderKind.Pixel or MaterialShaderKind.Vertex
             ? GetAssetType(Kind) : throw new InvalidOperationException($"Unsupported material shader kind {Kind}.");
         public XString NamePointer { get; init; }  public string? Name { get; init; }
         public override string? SerializedAssetName => Name;
         public XPointer<MaterialShaderBytecode> DataPointer { get; init; }  public uint DataSize { get; init; }
+        // Preserve pixel shader bytes +0x0C through +0x17 verbatim. Vertex roots end after DataSize.
         public byte[] LoadDefTail { get; init; } = [];
         public byte[]? Data { get; init; }
 
@@ -86,6 +88,7 @@ namespace IW4.Game.Assets.TechniqueSet
 
 namespace IW4.Game.Assets.Material
 {
+    // The slot is implicit in the 37-entry table. Each byte stores only the base index into the state table.
     public readonly record struct MaterialStateBitsEntry(byte StateBitsIndex);
 
     public union MaterialTextureDefInfo(GfxImageAsset?, MaterialWater?);
@@ -97,6 +100,7 @@ namespace IW4.Game.Assets.Material
         public MaterialGameFlags GameFlags { get; init; }
         public MaterialSortKey SortKey { get; init; }
         public byte TextureAtlasRowCount { get; init; }  public byte TextureAtlasColumnCount { get; init; }
+        // The global material sort rebuilds this key after loading.
         public GfxDrawSurf DrawSurf { get; set; }
         public MaterialSurfaceTypeBits SurfaceTypeBits { get; init; }
         public ushort HashIndex { get; init; }  public ushort Pad16 { get; init; }
@@ -147,6 +151,7 @@ namespace IW4.Game.Assets.Material
         public byte StateBitsCount { get; init; }
         public MaterialStateFlags StateFlags { get; init; }
         public GfxCameraRegionType CameraRegion { get; init; }
+        // Zero selects this material. Otherwise the array at +0xA4 gives the layers in streaming order.
         public byte LayerCount { get; init; }  public byte Pad43 { get; init; }
         public IReadOnlyList<ushort> InlineTechniqueSlotStateBits { get => initial; init => initial = value; }
         public ushort Pad8E { get; init; }
@@ -168,8 +173,8 @@ namespace IW4.Game.Assets.Material
             if ((uint)passIndex > 1) throw new ArgumentOutOfRangeException(nameof(passIndex));
             ref var pass = ref (passIndex == 0 ? ref initial : ref runtime);
             var copy = new ushort[TechniqueSlotCount];
-            int n = System.Math.Min(copy.Length, pass.Count);
-            for (int i = 0; i < n; ++i) copy[i] = pass[i];
+            int passCount = System.Math.Min(copy.Length, pass.Count);
+            for (int i = 0; i < passCount; ++i) copy[i] = pass[i];
             copy[slotIndex] = stateId;
             pass = Array.AsReadOnly(copy);
         }

@@ -5,10 +5,11 @@ using IW4.Linker.Contracts;
 
 namespace IW4.Studio.Documents;
 
+// Detached VehicleDef edits retain unchanged native values verbatim.
 public sealed class VehicleDraft
 {
     public static IReadOnlyList<VehicleField> Fields { get; } = VehicleField.CreateCatalog();
-    private static readonly Dictionary<string, VehicleField> Catalog = Fields.ToDictionary(f => f.Path);
+    private static readonly Dictionary<string, VehicleField> Catalog = Fields.ToDictionary(field => field.Path);
     private readonly VehicleDefAsset basis;
     private Dictionary<VehicleField, object?> changes = [];
 
@@ -24,7 +25,7 @@ public sealed class VehicleDraft
     {
         var value = Native(field);
         if (field.Kind == VehicleFieldKind.Choice) return value?.ToString();
-        if (field.Kind == VehicleFieldKind.Boolean) return value is int n && n != 0;
+        if (field.Kind == VehicleFieldKind.Boolean) return value is int flag && flag != 0;
         if (field.Kind == VehicleFieldKind.AssetReference) return DisplayName(value as BaseAsset);
         return value;
     }
@@ -37,7 +38,7 @@ public sealed class VehicleDraft
                 if (value is null or "") value = field.Read(basis) as string == "" ? "" : null;
                 break;
             case VehicleFieldKind.Boolean when value is bool enabled:
-                value = !enabled ? 0 : field.Read(basis) is int n && n != 0 ? n : 1;
+                value = !enabled ? 0 : field.Read(basis) is int originalFlag && originalFlag != 0 ? originalFlag : 1;
                 break;
             case VehicleFieldKind.Choice when value is string token && field.Options.Contains(token):
                 value = Enum.Parse(field.NativeType, token);
@@ -77,15 +78,15 @@ public sealed class VehicleDraft
         catch (ArgumentException) { return false; }
     }
 
-    private static bool Equivalent(object? a, object? b)
+    private static bool Equivalent(object? left, object? right)
     {
-        if (ReferenceEquals(a, b)) return true;
-        if (a is float x && b is float y)
-            return BitConverter.SingleToUInt32Bits(x) == BitConverter.SingleToUInt32Bits(y);
-        if (a is BaseAsset first && b is BaseAsset second)
+        if (ReferenceEquals(left, right)) return true;
+        if (left is float leftValue && right is float rightValue)
+            return BitConverter.SingleToUInt32Bits(leftValue) == BitConverter.SingleToUInt32Bits(rightValue);
+        if (left is BaseAsset first && right is BaseAsset second)
             return first.SerializedAssetType == second.SerializedAssetType &&
                 ValidName(second.SerializedAssetName, AssetKey.FromDefinition(first));
-        return Equals(a, b);
+        return Equals(left, right);
     }
 
     private void Update(VehicleField field, object? value)
@@ -96,14 +97,14 @@ public sealed class VehicleDraft
 
     public void ApplyEdits(VehicleDraft before, VehicleDraft after)
     {
-        foreach (var f in Fields)
+        foreach (var field in Fields)
         {
-            var replacement = after.Native(f);
-            if (!Equivalent(before.Native(f), replacement)) Update(f, replacement);
+            var replacement = after.Native(field);
+            if (!Equivalent(before.Native(field), replacement)) Update(field, replacement);
         }
     }
 
-    internal bool Matches(VehicleDraft other) => Fields.All(f => Equivalent(Native(f), other.Native(f)));
+    internal bool Matches(VehicleDraft other) => Fields.All(field => Equivalent(Native(field), other.Native(field)));
 
     internal VehicleDefAsset ToAsset()
     {
@@ -140,7 +141,7 @@ public sealed class VehicleDraft
             if (value is float num && !float.IsFinite(num)) error = "Enter a finite number.";
             else if (value is not string text) continue;
             else if (text.Contains('\0')) error = "Text cannot contain NUL.";
-            else if (text.Any(c => c > 255)) error = "Text must be representable as Latin-1.";
+            else if (text.Any(character => character > 255)) error = "Text must be representable as Latin-1.";
             else if (field.Kind == VehicleFieldKind.SoundAlias && !ValidName(text)) error = "Enter a valid sound alias name.";
             else continue;
             errors.Add(new(field.Path, error, AssetValidationSeverity.Error));

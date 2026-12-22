@@ -11,6 +11,7 @@ namespace IW4.Studio.Documents;
 public enum SaveAsStage { Linking, Packaging, WritingTemporary, VerifyingCandidate, Committing }
 public sealed record SaveAsProgress(SaveAsStage Stage, string Message);
 
+// Lets callers inspect a flushed candidate before publication.
 public interface ITransactionalSaveCandidateValidator
 {
     IReadOnlyList<string> Validate(string candidatePath, CancellationToken cancellationToken = default);
@@ -33,6 +34,8 @@ public sealed class SaveAsResult
     }
 }
 
+// Links one immutable revision and publishes the fastfile with its sidecars
+// through a staged, rollback-capable filesystem transaction.
 public sealed class TransactionalSaveAsService
 {
     private static readonly object[] locks = Enumerable.Range(0, 64).Select(i => new object()).ToArray();
@@ -69,13 +72,13 @@ public sealed class TransactionalSaveAsService
                 return new Publication(storage, request, session, progress, cancellationToken).Run(linker, pack);
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return new(false, false, null, [Explain(e)]);
+            return new(false, false, null, [Explain(error)]);
         }
     }
 
-    private static string Explain(Exception e) => $"{e.GetType().Name}: {e.Message}";
+    private static string Explain(Exception error) => $"{error.GetType().Name}: {error.Message}";
 
     private sealed class Sidecar(string kind, string path, TransactionalSaveFile file)
     {
@@ -108,10 +111,10 @@ public sealed class TransactionalSaveAsService
                 messages.Add("Save As was cancelled before commit.");
                 cancelled = true;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
                 or InvalidOperationException or NotSupportedException or ArgumentException or KeyNotFoundException or OverflowException)
             {
-                messages.Add(Explain(e));
+                messages.Add(Explain(error));
             }
             finally { CleanUpStaging(); }
             return new(path != null, cancelled, path, messages);
@@ -170,7 +173,7 @@ public sealed class TransactionalSaveAsService
             var header = revision.HeaderMetadata with { FileCreationTimeRaw = checked((ulong)DateTime.UtcNow.ToFileTimeUtc()) };
             var packed = packager.PackageGreenfield(zone, link.LanguageMask, link.SelectedLanguageMask,
                 link.ImageStreamLanguageTables, request.PackagingPolicy, header);
-            foreach (var e in packed.Errors) messages.Add($"{e.Code}: {e.Message}");
+            foreach (var error in packed.Errors) messages.Add($"{error.Code}: {error.Message}");
             if (!packed.Succeeded || packed.Bytes is not { } data) return null;
 
             Report(SaveAsStage.WritingTemporary, "Writing and flushing the staged fastfile candidate.");
@@ -189,7 +192,7 @@ public sealed class TransactionalSaveAsService
                 var errors = validator.Validate(candidate.Path, token)
                     ?? throw new InvalidDataException("The Save As candidate validator returned no result.");
                 int previous = messages.Count;
-                messages.AddRange(errors.Where(s => !string.IsNullOrWhiteSpace(s)));
+                messages.AddRange(errors.Where(message => !string.IsNullOrWhiteSpace(message)));
                 if (messages.Count > previous) return null;
             }
 
@@ -252,9 +255,9 @@ public sealed class TransactionalSaveAsService
         private bool Cleanup(Action action, string diagnostic)
         {
             try { action(); return true; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                messages.Add($"{diagnostic}: {e.Message}");
+                messages.Add($"{diagnostic}: {error.Message}");
                 return false;
             }
         }

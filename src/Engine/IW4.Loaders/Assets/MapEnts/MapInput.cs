@@ -52,8 +52,8 @@ internal sealed class MapInput(FastFileCursor source, DbLoadExecutionContext db)
     internal static T[] Rows<T>(int count, FastFileCursor data, Func<FastFileCursor,T> read)
     {
         var result = new T[count];
-        for (int n = 0; n < count; ++n)
-            result[n] = read(data);
+        for (int index = 0; index < count; ++index)
+            result[index] = read(data);
         return result;
     }
 
@@ -66,9 +66,9 @@ internal sealed class MapInput(FastFileCursor source, DbLoadExecutionContext db)
     internal T[] Records<T>(XPointer<T[]> pointer, string name, int count, int size,
         Func<FastFileCursor, T> read, string section = "MapEnts body")
     {
-        var ptr = pointer.Untyped;
-        var bytes = Inline(ptr, name, count, size, 4, out var address, section);
-        if (ptr.Type == PointerType.Null)
+        var reference = pointer.Untyped;
+        var bytes = Inline(reference, name, count, size, 4, out var address, section);
+        if (reference.Type == PointerType.Null)
             return [];
         var result = new T[count];
         for (int index = 0; index < count; ++index)
@@ -76,13 +76,14 @@ internal sealed class MapInput(FastFileCursor source, DbLoadExecutionContext db)
         return result;
     }
 
-    internal byte[] Inline(XPointerReference ptr, string member, int count,
+    // Inline and insert pointers both consume new bytes. A packed offset would require a shared array.
+    internal byte[] Inline(XPointerReference pointer, string member, int count,
         int size, int alignment, out XBlockAddress address, string? section = "MapEnts body")
     {
         if (count < 0)
             throw new InvalidDataException(section == null ? $"{member} has negative count {count}." : $"{member} is negative: {count}.");
         int length = checked(size * count);
-        switch (ptr.Type)
+        switch (pointer.Type)
         {
             case PointerType.Null:
                 RequireEmpty(member, count);
@@ -90,12 +91,12 @@ internal sealed class MapInput(FastFileCursor source, DbLoadExecutionContext db)
                 return [];
             case PointerType.Insert:
             case PointerType.Inline:
-                address = db.PointerReader.PatchInlinePointerCell(ptr, alignment);
+                address = db.PointerReader.PatchInlinePointerCell(pointer, alignment);
                 break;
             case PointerType.Offset when section != null:
-                throw new InvalidDataException($"{member} pointer 0x{ptr.Raw:X8} is packed, but the PS3 {section} only proves null/non-null inline array loading.");
+                throw new InvalidDataException($"{member} pointer 0x{pointer.Raw:X8} is packed, but the PS3 {section} only proves null/non-null inline array loading.");
             default:
-                throw new InvalidDataException($"{member} pointer 0x{ptr.Raw:X8} is not null/inline/insert.");
+                throw new InvalidDataException($"{member} pointer 0x{pointer.Raw:X8} is not null/inline/insert.");
         }
         var data = db.Blocks.Load(source, length, out var loaded);
         if (address != loaded)

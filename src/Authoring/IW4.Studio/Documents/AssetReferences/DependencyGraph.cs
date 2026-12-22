@@ -8,6 +8,8 @@ namespace IW4.Studio.Documents.AssetReferences;
 public sealed record AssetDependencyRelation(WorkspaceAssetCatalogEntry? Entry, XAssetType AssetType,
     string Name, string FastFile, IReadOnlyList<string> ReferenceFields);
 
+// Both directions of direct workspace references retain field labels.
+// Navigation keeps displaced definitions distinct from the winning name.
 public sealed class WorkspaceAssetDependencyIndex
 {
     private sealed class Vertex(Entry? row, XAssetType type, string name, string file)
@@ -59,7 +61,7 @@ public sealed class WorkspaceAssetDependencyIndex
         var edits = authored.Providers.ToHashSet();
         var current = activeProviders.Values.ToHashSet();
 
-        Vertex Hidden(LinkAssetProvider p) => new(null, p.SerializedType, p.OriginalSerializedName, targetFile);
+        Vertex Hidden(LinkAssetProvider provider) => new(null, provider.SerializedType, provider.OriginalSerializedName, targetFile);
         Vertex FromRow(Entry row)
         {
             string file = Local(row) ? targetFile : row.ResolvedProvider is { } origin
@@ -67,22 +69,22 @@ public sealed class WorkspaceAssetDependencyIndex
             return new(row, row.AssetType, row.OriginalName ?? row.NormalizedName ?? "", file);
         }
 
-        foreach (var p in providers.Providers)
+        foreach (var provider in providers.Providers)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!p.IsReferencePlaceholder) remaining.TryAdd(p.Key, p);
+            if (!provider.IsReferencePlaceholder) remaining.TryAdd(provider.Key, provider);
         }
 
-        static AssetKey? Key(Entry e) => e.NormalizedName is string name
-            ? new AssetKey(CanonicalAssetFamily.FromSerializedType(e.AssetType), name) : null;
+        static AssetKey? Key(Entry entry) => entry.NormalizedName is string name
+            ? new AssetKey(CanonicalAssetFamily.FromSerializedType(entry.AssetType), name) : null;
 
         foreach (var group in entries.GroupBy(Key))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (group.Key is not AssetKey key) continue;
             bool edited = remaining.Remove(key, out var provider) && edits.Contains(provider);
-            var main = group.MinBy(e => edited && Owned(e) ? 0 : current.Contains(e) ? 1 :
-                Owned(e) ? 2 : e.HasDefinition ? 3 : 4)!;
+            var main = group.MinBy(entry => edited && Owned(entry) ? 0 : current.Contains(entry) ? 1 :
+                Owned(entry) ? 2 : entry.HasDefinition ? 3 : 4)!;
             bool detached = edited && !Local(main);
             var winner = detached ? Hidden(provider!) : FromRow(main);
             graph.visible.Add(key, winner);
@@ -104,12 +106,12 @@ public sealed class WorkspaceAssetDependencyIndex
             }
         }
 
-        foreach (var (key, p) in remaining)
+        foreach (var (key, provider) in remaining)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var embedded = Hidden(p);
+            var embedded = Hidden(provider);
             graph.visible.Add(key, embedded);
-            pending.Add((embedded, p, null));
+            pending.Add((embedded, provider, null));
         }
 
         foreach (var (source, provider, definition) in pending)

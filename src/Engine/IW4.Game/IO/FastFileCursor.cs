@@ -87,6 +87,7 @@ public sealed class FastFileCursor(ReadOnlyMemory<byte> memory, XBlockAddress? b
 
     public byte[] CopyBytes(int offset, int length) => Window(offset, length).ToArray();
 
+    // Slices share the underlying bytes. Their local offset starts at zero while tape and block addresses advance.
     internal FastFileCursor Slice(int offset, int length) =>
         new(Window(offset, length), BaseAddress?.Add(offset), checked(DecodedTapeBaseOffset + offset));
 

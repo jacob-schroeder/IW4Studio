@@ -17,7 +17,7 @@ public sealed class AssetEditorValidationState
         Issues = Array.AsReadOnly(issues.ToArray());
 
     public IReadOnlyList<AssetValidationIssue> Issues { get; }
-    public bool HasErrors => Issues.Any(i => i.Severity == AssetValidationSeverity.Error);
+    public bool HasErrors => Issues.Any(issue => issue.Severity == AssetValidationSeverity.Error);
 }
 
 public sealed partial class AssetEditorSession : AssetEditorSurface
@@ -59,8 +59,8 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
     public WorkspaceDependencyAssetIdentity? ProviderIdentity => _providerIdentity;
     public bool IsDraftOpen => !_closed && CanEdit;
     public bool HasUnsavedChanges => !_closed && (
-        RowIdentity is { } r && _session.IsDraftChanged(r, _adapter) ||
-        ProviderIdentity is { } p && _session.IsProviderDraftChanged(p));
+        RowIdentity is { } row && _session.IsDraftChanged(row, _adapter) ||
+        ProviderIdentity is { } provider && _session.IsProviderDraftChanged(provider));
 
     public event EventHandler? WorkspaceAssetsChanged
     {
@@ -68,6 +68,7 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
         remove { _session.AppliedAssetsChanged -= value; _session.TargetRowsChanged -= value; }
     }
 
+    // Closing this view leaves document draft state with the editing session.
     public void Close() => _closed = true;
     private void ThrowIfClosed() { if (_closed) throw new ObjectDisposedException(nameof(AssetEditorSession)); }
 
@@ -79,8 +80,8 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
 
     private object CloneCurrentDraft(bool saved = false) => (_rowIdentity, _providerIdentity) switch
     {
-        ({ } r, _) => _session.CloneCurrentDraft(r, _adapter, saved),
-        (_, { } p) => _session.CloneCurrentProviderDraft(p, saved),
+        ({ } row, _) => _session.CloneCurrentDraft(row, _adapter, saved),
+        (_, { } provider) => _session.CloneCurrentProviderDraft(provider, saved),
         _ => _adapter.CloneDraft(_readOnlyDraft ?? throw new InvalidOperationException("This editor has no draft."))
     };
 
@@ -221,14 +222,14 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
         ArgumentNullException.ThrowIfNull(candidate, type == XAssetType.Font ? "definition" : "candidate");
         ArgumentNullException.ThrowIfNull(providers);
         var id = WritableTarget(type);
-        var draft = candidate is FontAsset f ? new FontDraft(f) : candidate;
+        var draft = candidate is FontAsset font ? new FontDraft(font) : candidate;
         issues = Array.AsReadOnly(_adapter.Validate(draft)
-            .DistinctBy(i => (i.FieldPath, i.Message, i.Severity)).ToArray());
-        if (issues.Any(i => i.Severity == AssetValidationSeverity.Error)) return false;
+            .DistinctBy(issue => (issue.FieldPath, issue.Message, issue.Severity)).ToArray());
+        if (issues.Any(issue => issue.Severity == AssetValidationSeverity.Error)) return false;
         BaseAsset model = candidate switch
         {
-            WeaponDraft w => w.ToAsset(),
-            MaterialDraft m => m.ToAsset(),
+            WeaponDraft weapon => weapon.ToAsset(),
+            MaterialDraft material => material.ToAsset(),
             _ => (FontAsset)candidate
         };
         var result = _session.PublishCompiledDefinition(id, model, providers);
@@ -239,6 +240,8 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
     private const string NotSound = "This editor does not host a Sound.";
     private const string ForeignSound = "Only Sound assets owned by the current fastfile/zone can be modified.";
 
+    // A detached payload can be edited only in its target zone. Publication
+    // isolates shared payloads before replacing same-key references.
     public bool TryCaptureEditableSoundPayload(int aliasIndex, int fileIndex, out LoadedSound? payload, out string reason)
     {
         ThrowIfClosed();

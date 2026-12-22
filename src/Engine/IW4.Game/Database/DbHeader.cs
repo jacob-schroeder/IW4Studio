@@ -21,6 +21,7 @@ public sealed class DbHeaderImageStreamLanguageTable
     }
 }
 
+// A document can outlive its input cursor. Retain immutable copies of the header bytes and tables in wire order.
 public sealed class DbHeader
 {
     public const string UnsignedMagic = "IWffu100";
@@ -39,6 +40,7 @@ public sealed class DbHeader
     public ImmutableArray<Table> LanguageTables { get; }
     public string MagicType => Magic == UnsignedMagic ? "Unsigned" :
         Magic == "IWff0100" ? "Signed" : throw new ArgumentOutOfRangeException();
+    // The selected language must match exactly one table. Runtime image reads share its immutable entries.
     public Table? SelectedLanguageTable { get; }
     public ImmutableArray<DbHeaderImageStreamEntry> ImageStreamEntries => SelectedLanguageTable!.ImageStreamEntries;
     public uint FileSize { get; }

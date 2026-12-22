@@ -59,6 +59,9 @@ public sealed class TransactionalSaveFile : IDisposable
     }
 }
 
+// Files are created exclusively and held read-only until validation,
+// publication or rollback. The destination directory must not be concurrently
+// changed by a hostile process under the same user account.
 public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem
 {
     internal const string Conflict = "Save destination already exists and overwrite was not approved.";

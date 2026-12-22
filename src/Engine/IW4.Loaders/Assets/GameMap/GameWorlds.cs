@@ -65,10 +65,10 @@ public sealed class GameWorldSpLoader() : XAssetLoader<GameWorldSpAsset>(
 
 public sealed class GGlassDataLoader
 {
-    static void Check(int n, string field)
+    static void Check(int count, string field)
     {
-        if (n is < 0 or > 0x100000)
-            throw new InvalidDataException($"{field} has invalid count {n}.");
+        if (count is < 0 or > 0x100000)
+            throw new InvalidDataException($"{field} has invalid count {count}.");
     }
 
     public GGlassData? LoadFromPointer(FastFileCursor cursor, XPointer<GGlassData> pointer,
@@ -90,34 +90,34 @@ public sealed class GGlassDataLoader
             return target;
         }
 
-        T[] Read<T>(XPointer<T[]> ptr, int n, int width, string field,
+        T[] Read<T>(XPointer<T[]> ptr, int count, int width, string field,
             Func<FastFileCursor,XBlockAddress,T> item)
         {
-            Check(n, field);
+            Check(count, field);
             if (ptr.Raw == 0)
             {
-                RequireEmpty(field, n);
+                RequireEmpty(field, count);
                 _ = blocks.CurrentAddress;
-                return new T[n];
+                return new T[count];
             }
             var target = Patch(ptr.Untyped, width == 2 ? 2 : 4, field);
-            var data = blocks.Load(cursor, checked(width * n), out var start);
+            var data = blocks.Load(cursor, checked(width * count), out var start);
             if (start != target)
                 throw new InvalidDataException($"{field} patched to {target}, but loaded at {start}.");
-            return Rows(n, new(data, start), r => item(r, start));
+            return Rows(count, new(data, start), row => item(row, start));
         }
 
         var location = Patch(pointer.Untyped, 4, memberName);
-        var h = input.Root(location, GGlassData.SerializedSize, label);
-        var pieces = input.Presence<GGlassPiece[]>(h);
-        int np = h.ReadInt32();
-        ushort weaken = h.ReadUInt16(), destroy = h.ReadUInt16();
-        int nn = h.ReadInt32();
-        var names = input.Presence<GGlassName[]>(h);
-        var pad = h.ReadBytes(108);
-        Size(label, h.Offset, GGlassData.SerializedSize);
-        Check(np, label + ".pieceCount");
-        Check(nn, label + ".glassNameCount");
+        var header = input.Root(location, GGlassData.SerializedSize, label);
+        var pieces = input.Presence<GGlassPiece[]>(header);
+        int pieceCount = header.ReadInt32();
+        ushort weaken = header.ReadUInt16(), destroy = header.ReadUInt16();
+        int nameCount = header.ReadInt32();
+        var names = input.Presence<GGlassName[]>(header);
+        var pad = header.ReadBytes(108);
+        Size(label, header.Offset, GGlassData.SerializedSize);
+        Check(pieceCount, label + ".pieceCount");
+        Check(nameCount, label + ".glassNameCount");
 
         int index = 0;
         GGlassName Name(FastFileCursor row, XBlockAddress baseAddress)
@@ -134,23 +134,23 @@ public sealed class GGlassDataLoader
             {
                 Offset = address.Offset, NameStrPointer = text, NameStr = input.Text(text),
                 Name = script, PieceCount = count, PieceIndicesPointer = indices,
-                PieceIndices = Read(indices, count, 2, field + ".pieceIndices", (r, _) => r.ReadUInt16())
+                PieceIndices = Read(indices, count, 2, field + ".pieceIndices", (row, _) => row.ReadUInt16())
             };
         }
 
         return new()
         {
-            Offset = location.Offset, GlassPiecesPointer = pieces, PieceCount = np,
-            DamageToWeaken = weaken, DamageToDestroy = destroy, GlassNameCount = nn,
+            Offset = location.Offset, GlassPiecesPointer = pieces, PieceCount = pieceCount,
+            DamageToWeaken = weaken, DamageToDestroy = destroy, GlassNameCount = nameCount,
             GlassNamesPointer = names, Pad14To7F = pad,
-            GlassPieces = Read(pieces, np, GGlassPiece.SerializedSize, label + ".glassPieces",
-                (r, a) => new GGlassPiece
+            GlassPieces = Read(pieces, pieceCount, GGlassPiece.SerializedSize, label + ".glassPieces",
+                (row, baseAddress) => new GGlassPiece
                 {
-                    Offset = a.Add(r.Offset).Offset, DamageTaken = r.ReadUInt16(), CollapseTime = r.ReadUInt16(),
-                    LastStateChangeTime = r.ReadInt32(), ImpactDirection = r.ReadByte(),
-                    ImpactPositionX = r.ReadByte(), ImpactPositionY = r.ReadByte(), Reserved0B = r.ReadByte()
+                    Offset = baseAddress.Add(row.Offset).Offset, DamageTaken = row.ReadUInt16(), CollapseTime = row.ReadUInt16(),
+                    LastStateChangeTime = row.ReadInt32(), ImpactDirection = row.ReadByte(),
+                    ImpactPositionX = row.ReadByte(), ImpactPositionY = row.ReadByte(), Reserved0B = row.ReadByte()
                 }),
-            GlassNames = Read(names, nn, GGlassName.SerializedSize, label + ".glassNames", Name)
+            GlassNames = Read(names, nameCount, GGlassName.SerializedSize, label + ".glassNames", Name)
         };
     }
 }

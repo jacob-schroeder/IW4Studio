@@ -16,6 +16,7 @@ using IW4.Runtime.Strings;
 
 namespace IW4.Loaders.Database;
 
+// Loader-owned state for PS3 asset readers. This managed context is not an original engine structure.
 public partial class DbLoadExecutionContext
 {
     readonly TypedMaterializationRegistry registry = new();
@@ -64,6 +65,7 @@ public partial class DbLoadExecutionContext
         return value != null;
     }
 
+    // Recursive menus can refer to an earlier block object. Keep its managed node at the materialized address.
     public void RegisterMenuObject<T>(XBlockAddress address, T value) where T : class
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -73,6 +75,7 @@ public partial class DbLoadExecutionContext
 
     public bool TryGetClipPlane(XBlockAddress address, out CPlane? value) => planes.TryGetValue(address, out value);
 
+    // A packed CPlane may refer to an earlier LARGE geometry record rather than an asset-pool alias.
     public void RegisterClipPlane(XBlockAddress address, CPlane value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -80,6 +83,7 @@ public partial class DbLoadExecutionContext
             throw new InvalidDataException($"ColMap CPlane address {address} was materialized more than once.");
     }
 
+    // TEMP bytes can be rewound, so the stable alias cell owns the loadBits snapshot.
     internal IReadOnlyList<uint> RegisterGfxStateLoadBits(XBlockAddress aliasCell, IReadOnlyList<uint> loadBits)
     {
         ArgumentNullException.ThrowIfNull(loadBits);
@@ -124,15 +128,15 @@ public partial class DbLoadExecutionContext
     internal MaterialVertexDeclarationAsset RegisterMaterialVertexDeclaration(XBlockAddress address,
         MaterialVertexDeclarationAsset declaration) =>
         KeepLarge(declarations, address, declaration, "MaterialVertexDeclaration", nameof(declaration), "layouts",
-            static (a, b) => a.StreamCount == b.StreamCount && a.HasOptionalSourceRaw == b.HasOptionalSourceRaw &&
-                a.Routing.SequenceEqual(b.Routing));
+            static (left, right) => left.StreamCount == right.StreamCount && left.HasOptionalSourceRaw == right.HasOptionalSourceRaw &&
+                left.Routing.SequenceEqual(right.Routing));
 
     internal MaterialVertexDeclarationAsset ResolveMaterialVertexDeclaration(XPointerReference pointer) =>
         GetLarge(declarations, pointer, "MaterialVertexDeclaration");
 
     internal MaterialTechniqueAsset RegisterMaterialTechnique(XBlockAddress address, MaterialTechniqueAsset technique) =>
         KeepLarge(techniques, address, technique, "MaterialTechnique", nameof(technique), "roots",
-            static (a, b) => a.Flags == b.Flags && a.PassCount == b.PassCount && a.Name == b.Name);
+            static (left, right) => left.Flags == right.Flags && left.PassCount == right.PassCount && left.Name == right.Name);
 
     internal MaterialTechniqueAsset ResolveMaterialTechnique(XPointerReference pointer) =>
         GetLarge(techniques, pointer, "MaterialTechnique");
@@ -156,6 +160,8 @@ public partial class DbLoadExecutionContext
             PatchCanonicalAssetPointerCell(pointer, canonical, string.Empty, missingRuntimeMessage);
     }
 
+    // Capture the source occurrence and reserve its durable insert cell before nested TEMP scopes
+    // can reuse the address.
     public ProviderRegistrationOccurrence BeginProviderRegistration(XPointerReference pointer)
     {
         bool insert = pointer.Type == PointerType.Insert;
@@ -195,7 +201,7 @@ public partial class DbLoadExecutionContext
 
         if (!AssetLoadSessionCore.AssetPool.TryGetSlot(result.Address, out XAssetSlot? slot) || slot is null)
             throw new InvalidDataException($"DB_AddXAsset registered {canonicalFamily} '{name}', but its canonical slot cannot be recovered for provenance capture.");
-        var incoming = slot.Providers.SingleOrDefault(p => p.Id == id) ??
+        var incoming = slot.Providers.SingleOrDefault(provider => provider.Id == id) ??
             throw new InvalidDataException($"DB_AddXAsset registered provider {id}, but the canonical slot does not contain it.");
         var disposition = incoming.IsReferencePlaceholder ? XAssetProviderRegistrationDisposition.ReferencePlaceholder :
             XAssetProviderRegistrationDisposition.FullDefinition;

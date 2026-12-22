@@ -3,6 +3,7 @@ using Key = IW4.Runtime.Assets.Lifecycle.XAssetRuntimeAllocationKey;
 
 namespace IW4.Runtime.Assets.Lifecycle;
 
+// Typed-pool allocations have managed identities separate from zone memory ownership.
 public readonly record struct XAssetRuntimeAllocationKey
 {
     public XAssetRuntimeAllocationKind Kind { get; }
@@ -47,6 +48,7 @@ public sealed record XAssetReleaseContext
     }
 }
 
+// Check operation roles before runtime state is mutated.
 public static class XAssetRuntimeLifecycleContextFactory
 {
     internal static void Verify(XAssetPoolAddress slotAddress, XAssetType assetType, string name, Key allocation, bool release)
@@ -65,20 +67,20 @@ public static class XAssetRuntimeLifecycleContextFactory
             throw new InvalidOperationException($"Expected {kind}, but operation {operation.Sequence} is {operation.Kind}.");
     }
 
-    static void Match(XAssetRetirementOperation item, XAssetProviderContribution p)
+    static void Match(XAssetRetirementOperation item, XAssetProviderContribution provider)
     {
         if (item.Sequence < 0) throw new InvalidOperationException("A retirement operation sequence cannot be negative.");
         if (item.AssetType != item.Address.AssetType) throw new InvalidOperationException("Retirement operation slot/type identity is inconsistent.");
-        if (p.AssetType != item.AssetType || !StringComparer.OrdinalIgnoreCase.Equals(p.Name, item.Name))
-            throw new InvalidOperationException($"Provider {p.Id} identity does not match {item.AssetType} '{item.Name}'.");
+        if (provider.AssetType != item.AssetType || !StringComparer.OrdinalIgnoreCase.Equals(provider.Name, item.Name))
+            throw new InvalidOperationException($"Provider {provider.Id} identity does not match {item.AssetType} '{item.Name}'.");
     }
 
-    static Key Allocation(XAssetRetirementOperation item, XAssetProviderContribution p)
+    static Key Allocation(XAssetRetirementOperation item, XAssetProviderContribution provider)
     {
-        Match(item, p);
+        Match(item, provider);
         return item.AllocationKind switch
         {
-            XAssetRuntimeAllocationKind.Provider => Key.ForProvider(item.Address, p.Id.Value),
+            XAssetRuntimeAllocationKind.Provider => Key.ForProvider(item.Address, provider.Id.Value),
             XAssetRuntimeAllocationKind.StableSlot => Key.ForStableSlot(item.Address),
             null => throw new InvalidOperationException($"{item.Kind} requires an explicit runtime allocation kind."),
             _ => throw new InvalidOperationException($"Unsupported runtime allocation kind {item.AllocationKind}.")

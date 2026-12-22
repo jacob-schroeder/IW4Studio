@@ -60,6 +60,8 @@ internal abstract class DefinitionAdapter(XAssetType type, Type model) : IAssetA
     }
 }
 
+// A D3DBSP edit replaces a synchronized compiled group. Its detached
+// definition has no individual schema editing surface.
 internal sealed class D3dbspAssetAdapter : DefinitionAdapter
 {
     public D3dbspAssetAdapter(XAssetType assetType) : base(assetType, typeof(BaseAsset))
@@ -150,6 +152,8 @@ public sealed class AssetAuthoringAdapterRegistry
     internal IAssetAuthoringAdapter AdapterForNewDefinition(BaseAsset definition) =>
         registered.GetValueOrDefault(definition.SerializedAssetType) ?? new DetachedDefinitionAdapter(definition);
 
+    // Unsupported existing definitions stay in the session without gaining a
+    // registered writable surface.
     private sealed class DetachedDefinitionAdapter(BaseAsset definition)
         : DefinitionAdapter(definition.SerializedAssetType, definition.GetType())
     {

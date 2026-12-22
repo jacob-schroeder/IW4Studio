@@ -3,6 +3,7 @@ using Location = IW4.Game.Zone.XZoneMemoryBlockRsxLocation;
 
 namespace IW4.Runtime.Database;
 
+// Main and Local RSX offsets advance independently, with zero reserved for an empty placement.
 public sealed class DbZoneMemoryAllocator
 {
     readonly object gate = new();

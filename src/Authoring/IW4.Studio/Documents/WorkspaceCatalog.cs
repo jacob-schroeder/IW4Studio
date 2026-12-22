@@ -15,6 +15,7 @@ using Entry = IW4.Studio.Documents.WorkspaceAssetCatalogEntry;
 
 namespace IW4.Studio.Documents;
 
+// The link request determines root ownership even when another provider wins the runtime slot.
 public sealed class WorkspaceAssetCatalog
 {
     public IReadOnlyList<Entry> TargetEntries { get; }
@@ -36,16 +37,16 @@ public sealed class WorkspaceAssetCatalog
 
     private WorkspaceAssetCatalog(FastFileDocument document, IReadOnlyList<WorkspaceZone> zones)
     {
-        var owners = zones.ToDictionary(z => z.LoadResult.Context.ZoneOwner,
-            z => new WorkspaceAssetProviderZone(z.LogicalZoneName, z.IsTarget));
+        var owners = zones.ToDictionary(zone => zone.LoadResult.Context.ZoneOwner,
+            zone => new WorkspaceAssetProviderZone(zone.LogicalZoneName, zone.IsTarget));
         WorkspaceAssetProviderZone Owner(DbZoneHandle id) =>
             id.IsNone ? new(null) : owners.GetValueOrDefault(id) ?? new(id.ToString());
 
         var zone = document.IsBlank ? null : document.LoadedZone;
         IReadOnlyCollection<XAssetSlot> slots = zone is null ? [] : zone.Context.AssetPool.Slots;
         var patch = zone != null && string.Equals("patch_mp.ff", Path.GetFileName(document.SourcePath), StringComparison.OrdinalIgnoreCase);
-        var later = zones.SkipWhile(z => !z.IsTarget).Skip(1).Where(z => z.IsActive)
-            .ToDictionary(z => z.LoadResult.Context.ZoneOwner, z => Path.GetFileName(z.PhysicalPath));
+        var later = zones.SkipWhile(zone => !zone.IsTarget).Skip(1).Where(zone => zone.IsActive)
+            .ToDictionary(zone => zone.LoadResult.Context.ZoneOwner, zone => Path.GetFileName(zone.PhysicalPath));
 
         var pool = new Dictionary<AssetKey, XAssetSlot>();
         foreach (var slot in slots)
@@ -53,21 +54,22 @@ public sealed class WorkspaceAssetCatalog
             var key = SlotKey(slot);
             pool.TryAdd(key, slot);
             if (!patch || slot.AssetType != XAssetType.Weapon) continue;
-            var next = slot.Providers.FirstOrDefault(p => !p.IsReferencePlaceholder && p.Owner != zone!.Context.ZoneOwner);
+            // Find the definition that would win without this patch weapon.
+            var next = slot.Providers.FirstOrDefault(provider => !provider.IsReferencePlaceholder && provider.Owner != zone!.Context.ZoneOwner);
             if (next != null && later.TryGetValue(next.Owner, out var file)) displaced.Add(key, file);
         }
 
         var roots = document.InitialLinkRequest.Roots;
-        var named = roots.Where(r => r.Asset.HasValue).ToLookup(r => r.Asset!.Value);
+        var named = roots.Where(root => root.Asset.HasValue).ToLookup(root => root.Asset!.Value);
 
         (FastFileDocument, int)? Binding(XAssetSlot slot, WorkspaceAssetProviderZone owner)
         {
-            var p = slot.ActiveProvider;
-            if (!owner.IsTarget || p.IsReferencePlaceholder) return null;
-            if (p.Asset is not (PhysPresetAsset or PhysCollmapAsset or XModelSurfsAsset or TracerDefAsset or
+            var provider = slot.ActiveProvider;
+            if (!owner.IsTarget || provider.IsReferencePlaceholder) return null;
+            if (provider.Asset is not (PhysPresetAsset or PhysCollmapAsset or XModelSurfsAsset or TracerDefAsset or
                 SndCurve or LoadedSound or MaterialShaderAsset)) return null;
-            if (slot.Providers.Count(x => !x.IsReferencePlaceholder) != 1) return null;
-            return document.TargetProviderIndex(p.Id) is int index ? (document, index) : null;
+            if (slot.Providers.Count(candidate => !candidate.IsReferencePlaceholder) != 1) return null;
+            return document.TargetProviderIndex(provider.Id) is int index ? (document, index) : null;
         }
 
         Entry Describe(LinkRoot root, int index)
@@ -109,25 +111,25 @@ public sealed class WorkspaceAssetCatalog
         {
             var key = SlotKey(slot);
             if (named.Contains(key)) continue;
-            var p = slot.ActiveProvider;
-            var owner = Owner(p.Owner);
+            var provider = slot.ActiveProvider;
+            var owner = Owner(provider.Owner);
             var binding = Binding(slot, owner);
-            bool missing = p.IsReferencePlaceholder;
+            bool missing = provider.IsReferencePlaceholder;
             dependencies.Add(new(null, DependencyOnly,
                 missing ? ContentUnavailable : binding.HasValue ? Editable : ReadOnly,
                 missing ? Unavailable : ResolvedProvider, slot.AssetType, slot.Name, key.NormalizedName,
-                missing ? null : p.Asset, resolvedProvider: missing ? null : new(p.Id.Value, owner), providerZone: owner,
-                dependencyIdentity: new WorkspaceDependencyAssetIdentity(document.DocumentId, p.Id.Value),
+                missing ? null : provider.Asset, resolvedProvider: missing ? null : new(provider.Id.Value, owner), providerZone: owner,
+                dependencyIdentity: new WorkspaceDependencyAssetIdentity(document.DocumentId, provider.Id.Value),
                 targetProvider: binding) { IsReferencePlaceholder = missing });
         }
         DependencyEntries = Array.AsReadOnly(dependencies.ToArray());
         Entries = Array.AsReadOnly(TargetEntries.Concat(DependencyEntries).ToArray());
 
         var adapters = AssetAuthoringAdapterRegistry.CreateDefault();
-        var candidates = Entries.Where(e => e.Access == Editable && e.ResolvedProviderZone?.IsTarget == true &&
-            !e.IsGeneratedConfigStringBaseline && !D3dbspAssetTypeFacts.IsMultiplayerType(e.AssetType) &&
-            adapters.TryGetAdapter(e.AssetType, out _));
-        foreach (var group in candidates.GroupBy(e => e.ResolvedProvider!.ProviderId))
+        var candidates = Entries.Where(entry => entry.Access == Editable && entry.ResolvedProviderZone?.IsTarget == true &&
+            !entry.IsGeneratedConfigStringBaseline && !D3dbspAssetTypeFacts.IsMultiplayerType(entry.AssetType) &&
+            adapters.TryGetAdapter(entry.AssetType, out _));
+        foreach (var group in candidates.GroupBy(entry => entry.ResolvedProvider!.ProviderId))
         {
             if (group.Count() != 1) continue;
             var entry = group.First();

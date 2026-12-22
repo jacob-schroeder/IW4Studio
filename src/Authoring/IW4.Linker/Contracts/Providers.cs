@@ -31,6 +31,8 @@ using Weapon = IW4.Game.Assets.Weapon.WeaponAsset;
 
 namespace IW4.Linker.Contracts;
 
+// Provider occurrences retain precedence order, including duplicate logical keys.
+// The frozen identity catalog travels with subsets and merged pools.
 public sealed class LinkAssetPool
 {
     readonly LinkAssetFrozenIdentityCatalog identities;
@@ -43,7 +45,8 @@ public sealed class LinkAssetPool
     {
         var batch = LinkInput.Copy(providers, "Link asset provider sources cannot contain null.");
         var context = new LinkAssetFreezeContext(initial);
-        var items = Array.ConvertAll(batch, s => new LinkAssetProvider(s, context, warn));
+        var items = Array.ConvertAll(batch, source => new LinkAssetProvider(source, context, warn));
+        // Freeze every provider before finalizing shared imported identities.
         context.Complete();
         (identities, Providers) = (context.Catalog, Array.AsReadOnly(items));
     }
@@ -52,14 +55,14 @@ public sealed class LinkAssetPool
         => (identities, Providers) = (catalog, Array.AsReadOnly(items));
 
     LinkAssetPool Filter(HashSet<AssetKey> keys, bool include)
-        => new(identities, Providers.Where(p => keys.Contains(p.Key) == include).ToArray());
+        => new(identities, Providers.Where(provider => keys.Contains(provider.Key) == include).ToArray());
 
     public LinkAssetPool ForKeys(IEnumerable<AssetKey> keys) => Filter(keys.ToHashSet(), true);
 
     public LinkAssetPool WithoutProviders(IEnumerable<AssetKey> assets)
     {
         ArgumentNullException.ThrowIfNull(assets);
-        return Filter(assets.Select(k => k.IsValid ? k :
+        return Filter(assets.Select(key => key.IsValid ? key :
             throw new ArgumentException("Removed provider keys must be constructed and valid.", nameof(assets))).ToHashSet(), false);
     }
 
@@ -95,6 +98,8 @@ public sealed class LinkAssetPool
     }
 }
 
+// A provider's storage graph owns native traversal, dependencies and layout.
+// Mutable definitions and loader resolvers do not survive the pool freeze.
 public sealed class LinkAssetProvider
 {
     public AssetKey Key { get; }
@@ -128,10 +133,10 @@ public sealed class LinkAssetProvider
         T Require<T>()
         {
             if (definition is T typed) return typed;
-            bool an = SerializedType is Kind.XAnim or Kind.XModel or Kind.XModelSurfs or Kind.Fx or
+            bool usesAn = SerializedType is Kind.XAnim or Kind.XModel or Kind.XModelSurfs or Kind.Fx or
                 Kind.FxMap or Kind.ImpactFx or Kind.AddonMapEnts;
-            string article = an || SerializedType == Kind.Image ? "An" : "A";
-            string noun = an ? "an" : "a";
+            string article = usesAn || SerializedType == Kind.Image ? "An" : "A";
+            string noun = usesAn ? "an" : "a";
             throw new ArgumentException($"{article} {SerializedType} provider requires {noun} {typeof(T).Name} definition.", nameof(definition));
         }
 
@@ -177,11 +182,12 @@ public sealed class LinkAssetProvider
     }
 
     public IReadOnlyList<(Kind Type, string Name, string Field)> CaptureDependencies(CancellationToken cancellationToken)
-        => Capture(cancellationToken, d => (d.SerializedType, d.Key.NormalizedName, d.FieldPath), named);
+        => Capture(cancellationToken, dependency => (dependency.SerializedType, dependency.Key.NormalizedName, dependency.FieldPath), named);
 
     public IReadOnlyList<(Kind Type, string Name, string Field, bool HasExternalClaim)> CaptureNativeDependencies(
         CancellationToken cancellationToken)
-        => Capture(cancellationToken, d => (d.SerializedType, d.Key.NormalizedName, d.FieldPath, d.ExternalSerializedName != null));
+        => Capture(cancellationToken, dependency => (dependency.SerializedType,
+                dependency.Key.NormalizedName, dependency.FieldPath, dependency.ExternalSerializedName != null));
 
     IReadOnlyList<T> Capture<T>(CancellationToken token, Func<AssetDependency, T> project, List<T>? extra = null)
     {
@@ -212,36 +218,36 @@ public sealed class LinkAssetProvider
             catch (ArgumentException) { }
         }
 
-        if (asset is Weapon w)
-            Record(Kind.Weapon, w.Variant.AlternateWeaponName, "Weapon.Variant.AlternateWeaponName");
-        else if (asset is VehicleDefAsset v)
+        if (asset is Weapon weapon)
+            Record(Kind.Weapon, weapon.Variant.AlternateWeaponName, "Weapon.Variant.AlternateWeaponName");
+        else if (asset is VehicleDefAsset vehicle)
         {
-            if (v.Phys.PhysPreset is null) Record(Kind.PhysPreset, v.Phys.PhysPresetName, "Vehicle.Phys.PhysPresetName");
-            if (v.TurretWeapon is null) Record(Kind.Weapon, v.TurretWeaponName, "Vehicle.TurretWeaponName");
+            if (vehicle.Phys.PhysPreset is null) Record(Kind.PhysPreset, vehicle.Phys.PhysPresetName, "Vehicle.Phys.PhysPresetName");
+            if (vehicle.TurretWeapon is null) Record(Kind.Weapon, vehicle.TurretWeaponName, "Vehicle.TurretWeaponName");
         }
         else if (asset is SoundAliasListAsset sounds)
         {
             for (int i = 0; i < sounds.Aliases.Count; ++i)
             {
-                var a = sounds.Aliases[i];
-                Record(Kind.Sound, a.SecondaryAliasName, $"Sound.Aliases[{i}].SecondaryAliasName");
-                Record(Kind.Sound, a.ChainAliasName, $"Sound.Aliases[{i}].ChainAliasName");
+                var alias = sounds.Aliases[i];
+                Record(Kind.Sound, alias.SecondaryAliasName, $"Sound.Aliases[{i}].SecondaryAliasName");
+                Record(Kind.Sound, alias.ChainAliasName, $"Sound.Aliases[{i}].ChainAliasName");
             }
         }
         else if (asset is FxEffectDefAsset fx)
         {
             for (int i = 0; i < fx.ElemDefs.Count; ++i)
             {
-                var e = fx.ElemDefs[i];
-                if (e.ElemType != FxElemType.Sound) continue;
-                if (e.VisualCount <= 1)
+                var element = fx.ElemDefs[i];
+                if (element.ElemType != FxElemType.Sound) continue;
+                if (element.VisualCount <= 1)
                 {
-                    if (e.Visuals.Visual is FxSoundVisual s)
-                        Record(Kind.Sound, s.SoundName, $"Fx.ElemDefs[{i}].Visuals.SoundName");
+                    if (element.Visuals.Visual is FxSoundVisual sound)
+                        Record(Kind.Sound, sound.SoundName, $"Fx.ElemDefs[{i}].Visuals.SoundName");
                 }
                 else
-                    for (int j = 0; j < e.VisualArray.Count; ++j)
-                        if (e.VisualArray[j].Visual is FxSoundVisual item)
+                    for (int j = 0; j < element.VisualArray.Count; ++j)
+                        if (element.VisualArray[j].Visual is FxSoundVisual item)
                             Record(Kind.Sound, item.SoundName, $"Fx.ElemDefs[{i}].VisualArray[{j}].SoundName");
             }
         }

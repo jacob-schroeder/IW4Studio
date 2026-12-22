@@ -8,6 +8,8 @@ internal static class Deflate
 {
     static readonly bool Strict = AppContext.TryGetSwitch("System.IO.Compression.UseStrictValidation", out var enabled) && enabled;
 
+    // Packed PS3 frames replace the two-byte zlib header with an outer big-endian size word. The
+    // Adler-32 trailer remains inside the declared frame.
     public static int DecompressPs3HeaderlessZlib(ReadOnlySpan<byte> data, Span<byte> destination,
         DeflateDecoder decoder, out uint storedAdler, out uint calculatedAdler)
     {
@@ -49,7 +51,7 @@ internal static class Deflate
 
     static uint Checksum(ReadOnlySpan<byte> frame)
     {
-        // Reduce before the cumulative sum can overflow a uint.
+        // zlib's NMAX bound keeps both Adler accumulators within 32 bits between reductions.
         uint sum = 1, cumulative = 0;
         for (int start = 0; start < frame.Length; start += 5552)
         {

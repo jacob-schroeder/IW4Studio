@@ -5,6 +5,7 @@ namespace IW4.Loaders.Database.Planning;
 
 public sealed record DbZoneCatalogEntry(string ZoneName, string Path);
 
+// Case-insensitive catalog of physical .ff files. Dependency policy belongs to the planners.
 public sealed class DbZoneCatalog
 {
     static readonly string[] Packs = ["mappack1", "mappack2"];
@@ -33,7 +34,7 @@ public sealed class DbZoneCatalog
                     throw new InvalidDataException($"Fastfile catalog contains duplicate logical zone '{key}'.");
             }
         }
-        Entries = files.Values.OrderBy(f => f.ZoneName, Names).ToList().AsReadOnly();
+        Entries = files.Values.OrderBy(file => file.ZoneName, Names).ToList().AsReadOnly();
     }
 
     static void RequireDirectory(string path)
@@ -102,9 +103,9 @@ public sealed class DbZoneLoadPlan
         ArgumentNullException.ThrowIfNull(batches);
         (TargetZoneName, Scope) = (targetZoneName, scope);
         Batches = batches.ToList().AsReadOnly();
-        var rows = Batches.SelectMany(b => b.Requests).ToList();
-        var at = rows.FindIndex(r => r.IsTarget);
-        if (at < 0 || rows.FindLastIndex(r => r.IsTarget) != at)
+        var rows = Batches.SelectMany(batch => batch.Requests).ToList();
+        var at = rows.FindIndex(request => request.IsTarget);
+        if (at < 0 || rows.FindLastIndex(request => request.IsTarget) != at)
             throw new InvalidDataException("A dependency plan must contain exactly one target request.");
         Target = rows[at];
         Requests = rows.AsReadOnly();
@@ -112,6 +113,7 @@ public sealed class DbZoneLoadPlan
     }
 }
 
+// The default multiplayer plan identifies map targets through the engine mp_ naming convention.
 public sealed class DefaultMpZoneLoadPlanner(DbZoneCatalog catalog)
 {
     static readonly string[] Core = ["code_post_gfx_mp", "patch_mp"];
@@ -180,10 +182,10 @@ public sealed class DefaultMpZoneLoadPlanner(DbZoneCatalog catalog)
         if (scope == DbZonePlanScope.StructuralSingleZone)
             return new(name, scope, [new DbLoadXAssetsBatch("StructuralSingleZone", true, [Load(name, Category(name))])]);
 
-        List<DbLoadXAssetsBatch> steps = [new("StartupCore", true, [.. Core.Select(z => Load(z, DB_ZONE_COMMON))])];
+        List<DbLoadXAssetsBatch> steps = [new("StartupCore", true, [.. Core.Select(name => Load(name, DB_ZONE_COMMON))])];
         if (scope == DbZonePlanScope.StableRuntime || !Core.Contains(name, Names))
         {
-            var startup = Ui.Select(z => Load(z, DB_ZONE_UI)).ToList();
+            var startup = Ui.Select(name => Load(name, DB_ZONE_UI)).ToList();
             startup.Add(Load(Common, DB_ZONE_COMMON));
             if (files.TryGet(Custom, out _) || Names.Equals(Custom, name)) startup.Add(Load(Custom, DB_ZONE_UI));
             steps.Add(new("StartupUiCommon", false, startup));

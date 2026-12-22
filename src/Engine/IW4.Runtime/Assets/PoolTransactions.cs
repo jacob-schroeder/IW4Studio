@@ -84,6 +84,7 @@ public sealed class XAssetPoolTransaction : IDisposable
     }
 }
 
+// The batch journal records only the first runtime address for each mutated object.
 internal sealed class XAssetRuntimeAddressJournal : IDisposable
 {
     readonly Dictionary<BaseAsset, XRuntimeAddress?> entries = new(ReferenceEqualityComparer.Instance);

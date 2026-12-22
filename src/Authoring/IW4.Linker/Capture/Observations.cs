@@ -5,6 +5,8 @@ using IW4.Loaders.Database;
 
 namespace IW4.Linker;
 
+// Mutable capture-time address index. TEMP rewind starts a new lifetime even
+// when the same physical address is reused.
 public sealed partial class ZoneObjectCapture
 {
     private readonly record struct Location(XBlockAddress Address, long Lifetime)
@@ -20,6 +22,7 @@ public sealed partial class ZoneObjectCapture
         public long End = long.MaxValue;
     }
 
+    // Positive ranges belong to one block lifetime and advance monotonically.
     private sealed class Region(AllocationEvent record)
     {
         public AllocationEvent Record = record;
@@ -151,17 +154,17 @@ public sealed partial class ZoneObjectCapture
 
         var id = Issue();
         var key = Locate(destination, tempEpoch);
-        var r = new Region(new AllocationEvent(id, decodedOffset, length, destination.BlockType, pos, alignment, kind, tempEpoch));
+        var region = new Region(new AllocationEvent(id, decodedOffset, length, destination.BlockType, pos, alignment, kind, tempEpoch));
         if (length != 0)
         {
             var group = (destination.BlockType, tempEpoch);
             if (!ranges.TryGetValue(group, out var list)) ranges.Add(group, list = []);
             if (list.Count != 0 && (long)list[^1].Offset + list[^1].Length > pos)
                 throw new InvalidDataException($"Materialization {key} overlaps or precedes another positive range in the same block lifetime.");
-            list.Add(r);
+            list.Add(region);
         }
-        if (!starts.TryAdd(key, r)) starts[key] = null;
-        if (!regions.TryAdd(id, r))
+        if (!starts.TryAdd(key, region)) starts[key] = null;
+        if (!regions.TryAdd(id, region))
             throw new InvalidDataException("A materialization occurrence was recorded more than once.");
         latest = key;
         lastKind = kind;
@@ -170,8 +173,8 @@ public sealed partial class ZoneObjectCapture
             if (source == null)
                 throw new InvalidDataException($"Materialization {key} has more than one pending inline source occurrence.");
             var binding = source.Pending!;
-            if (binding.Alignment > alignment) r.Record = r.Record with { Alignment = binding.Alignment };
-            source.Body = r;
+            if (binding.Alignment > alignment) region.Record = region.Record with { Alignment = binding.Alignment };
+            source.Body = region;
             source.Insert = binding.Staged;
             pending.Remove(key);
         }
@@ -219,24 +222,24 @@ public sealed partial class ZoneObjectCapture
         int alignment, long targetTempEpoch)
     {
         Writable();
-        var p = Pointer(pointerOccurrence);
-        bool inserting = p.Kind == PointerType.Insert;
-        if (!inserting && p.Kind != PointerType.Inline)
-            throw new InvalidDataException($"Pointer occurrence {p.Id.Value} is not an inline/insert source sentinel.");
+        var read = Pointer(pointerOccurrence);
+        bool inserting = read.Kind == PointerType.Insert;
+        if (!inserting && read.Kind != PointerType.Inline)
+            throw new InvalidDataException($"Pointer occurrence {read.Id.Value} is not an inline/insert source sentinel.");
         if (!Aligned(targetAddress.Offset, alignment))
             throw new InvalidDataException("Inline target does not satisfy its requested alignment.");
         var key = Locate(targetAddress, targetTempEpoch);
-        if (p.Pending is { } old)
+        if (read.Pending is { } old)
         {
             if (alignment != old.Alignment || key != old.Position)
-                throw new InvalidDataException($"Pointer occurrence {p.Id.Value} was bound to incompatible inline targets.");
+                throw new InvalidDataException($"Pointer occurrence {read.Id.Value} was bound to incompatible inline targets.");
             if (inserting)
                 old.Staged ??= PopCell() ?? throw new InvalidDataException("Insert pointer has no staged durable LARGE cell.");
         }
         else
         {
-            p.Pending = new(key, alignment) { Staged = inserting ? PopCell() : null };
-            if (!pending.TryAdd(key, p)) pending[key] = null;
+            read.Pending = new(key, alignment) { Staged = inserting ? PopCell() : null };
+            if (!pending.TryAdd(key, read)) pending[key] = null;
         }
     }
 
@@ -245,20 +248,20 @@ public sealed partial class ZoneObjectCapture
         Writable();
         if (targetTempEpoch < 1 || byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
         CheckEpoch(address, targetTempEpoch, true);
-        var p = Pointer(pointerOccurrence);
-        if (p.Checked is { } previous && (previous.Size != byteCount || previous.Address != address))
-            throw new InvalidDataException($"Pointer occurrence {p.Id.Value} was validated against incompatible target ranges.");
-        p.Checked ??= new(address, byteCount, targetTempEpoch, byteCount == 0 ? Issue() : null);
+        var read = Pointer(pointerOccurrence);
+        if (read.Checked is { } previous && (previous.Size != byteCount || previous.Address != address))
+            throw new InvalidDataException($"Pointer occurrence {read.Id.Value} was validated against incompatible target ranges.");
+        read.Checked ??= new(address, byteCount, targetTempEpoch, byteCount == 0 ? Issue() : null);
     }
 
     public void MarkXString(CaptureOccurrence allocationOccurrence)
     {
         Writable();
-        if (!regions.TryGetValue(allocationOccurrence, out var r))
+        if (!regions.TryGetValue(allocationOccurrence, out var region))
             throw new InvalidDataException($"XString materialization occurrence {allocationOccurrence.Value} was not recorded.");
-        if (r.Record.Kind != MaterializationKind.CString)
+        if (region.Record.Kind != MaterializationKind.CString)
             throw new InvalidDataException($"XString occurrence {allocationOccurrence.Value} does not identify a CString materialization.");
-        texts.Add((Issue(), r));
+        texts.Add((Issue(), region));
     }
 
     public CaptureOccurrence RecordProviderRegistration(CaptureOccurrence sourcePointer, XBlockAddress expectedMaterialization,
@@ -267,30 +270,30 @@ public sealed partial class ZoneObjectCapture
         Writable();
         if (Math.Min(incomingProviderIdentity, activeProviderIdentity) < 1)
             throw new InvalidDataException("Provider registration has an invalid correlation identity.");
-        var p = Pointer(sourcePointer);
-        if (p.Body == null)
+        var read = Pointer(sourcePointer);
+        if (read.Body == null)
             throw new InvalidDataException("Provider registration source was not bound to its provider body.");
-        var body = p.Body.Record;
+        var body = read.Body.Record;
         if (expectedMaterialization != new XBlockAddress(body.DestinationBlock, body.DestinationOffset))
             throw new InvalidDataException("Provider registration incoming staging address does not match its source pointer's bound materialization.");
-        if (p.Cell is not Location cell)
+        if (read.Cell is not Location cell)
             throw new InvalidDataException("Provider registration source has no concrete serialized pointer cell.");
-        if (p.Provider != null)
+        if (read.Provider != null)
             throw new InvalidDataException("A serialized provider source pointer was registered more than once.");
-        if (p.Kind == PointerType.Insert)
+        if (read.Kind == PointerType.Insert)
         {
             if (!insertProviderCell.HasValue)
                 throw new InvalidDataException("An insert provider registration has no durable LARGE cell.");
             cell = Locate(insertProviderCell.Value, RootEpoch);
-            if (p.Insert != cell)
+            if (read.Insert != cell)
                 throw new InvalidDataException("Provider registration does not match the insert cell bound to its source pointer.");
         }
         else if (insertProviderCell.HasValue)
             throw new InvalidDataException("A non-insert provider registration cannot claim a durable insert cell.");
 
         var id = Issue();
-        p.Provider = new(id, incomingProviderIdentity, activeProviderIdentity, cell);
-        providers.Add(p);
+        read.Provider = new(id, incomingProviderIdentity, activeProviderIdentity, cell);
+        providers.Add(read);
         return id;
     }
 }

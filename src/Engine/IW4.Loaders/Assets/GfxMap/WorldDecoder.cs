@@ -48,16 +48,16 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
         XPointerReference pointer, int count, int alignment, DbLoadExecutionContext context, string memberName) =>
         new Reader(cursor, context).SharedIndices(pointer, count, alignment, memberName);
 
-    static int Size(uint n, string field) => n <= int.MaxValue ? (int)n :
-        throw new InvalidDataException($"{field} {n} exceeds supported managed count range.");
+    static int Size(uint count, string field) => count <= int.MaxValue ? (int)count :
+        throw new InvalidDataException($"{field} {count} exceeds supported managed count range.");
 
-    static int Size(int n, string field) => n >= 0 ? n :
-        throw new InvalidDataException($"{field} {n} is negative.");
+    static int Size(int count, string field) => count >= 0 ? count :
+        throw new InvalidDataException($"{field} {count} is negative.");
 
-    static void Finish(FastFileCursor c, int length, string type)
+    static void Finish(FastFileCursor cursor, int length, string type)
     {
-        if (c.Offset != length)
-            throw new InvalidDataException($"{type} consumed 0x{c.Offset:X} bytes instead of 0x{length:X}.");
+        if (cursor.Offset != length)
+            throw new InvalidDataException($"{type} consumed 0x{cursor.Offset:X} bytes instead of 0x{length:X}.");
     }
 
     static T[] Build<T>(int length, Func<int,T> make)
@@ -67,78 +67,79 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
         return result;
     }
 
-    static float[] Floats(FastFileCursor c, int n = 3)
+    static float[] Floats(FastFileCursor cursor, int count = 3)
     {
-        var data = new float[n];
-        foreach (ref float component in data.AsSpan()) component = c.ReadSingle();
+        var data = new float[count];
+        foreach (ref float component in data.AsSpan()) component = cursor.ReadSingle();
         return data;
     }
-    static Vec3 Vector(FastFileCursor c) => new() { X = c.ReadSingle(), Y = c.ReadSingle(), Z = c.ReadSingle() };
-    static Bounds Box(FastFileCursor c) => new() { MidPoint = Vector(c), HalfSize = Vector(c) };
+    static Vec3 Vector(FastFileCursor cursor) => new() { X = cursor.ReadSingle(), Y = cursor.ReadSingle(), Z = cursor.ReadSingle() };
+    static Bounds Box(FastFileCursor cursor) => new() { MidPoint = Vector(cursor), HalfSize = Vector(cursor) };
 
     readonly record struct Slice(byte[] Bytes, XBlockAddress Address, int Count)
     {
         public T[] Rows<T>(Func<FastFileCursor,int,T> read, string? addressedType = null)
         {
-            var c = addressedType == null ? new FastFileCursor(Bytes) : new FastFileCursor(Bytes, Address);
+            var cursor = addressedType == null ? new FastFileCursor(Bytes) : new FastFileCursor(Bytes, Address);
             var result = new T[Count];
-            for (int i = 0; i < Count; i++) result[i] = read(c, i);
-            if (addressedType != null) Finish(c, Bytes.Length, addressedType + "[]");
+            for (int i = 0; i < Count; i++) result[i] = read(cursor, i);
+            if (addressedType != null) Finish(cursor, Bytes.Length, addressedType + "[]");
             return result;
         }
-        public ushort[] Shorts() => Rows(static (c,_) => c.ReadUInt16());
-        public uint[] Words() => Rows(static (c,_) => c.ReadUInt32());
+        public ushort[] Shorts() => Rows(static (row, _) => row.ReadUInt16());
+        public uint[] Words() => Rows(static (row, _) => row.ReadUInt32());
     }
 
     sealed class Reader(FastFileCursor input, DbLoadExecutionContext db, GfxWorldLoader? owner = null)
     {
-        XPointer<T> Direct<T>(FastFileCursor c) => db.PointerReader.ReadPointer<T>(c, XPointerResolutionMode.Direct);
-        XPointer<T> Alias<T>(FastFileCursor c) => db.PointerReader.ReadPointer<T>(c, XPointerResolutionMode.AliasCell);
-        GfxImageAsset? Image(XPointer<GfxImageAsset> p) => owner!.images.LoadFromPointer(input, p.Untyped, db);
-        MaterialAsset? Material(XPointer<MaterialAsset> p) => owner!.materials.LoadFromPointer(input, p.Untyped, db);
+        XPointer<T> Direct<T>(FastFileCursor cursor) => db.PointerReader.ReadPointer<T>(cursor, XPointerResolutionMode.Direct);
+        XPointer<T> Alias<T>(FastFileCursor cursor) => db.PointerReader.ReadPointer<T>(cursor, XPointerResolutionMode.AliasCell);
+        GfxImageAsset? Image(XPointer<GfxImageAsset> pointer) => owner!.images.LoadFromPointer(input, pointer.Untyped, db);
+        MaterialAsset? Material(XPointer<MaterialAsset> pointer) => owner!.materials.LoadFromPointer(input, pointer.Untyped, db);
 
-        Slice Inline(XPointerReference p, int n, int stride, string field, int alignment)
+        // The PS3 GfxWorld body establishes inline loading for these child arrays. Reject packed offsets here.
+        Slice Inline(XPointerReference pointer, int count, int stride, string field, int alignment)
         {
-            if (n < 0) throw new InvalidDataException($"{field} has negative count {n}.");
-            switch (p.Type)
+            if (count < 0) throw new InvalidDataException($"{field} has negative count {count}.");
+            switch (pointer.Type)
             {
-                case PointerType.Null when n == 0: return new([], db.Blocks.CurrentAddress, 0);
-                case PointerType.Null: throw new InvalidDataException($"{field} is null with non-zero count {n}.");
-                case PointerType.Offset: throw new InvalidDataException($"{field} pointer 0x{p.Raw:X8} is packed, but the PS3 GfxWorld body proves inline child-array loading for this field.");
+                case PointerType.Null when count == 0: return new([], db.Blocks.CurrentAddress, 0);
+                case PointerType.Null: throw new InvalidDataException($"{field} is null with non-zero count {count}.");
+                case PointerType.Offset: throw new InvalidDataException($"{field} pointer 0x{pointer.Raw:X8} is packed, but the PS3 GfxWorld body proves inline child-array loading for this field.");
                 case PointerType.Inline:
                 case PointerType.Insert:
-                    int bytes = checked(stride * n);
-                    var patched = db.PointerReader.PatchInlinePointerCell(p, alignment);
+                    int bytes = checked(stride * count);
+                    var patched = db.PointerReader.PatchInlinePointerCell(pointer, alignment);
                     var data = db.Blocks.Load(input, bytes, out XBlockAddress start);
                     if (patched != start)
                         throw new InvalidDataException($"{field} pointer patched to {patched}, but payload loaded at {start}.");
-                    return new(data, patched, n);
-                default: throw new InvalidDataException($"{field} pointer 0x{p.Raw:X8} is not inline/insert/null.");
+                    return new(data, patched, count);
+                default: throw new InvalidDataException($"{field} pointer 0x{pointer.Raw:X8} is not inline/insert/null.");
             }
         }
 
-        Slice Take<T>(XPointer<T> p, int count, int width, string field, int alignment = 4, XFileBlockType? block = null)
+        Slice Take<T>(XPointer<T> pointer, int count, int width, string field, int alignment = 4, XFileBlockType? block = null)
         {
-            if (!block.HasValue) return Inline(p.Untyped, count, width, field, alignment);
+            if (!block.HasValue) return Inline(pointer.Untyped, count, width, field, alignment);
             db.Blocks.Push(block.Value);
-            try { return Inline(p.Untyped, count, width, field, alignment); }
+            try { return Inline(pointer.Untyped, count, width, field, alignment); }
             finally { db.Blocks.Pop(); }
         }
 
-        uint[] Bits(XPointer<uint[]> p, int n, string field, int align = 4) =>
-            Take(p, n, 4, "GfxWorld." + field, align, RUNTIME).Words();
+        uint[] Bits(XPointer<uint[]> pointer, int count, string field, int align = 4) =>
+            Take(pointer, count, 4, "GfxWorld." + field, align, RUNTIME).Words();
 
-        ushort[] Indices(XPointer<ushort[]> p, int n, string field) => Take(p, n, 2, field, 2).Shorts();
+        ushort[] Indices(XPointer<ushort[]> pointer, int count, string field) => Take(pointer, count, 2, field, 2).Shorts();
 
-        public ushort[] SharedIndices(XPointerReference p, int n, int alignment, string field)
+        public ushort[] SharedIndices(XPointerReference pointer, int count, int alignment, string field)
         {
-            if (p.Type != PointerType.Offset) return Inline(p, n, 2, field, alignment).Shorts();
-            int length = checked(2 * n);
-            db.PointerReader.ValidateOffsetPointerRange<ushort[]>(p, length, field);
-            if (p.PackedAddress is not XBlockAddress at)
-                throw new InvalidDataException($"Offset pointer 0x{p.Raw:X8} has no packed address for {field}.");
+            if (pointer.Type != PointerType.Offset) return Inline(pointer, count, 2, field, alignment).Shorts();
+            int length = checked(2 * count);
+            db.PointerReader.ValidateOffsetPointerRange<ushort[]>(pointer, length, field);
+            if (pointer.PackedAddress is not XBlockAddress at)
+                throw new InvalidDataException($"Offset pointer 0x{pointer.Raw:X8} has no packed address for {field}.");
             var source = new FastFileCursor(db.Blocks.ReadBytes(at, length), at);
-            return Build(n, _ => source.ReadUInt16());
+            return Build(count, _ => source.ReadUInt16());
         }
 
         public GfxWorldAsset World(XBlockAddress expected)
@@ -149,66 +150,66 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                 throw new InvalidDataException($"GfxWorld pointer patched to {expected}, but root loaded at {at}.");
 
             // Read all root pointer cells before following any of them.
-            var h = new FastFileCursor(bytes, at);
-            XPointer<T> P<T>() => Direct<T>(h);
+            var header = new FastFileCursor(bytes, at);
+            XPointer<T> P<T>() => Direct<T>(header);
             var name = P<string>();
             var basename = P<string>();
-            int planes = h.ReadInt32(), nodes = h.ReadInt32(), surfaces = h.ReadInt32();
-            uint skyCount = h.ReadUInt32();
+            int planes = header.ReadInt32(), nodes = header.ReadInt32(), surfaces = header.ReadInt32();
+            uint skyCount = header.ReadUInt32();
             var sky = P<GfxSky[]>();
-            int sunIndex = h.ReadInt32(), lights = h.ReadInt32();
-            int lit = h.ReadInt32(), decal = h.ReadInt32(), auto = h.ReadInt32(), distortion = h.ReadInt32();
-            int cells = h.ReadInt32();
+            int sunIndex = header.ReadInt32(), lights = header.ReadInt32();
+            int litDecal = header.ReadInt32(), decal = header.ReadInt32(), effectAuto = header.ReadInt32(), distortion = header.ReadInt32();
+            int cells = header.ReadInt32();
             var plane = P<DpvsPlane[]>();
             var node = P<ushort[]>();
             var scene = P<uint[]>();
             var counts = P<GfxCellTreeCount[]>();
             var tree = P<GfxAabbTree[]>();
             var cell = P<GfxCell[]>();
-            var draw = Draw(h);
+            var draw = Draw(header);
             var grid = new GfxLightGrid
             {
-                HasLightRegionsRaw = h.ReadUInt32(), SunPrimaryLightIndex = h.ReadUInt32(),
-                Mins = Build(3, _ => h.ReadUInt16()), Maxs = Build(3, _ => h.ReadUInt16()),
-                RowAxis = (GfxLightGridHorizontalAxis)h.ReadUInt32(), ColAxis = (GfxLightGridHorizontalAxis)h.ReadUInt32(),
+                HasLightRegionsRaw = header.ReadUInt32(), SunPrimaryLightIndex = header.ReadUInt32(),
+                Mins = Build(3, _ => header.ReadUInt16()), Maxs = Build(3, _ => header.ReadUInt16()),
+                RowAxis = (GfxLightGridHorizontalAxis)header.ReadUInt32(), ColAxis = (GfxLightGridHorizontalAxis)header.ReadUInt32(),
                 RowDataStartPointer = P<ushort[]>(),
-                RawRowDataSize = h.ReadUInt32(), RawRowDataPointer = P<byte[]>(),
-                EntryCount = h.ReadUInt32(), EntriesPointer = P<GfxLightGridEntry[]>(),
-                ColorCount = h.ReadUInt32(), ColorsPointer = P<GfxLightGridColors[]>()
+                RawRowDataSize = header.ReadUInt32(), RawRowDataPointer = P<byte[]>(),
+                EntryCount = header.ReadUInt32(), EntriesPointer = P<GfxLightGridEntry[]>(),
+                ColorCount = header.ReadUInt32(), ColorsPointer = P<GfxLightGridColors[]>()
             };
-            int modelCount = h.ReadInt32();
+            int modelCount = header.ReadInt32();
             var brush = P<GfxBrushModel[]>();
-            var mins = Floats(h);
-            var maxs = Floats(h);
-            uint checksum = h.ReadUInt32();
-            int memoryCount = h.ReadInt32();
+            var mins = Floats(header);
+            var maxs = Floats(header);
+            uint checksum = header.ReadUInt32();
+            int memoryCount = header.ReadInt32();
             var memory = P<MaterialMemory[]>();
-            var sun = Sun(h);
-            var matrix = Floats(h, 16);
-            var outdoor = Alias<GfxImageAsset>(h);
+            var sun = Sun(header);
+            var matrix = Floats(header, 16);
+            var outdoor = Alias<GfxImageAsset>(header);
             var caster = P<uint[]>();
             var caster2 = P<uint[]>();
             var dynModels = P<GfxSceneDynModel[]>();
             var dynBrushes = P<GfxSceneDynBrush[]>();
             var shadow = P<uint[]>();
-            var vis0 = P<uint[]>();
-            var vis1 = P<uint[]>();
+            var modelShadowVis = P<uint[]>();
+            var brushShadowVis = P<uint[]>();
             var forModel = P<byte[]>();
-            var geom = P<GfxShadowGeometry[]>();
+            var shadowGeometry = P<GfxShadowGeometry[]>();
             var region = P<GfxLightRegion[]>();
-            var dpvs = Static(h, surfaces);
-            var wordCounts = Build(2, _ => h.ReadUInt32());
-            var clients = Build(2, _ => h.ReadUInt32());
+            var dpvs = Static(header, surfaces);
+            var wordCounts = Build(2, _ => header.ReadUInt32());
+            var clients = Build(2, _ => header.ReadUInt32());
             var cellBits = Build(2, _ => P<uint[]>());
             var vis = Build(6, _ => P<byte[]>());
-            uint vertexChecksum = h.ReadUInt32(), heroes = h.ReadUInt32();
+            uint vertexChecksum = header.ReadUInt32(), heroes = header.ReadUInt32();
             var hero = P<GfxHeroOnlyLight[]>();
-            var fog = (FogTypesAllowed)h.ReadByte();
-            var pad = h.ReadBytes(3);
-            int capacity = h.ReadInt32();
-            var a = P<byte[]>();
-            var b = P<byte[]>();
-            Finish(h, GfxWorldAsset.SerializedSize, "GfxWorld");
+            var fog = (FogTypesAllowed)header.ReadByte();
+            var pad = header.ReadBytes(3);
+            int capacity = header.ReadInt32();
+            var arenaA = P<byte[]>();
+            var arenaB = P<byte[]>();
+            Finish(header, GfxWorldAsset.SerializedSize, "GfxWorld");
 
             byte[] Arena(XPointer<byte[]> ptr, string suffix) =>
                 Take(ptr, checked(capacity + 4096), 1, "GfxWorld.fragmentProgramUploadArena" + suffix, 4096, VIRTUAL).Bytes;
@@ -224,38 +225,42 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                 {
                     CellCount = cells, PlanesPointer = plane, NodesPointer = node, SceneEntCellBitsPointer = scene,
                     Planes = Take(plane, planes, DpvsPlane.SerializedSize, "GfxWorld.dpvsPlanes.planes").Rows(
-                        (c,_) => new DpvsPlane(c.ReadSingle(), c.ReadSingle(), c.ReadSingle(), c.ReadSingle(), c.ReadByte(), c.ReadByte(), c.ReadUInt16())),
+                        (row, _) => new DpvsPlane(row.ReadSingle(), row.ReadSingle(), row.ReadSingle(), row.ReadSingle(),
+                            row.ReadByte(), row.ReadByte(), row.ReadUInt16())),
                     Nodes = Indices(node, nodes, "GfxWorld.dpvsPlanes.nodes"),
                     SceneEntCellBits = Bits(scene, cells << 9, "dpvsPlanes.sceneEntCellBits")
                 };
                 var sizes = Take(counts, cells, GfxCellTreeCount.SerializedSize, "GfxWorld.cellTreeCounts")
-                    .Rows((c,_) => new GfxCellTreeCount(c.ReadUInt32()));
+                    .Rows((row, _) => new GfxCellTreeCount(row.ReadUInt32()));
                 var trees = Take(tree, cells, GfxCellTree.SerializedSize, "GfxWorld.cellTrees", 128)
-                    .Rows((c,i) => Tree(c, i, sizes[i]), "GfxCellTree");
+                    .Rows((row, i) => Tree(row, i, sizes[i]), "GfxCellTree");
                 var cellData = Take(cell, cells, GfxCell.SerializedSize, "GfxWorld.cells").Rows(Cell, "GfxCell");
                 var drawing = draw();
                 var lighting = Grid(grid);
-                var models = Take(brush, modelCount, GfxBrushModel.SerializedSize, "GfxWorld.models").Rows((c,_) =>
+                var models = Take(brush, modelCount, GfxBrushModel.SerializedSize, "GfxWorld.models").Rows((row, _) =>
                     new GfxBrushModel
                     {
-                        WritableMins = Floats(c), WritableMaxs = Floats(c), BoundsMins = Floats(c), BoundsMaxs = Floats(c),
-                        Radius = c.ReadSingle(), SurfaceCount = c.ReadUInt16(), StartSurfIndex = c.ReadUInt16()
+                        WritableMins = Floats(row), WritableMaxs = Floats(row), BoundsMins = Floats(row), BoundsMaxs = Floats(row),
+                        Radius = row.ReadSingle(), SurfaceCount = row.ReadUInt16(), StartSurfIndex = row.ReadUInt16()
                     });
-                var usage = Take(memory, memoryCount, MaterialMemory.SerializedSize, "GfxWorld.materialMemory").Rows((c,_) =>
+                var usage = Take(memory, memoryCount, MaterialMemory.SerializedSize, "GfxWorld.materialMemory").Rows((row, _) =>
                 {
-                    var p = Alias<MaterialAsset>(c);
-                    return new MaterialMemory { MaterialPointer = p, Memory = c.ReadInt32(), Material = Material(p) };
+                    var materialPointer = Alias<MaterialAsset>(row);
+                    return new MaterialMemory
+                    {
+                        MaterialPointer = materialPointer, Memory = row.ReadInt32(), Material = Material(materialPointer)
+                    };
                 }, "MaterialMemory");
                 var flare = sun();
                 var image = Image(outdoor);
                 int words = checked(cells + 31) >> 5;
                 var casts = Bits(caster, checked(cells * words), "cellCasterBits");
                 var casts2 = Bits(caster2, words, "cellCasterBits2");
-                int nm = Size(clients[0], "dynEntClientCount[0]"), nb = Size(clients[1], "dynEntClientCount[1]");
-                var modelData = Take(dynModels, nm, GfxSceneDynModel.SerializedSize, "GfxWorld.sceneDynModels", 4, RUNTIME)
-                    .Rows((c,_) => new GfxSceneDynModel(c.ReadUInt16(), c.ReadUInt16(), c.ReadUInt16()));
-                var brushData = Take(dynBrushes, nb, GfxSceneDynBrush.SerializedSize, "GfxWorld.sceneDynBrushes", 4, RUNTIME)
-                    .Rows((c,_) => new GfxSceneDynBrush(c.ReadUInt16(), c.ReadUInt16()));
+                int dynamicModelCount = Size(clients[0], "dynEntClientCount[0]"), dynamicBrushCount = Size(clients[1], "dynEntClientCount[1]");
+                var modelData = Take(dynModels, dynamicModelCount, GfxSceneDynModel.SerializedSize, "GfxWorld.sceneDynModels", 4, RUNTIME)
+                    .Rows((row, _) => new GfxSceneDynModel(row.ReadUInt16(), row.ReadUInt16(), row.ReadUInt16()));
+                var brushData = Take(dynBrushes, dynamicBrushCount, GfxSceneDynBrush.SerializedSize, "GfxWorld.sceneDynBrushes", 4, RUNTIME)
+                    .Rows((row, _) => new GfxSceneDynBrush(row.ReadUInt16(), row.ReadUInt16()));
                 int span = checked(lights - sunIndex);
                 if (span < 0)
                     throw new InvalidDataException($"GfxWorld primary light range is inverted: sunPrimaryLightIndex={sunIndex}, count={lights}.");
@@ -268,7 +273,7 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                     PlaneCount = planes, NodeCount = nodes, SurfaceCount = surfaces, DpvsPlanes = visibility,
                     SkyCount = skyCount, SkiesPointer = sky, Skies = skies,
                     SunPrimaryLightIndex = sunIndex, PrimaryLightCount = lights,
-                    SortKeyLitDecal = lit, SortKeyEffectDecal = decal, SortKeyEffectAuto = auto, SortKeyDistortion = distortion,
+                    SortKeyLitDecal = litDecal, SortKeyEffectDecal = decal, SortKeyEffectAuto = effectAuto, SortKeyDistortion = distortion,
                     CellTreeCountsPointer = counts, CellTreeCounts = sizes, CellTreesPointer = tree, CellTrees = trees,
                     CellsPointer = cell, Cells = cellData, WorldDraw = drawing, LightGrid = lighting,
                     ModelCount = modelCount, ModelsPointer = brush, Models = models, Mins = mins, Maxs = maxs, Checksum = checksum,
@@ -278,13 +283,13 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                     SceneDynModelPointer = dynModels, SceneDynModels = modelData, SceneDynBrushPointer = dynBrushes, SceneDynBrushes = brushData,
                     PrimaryLightEntityShadowVisPointer = shadow,
                     PrimaryLightEntityShadowVis = Bits(shadow, checked(other * 8192), "primaryLightEntityShadowVis"),
-                    PrimaryLightDynEntShadowVis0Pointer = vis0,
-                    PrimaryLightDynEntShadowVis0 = Bits(vis0, checked(other * nm), "primaryLightDynEntShadowVis0"),
-                    PrimaryLightDynEntShadowVis1Pointer = vis1,
-                    PrimaryLightDynEntShadowVis1 = Bits(vis1, checked(other * nb), "primaryLightDynEntShadowVis1"),
+                    PrimaryLightDynEntShadowVis0Pointer = modelShadowVis,
+                    PrimaryLightDynEntShadowVis0 = Bits(modelShadowVis, checked(other * dynamicModelCount), "primaryLightDynEntShadowVis0"),
+                    PrimaryLightDynEntShadowVis1Pointer = brushShadowVis,
+                    PrimaryLightDynEntShadowVis1 = Bits(brushShadowVis, checked(other * dynamicBrushCount), "primaryLightDynEntShadowVis1"),
                     PrimaryLightForModelDynEntPointer = forModel,
-                    PrimaryLightForModelDynEnt = Take(forModel, nm, 1, "GfxWorld.primaryLightForModelDynEnt", 1, RUNTIME).Bytes,
-                    ShadowGeomPointer = geom, ShadowGeom = Take(geom, lights, GfxShadowGeometry.SerializedSize, "GfxWorld.shadowGeom")
+                    PrimaryLightForModelDynEnt = Take(forModel, dynamicModelCount, 1, "GfxWorld.primaryLightForModelDynEnt", 1, RUNTIME).Bytes,
+                    ShadowGeomPointer = shadowGeometry, ShadowGeom = Take(shadowGeometry, lights, GfxShadowGeometry.SerializedSize, "GfxWorld.shadowGeom")
                         .Rows(Shadow, "GfxShadowGeometry"),
                     LightRegionPointer = region, LightRegions = Take(region, lights, GfxLightRegion.SerializedSize, "GfxWorld.lightRegions")
                         .Rows(Region, "GfxLightRegion"),
@@ -292,134 +297,138 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                     MapVertexChecksum = vertexChecksum, HeroOnlyLightCount = heroes, HeroOnlyLightsPointer = hero,
                     HeroOnlyLights = Take(hero, Size(heroes, "heroOnlyLightCount"), GfxHeroOnlyLight.SerializedSize, "GfxWorld.heroOnlyLights").Rows(Hero),
                     FogTypesAllowed = fog, Pad279To27B = pad, FragmentProgramUploadCapacity = capacity,
-                    FragmentProgramUploadArenaAPointer = a, FragmentProgramUploadArenaA = Arena(a, "A"),
-                    FragmentProgramUploadArenaBPointer = b, FragmentProgramUploadArenaB = Arena(b, "B")
+                    FragmentProgramUploadArenaAPointer = arenaA, FragmentProgramUploadArenaA = Arena(arenaA, "A"),
+                    FragmentProgramUploadArenaBPointer = arenaB, FragmentProgramUploadArenaB = Arena(arenaB, "B")
                 };
             }
             finally { db.Blocks.Pop(); }
         }
 
-        GfxSky Sky(FastFileCursor c, int i)
+        GfxSky Sky(FastFileCursor row, int i)
         {
-            int n = c.ReadInt32();
-            var first = Direct<int[]>(c);
-            var image = Alias<GfxImageAsset>(c);
+            int surfaceCount = row.ReadInt32();
+            var first = Direct<int[]>(row);
+            var image = Alias<GfxImageAsset>(row);
             return new GfxSky
             {
-                SkySurfCount = n, SkyStartSurfsPointer = first, SkyImagePointer = image, SkySamplerState = c.ReadInt32(),
-                SkyStartSurfs = Take(first, n, 4, $"GfxWorld.skies[{i}].skyStartSurfs").Rows((s,_) => s.ReadInt32()),
+                SkySurfCount = surfaceCount, SkyStartSurfsPointer = first, SkyImagePointer = image, SkySamplerState = row.ReadInt32(),
+                SkyStartSurfs = Take(first, surfaceCount, 4, $"GfxWorld.skies[{i}].skyStartSurfs").Rows((indexRow, _) => indexRow.ReadInt32()),
                 SkyImage = Image(image)
             };
         }
 
-        GfxCellTree Tree(FastFileCursor c, int i, GfxCellTreeCount count)
+        GfxCellTree Tree(FastFileCursor row, int i, GfxCellTreeCount count)
         {
-            var root = Direct<GfxAabbTree[]>(c);
-            int n = Size(count.AabbTreeCount, $"cellTreeCounts[{i}].aabbTreeCount");
+            var root = Direct<GfxAabbTree[]>(row);
+            int treeCount = Size(count.AabbTreeCount, $"cellTreeCounts[{i}].aabbTreeCount");
             string field = $"GfxWorld.cellTrees[{i}].aabbTrees";
-            var trees = Take(root, n, GfxAabbTree.SerializedSize, field).Rows((r,j) =>
+            var trees = Take(root, treeCount, GfxAabbTree.SerializedSize, field).Rows((treeRow, j) =>
             {
-                var bounds = Box(r);
-                ushort children = r.ReadUInt16(), surfaces = r.ReadUInt16(), first = r.ReadUInt16(), models = r.ReadUInt16();
-                var indices = Direct<ushort[]>(r);
+                var bounds = Box(treeRow);
+                ushort children = treeRow.ReadUInt16(), surfaces = treeRow.ReadUInt16(), first = treeRow.ReadUInt16(), models = treeRow.ReadUInt16();
+                var indices = Direct<ushort[]>(treeRow);
                 return new GfxAabbTree
                 {
                     Bounds = bounds, ChildCount = children, SurfaceCount = surfaces, StartSurfIndex = first,
-                    SModelIndexCount = models, SModelIndexesPointer = indices, ChildrenOffset = r.ReadInt32(),
+                    SModelIndexCount = models, SModelIndexesPointer = indices, ChildrenOffset = treeRow.ReadInt32(),
                     SModelIndexes = SharedIndices(indices.Untyped, models, 2, $"{field}[{j}].smodelIndexes")
                 };
             }, "GfxAabbTree");
             return new GfxCellTree { AabbTreesPointer = root, AabbTrees = trees };
         }
 
-        GfxCell Cell(FastFileCursor c, int i)
+        GfxCell Cell(FastFileCursor row, int i)
         {
-            var box = Box(c);
-            int n = c.ReadInt32();
-            var portal = Direct<GfxPortal[]>(c);
-            byte count = c.ReadByte();
-            var pad = c.ReadBytes(3);
-            var probes = Direct<byte[]>(c);
+            var box = Box(row);
+            int portalCount = row.ReadInt32();
+            var portal = Direct<GfxPortal[]>(row);
+            byte count = row.ReadByte();
+            var pad = row.ReadBytes(3);
+            var probes = Direct<byte[]>(row);
             string name = $"GfxWorld.cells[{i}]";
             return new GfxCell
             {
-                Bounds = box, PortalCount = n, PortalsPointer = portal,
+                Bounds = box, PortalCount = portalCount, PortalsPointer = portal,
                 ReflectionProbeCount = count, Pad21 = pad, ReflectionProbesPointer = probes,
-                Portals = Take(portal, n, GfxPortal.SerializedSize, name + ".portals")
-                    .Rows((r,j) => Portal(r, $"{name}.portals[{j}].vertices"), "GfxPortal"),
+                Portals = Take(portal, portalCount, GfxPortal.SerializedSize, name + ".portals")
+                    .Rows((portalRow, j) => Portal(portalRow, $"{name}.portals[{j}].vertices"), "GfxPortal"),
                 ReflectionProbes = Take(probes, count, 1, name + ".reflectionProbes", 1).Bytes
             };
         }
 
-        GfxPortal Portal(FastFileCursor c, string field)
+        GfxPortal Portal(FastFileCursor row, string field)
         {
-            byte queued = c.ReadByte(), ancestor = c.ReadByte(), depth = c.ReadByte(), points = c.ReadByte();
-            int hull = c.ReadInt32(), parent = c.ReadInt32();
-            var plane = new GfxPortalPlane(c.ReadSingle(), c.ReadSingle(), c.ReadSingle(), c.ReadSingle());
-            var vertices = Direct<GfxPortalVertex[]>(c);
-            ushort cell = c.ReadUInt16();
-            byte n = c.ReadByte();
+            byte queued = row.ReadByte(), ancestor = row.ReadByte(), depth = row.ReadByte(), points = row.ReadByte();
+            int hull = row.ReadInt32(), parent = row.ReadInt32();
+            var plane = new GfxPortalPlane(row.ReadSingle(), row.ReadSingle(), row.ReadSingle(), row.ReadSingle());
+            var vertices = Direct<GfxPortalVertex[]>(row);
+            ushort cell = row.ReadUInt16();
+            byte vertexCount = row.ReadByte();
             return new GfxPortal
             {
                 IsQueued = queued != 0, IsAncestor = ancestor != 0, RecursionDepth = depth, HullPointCount = points,
                 HullPointsRuntimePointer = hull, QueuedParentRuntimePointer = parent, Plane = plane, VerticesPointer = vertices,
-                CellIndex = cell, VertexCount = n, Pad23 = c.ReadByte(), HullAxis = Floats(c, 6),
-                Vertices = Take(vertices, n, GfxPortalVertex.SerializedSize, field)
-                    .Rows((v,_) => new GfxPortalVertex(v.ReadSingle(), v.ReadSingle(), v.ReadSingle()))
+                CellIndex = cell, VertexCount = vertexCount, Pad23 = row.ReadByte(), HullAxis = Floats(row, 6),
+                Vertices = Take(vertices, vertexCount, GfxPortalVertex.SerializedSize, field)
+                    .Rows((vertexRow, _) => new GfxPortalVertex(vertexRow.ReadSingle(), vertexRow.ReadSingle(), vertexRow.ReadSingle()))
             };
         }
 
-        Func<GfxWorldDraw> Draw(FastFileCursor h)
+        Func<GfxWorldDraw> Draw(FastFileCursor header)
         {
-            var start = h.AddressAt(h.Offset);
-            uint count = h.ReadUInt32();
-            var images = Direct<GfxImageAsset[]>(h);
-            var origins = Direct<GfxReflectionProbe[]>(h);
-            var textures = Direct<GfxTexture[]>(h);
-            int maps = h.ReadInt32();
-            var lightmaps = Direct<GfxLightmapArray[]>(h);
-            var primary = Direct<GfxTexture[]>(h);
-            var secondary = Direct<GfxTexture[]>(h);
-            var override1 = Alias<GfxImageAsset>(h);
-            var override2 = Alias<GfxImageAsset>(h);
-            uint vertices = h.ReadUInt32();
-            var vertex = Direct<byte[]>(h);
-            int vb = h.ReadInt32(), vbOffset = h.ReadInt32();
-            uint layers = h.ReadUInt32();
-            var layer = Direct<byte[]>(h);
-            int lb = h.ReadInt32(), lbOffset = h.ReadInt32(), indices = h.ReadInt32();
-            var index = Direct<ushort[]>(h);
-            int raw = h.ReadInt32();
+            var start = header.AddressAt(header.Offset);
+            uint count = header.ReadUInt32();
+            var images = Direct<GfxImageAsset[]>(header);
+            var origins = Direct<GfxReflectionProbe[]>(header);
+            var textures = Direct<GfxTexture[]>(header);
+            int maps = header.ReadInt32();
+            var lightmaps = Direct<GfxLightmapArray[]>(header);
+            var primary = Direct<GfxTexture[]>(header);
+            var secondary = Direct<GfxTexture[]>(header);
+            var override1 = Alias<GfxImageAsset>(header);
+            var override2 = Alias<GfxImageAsset>(header);
+            uint vertices = header.ReadUInt32();
+            var vertex = Direct<byte[]>(header);
+            int vertexBuffer = header.ReadInt32(), vbOffset = header.ReadInt32();
+            uint layers = header.ReadUInt32();
+            var layer = Direct<byte[]>(header);
+            int layerBuffer = header.ReadInt32(), lbOffset = header.ReadInt32(), indices = header.ReadInt32();
+            var index = Direct<ushort[]>(header);
+            int indexBuffer = header.ReadInt32();
 
-            IReadOnlyList<GfxTexture> Textures(XPointer<GfxTexture[]> p, int n, string field, out XBlockAddress? address)
+            IReadOnlyList<GfxTexture> Textures(XPointer<GfxTexture[]> pointer, int textureCount, string field, out XBlockAddress? address)
             {
                 int size = GfxTexture.SerializedSize;
-                var slice = Take(p, n, size, "GfxWorldDraw." + field, 4, RUNTIME);
-                address = p.Untyped.Type == PointerType.Null ? null : slice.Address;
-                return Array.AsReadOnly(Build(n, i => GfxTextureCodec.Decode(slice.Bytes.AsSpan(size * i, size))));
+                var slice = Take(pointer, textureCount, size, "GfxWorldDraw." + field, 4, RUNTIME);
+                address = pointer.Untyped.Type == PointerType.Null ? null : slice.Address;
+                return Array.AsReadOnly(Build(textureCount, i => GfxTextureCodec.Decode(slice.Bytes.AsSpan(size * i, size))));
             }
 
             return () =>
             {
-                int n = Size(count, "reflectionProbeCount");
-                var table = Take(images, n, 4, "GfxWorldDraw.reflectionProbes");
-                var aliases = new XPointer<GfxImageAsset>[n];
-                var probes = table.Rows((c,i) => Image(aliases[i] = Alias<GfxImageAsset>(c)), "GfxWorldDraw.reflectionProbes");
-                var positions = Take(origins, n, GfxReflectionProbe.SerializedSize, "GfxWorldDraw.reflectionProbeOrigins")
-                    .Rows((c,_) => new GfxReflectionProbe(c.ReadSingle(), c.ReadSingle(), c.ReadSingle()));
-                var reflection = Textures(textures, n, "reflectionProbeTextures", out var reflectionAt);
-                var mapsData = Take(lightmaps, maps, GfxLightmapArray.SerializedSize, "GfxWorldDraw.lightmaps").Rows((c,_) =>
+                int probeCount = Size(count, "reflectionProbeCount");
+                var table = Take(images, probeCount, 4, "GfxWorldDraw.reflectionProbes");
+                var aliases = new XPointer<GfxImageAsset>[probeCount];
+                var probes = table.Rows((row, i) => Image(aliases[i] = Alias<GfxImageAsset>(row)), "GfxWorldDraw.reflectionProbes");
+                var positions = Take(origins, probeCount, GfxReflectionProbe.SerializedSize, "GfxWorldDraw.reflectionProbeOrigins")
+                    .Rows((row, _) => new GfxReflectionProbe(row.ReadSingle(), row.ReadSingle(), row.ReadSingle()));
+                var reflection = Textures(textures, probeCount, "reflectionProbeTextures", out var reflectionAt);
+                var mapsData = Take(lightmaps, maps, GfxLightmapArray.SerializedSize, "GfxWorldDraw.lightmaps").Rows((row, _) =>
                 {
-                    var a = Alias<GfxImageAsset>(c);
-                    var b = Alias<GfxImageAsset>(c);
-                    return new GfxLightmapArray { PrimaryPointer = a, SecondaryPointer = b, Primary = Image(a), Secondary = Image(b) };
+                    var primaryPointer = Alias<GfxImageAsset>(row);
+                    var secondaryPointer = Alias<GfxImageAsset>(row);
+                    return new GfxLightmapArray
+                    {
+                        PrimaryPointer = primaryPointer, SecondaryPointer = secondaryPointer,
+                        Primary = Image(primaryPointer), Secondary = Image(secondaryPointer)
+                    };
                 }, "GfxLightmapArray");
                 var first = Textures(primary, maps, "lightmapPrimaryTextures", out var firstAt);
                 var second = Textures(secondary, maps, "lightmapSecondaryTextures", out var secondAt);
                 var aImage = Image(override1);
                 var bImage = Image(override2);
-                var v = Take(vertex, checked(Size(vertices, "vertexCount") * 16), 1, "GfxWorldDraw.vertexData.vertices", 16);
-                var l = Take(layer, Size(layers, "vertexLayerDataSize"), 1, "GfxWorldDraw.vertexLayerData.data", 1, PHYSICAL);
+                var vertexData = Take(vertex, checked(Size(vertices, "vertexCount") * 16), 1, "GfxWorldDraw.vertexData.vertices", 16);
+                var layerData = Take(layer, Size(layers, "vertexLayerDataSize"), 1, "GfxWorldDraw.vertexLayerData.data", 1, PHYSICAL);
                 return new GfxWorldDraw
                 {
                     StagingAddress = start, ReflectionProbeCount = count, ReflectionProbeImagesPointer = images,
@@ -433,60 +442,60 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                     LightmapOverrideSecondaryPointer = override2, LightmapOverrideSecondary = bImage,
                     VertexCount = vertices, VertexData = new GfxWorldVertexData
                     {
-                        WorldVbHandle = vb, WorldVbOffset = vbOffset, VerticesPointer = vertex,
-                        PackedVertices = v.Bytes, VerticesAddress = v.Count > 0 ? v.Address : null
+                        WorldVbHandle = vertexBuffer, WorldVbOffset = vbOffset, VerticesPointer = vertex,
+                        PackedVertices = vertexData.Bytes, VerticesAddress = vertexData.Count > 0 ? vertexData.Address : null
                     },
                     VertexLayerDataSize = layers, VertexLayerData = new GfxWorldVertexLayerData
                     {
-                        LayerVbHandle = lb, LayerVbOffset = lbOffset, DataPointer = layer,
-                        PackedLayerData = l.Bytes, DataAddress = l.Count > 0 ? l.Address : null
+                        LayerVbHandle = layerBuffer, LayerVbOffset = lbOffset, DataPointer = layer,
+                        PackedLayerData = layerData.Bytes, DataAddress = layerData.Count > 0 ? layerData.Address : null
                     },
-                    IndexCount = indices, IndicesPointer = index, IndexBufferRaw = raw,
+                    IndexCount = indices, IndicesPointer = index, IndexBufferRaw = indexBuffer,
                     Indices = Indices(index, indices, "GfxWorldDraw.indices")
                 };
             };
         }
 
-        public GfxLightGrid Grid(GfxLightGrid g)
+        public GfxLightGrid Grid(GfxLightGrid grid)
         {
-            if (g.Mins.Count < 3 || g.Maxs.Count < 3)
+            if (grid.Mins.Count < 3 || grid.Maxs.Count < 3)
                 throw new InvalidDataException("GfxLightGrid mins/maxs were not parsed.");
-            var x = GfxLightGridHorizontalAxis.X;
-            var y = GfxLightGridHorizontalAxis.Y;
-            if (!(g.RowAxis == x && g.ColAxis == y || g.RowAxis == y && g.ColAxis == x))
-                throw new InvalidDataException($"GfxLightGrid has invalid horizontal axes {g.RowAxis}/{g.ColAxis}.");
-            int axis = (int)g.RowAxis;
-            int rows = checked(1 + g.Maxs[axis] - g.Mins[axis]);
+            var xAxis = GfxLightGridHorizontalAxis.X;
+            var yAxis = GfxLightGridHorizontalAxis.Y;
+            if (!(grid.RowAxis == xAxis && grid.ColAxis == yAxis || grid.RowAxis == yAxis && grid.ColAxis == xAxis))
+                throw new InvalidDataException($"GfxLightGrid has invalid horizontal axes {grid.RowAxis}/{grid.ColAxis}.");
+            int axis = (int)grid.RowAxis;
+            int rows = checked(1 + grid.Maxs[axis] - grid.Mins[axis]);
             return new GfxLightGrid
             {
-                HasLightRegionsRaw = g.HasLightRegionsRaw, SunPrimaryLightIndex = g.SunPrimaryLightIndex,
-                Mins = g.Mins, Maxs = g.Maxs, RowAxis = g.RowAxis, ColAxis = g.ColAxis,
-                RowDataStartPointer = g.RowDataStartPointer,
-                RowDataStart = Indices(g.RowDataStartPointer, rows, "GfxLightGrid.rowDataStart"),
-                RawRowDataSize = g.RawRowDataSize, RawRowDataPointer = g.RawRowDataPointer,
-                RawRowData = Take(g.RawRowDataPointer, Size(g.RawRowDataSize, "rawRowDataSize"), 1, "GfxLightGrid.rawRowData", 1).Bytes,
-                EntryCount = g.EntryCount, EntriesPointer = g.EntriesPointer,
-                Entries = Take(g.EntriesPointer, Size(g.EntryCount, "entryCount"), GfxLightGridEntry.SerializedSize, "GfxLightGrid.entries")
-                    .Rows((c,_) => new GfxLightGridEntry(c.ReadUInt16(), c.ReadByte(), c.ReadByte())),
-                ColorCount = g.ColorCount, ColorsPointer = g.ColorsPointer,
-                Colors = Take(g.ColorsPointer, Size(g.ColorCount, "colorCount"), GfxLightGridColors.SerializedSize, "GfxLightGrid.colors")
-                    .Rows((c,_) => new GfxLightGridColors(c.ReadBytes(GfxLightGridColors.SerializedSize)))
+                HasLightRegionsRaw = grid.HasLightRegionsRaw, SunPrimaryLightIndex = grid.SunPrimaryLightIndex,
+                Mins = grid.Mins, Maxs = grid.Maxs, RowAxis = grid.RowAxis, ColAxis = grid.ColAxis,
+                RowDataStartPointer = grid.RowDataStartPointer,
+                RowDataStart = Indices(grid.RowDataStartPointer, rows, "GfxLightGrid.rowDataStart"),
+                RawRowDataSize = grid.RawRowDataSize, RawRowDataPointer = grid.RawRowDataPointer,
+                RawRowData = Take(grid.RawRowDataPointer, Size(grid.RawRowDataSize, "rawRowDataSize"), 1, "GfxLightGrid.rawRowData", 1).Bytes,
+                EntryCount = grid.EntryCount, EntriesPointer = grid.EntriesPointer,
+                Entries = Take(grid.EntriesPointer, Size(grid.EntryCount, "entryCount"), GfxLightGridEntry.SerializedSize, "GfxLightGrid.entries")
+                    .Rows((row, _) => new GfxLightGridEntry(row.ReadUInt16(), row.ReadByte(), row.ReadByte())),
+                ColorCount = grid.ColorCount, ColorsPointer = grid.ColorsPointer,
+                Colors = Take(grid.ColorsPointer, Size(grid.ColorCount, "colorCount"), GfxLightGridColors.SerializedSize, "GfxLightGrid.colors")
+                    .Rows((row, _) => new GfxLightGridColors(row.ReadBytes(GfxLightGridColors.SerializedSize)))
             };
         }
 
-        Func<Sunflare> Sun(FastFileCursor c)
+        Func<Sunflare> Sun(FastFileCursor row)
         {
-            uint valid = c.ReadUInt32();
-            var sprite = Alias<MaterialAsset>(c);
-            var flare = Alias<MaterialAsset>(c);
-            float size = c.ReadSingle(), min = c.ReadSingle(), minDot = c.ReadSingle();
-            float max = c.ReadSingle(), maxDot = c.ReadSingle(), alpha = c.ReadSingle();
-            int fadeIn = c.ReadInt32(), fadeOut = c.ReadInt32();
-            float blindMin = c.ReadSingle(), blindMax = c.ReadSingle(), dark = c.ReadSingle();
-            int blindIn = c.ReadInt32(), blindOut = c.ReadInt32();
-            float glareMin = c.ReadSingle(), glareMax = c.ReadSingle(), light = c.ReadSingle();
-            int glareIn = c.ReadInt32(), glareOut = c.ReadInt32();
-            var pos = Floats(c);
+            uint valid = row.ReadUInt32();
+            var sprite = Alias<MaterialAsset>(row);
+            var flare = Alias<MaterialAsset>(row);
+            float size = row.ReadSingle(), min = row.ReadSingle(), minDot = row.ReadSingle();
+            float max = row.ReadSingle(), maxDot = row.ReadSingle(), alpha = row.ReadSingle();
+            int fadeIn = row.ReadInt32(), fadeOut = row.ReadInt32();
+            float blindMin = row.ReadSingle(), blindMax = row.ReadSingle(), dark = row.ReadSingle();
+            int blindIn = row.ReadInt32(), blindOut = row.ReadInt32();
+            float glareMin = row.ReadSingle(), glareMax = row.ReadSingle(), light = row.ReadSingle();
+            int glareIn = row.ReadInt32(), glareOut = row.ReadInt32();
+            var pos = Floats(row);
             return () => new Sunflare
             {
                 HasValidDataRaw = valid, SpriteMaterialPointer = sprite, FlareMaterialPointer = flare,
@@ -499,11 +508,11 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
             };
         }
 
-        GfxShadowGeometry Shadow(FastFileCursor c, int i)
+        GfxShadowGeometry Shadow(FastFileCursor row, int i)
         {
-            ushort surfaces = c.ReadUInt16(), models = c.ReadUInt16();
-            var sorted = Direct<ushort[]>(c);
-            var smodel = Direct<ushort[]>(c);
+            ushort surfaces = row.ReadUInt16(), models = row.ReadUInt16();
+            var sorted = Direct<ushort[]>(row);
+            var smodel = Direct<ushort[]>(row);
             return new GfxShadowGeometry
             {
                 SurfaceCount = surfaces, SModelCount = models, SortedSurfIndexPointer = sorted, SModelIndexPointer = smodel,
@@ -512,76 +521,79 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
             };
         }
 
-        GfxLightRegion Region(FastFileCursor c, int i)
+        GfxLightRegion Region(FastFileCursor row, int i)
         {
-            int count = c.ReadInt32();
-            var p = Direct<GfxLightRegionHull[]>(c);
+            int count = row.ReadInt32();
+            var hullPointer = Direct<GfxLightRegionHull[]>(row);
             string path = $"GfxWorld.lightRegions[{i}].hulls";
-            var hulls = Take(p, count, GfxLightRegionHull.SerializedSize, path).Rows((r,j) =>
+            var hulls = Take(hullPointer, count, GfxLightRegionHull.SerializedSize, path).Rows((hullRow, j) =>
             {
-                var mid = Floats(r, 9);
-                var half = Floats(r, 9);
-                uint n = r.ReadUInt32();
-                var axes = Direct<GfxLightRegionAxis[]>(r);
+                var mid = Floats(hullRow, 9);
+                var half = Floats(hullRow, 9);
+                uint axisCount = hullRow.ReadUInt32();
+                var axes = Direct<GfxLightRegionAxis[]>(hullRow);
                 return new GfxLightRegionHull
                 {
-                    KdopMidPoint = mid, KdopHalfSize = half, AxisCount = n, AxesPointer = axes,
-                    Axes = Take(axes, Size(n, $"{path}[{j}].axisCount"), GfxLightRegionAxis.SerializedSize, $"{path}[{j}].axes")
-                        .Rows((a,_) => new GfxLightRegionAxis { Dir = Floats(a), MidPoint = a.ReadSingle(), HalfSize = a.ReadSingle() })
+                    KdopMidPoint = mid, KdopHalfSize = half, AxisCount = axisCount, AxesPointer = axes,
+                    Axes = Take(axes, Size(axisCount, $"{path}[{j}].axisCount"), GfxLightRegionAxis.SerializedSize, $"{path}[{j}].axes")
+                        .Rows((axisRow, _) => new GfxLightRegionAxis
+                        {
+                            Dir = Floats(axisRow), MidPoint = axisRow.ReadSingle(), HalfSize = axisRow.ReadSingle()
+                        })
                 };
             }, "GfxLightRegionHull");
-            return new GfxLightRegion { HullCount = count, HullsPointer = p, Hulls = hulls };
+            return new GfxLightRegion { HullCount = count, HullsPointer = hullPointer, Hulls = hulls };
         }
 
-        static GfxHeroOnlyLight Hero(FastFileCursor c, int _) => new()
+        static GfxHeroOnlyLight Hero(FastFileCursor row, int _) => new()
         {
-            Type = (GfxHeroOnlyLightType)c.ReadByte(), Reserved01To03 = c.ReadBytes(3),
-            Color = Vector(c), Direction = Vector(c), Origin = Vector(c),
-            Radius = c.ReadSingle(), CosHalfFovOuter = c.ReadSingle(), CosHalfFovInner = c.ReadSingle(), Exponent = c.ReadInt32()
+            Type = (GfxHeroOnlyLightType)row.ReadByte(), Reserved01To03 = row.ReadBytes(3),
+            Color = Vector(row), Direction = Vector(row), Origin = Vector(row),
+            Radius = row.ReadSingle(), CosHalfFovOuter = row.ReadSingle(), CosHalfFovInner = row.ReadSingle(), Exponent = row.ReadInt32()
         };
 
-        Func<GfxWorldDpvsStatic> Static(FastFileCursor h, int count)
+        Func<GfxWorldDpvsStatic> Static(FastFileCursor header, int count)
         {
-            uint models = h.ReadUInt32(), surfaces = h.ReadUInt32(), begin = h.ReadUInt32(), end = h.ReadUInt32();
-            var sizes = Build(8, _ => h.ReadUInt32());
-            var mv = Build(3, _ => Direct<uint[]>(h));
-            var sv = Build(3, _ => Direct<uint[]>(h));
-            var sorted = Direct<ushort[]>(h);
-            var inst = Direct<GfxStaticModelInst[]>(h);
-            var surf = Direct<GfxSurface[]>(h);
-            var bounds = Direct<GfxSurfaceBounds[]>(h);
-            var draw = Direct<GfxStaticModelDrawInst[]>(h);
-            var materials = Direct<GfxMapDrawSurf[]>(h);
-            var shadow = Direct<uint[]>(h);
-            uint usage = h.ReadUInt32();
+            uint models = header.ReadUInt32(), surfaces = header.ReadUInt32(), begin = header.ReadUInt32(), end = header.ReadUInt32();
+            var sizes = Build(8, _ => header.ReadUInt32());
+            var modelVisPointers = Build(3, _ => Direct<uint[]>(header));
+            var surfaceVisPointers = Build(3, _ => Direct<uint[]>(header));
+            var sorted = Direct<ushort[]>(header);
+            var inst = Direct<GfxStaticModelInst[]>(header);
+            var surf = Direct<GfxSurface[]>(header);
+            var bounds = Direct<GfxSurfaceBounds[]>(header);
+            var draw = Direct<GfxStaticModelDrawInst[]>(header);
+            var materials = Direct<GfxMapDrawSurf[]>(header);
+            var shadow = Direct<uint[]>(header);
+            uint usage = header.ReadUInt32();
 
             return () =>
             {
-                int m = Size(models, "smodelCount"), s = Size(surfaces, "staticSurfaceCount");
+                int modelCount = Size(models, "smodelCount"), surfaceCount = Size(surfaces, "staticSurfaceCount");
                 int mWords = Size(sizes[6], "smodelVisDataCount"), sWords = Size(sizes[7], "surfaceVisDataCount");
-                var modelVis = Build<IReadOnlyList<uint>>(3, i => Bits(mv[i], mWords, $"dpvs.smodelVisData[{i}]", 128));
-                var surfVis = Build<IReadOnlyList<uint>>(3, i => Bits(sv[i], sWords, $"dpvs.surfaceVisData[{i}]", 128));
-                var order = Take(sorted, s, 2, "GfxWorld.dpvs.sortedSurfIndex", 2);
+                var modelVis = Build<IReadOnlyList<uint>>(3, i => Bits(modelVisPointers[i], mWords, $"dpvs.smodelVisData[{i}]", 128));
+                var surfVis = Build<IReadOnlyList<uint>>(3, i => Bits(surfaceVisPointers[i], sWords, $"dpvs.surfaceVisData[{i}]", 128));
+                var order = Take(sorted, surfaceCount, 2, "GfxWorld.dpvs.sortedSurfIndex", 2);
                 var indices = order.Shorts();
-                var instances = Take(inst, m, GfxStaticModelInst.SerializedSize, "GfxWorld.dpvs.smodelInsts")
-                    .Rows((c,_) => new GfxStaticModelInst { Bounds = Box(c), LightingOrigin = Vector(c) });
+                var instances = Take(inst, modelCount, GfxStaticModelInst.SerializedSize, "GfxWorld.dpvs.smodelInsts")
+                    .Rows((row, _) => new GfxStaticModelInst { Bounds = Box(row), LightingOrigin = Vector(row) });
                 var geometry = Take(surf, count, GfxSurface.SerializedSize, "GfxWorld.dpvs.surfaces");
                 var rows = geometry.Rows(Surface, "GfxSurface");
                 var limits = Take(bounds, count, GfxSurfaceBounds.SerializedSize, "GfxWorld.dpvs.surfaceBounds");
-                var boxes = limits.Rows((c,_) => new GfxSurfaceBounds
+                var boxes = limits.Rows((row, _) => new GfxSurfaceBounds
                 {
-                    Bounds = Box(c), MipRadius = c.ReadUInt16(),
-                    InvHighMipRadius = c.ReadBytes(GfxSurfaceBounds.LayerSlotCount), TailPadding = c.ReadByte()
+                    Bounds = Box(row), MipRadius = row.ReadUInt16(),
+                    InvHighMipRadius = row.ReadBytes(GfxSurfaceBounds.LayerSlotCount), TailPadding = row.ReadByte()
                 });
-                var draws = Take(draw, m, GfxStaticModelDrawInst.SerializedSize, "GfxWorld.dpvs.smodelDrawInsts")
+                var draws = Take(draw, modelCount, GfxStaticModelDrawInst.SerializedSize, "GfxWorld.dpvs.smodelDrawInsts")
                     .Rows(Instance, "GfxStaticModelDrawInst");
                 var mats = Take(materials, count, GfxMapDrawSurf.SerializedSize, "GfxWorld.dpvs.surfaceMaterials", 8, RUNTIME);
-                var drawsBySurface = mats.Rows((c,_) => new GfxMapDrawSurf(c.ReadUInt64()));
+                var drawsBySurface = mats.Rows((row, _) => new GfxMapDrawSurf(row.ReadUInt64()));
                 var shades = Take(shadow, sWords, 4, "GfxWorld.dpvs.surfaceCastsSunShadow", 128, RUNTIME);
                 return new GfxWorldDpvsStatic
                 {
                     SModelCount = models, StaticSurfaceCount = surfaces, LitSurfsBegin = begin, LitSurfsEnd = end,
-                    VisibilityCounts = sizes, SModelVisDataPointers = mv, SurfaceVisDataPointers = sv,
+                    VisibilityCounts = sizes, SModelVisDataPointers = modelVisPointers, SurfaceVisDataPointers = surfaceVisPointers,
                     SModelVisData = modelVis, SurfaceVisData = surfVis,
                     SortedSurfIndexPointer = sorted, SortedSurfIndexAddress = order.Address, SortedSurfIndex = indices,
                     SModelInstsPointer = inst, SModelInsts = instances,
@@ -596,34 +608,34 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
             };
         }
 
-        GfxSurface Surface(FastFileCursor c, int _)
+        GfxSurface Surface(FastFileCursor row, int _)
         {
             var tris = new SrfTriangles
             {
-                VertexLayerData = c.ReadInt32(), BaseVertex = c.ReadInt32(), MinVertexIndex = c.ReadUInt32(),
-                VertexCount = c.ReadUInt16(), TriCount = c.ReadUInt16(), BaseIndex = c.ReadInt32()
+                VertexLayerData = row.ReadInt32(), BaseVertex = row.ReadInt32(), MinVertexIndex = row.ReadUInt32(),
+                VertexCount = row.ReadUInt16(), TriCount = row.ReadUInt16(), BaseIndex = row.ReadInt32()
             };
-            var p = Alias<MaterialAsset>(c);
+            var materialPointer = Alias<MaterialAsset>(row);
             return new GfxSurface
             {
-                Triangles = tris, MaterialPointer = p, LightmapIndex = c.ReadByte(), ReflectionProbeIndex = c.ReadByte(),
-                PrimaryLightIndex = c.ReadByte(), Flags = (GfxSurfaceFlags)c.ReadByte(), Material = Material(p)
+                Triangles = tris, MaterialPointer = materialPointer, LightmapIndex = row.ReadByte(), ReflectionProbeIndex = row.ReadByte(),
+                PrimaryLightIndex = row.ReadByte(), Flags = (GfxSurfaceFlags)row.ReadByte(), Material = Material(materialPointer)
             };
         }
 
-        GfxStaticModelDrawInst Instance(FastFileCursor c, int _)
+        GfxStaticModelDrawInst Instance(FastFileCursor row, int _)
         {
             var pose = new GfxPackedPlacement
             {
-                Origin = Floats(c), PackedAxis = [c.ReadUInt32(), c.ReadUInt32(), c.ReadUInt32()], Scale = c.ReadSingle()
+                Origin = Floats(row), PackedAxis = [row.ReadUInt32(), row.ReadUInt32(), row.ReadUInt32()], Scale = row.ReadSingle()
             };
-            var p = Alias<XModelAsset>(c);
+            var modelPointer = Alias<XModelAsset>(row);
             return new GfxStaticModelDrawInst
             {
-                Placement = pose, ModelPointer = p, CullDist = c.ReadUInt16(), LightingHandle = c.ReadUInt16(),
-                ReflectionProbeIndex = c.ReadByte(), PrimaryLightIndex = c.ReadByte(),
-                Flags = (GfxStaticModelDrawInstFlags)c.ReadByte(), FirstMaterialSkinIndex = c.ReadByte(),
-                GroundLighting = new GfxColor(c.ReadUInt32()), Model = owner!.models.LoadFromPointer(input, p.Untyped, db)
+                Placement = pose, ModelPointer = modelPointer, CullDist = row.ReadUInt16(), LightingHandle = row.ReadUInt16(),
+                ReflectionProbeIndex = row.ReadByte(), PrimaryLightIndex = row.ReadByte(),
+                Flags = (GfxStaticModelDrawInstFlags)row.ReadByte(), FirstMaterialSkinIndex = row.ReadByte(),
+                GroundLighting = new GfxColor(row.ReadUInt32()), Model = owner!.models.LoadFromPointer(input, modelPointer.Untyped, db)
             };
         }
 

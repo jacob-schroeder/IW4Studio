@@ -5,6 +5,7 @@ using IW4.Game.Assets.Image;
 
 namespace IW4.Streaming.Images;
 
+// Preview decoding can use the top mip alone. Source export reads every native stream part.
 public sealed class GfxImageStreamResolver : IDisposable
 {
     readonly ImmutableArray<DbHeaderImageStreamEntry> defaults;
@@ -17,10 +18,11 @@ public sealed class GfxImageStreamResolver : IDisposable
     public GfxImageStreamResolver(DbHeader header, string fastFilePath)
     {
         defaults = header.ImageStreamEntries;
-        languages = header.LanguageTables.ToDictionary(t => t.LanguageMask, t => t.ImageStreamEntries);
+        languages = header.LanguageTables.ToDictionary(table => table.LanguageMask, table => table.ImageStreamEntries);
         packages = new(fastFilePath);
     }
 
+    // Read all four exact native parts for the selected language table.
     public bool TryReadStreamParts(GfxImageAsset image, uint languageMask, out IReadOnlyList<byte[]> parts, out string reason)
     {
         if (languages.TryGetValue(languageMask, out var table))
@@ -48,10 +50,10 @@ public sealed class GfxImageStreamResolver : IDisposable
         }
 
         byte[][] data = new byte[GfxImageStreamData.EntryCount][];
-        for (int p = 0; p != data.Length; ++p)
+        for (int partIndex = 0; partIndex != data.Length; ++partIndex)
         {
-            if (sizes[p] == 0) data[p] = [];
-            else if (!Read(image, id, p, sizes[p], table, out data[p], out reason)) return false;
+            if (sizes[partIndex] == 0) data[partIndex] = [];
+            else if (!Read(image, id, partIndex, sizes[partIndex], table, out data[partIndex], out reason)) return false;
         }
         parts = data;
         return true;
@@ -83,24 +85,24 @@ public sealed class GfxImageStreamResolver : IDisposable
 
         reason = "no stream data";
         var profile = image.StreamData;
-        var candidates = profile.Select((s, i) => (s, i))
-            .Where(x => x.s.Width > 0 && x.s.Height > 0 && x.s.CumulativeByteCount != 0)
-            .OrderByDescending(x => x.s.Width * x.s.Height);
-        foreach (var (s, i) in candidates)
+        var candidates = profile.Select((part, index) => (part, index))
+            .Where(candidate => candidate.part.Width > 0 && candidate.part.Height > 0 && candidate.part.CumulativeByteCount != 0)
+            .OrderByDescending(candidate => candidate.part.Width * candidate.part.Height);
+        foreach (var (part, index) in candidates)
         {
-            int count = checked(s.CumulativeByteCount - (i > 0 ? profile[i - 1].CumulativeByteCount : 0));
+            int count = checked(part.CumulativeByteCount - (index > 0 ? profile[index - 1].CumulativeByteCount : 0));
             if (chain is { Count: > 0 })
             {
                 var previous = chain[^1];
-                if (count <= 0 || Math.Max(previous.Width / 2, 1) != s.Width ||
-                    Math.Max(previous.Height / 2, 1) != s.Height) break;
+                if (count <= 0 || Math.Max(previous.Width / 2, 1) != part.Width ||
+                    Math.Max(previous.Height / 2, 1) != part.Height) break;
             }
             if (count <= 0)
             {
-                reason = $"stream part {i} byte count is zero";
+                reason = $"stream part {index} byte count is zero";
                 continue;
             }
-            if (!Read(image, id, i, count, null, out payload, out var failure))
+            if (!Read(image, id, index, count, null, out payload, out var failure))
             {
                 reason = failure;
                 if (chain is { Count: > 0 }) break;
@@ -109,14 +111,14 @@ public sealed class GfxImageStreamResolver : IDisposable
             if (chain == null)
             {
                 reason = "";
-                width = s.Width;
-                height = s.Height;
+                width = part.Width;
+                height = part.Height;
                 return true;
             }
-            if (GfxImageStreamMipTailSplitter.TrySplit(image, s, payload, out var tail))
+            if (GfxImageStreamMipTailSplitter.TrySplit(image, part, payload, out var tail))
                 chain.AddRange(tail);
             else
-                chain.Add(new(s.Width, s.Height, payload));
+                chain.Add(new(part.Width, part.Height, payload));
             if (chain.Count > 0) reason = "";
         }
         return chain is { Count: > 0 };

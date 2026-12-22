@@ -9,6 +9,7 @@ using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace IW4.Streaming.Images;
 
+// Cache successful package blocks across payloads. A failed open can be retried after the package is repaired.
 internal sealed class ImagePackages(string fastFilePath) : IDisposable
 {
     const int PageSize = 65536;
@@ -73,9 +74,9 @@ internal sealed class ImagePackages(string fastFilePath) : IDisposable
                         return new($"texture stream package block crossed entry range 0x{entry.SourceStart:X}-0x{entry.SourceEnd:X}");
                     int start = Math.Min(skip, chunk.Bytes.Length);
                     skip -= start;
-                    int n = Math.Min(chunk.Bytes.Length - start, remaining.Length);
-                    chunk.Bytes.AsSpan(start, n).CopyTo(remaining);
-                    remaining = remaining[n..];
+                    int chunkLength = Math.Min(chunk.Bytes.Length - start, remaining.Length);
+                    chunk.Bytes.AsSpan(start, chunkLength).CopyTo(remaining);
+                    remaining = remaining[chunkLength..];
                 }
                 return new(output);
             }
@@ -160,9 +161,9 @@ internal sealed class ImagePackages(string fastFilePath) : IDisposable
         int done = 0;
         while (done < bytes.Length)
         {
-            int n = RandomAccess.Read(pkg.Handle, bytes[done..], checked(position + done));
-            if (n == 0) return false;
-            done += n;
+            int bytesRead = RandomAccess.Read(pkg.Handle, bytes[done..], checked(position + done));
+            if (bytesRead == 0) return false;
+            done += bytesRead;
         }
         return true;
     }

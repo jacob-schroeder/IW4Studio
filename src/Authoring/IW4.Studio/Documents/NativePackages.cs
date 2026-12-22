@@ -67,6 +67,8 @@ public sealed partial class FastFileEditingSession
     }
 }
 
+// Rebase streamed provider data into named sidecars for the destination zone.
+// Existing numbered streams keep their physical identities.
 public static class NativeStreamPackageBuilder
 {
     internal static string ImageName(string file) =>
@@ -88,11 +90,11 @@ public static class NativeStreamPackageBuilder
             ArgumentNullException.ThrowIfNull(input.Source);
             switch (input.Definition)
             {
-                case GfxImageAsset i when i.StreamData.Any(p => p.HasStreamingData):
+                case GfxImageAsset image when image.StreamData.Any(part => part.HasStreamingData):
                     images.Add(input);
                     break;
-                case SoundAliasListAsset s when s.Aliases.Any(a =>
-                    a.SoundFiles.Any(f => f.Streamed?.Source is StreamedSoundFileSource)):
+                case SoundAliasListAsset aliasList when aliasList.Aliases.Any(alias =>
+                    alias.SoundFiles.Any(file => file.Streamed?.Source is StreamedSoundFileSource)):
                     sounds.Add(input);
                     break;
             }
@@ -152,15 +154,15 @@ public static class NativeStreamPackageBuilder
                 offsets[lang] = data.Count;
                 for (int i = 0; i < pieces.Count; ++i)
                 {
-                    int n = pieces[i].Length;
-                    if (n != sizes[i])
-                        throw new InvalidDataException($"Image '{image.Name}' part {i} resolved {n} bytes; expected {sizes[i]}.");
+                    int length = pieces[i].Length;
+                    if (length != sizes[i])
+                        throw new InvalidDataException($"Image '{image.Name}' part {i} resolved {length} bytes; expected {sizes[i]}.");
                     data.Add(pieces[i]);
                 }
             }
         }
 
-        if (!data.Any(p => !p.IsEmpty)) return null;
+        if (!data.Any(part => !part.IsEmpty)) return null;
         var bundle = new ImageFilePackager().Package(DbHeaderImageStreamEntry.NamedFileIndex, data);
         const int prefix = DbHeader.UnsignedPrefixLength;
         if (prior is { Length: < prefix })
@@ -171,14 +173,14 @@ public static class NativeStreamPackageBuilder
         ImageFileStreamReference Adjust(ImageFileStreamReference part)
         {
             if (part.IsEmpty) return part;
-            var e = part.Entry;
-            return new(e with { SourceStart = checked(e.SourceStart + shift), SourceEnd = checked(e.SourceEnd + shift) }, part.ByteLength);
+            var entry = part.Entry;
+            return new(entry with { SourceStart = checked(entry.SourceStart + shift), SourceEnd = checked(entry.SourceEnd + shift) }, part.ByteLength);
         }
 
         foreach (var (input, offsets) in ranges)
         {
-            var merged = input.Source.ImageStreamReferences.Where(t => (t.LanguageMask & mask) == 0)
-                .ToDictionary(t => t.LanguageMask);
+            var merged = input.Source.ImageStreamReferences.Where(table => (table.LanguageMask & mask) == 0)
+                .ToDictionary(table => table.LanguageMask);
             foreach (var (lang, start) in offsets)
             {
                 var refs = bundle.References.Skip(start).Take(GfxImageStreamData.EntryCount).Select(Adjust).ToArray();
@@ -224,7 +226,8 @@ public static class NativeStreamPackageBuilder
                 return new() { Type = file.Type, Offset = file.Offset, Exists = file.Exists, Padding = file.Padding, Payload = changed };
             }
 
-            var aliases = list.Aliases.Select(a => WithFiles(a, a.SoundFiles.Select(f => Repack(a, f)).ToArray())).ToArray();
+            var aliases = list.Aliases.Select(alias =>
+                WithFiles(alias, alias.SoundFiles.Select(file => Repack(alias, file)).ToArray())).ToArray();
             updates.Add((input.Source, new SoundAliasListAsset
             {
                 Aliases = aliases, Count = aliases.Length, AliasesPointer = list.AliasesPointer,
@@ -238,21 +241,21 @@ public static class NativeStreamPackageBuilder
         return package;
     }
 
-    private static SndAlias WithFiles(SndAlias a, SoundFile[] files) => new()
+    private static SndAlias WithFiles(SndAlias alias, SoundFile[] files) => new()
     {
-        SoundFiles = files, SoundFilesPointer = a.SoundFilesPointer, SoundFileCount = files.Length,
-        Offset = a.Offset, Sequence = a.Sequence, Flags = a.Flags, StartDelay = a.StartDelay,
-        AliasName = a.AliasName, AliasNamePointer = a.AliasNamePointer,
-        SecondaryAliasName = a.SecondaryAliasName, SecondaryAliasNamePointer = a.SecondaryAliasNamePointer,
-        ChainAliasName = a.ChainAliasName, ChainAliasNamePointer = a.ChainAliasNamePointer,
-        Subtitle = a.Subtitle, SubtitlePointer = a.SubtitlePointer,
-        MixerGroup = a.MixerGroup, MixerGroupPointer = a.MixerGroupPointer,
-        VolumeFalloffCurve = a.VolumeFalloffCurve, VolumeFalloffCurvePointer = a.VolumeFalloffCurvePointer,
-        SpeakerMap = a.SpeakerMap, SpeakerMapPointer = a.SpeakerMapPointer,
-        DistanceMin = a.DistanceMin, DistanceMax = a.DistanceMax, VelocityMin = a.VelocityMin,
-        VolumeMin = a.VolumeMin, VolumeMax = a.VolumeMax, PitchMin = a.PitchMin, PitchMax = a.PitchMax,
-        EnvelopMin = a.EnvelopMin, EnvelopMax = a.EnvelopMax, EnvelopPercentage = a.EnvelopPercentage,
-        SlavePercentage = a.SlavePercentage, Probability = a.Probability,
-        CenterPercentage = a.CenterPercentage, LfePercentage = a.LfePercentage
+        SoundFiles = files, SoundFilesPointer = alias.SoundFilesPointer, SoundFileCount = files.Length,
+        Offset = alias.Offset, Sequence = alias.Sequence, Flags = alias.Flags, StartDelay = alias.StartDelay,
+        AliasName = alias.AliasName, AliasNamePointer = alias.AliasNamePointer,
+        SecondaryAliasName = alias.SecondaryAliasName, SecondaryAliasNamePointer = alias.SecondaryAliasNamePointer,
+        ChainAliasName = alias.ChainAliasName, ChainAliasNamePointer = alias.ChainAliasNamePointer,
+        Subtitle = alias.Subtitle, SubtitlePointer = alias.SubtitlePointer,
+        MixerGroup = alias.MixerGroup, MixerGroupPointer = alias.MixerGroupPointer,
+        VolumeFalloffCurve = alias.VolumeFalloffCurve, VolumeFalloffCurvePointer = alias.VolumeFalloffCurvePointer,
+        SpeakerMap = alias.SpeakerMap, SpeakerMapPointer = alias.SpeakerMapPointer,
+        DistanceMin = alias.DistanceMin, DistanceMax = alias.DistanceMax, VelocityMin = alias.VelocityMin,
+        VolumeMin = alias.VolumeMin, VolumeMax = alias.VolumeMax, PitchMin = alias.PitchMin, PitchMax = alias.PitchMax,
+        EnvelopMin = alias.EnvelopMin, EnvelopMax = alias.EnvelopMax, EnvelopPercentage = alias.EnvelopPercentage,
+        SlavePercentage = alias.SlavePercentage, Probability = alias.Probability,
+        CenterPercentage = alias.CenterPercentage, LfePercentage = alias.LfePercentage
     };
 }

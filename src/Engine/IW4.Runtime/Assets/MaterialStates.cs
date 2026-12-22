@@ -13,17 +13,17 @@ namespace IW4.Runtime.Assets;
 internal sealed record MaterialTechniqueStateDescription(int TechniqueSlot, int PassIndex, uint Hash,
     IReadOnlyList<ushort> CodePixelConstantIndices, IReadOnlyList<ResolvedConstant> PixelConstants)
 {
-    static bool Same(float a, float b) => !(a < b || a > b);
+    static bool Same(float left, float right) => !(left < right || left > right);
     internal bool Matches(Description other)
     {
         if (Hash != other.Hash || PixelConstants.Count != other.PixelConstants.Count ||
             !CodePixelConstantIndices.SequenceEqual(other.CodePixelConstantIndices)) return false;
         for (int i = 0; i < PixelConstants.Count; ++i)
         {
-            var a = PixelConstants[i];
-            var b = other.PixelConstants[i];
-            if (a.Destination != b.Destination || !Same(a.Value.X, b.Value.X) || !Same(a.Value.Y, b.Value.Y)
-                || !Same(a.Value.Z, b.Value.Z) || !Same(a.Value.W, b.Value.W)) return false;
+            var left = PixelConstants[i];
+            var right = other.PixelConstants[i];
+            if (left.Destination != right.Destination || !Same(left.Value.X, right.Value.X) || !Same(left.Value.Y, right.Value.Y)
+                || !Same(left.Value.Z, right.Value.Z) || !Same(left.Value.W, right.Value.W)) return false;
         }
         return true;
     }
@@ -36,7 +36,7 @@ internal static class MaterialTechniqueStateKeyBuilder
     static readonly uint[] crcTable = Enumerable.Range(0, 256).Select(i =>
     {
         uint accumulator = (uint)i;
-        for (int n = 8; n > 0; n--)
+        for (int bit = 8; bit > 0; bit--)
             accumulator = (accumulator >> 1) ^ (0xedb88320u * (accumulator & 1));
         return accumulator;
     }).ToArray();
@@ -44,7 +44,7 @@ internal static class MaterialTechniqueStateKeyBuilder
     internal static uint ComputeCrc32(ReadOnlySpan<byte> bytes)
     {
         uint result = ~0u;
-        foreach (byte b in bytes) result = crcTable[(result ^ b) & 255] ^ (result >> 8);
+        foreach (byte value in bytes) result = crcTable[(result ^ value) & 255] ^ (result >> 8);
         return result ^ uint.MaxValue;
     }
 
@@ -70,9 +70,9 @@ internal static class MaterialTechniqueStateKeyBuilder
         var latin = Encoding.Latin1;
         byte[] buffer = new byte[checked(latin.GetByteCount(pixelShaderName) + 5 + codeConstants.Count * 2 + pixelConstants.Count * 18)];
         int pos = latin.GetBytes(pixelShaderName, buffer) + 1;
-        void Short(ushort x)
+        void Short(ushort value)
         {
-            WriteUInt16BigEndian(buffer.AsSpan(pos), x);
+            WriteUInt16BigEndian(buffer.AsSpan(pos), value);
             pos += 2;
         }
         void Scalar(float value)
@@ -83,19 +83,20 @@ internal static class MaterialTechniqueStateKeyBuilder
         Short((ushort)codeConstants.Count);
         foreach (var id in codeConstants) Short(id);
         Short((ushort)pixelConstants.Count);
-        foreach (var p in pixelConstants)
+        foreach (var constant in pixelConstants)
         {
-            Short(p.Destination);
-            Scalar(p.Value.X);
-            Scalar(p.Value.Y);
-            Scalar(p.Value.Z);
-            Scalar(p.Value.W);
+            Short(constant.Destination);
+            Scalar(constant.Value.X);
+            Scalar(constant.Value.Y);
+            Scalar(constant.Value.Z);
+            Scalar(constant.Value.W);
         }
         return pos == buffer.Length ? buffer :
             throw new InvalidOperationException("Material technique-state key length drifted during serialization.");
     }
 }
 
+// Technique-state IDs are process-global and limited to 15 bits.
 public sealed class MaterialTechniqueStateCache
 {
     Owner?[] table = new Owner?[1 << 15];
@@ -135,21 +136,21 @@ public sealed class MaterialTechniqueStateCache
         List<Description> passes = [];
         for (int slot = 0; slot < MaterialAsset.TechniqueSlotCount; ++slot)
         {
-            var t = graph.GetTechnique(material, slot);
-            if (t == null) continue;
-            if (t.PassCount == 0 || t.Passes.Count != t.PassCount)
-                throw new InvalidDataException($"Material '{material.Info.Name}' technique slot {slot} declares {t.PassCount} pass(es), but {t.Passes.Count} are materialized.");
-            for (int p = 0; p < (t.PassCount == 2 ? 2 : 1); p++)
-                passes.Add(MaterialTechniqueStateKeyBuilder.Build(material, t.Passes[p], slot, p));
+            var technique = graph.GetTechnique(material, slot);
+            if (technique == null) continue;
+            if (technique.PassCount == 0 || technique.Passes.Count != technique.PassCount)
+                throw new InvalidDataException($"Material '{material.Info.Name}' technique slot {slot} declares {technique.PassCount} pass(es), but {technique.Passes.Count} are materialized.");
+            for (int passIndex = 0; passIndex < (technique.PassCount == 2 ? 2 : 1); passIndex++)
+                passes.Add(MaterialTechniqueStateKeyBuilder.Build(material, technique.Passes[passIndex], slot, passIndex));
         }
 
         var owner = new Owner(passes.AsReadOnly());
-        foreach (var d in passes)
+        foreach (var pass in passes)
         {
-            ushort id = Locate(owner, d);
-            material.SetTechniqueSlotStateId(d.TechniqueSlot, d.PassIndex, id);
-            int relative = 2 * d.TechniqueSlot;
-            if (d.PassIndex == 0)
+            ushort id = Locate(owner, pass);
+            material.SetTechniqueSlotStateId(pass.TechniqueSlot, pass.PassIndex, id);
+            int relative = 2 * pass.TechniqueSlot;
+            if (pass.PassIndex == 0)
             {
                 int inline = 0x44 + relative;
                 WriteUInt16BigEndian(entry.HeaderBytes.AsSpan(inline, 2), id);
@@ -190,6 +191,7 @@ public sealed class MaterialTechniqueStateCache
     }
 }
 
+// Roll back the probe table when a zone load fails so later zones receive the same IDs.
 public sealed class MaterialTechniqueStateCacheTransaction : IDisposable
 {
     Tuple<MaterialTechniqueStateCache, MaterialTechniqueStateCacheState>? guard;

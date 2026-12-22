@@ -2,6 +2,7 @@ using IW4.Game.Zone;
 
 namespace IW4.Runtime.Assets.Lifecycle.State;
 
+// Zeroed image side records remain non-authoritative until renderer data is supplied.
 public sealed record GfxImageRuntimeRecord(GfxImageRuntimeSideRecord SideRecord, bool IsSideRecordAuthoritative,
     uint AuxiliaryWord, GfxImageRuntimeHeaderState Header, bool StreamPart0Marked, bool StreamPart1Marked,
     bool StreamPart2Marked, bool StreamPart3Marked, bool CardMemoryMarked);
@@ -13,6 +14,7 @@ internal sealed record XModelStreamRuntimeSnapshot(Dictionary<XAssetRuntimeAlloc
 internal sealed record ClipMapRuntimeSnapshot(byte[] Bytes) : IXAssetRuntimeStateSnapshot;
 internal sealed record ComWorldRuntimeSnapshot(ComWorldRuntimeRecord State) : IXAssetRuntimeStateSnapshot;
 
+// The collision singleton is a mutable 0x100-byte runtime record.
 public sealed class ClipMapRuntimeState : IClipMapRuntimeState
 {
     public const int Size = 256;

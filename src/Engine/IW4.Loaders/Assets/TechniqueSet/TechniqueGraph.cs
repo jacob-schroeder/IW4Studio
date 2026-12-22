@@ -7,6 +7,8 @@ using IW4.Runtime.Database;
 
 namespace IW4.Loaders.Assets.TechniqueSet;
 
+// The native pixel and vertex wrappers enter TEMP before resolving their asset pointers, including
+// packed and insert cases.
 public sealed class MaterialShaderLoader
 {
     static readonly MaterialShaderAssetLoader Pixel = new(MaterialShaderKind.Pixel), Vertex = new(MaterialShaderKind.Vertex);
@@ -66,6 +68,7 @@ internal sealed class MaterialShaderAssetLoader(MaterialShaderKind kind)
         uint size = program.LoadDef.ByteCount;
         var tail = program.LoadDefTail.ToArray();
 
+        // The shader root stays in TEMP while its name and program definition load under LARGE.
         using var strings = new AssetBlock(context);
         return new MaterialShaderAsset
         {
@@ -81,6 +84,7 @@ internal sealed class MaterialShaderAssetLoader(MaterialShaderKind kind)
         if (size > int.MaxValue)
             throw new InvalidDataException($"{AssetName} bytecode size 0x{size:X} does not fit in this reader.");
 
+        // The native program reader nests a TEMP scope for bytecode inside the active LARGE scope.
         using var block = new AssetBlock(db, XFileBlockType.TEMP);
         int length = (int)size;
         switch (code.Type)
@@ -93,7 +97,7 @@ internal sealed class MaterialShaderAssetLoader(MaterialShaderKind kind)
                 var reader = db.PointerReader;
                 reader.ValidateOffsetPointerRange<MaterialShaderBytecode>(code, length, AssetName + "Bytecode");
                 if (code.ResolutionMode != XPointerResolutionMode.AliasCell)
-                    return code.PackedAddress is { } p ? db.Blocks.ReadBytes(p, length) : null;
+                    return code.PackedAddress is { } address ? db.Blocks.ReadBytes(address, length) : null;
                 int raw = reader.ReadAliasCellRaw(code);
                 if (raw == 0) return null;
                 if (!XPointerCodec.TryDecodeBlockAddress(raw, out var target))
@@ -175,12 +179,12 @@ internal sealed class TechniqueReader(FastFileCursor input, DbLoadExecutionConte
         // Child offsets can reference data materialized by an earlier pass.
         var passes = new MaterialPassAsset[count];
         for (int i = 0; i < count; ++i) passes[i] = Pass();
-        foreach (var p in passes)
+        foreach (var pass in passes)
         {
-            p.VertexDeclaration = Declaration(p.VertexDeclPointer.Untyped);
-            p.VertexShader = Shaders.LoadFromPointer(input, p.VertexShaderPointer.Untyped, MaterialShaderKind.Vertex, db);
-            p.PixelShader = Shaders.LoadFromPointer(input, p.PixelShaderPointer.Untyped, MaterialShaderKind.Pixel, db);
-            p.Args = Arguments(p.ArgsPointer.Untyped, p.PerPrimArgCount + p.PerObjArgCount + p.StableArgCount);
+            pass.VertexDeclaration = Declaration(pass.VertexDeclPointer.Untyped);
+            pass.VertexShader = Shaders.LoadFromPointer(input, pass.VertexShaderPointer.Untyped, MaterialShaderKind.Vertex, db);
+            pass.PixelShader = Shaders.LoadFromPointer(input, pass.PixelShaderPointer.Untyped, MaterialShaderKind.Pixel, db);
+            pass.Args = Arguments(pass.ArgsPointer.Untyped, pass.PerPrimArgCount + pass.PerObjArgCount + pass.StableArgCount);
         }
         return db.RegisterMaterialTechnique(address, new MaterialTechniqueAsset
         {

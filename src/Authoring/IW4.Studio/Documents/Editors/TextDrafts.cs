@@ -7,6 +7,7 @@ namespace IW4.Studio.Documents;
 
 public sealed record StringTableCellDraft(string? Value, int Hash);
 
+// Value edits recompute cell hashes in the detached draft before publication.
 public sealed class StringTableDraft
 {
     private List<StringTableCellDraft> data;
@@ -14,13 +15,13 @@ public sealed class StringTableDraft
     public int RowCount { get; private set; }
     public int ColumnCount { get; private set; }
     public IReadOnlyList<StringTableCellDraft> Cells => data;
-    public int NullCellCount => data.Count(c => c.Value == null);
+    public int NullCellCount => data.Count(cell => cell.Value == null);
 
     public StringTableDraft(StringTableAsset value)
     {
         ArgumentNullException.ThrowIfNull(value);
         (Name, RowCount, ColumnCount) = (value.Name, value.RowCount, value.ColumnCount);
-        data = value.Cells.Select(x => new StringTableCellDraft(x.String, x.Hash)).ToList();
+        data = value.Cells.Select(cell => new StringTableCellDraft(cell.String, cell.Hash)).ToList();
     }
 
     internal StringTableDraft Clone()
@@ -33,7 +34,7 @@ public sealed class StringTableDraft
     internal StringTableAsset ToAsset() => new()
     {
         Name = this.Name, ColumnCount = this.ColumnCount, RowCount = this.RowCount,
-        Cells = data.Select(c => new StringTableCell { Hash = c.Hash, String = c.Value }).ToArray()
+        Cells = data.Select(cell => new StringTableCell { Hash = cell.Hash, String = cell.Value }).ToArray()
     };
 
     public void SetCellValue(int row, int column, string? value) =>
@@ -63,11 +64,11 @@ public sealed class StringTableDraft
         int width = row.HasValue ? Math.Max(1, ColumnCount) : checked(ColumnCount + 1);
         var next = new List<StringTableCellDraft>(checked(height * width));
         int cursor = 0;
-        for (int y = 0; y < height; ++y)
+        for (int rowIndex = 0; rowIndex < height; ++rowIndex)
         {
-            int keep = y == row || RowCount == 0 ? 0 : ColumnCount;
-            for (int x = 0; x < keep; ++x) next.Add(data[cursor++]);
-            for (int x = keep; x < width; ++x) next.Add(new("", 0));
+            int keep = rowIndex == row || RowCount == 0 ? 0 : ColumnCount;
+            for (int column = 0; column < keep; ++column) next.Add(data[cursor++]);
+            for (int column = keep; column < width; ++column) next.Add(new("", 0));
         }
         (data, ColumnCount, RowCount) = (next, width, height);
     }

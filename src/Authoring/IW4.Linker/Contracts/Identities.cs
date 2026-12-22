@@ -3,6 +3,7 @@ using IW4.Game.Zone;
 
 namespace IW4.Linker.Contracts;
 
+// Several serialized XAsset types can share one logical asset family.
 public readonly record struct CanonicalAssetFamily
 {
     readonly bool constructed;
@@ -28,6 +29,8 @@ public readonly record struct AssetKey
     public CanonicalAssetFamily Family { get; }
     public string NormalizedName { get; }
 
+    // Stock IW4 uses the exact empty key for the per-zone ImpactFx table.
+    // The separately named default table remains a distinct asset.
     internal static bool AllowsEmptyWireName(CanonicalAssetFamily family)
         => family is { Type: XAssetType.ImpactFx, IsValid: true };
 
@@ -74,6 +77,7 @@ public readonly record struct AssetKey
 
 public enum LinkRootIntent { Owned, External, Null, OpaqueNative }
 
+// Preserves each root's wire identity independently of provider lookup identity.
 public sealed record LinkRoot
 {
     public string EntryId { get; }

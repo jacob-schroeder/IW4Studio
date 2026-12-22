@@ -38,6 +38,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     public IReadOnlyList<int> BlockSizes => sizes;
     public XBlockAddress CurrentAddress => GetAddress(CurrentBlock);
 
+    // Bind each canonical XFile block to the allocation owned by this zone.
     public void DB_InitStreams(XZoneMemory zoneMemory)
     {
         ArgumentNullException.ThrowIfNull(zoneMemory);
@@ -60,6 +61,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
         CurrentBlock = XFileBlockType.TEMP;
     }
 
+    // Callers must retire providers and runtime side records before releasing their stream views.
     public void ReleaseZoneMemory(XZoneMemory zoneMemory)
     {
         ArgumentNullException.ThrowIfNull(zoneMemory);
@@ -143,6 +145,8 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
         return CurrentAddress;
     }
 
+    // Ordinary payloads allocate their insert cell here. XAsset provider cells belong to
+    // BeginProviderRegistration.
     public XBlockAddress AllocateInsertPointerCell()
     {
         const XFileBlockType large = XFileBlockType.LARGE;
@@ -276,7 +280,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     }
 
     public string DescribePositions() => blocks.Length == 0 ? "<uninitialized>" :
-        string.Join(", ", blocks.Take((int)XFileBlockType.COUNT).Select((b, i) => $"{(XFileBlockType)i}=0x{b.Position:X}/0x{sizes[i]:X}"));
+        string.Join(", ", blocks.Take((int)XFileBlockType.COUNT).Select((block, i) => $"{(XFileBlockType)i}=0x{block.Position:X}/0x{sizes[i]:X}"));
 
     public void ValidateMaterializedRange(XBlockAddress address, int byteCount, string targetName, int rawPointer)
     {

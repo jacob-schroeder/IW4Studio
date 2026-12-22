@@ -8,6 +8,7 @@ using IW4.Runtime.Strings;
 
 namespace IW4.Runtime.Database;
 
+// Keep batch rollback state until deferred lifecycle and zone-memory operations finish.
 public sealed class DbRuntimeBatchTransaction : IDisposable
 {
     sealed record Snapshot(DbRuntime Owner, DbRuntimeState State);
@@ -29,6 +30,7 @@ public sealed class DbRuntimeBatchTransaction : IDisposable
     }
 }
 
+// Global assets and script strings are shared while each resident XZone owns independent memory.
 public sealed class DbRuntime
 {
     readonly List<DbLoadedXZone> resident = [], pending = [];
@@ -121,6 +123,7 @@ public sealed class DbRuntime
         staged = new(owner, zone, context, context.AssetLoadSession.FreezeZoneContributions());
     }
 
+    // Publish the staged zone before post-load so global lookups can find it during callbacks.
     public void DB_PostLoadXZone()
     {
         var before = CurrentZone;
@@ -234,8 +237,8 @@ public sealed class DbRuntime
                 return;
             }
 
-            var keep = state.Zones.Select(x => x.Handle).ToHashSet();
-            var discard = resident.FindAll(x => !keep.Contains(x.Handle));
+            var keep = state.Zones.Select(zone => zone.Handle).ToHashSet();
+            var discard = resident.FindAll(zone => !keep.Contains(zone.Handle));
             AssetPool.RestoreState(state.AssetPool);
             journal?.Dispose();
             journal = null;
@@ -333,6 +336,7 @@ public sealed class DbRuntime
         }
     }
 
+    // Validate release guards and ownership before the first lifecycle effect or slot mutation.
     public DbZoneRetirementResult DB_FreeXZones(XZoneFlags freeFlags)
     {
         ThrowIfFaulted();
@@ -405,7 +409,7 @@ public sealed class DbRuntime
                 throw new InvalidOperationException($"XZone '{zone.Name}' script-string ownership ledger does not match the global claim table.");
 
             var step = preview.PlanProviderRetirement(item.Handle);
-            var ids = step.Changes.SelectMany(c => c.RemovedProviders).Select(p => p.Id).ToHashSet();
+            var ids = step.Changes.SelectMany(change => change.RemovedProviders).Select(provider => provider.Id).ToHashSet();
             if (!ids.SetEquals(owned.AssetProviders))
                 throw new InvalidOperationException($"XZone '{zone.Name}' asset-provider ownership ledger does not match the canonical pool.");
             XAssetRetirementPlanner.Build(step.Changes);
@@ -439,10 +443,10 @@ public sealed class DbRuntime
         }
 
         foreach (var step in plans) AssetPool.ApplyProviderRetirement(step, replacements);
-        var retiring = removed.Select(x => x.Handle).ToHashSet();
+        var retiring = removed.Select(zone => zone.Handle).ToHashSet();
         foreach (var slot in AssetPool.Slots)
-            foreach (var p in slot.Providers)
-                if (retiring.Contains(p.Owner))
-                    throw new InvalidOperationException($"Provider {p.Id} still references retiring zone {p.Owner}.");
+            foreach (var provider in slot.Providers)
+                if (retiring.Contains(provider.Owner))
+                    throw new InvalidOperationException($"Provider {provider.Id} still references retiring zone {provider.Owner}.");
     }
 }

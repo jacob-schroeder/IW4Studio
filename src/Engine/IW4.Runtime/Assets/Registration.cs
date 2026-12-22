@@ -28,8 +28,10 @@ namespace IW4.Runtime.Assets.Lifecycle
                 new ComWorldLifecyclePolicy(ComWorld = comWorld ?? new(default)),
                 new GfxWorldGuardLifecyclePolicy(GfxWorld = gfxWorld ?? new())
             ];
-            var families = XAssetTypeRuntimeMetadataCatalog.All.Where(t => t.HasCanonicalRegistration).Select(t => t.CanonicalType);
-            policies.Add(new NoRuntimeLifecyclePolicy(families.Except(policies.SelectMany(p => p.AssetTypes))));
+            var families = XAssetTypeRuntimeMetadataCatalog.All
+                .Where(metadata => metadata.HasCanonicalRegistration)
+                .Select(metadata => metadata.CanonicalType);
+            policies.Add(new NoRuntimeLifecyclePolicy(families.Except(policies.SelectMany(policy => policy.AssetTypes))));
             Dispatcher = new(policies);
         }
 
@@ -38,14 +40,14 @@ namespace IW4.Runtime.Assets.Lifecycle
             ArgumentNullException.ThrowIfNull(pool);
             if (!pool.TryGetSlot(slotAddress, out var slot) || slot == null)
                 throw new InvalidOperationException($"Cannot register runtime state for missing slot {slotAddress}.");
-            var incoming = slot.Providers.SingleOrDefault(p => p.Id == providerId) ??
+            var incoming = slot.Providers.SingleOrDefault(provider => provider.Id == providerId) ??
                 throw new InvalidOperationException($"Cannot register runtime state for missing provider {providerId} in {slotAddress}.");
 
             bool head = providerId == slot.ActiveProvider.Id;
             var key = head ? Key.ForStableSlot(slotAddress) : Key.ForProvider(slotAddress, providerId.Value);
             if (slot.AssetType is XAssetType.Image or XAssetType.XModel)
             {
-                if (head && slot.Providers.Where(p => p.Id != providerId).MinBy(p => p.RegistrationSequence) is {} prior)
+                if (head && slot.Providers.Where(provider => provider.Id != providerId).MinBy(provider => provider.RegistrationSequence) is {} prior)
                 {
                     var displaced = Key.ForProvider(slotAddress, prior.Id.Value);
                     if (slot.AssetType == XAssetType.XModel && XModelStreams.TryGet(key, out var stream))
@@ -89,6 +91,7 @@ namespace IW4.Runtime.Assets.Lifecycle
 
 namespace IW4.Runtime.Assets
 {
+    // Image registration may update the copied incoming header before canonical provider selection.
     internal static class GfxImageRegistrationPolicy
     {
         public const string PictureFramesName = "me_pictureframes";
