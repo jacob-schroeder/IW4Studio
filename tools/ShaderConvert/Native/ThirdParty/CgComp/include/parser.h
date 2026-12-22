@@ -53,6 +53,7 @@ public:
     int GetInstructionCount() const { return m_nInstructions; }
 
 protected:
+    struct Reader;
     int m_nOption = 0, m_nInstructions = 0;
     struct nvfx_insn *m_pInstructions = nullptr;
     std::list<jmpdst> m_lJmpDst, m_lIdent;
