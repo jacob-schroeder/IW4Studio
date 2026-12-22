@@ -46,57 +46,58 @@ public partial class DbLoadExecutionContext
             $"Canonical {spec.CanonicalType} asset '{result.Name}' has managed type {result.Asset.GetType().Name}, expected {typeof(TAsset).Name}.");
     }
 
-    XAssetPoolEntry Store(BaseAsset asset, XAssetType type, string? name, int size,
+    XAssetPoolEntry Store(BaseAsset asset, XAssetType type, int size,
         ProviderRegistrationOccurrence source, out bool added, string? label = null)
     {
         var start = asset.StagingAddress ?? throw MissingStaging(label ?? type.ToString());
-        return RegisterAsset(type, type, name, asset, start, Blocks.ReadBytes(start, size), source, out added, Blocks);
+        var bytes = Blocks.ReadBytes(start, size);
+        return RegisterAsset(type, type, asset.SerializedAssetName, asset, start, bytes, source, out added, Blocks);
     }
 
-    T Root<T>(T asset, XAssetType type, string? name, int size, ProviderRegistrationOccurrence source,
-        string? label = null) where T : BaseAsset => (T)Store(asset, type, name, size, source, out _, label).Asset;
+    T Root<T>(T asset, XAssetType type, int size, ProviderRegistrationOccurrence source,
+        string? label = null) where T : BaseAsset => (T)Store(asset, type, size, source, out _, label).Asset;
 
     public LeaderboardDefAsset DB_AddXAsset(LeaderboardDefAsset leaderboard, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(leaderboard, XAssetType.LeaderboardDef, leaderboard.Name, LeaderboardDefAsset.SerializedSize, providerRegistration);
+        Root(leaderboard, XAssetType.LeaderboardDef, LeaderboardDefAsset.SerializedSize, providerRegistration);
     public LeaderboardDefAsset? ResolveLeaderboardDef(XPointerReference pointer) =>
         Lookup<LeaderboardDefAsset>(pointer, XAssetType.LeaderboardDef);
 
     public LocalizeAsset DB_AddXAsset(LocalizeAsset localize, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(localize, XAssetType.Localize, localize.Name, LocalizeAsset.SerializedSize, providerRegistration);
+        Root(localize, XAssetType.Localize, LocalizeAsset.SerializedSize, providerRegistration);
     public LocalizeAsset? ResolveLocalize(XPointerReference pointer) => Lookup<LocalizeAsset>(pointer, XAssetType.Localize);
 
     public MenuFileAsset DB_AddXAsset(MenuFileAsset menuFile, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(menuFile, XAssetType.MenuFile, menuFile.Name, MenuFileAsset.SerializedSize, providerRegistration);
+        Root(menuFile, XAssetType.MenuFile, MenuFileAsset.SerializedSize, providerRegistration);
     public MenuFileAsset? ResolveMenuFile(XPointerReference pointer) => Lookup<MenuFileAsset>(pointer, XAssetType.MenuFile);
 
     public PhysPresetAsset DB_AddXAsset(PhysPresetAsset physPreset, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(physPreset, XAssetType.PhysPreset, physPreset.Name, PhysPresetAsset.SerializedSize, providerRegistration);
+        Root(physPreset, XAssetType.PhysPreset, PhysPresetAsset.SerializedSize, providerRegistration);
     public PhysPresetAsset? ResolvePhysPreset(XPointerReference pointer) => Lookup<PhysPresetAsset>(pointer, XAssetType.PhysPreset);
 
     public RawFileAsset DB_AddXAsset(RawFileAsset rawFile, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(rawFile, XAssetType.RawFile, rawFile.Name, RawFileAsset.SerializedSize, providerRegistration);
+        Root(rawFile, XAssetType.RawFile, RawFileAsset.SerializedSize, providerRegistration);
     public RawFileAsset? ResolveRawFile(XPointerReference pointer) => Lookup<RawFileAsset>(pointer, XAssetType.RawFile);
 
     public SndCurve DB_AddXAsset(SndCurve sndCurve, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(sndCurve, XAssetType.SndCurve, sndCurve.Filename, SndCurve.SerializedSize, providerRegistration);
+        Root(sndCurve, XAssetType.SndCurve, SndCurve.SerializedSize, providerRegistration);
     public SndCurve? ResolveSndCurve(XPointerReference pointer) => Lookup<SndCurve>(pointer, XAssetType.SndCurve);
 
     public StringTableAsset DB_AddXAsset(StringTableAsset stringTable, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(stringTable, XAssetType.StringTable, stringTable.Name, StringTableAsset.SerializedSize, providerRegistration);
+        Root(stringTable, XAssetType.StringTable, StringTableAsset.SerializedSize, providerRegistration);
     public StringTableAsset? ResolveStringTable(XPointerReference pointer) => Lookup<StringTableAsset>(pointer, XAssetType.StringTable);
 
     public StructuredDataDefSetAsset DB_AddXAsset(StructuredDataDefSetAsset defSet, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(defSet, XAssetType.StructuredDataDef, defSet.Name, StructuredDataDefSetAsset.SerializedSize, providerRegistration, "StructuredDataDefSet");
+        Root(defSet, XAssetType.StructuredDataDef, StructuredDataDefSetAsset.SerializedSize, providerRegistration, "StructuredDataDefSet");
     public StructuredDataDefSetAsset? ResolveStructuredDataDefSet(XPointerReference pointer) =>
         Lookup<StructuredDataDefSetAsset>(pointer, XAssetType.StructuredDataDef);
 
     public MaterialTechniqueSetAsset DB_AddXAsset(MaterialTechniqueSetAsset techniqueSet, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(techniqueSet, XAssetType.Techset, techniqueSet.Name, MaterialTechniqueSetAsset.SerializedSize, providerRegistration);
+        Root(techniqueSet, XAssetType.Techset, MaterialTechniqueSetAsset.SerializedSize, providerRegistration);
     public MaterialTechniqueSetAsset? ResolveTechniqueSet(XPointerReference pointer) =>
         Lookup<MaterialTechniqueSetAsset>(pointer, XAssetType.Techset);
 
     public TracerDefAsset DB_AddXAsset(TracerDefAsset tracer, ProviderRegistrationOccurrence providerRegistration) =>
-        Root(tracer, XAssetType.Tracer, tracer.Name, TracerDefAsset.SerializedSize, providerRegistration, "TracerDef");
+        Root(tracer, XAssetType.Tracer, TracerDefAsset.SerializedSize, providerRegistration, "TracerDef");
     public TracerDefAsset? ResolveTracerDef(XPointerReference pointer) => Lookup<TracerDefAsset>(pointer, XAssetType.Tracer);
 
     public ClipMapAsset DB_AddXAsset(XAssetType serializedType, ClipMapAsset clipMap,
@@ -118,7 +119,7 @@ public partial class DbLoadExecutionContext
 
     public MaterialAsset DB_AddXAsset(MaterialAsset material, ProviderRegistrationOccurrence providerRegistration)
     {
-        var entry = Store(material, XAssetType.Material, material.Info.Name, MaterialAsset.SerializedSize,
+        var entry = Store(material, XAssetType.Material, MaterialAsset.SerializedSize,
             providerRegistration, out bool added);
         var selected = (MaterialAsset)entry.Asset;
         if (added && ReferenceEquals(material, selected) && !entry.IsReferencePlaceholder)
@@ -152,7 +153,7 @@ public partial class DbLoadExecutionContext
 
     public MenuDefAsset DB_AddXAsset(MenuDefAsset menu, ProviderRegistrationOccurrence providerRegistration)
     {
-        var entry = Store(menu, XAssetType.Menu, menu.Window.Name, MenuDefAsset.SerializedSize,
+        var entry = Store(menu, XAssetType.Menu, MenuDefAsset.SerializedSize,
             providerRegistration, out _, "MenuDef");
         var selected = (MenuDefAsset)entry.Asset;
         if (menu.ItemCount <= 0) return selected;
@@ -177,7 +178,7 @@ public partial class DbLoadExecutionContext
 
     public XModelAsset DB_AddXAsset(XModelAsset model, ProviderRegistrationOccurrence providerRegistration)
     {
-        var entry = Store(model, XAssetType.XModel, model.Name, XModelAsset.SerializedSize, providerRegistration, out _);
+        var entry = Store(model, XAssetType.XModel, XModelAsset.SerializedSize, providerRegistration, out _);
         var result = (XModelAsset)entry.Asset;
         var levels = result.NumLods;
         if (levels > 4 || levels > result.Lods.Count)

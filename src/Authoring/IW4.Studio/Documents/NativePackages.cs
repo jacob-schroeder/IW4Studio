@@ -19,7 +19,11 @@ public sealed record NativeStreamPackageBuildResult(
 
 public sealed record NativeStreamPackageBase(byte[]? ImagePackage, byte[]? SoundPackage)
 {
-    public NativeStreamPackageBase Copy() => new((byte[]?)ImagePackage?.Clone(), (byte[]?)SoundPackage?.Clone());
+    public NativeStreamPackageBase Copy() => this with
+    {
+        ImagePackage = ImagePackage?.ToArray(),
+        SoundPackage = SoundPackage?.ToArray()
+    };
 }
 
 public sealed partial class FastFileEditingSession

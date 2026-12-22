@@ -29,8 +29,8 @@ public interface IAssetAuthoringAdapter
 public abstract class AssetAuthoringAdapter<TAsset, TDraft> : IAssetAuthoringAdapter
     where TAsset : BaseAsset where TDraft : notnull
 {
-    public Type DraftType => typeof(TDraft);
     public abstract XAssetType AssetType { get; }
+    public Type DraftType => typeof(TDraft);
     public abstract TDraft CreateDraft(TAsset definition);
     public abstract TAsset CreateDefinition(TDraft draft);
     public abstract TDraft CloneDraft(TDraft draft);

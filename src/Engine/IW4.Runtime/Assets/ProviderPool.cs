@@ -66,9 +66,9 @@ public sealed class XAssetSlot
     public XAssetType AssetType { get; }
     public string Name { get; }
     public IReadOnlyList<Provider> Providers { get; }
-    public BaseAsset CanonicalAsset => head.Asset;
     public Provider ActiveProvider => Choose(chain) ??
         throw new InvalidOperationException($"XAsset slot {Address} has no providers.");
+    public BaseAsset CanonicalAsset => head.Asset;
 
     internal XAssetSlot(XAssetPoolAddress address, XAssetType assetType, string name,
         IEnumerable<Provider> providers, XAssetCanonicalProjection? projection = null)

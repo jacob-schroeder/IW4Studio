@@ -20,9 +20,9 @@ public sealed record LoadedXZone(string SourceName, XZone Zone, DbLoadContext Co
     XFile XFile, XAssetListSnapshot XAssetList, IReadOnlyList<XAssetLoadResult> LoadedAssets,
     ReadOnlyMemory<byte> DecodedZone, IReadOnlyList<string> Warnings, ZoneObjectObservation? Observation)
 {
+    public ReadOnlySpan<byte> ZoneBytes => DecodedZone.Span;
     public IGfxImagePayloadResolver ImagePayloadResolver { get; init; } = UnavailableGfxImagePayloadResolver.Instance;
     public ISoundPayloadResolver SoundPayloadResolver { get; init; } = UnavailableSoundPayloadResolver.Instance;
-    public ReadOnlySpan<byte> ZoneBytes => DecodedZone.Span;
 }
 
 public static class DbRuntimeLoaderExtensions
@@ -69,9 +69,9 @@ public sealed class DbLoadSession : IDisposable
 
     public DbRuntime Runtime { get { EnsureOpen(); return loader.Runtime; } }
     public XAssetPool AssetPool => Runtime.AssetPool;
-    public IReadOnlyList<DbLoadedXZone> ActiveZones => Runtime.Zones;
     public IReadOnlyList<LoadedXZone> Zones { get { EnsureOpen(); return view; } }
     public IReadOnlyList<LoadedXZone> LoadHistory => Zones;
+    public IReadOnlyList<DbLoadedXZone> ActiveZones => Runtime.Zones;
     internal int LoadHistoryCount => Zones.Count;
 
     internal void RollbackLoadHistory(int count)

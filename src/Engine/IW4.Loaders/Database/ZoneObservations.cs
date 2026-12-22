@@ -133,12 +133,13 @@ internal sealed class ZoneObjectCaptureBridge(ReadOnlyMemory<byte> decodedTape, 
     readonly HashSet<BaseAsset> providers = new(ReferenceEqualityComparer.Instance);
     bool finished;
 
-    public long CurrentTempEpoch { get; private set; } = 1;
+    long activeLifetime = 1;
+    public long CurrentTempEpoch => activeLifetime;
     long Lifetime(XBlockAddress location) => location.BlockType == XFileBlockType.TEMP ? CurrentTempEpoch : 1;
 
     public void Push(XFileBlockType block)
     {
-        if (block == XFileBlockType.TEMP) CurrentTempEpoch = journal.EnterTempEpoch();
+        if (block == XFileBlockType.TEMP) activeLifetime = journal.EnterTempEpoch();
     }
 
     public void Pop(XFileBlockType block, long restoredEpoch)
@@ -150,7 +151,7 @@ internal sealed class ZoneObjectCaptureBridge(ReadOnlyMemory<byte> decodedTape, 
         journal.RetireTempEpoch(CurrentTempEpoch);
         if (restoredEpoch != stack.Peek())
             throw new InvalidDataException("TEMP capture bridge restored the wrong parent lifetime.");
-        CurrentTempEpoch = restoredEpoch;
+        activeLifetime = restoredEpoch;
     }
 
     public long RecordLoad(FastFileCursor cursor, int sourceOffset, int length, XBlockAddress destination,

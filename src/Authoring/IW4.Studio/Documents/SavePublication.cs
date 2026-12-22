@@ -249,12 +249,13 @@ public sealed class TransactionalSaveAsService
             token.ThrowIfCancellationRequested();
         }
 
-        private void Cleanup(Action action, string diagnostic)
+        private bool Cleanup(Action action, string diagnostic)
         {
-            try { action(); }
+            try { action(); return true; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 messages.Add($"{diagnostic}: {e.Message}");
+                return false;
             }
         }
 
@@ -284,16 +285,16 @@ public sealed class TransactionalSaveAsService
             }
             else if (Take(ref item.Previous) is { } saved)
             {
-                Cleanup(() => fs.CommitTemporaryFile(saved, item.Path, true),
-                    $"Could not restore the previous {kind} '{item.Path}'");
-                saved.Dispose();
-                published.Dispose();
+                var diagnostic = $"Could not restore the previous {kind} '{item.Path}'";
+                if (Cleanup(() => fs.CommitTemporaryFile(saved, item.Path, true), diagnostic))
+                {
+                    if (!Cleanup(saved.Dispose, diagnostic)) Release(saved);
+                }
+                else Cleanup(saved.Dispose, diagnostic);
+                Release(published);
             }
-            else
-            {
-                Cleanup(() => fs.RollbackFile(published), $"Could not remove the operation-published {kind} '{item.Path}'");
-                published.Dispose();
-            }
+            else if (!Cleanup(() => fs.RollbackFile(published), $"Could not remove the operation-published {kind} '{item.Path}'"))
+                Release(published);
         }
     }
 }

@@ -36,23 +36,24 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
         GfxImageRuntimeRegistrationHooks = hooks;
     }
 
-    public ManagedXAssetRuntimeLifecycle AssetRuntimeLifecycle { get; }
-    public IGfxImageRuntimeRegistrationHooks? GfxImageRuntimeRegistrationHooks { get; }
-    public MaterialTechniqueStateCache MaterialTechniqueStateCache => MaterialTechniqueStateCacheCore;
-    public IReadOnlyDictionary<XBlockAddress, MaterialAsset> MaterialsByAddress => MaterialsByAddressCore;
-    public IReadOnlyDictionary<XBlockAddress, GfxImageAsset> GfxImagesByAddress => images;
-    public XAssetLoadSession AssetLoadSession => AssetLoadSessionCore;
-    public DbZoneHandle ZoneOwner => AssetLoadSessionCore.ZoneOwner;
-    public XAssetPool AssetPool => AssetLoadSessionCore.AssetPool;
-    public ScriptStringTable ScriptStrings => AssetLoadSessionCore.ScriptStrings;
-    IXZoneRuntimeMemory IDbZoneLoadRuntimeContext.Blocks => Blocks;
     public uint SelectedLanguageMask { get; set; }
     public DbHeader? Header { get; set; }
-    public string CurrentFastFileSourceName { get; set; } = "<current fastfile>";
     public ReadOnlyMemory<byte>? DecodedZoneBytes { get; set; }
-    public Action<XAssetLoadProgress>? AssetProgress { get; set; }
     internal bool CaptureZoneObject { get; set; } = true;
     internal ZoneObjectCaptureBridge? ZoneObjectCapture { get; private set; }
+    public string CurrentFastFileSourceName { get; set; } = "<current fastfile>";
+
+    public XAssetLoadSession AssetLoadSession => AssetLoadSessionCore;
+    public XAssetPool AssetPool => AssetLoadSessionCore.AssetPool;
+    public ScriptStringTable ScriptStrings => AssetLoadSessionCore.ScriptStrings;
+    public MaterialTechniqueStateCache MaterialTechniqueStateCache => MaterialTechniqueStateCacheCore;
+    public IGfxImageRuntimeRegistrationHooks? GfxImageRuntimeRegistrationHooks { get; }
+    public ManagedXAssetRuntimeLifecycle AssetRuntimeLifecycle { get; }
+    public Action<XAssetLoadProgress>? AssetProgress { get; set; }
+    public IReadOnlyDictionary<XBlockAddress, GfxImageAsset> GfxImagesByAddress => images;
+    public IReadOnlyDictionary<XBlockAddress, MaterialAsset> MaterialsByAddress => MaterialsByAddressCore;
+    public DbZoneHandle ZoneOwner => AssetLoadSessionCore.ZoneOwner;
+    IXZoneRuntimeMemory IDbZoneLoadRuntimeContext.Blocks => Blocks;
 
     public ScriptStringTableEntry InternZoneString(string text, ScriptStringUser user = ScriptStringUser.XZone) =>
         AssetLoadSessionCore.InternZoneString(text, user);

@@ -24,9 +24,9 @@ public record struct Vec3
 {
     [JsonIgnore, FieldOffset(0)] public InlineArray3<float> V;
 
-    public float X { readonly get => V[0]; set => V[0] = value; }
-    public float Y { readonly get => V[1]; set => V[1] = value; }
-    public float Z { readonly get => V[2]; set => V[2] = value; }
+    [field: FieldOffset(0)] public float X { readonly get; set; }
+    [field: FieldOffset(4)] public float Y { readonly get; set; }
+    [field: FieldOffset(8)] public float Z { readonly get; set; }
 
     public Vec3(float x, float y, float z) : this() => (X, Y, Z) = (x, y, z);
     public readonly bool Equals(Vec3 other) => (X, Y, Z).Equals((other.X, other.Y, other.Z));
@@ -38,10 +38,10 @@ public record struct Vec4
 {
     [JsonIgnore, FieldOffset(0)] public InlineArray4<float> V;
 
-    public float X { readonly get => V[0]; set => V[0] = value; }
-    public float Y { readonly get => V[1]; set => V[1] = value; }
-    public float Z { readonly get => V[2]; set => V[2] = value; }
-    public float W { readonly get => V[3]; set => V[3] = value; }
+    [field: FieldOffset(0)] public float X { readonly get; set; }
+    [field: FieldOffset(4)] public float Y { readonly get; set; }
+    [field: FieldOffset(8)] public float Z { readonly get; set; }
+    [field: FieldOffset(12)] public float W { readonly get; set; }
 
     [JsonIgnore] public float R { readonly get => V[0]; set => V[0] = value; }
     [JsonIgnore] public float G { readonly get => V[1]; set => V[1] = value; }

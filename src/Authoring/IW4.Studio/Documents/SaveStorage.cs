@@ -51,7 +51,12 @@ public sealed class TransactionalSaveFile : IDisposable
         Path = path;
     }
 
-    public void Dispose() => Interlocked.Exchange(ref lease, null)?.Dispose();
+    public void Dispose()
+    {
+        if (lease is not { } open) return;
+        open.Dispose();
+        lease = null;
+    }
 }
 
 public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem

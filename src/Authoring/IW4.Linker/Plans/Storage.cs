@@ -73,9 +73,9 @@ internal sealed class LinkStorageDefinition
     private byte[]? data;
     private IReadOnlyList<LinkOperation>? steps;
 
+    public BlockId Block { get; }
     public int ByteLength { get; }
     public int Alignment { get; }
-    public BlockId Block { get; }
     public Mode Kind { get; }
     public ReadOnlyMemory<byte> SourceTemplate => data is null && Kind == Mode.SourceBytes
         ? throw new InvalidOperationException("Link storage source bytes have not been frozen.") : data;
@@ -183,8 +183,8 @@ internal readonly record struct LinkStorageView
 
 internal sealed class LinkStorageRange
 {
-    public IReadOnlyList<LinkStorageView> Segments { get; }
     public int ByteLength { get; }
+    public IReadOnlyList<LinkStorageView> Segments { get; }
 
     public LinkStorageRange(IEnumerable<LinkStorageView> segments, int byteLength)
     {

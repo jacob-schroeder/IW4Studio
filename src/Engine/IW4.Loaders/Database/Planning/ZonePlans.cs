@@ -82,9 +82,9 @@ public sealed class DbZoneCatalog
 public sealed record DbZonePlanRequest(XZoneInfo ZoneInfo, string? FastFilePath,
     bool FileExists, bool MissingIsNonFatal, DbZonePlanPosition Position)
 {
-    public bool IsTarget => Position == DbZonePlanPosition.Target;
-    public bool IsFreeOnly => ZoneInfo.Name is null && ZoneInfo.FreeFlags != None;
     public bool IsLoad => ZoneInfo.Name != null && ZoneInfo.AllocFlags != None;
+    public bool IsFreeOnly => ZoneInfo.Name is null && ZoneInfo.FreeFlags != None;
+    public bool IsTarget => Position == DbZonePlanPosition.Target;
 }
 
 public sealed class DbZoneLoadPlan

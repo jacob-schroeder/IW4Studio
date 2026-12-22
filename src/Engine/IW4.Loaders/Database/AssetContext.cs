@@ -35,8 +35,8 @@ public partial class DbLoadExecutionContext
     }
 
     public DbStreamState Blocks { get; } = new();
-    public LoadDiagnostics Diagnostics { get; } = new();
     public XFilePointerReader PointerReader { get; }
+    public LoadDiagnostics Diagnostics { get; } = new();
     public ZoneScriptStringTable ZoneScriptStrings => AssetLoadSessionCore.ZoneScriptStrings;
     protected XAssetLoadSession AssetLoadSessionCore { get; }
     protected MaterialTechniqueStateCache MaterialTechniqueStateCacheCore { get; }
