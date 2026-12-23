@@ -40,7 +40,7 @@ internal static class SourceImageDumpDecoder
                 out string streamedReason) &&
             streamedMips.Count != 0)
         {
-            IReadOnlyList<GfxImagePayload> completeMips = IsVolume(image)
+            IReadOnlyList<GfxImagePayload> completeMips = GfxImagePixelLayout.IsVolume(image)
                 ? ExpandStreamedVolumeMipTails(image, streamedMips)
                 : streamedMips;
             ValidateCompleteStreamChain(image, completeMips);
@@ -78,11 +78,11 @@ internal static class SourceImageDumpDecoder
                 $"0x{expectedPayloadBytes:X}");
         }
 
-        if (IsCube(image))
+        if (GfxImagePixelLayout.IsCube(image))
             return DecodeInlineCube(image);
-        if (IsVolume(image))
+        if (GfxImagePixelLayout.IsVolume(image))
             return DecodeInlineLinearChain(image, isVolume: true);
-        if (IsTwoDimensional(image))
+        if (GfxImagePixelLayout.IsTwoDimensional(image))
             return DecodeInlineLinearChain(image, isVolume: false);
 
         throw UnsupportedShape(image);
@@ -280,9 +280,9 @@ internal static class SourceImageDumpDecoder
         GfxImageAsset image,
         IReadOnlyList<GfxImagePayload> streamedMips)
     {
-        bool isCube = IsCube(image);
-        bool isVolume = IsVolume(image);
-        bool isTwoDimensional = IsTwoDimensional(image);
+        bool isCube = GfxImagePixelLayout.IsCube(image);
+        bool isVolume = GfxImagePixelLayout.IsVolume(image);
+        bool isTwoDimensional = GfxImagePixelLayout.IsTwoDimensional(image);
         if (!isCube && !isVolume && !isTwoDimensional)
             throw UnsupportedShape(image);
 
@@ -451,23 +451,6 @@ internal static class SourceImageDumpDecoder
             Depth: 1,
             rgba);
     }
-
-    private static bool IsTwoDimensional(GfxImageAsset image) =>
-        image.MapType == MapType.TwoDimensional &&
-        image.DimensionCount == GfxImageDimension.TwoDimensional &&
-        !image.IsCubemap &&
-        image.Depth == 1;
-
-    private static bool IsCube(GfxImageAsset image) =>
-        image.MapType == MapType.Cube &&
-        image.DimensionCount == GfxImageDimension.TwoDimensional &&
-        image.IsCubemap &&
-        image.Depth == 1;
-
-    private static bool IsVolume(GfxImageAsset image) =>
-        image.MapType == MapType.ThreeDimensional &&
-        image.DimensionCount == GfxImageDimension.ThreeDimensional &&
-        !image.IsCubemap;
 
     private static NotSupportedException UnsupportedShape(
         GfxImageAsset image) => new(

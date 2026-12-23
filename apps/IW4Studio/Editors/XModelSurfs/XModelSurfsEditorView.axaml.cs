@@ -28,7 +28,7 @@ public sealed partial class XModelSurfsEditorView : UserControl
         AddFields(false, "Center", ["X", "Y", "Z"]);
         AddFields(true, "Size", ["Width", "Depth", "Height"]);
         DataContextChanged += (_, _) => BindEditor();
-        Panes.SizeChanged += (_, e) => ArrangePanes(e.NewSize.Width);
+        EditorPaneLayout.StackWhenNarrow(Panes, Inspector, 650, rowSpacing: 6);
         Viewport.SelectionRequested += index => _editor?.SelectSurface(index);
         Viewport.EditRequested += edit => _editor?.HandleViewportEdit(edit);
     }
@@ -47,17 +47,6 @@ public sealed partial class XModelSurfsEditorView : UserControl
         _editor.Changed += Refresh;
         Geometry.IsExpanded = _editor.Scene.Count == 0;
         Refresh();
-    }
-
-    private void ArrangePanes(double width)
-    {
-        bool stack = width < 650;
-        if (stack == (Grid.GetRow(Inspector) == 1)) return;
-        Panes.RowDefinitions = new RowDefinitions(stack ? "3*,2*" : "*");
-        Panes.ColumnDefinitions = new ColumnDefinitions(stack ? "*" : "*,256");
-        Panes.RowSpacing = stack ? 6 : 0;
-        Grid.SetRow(Inspector, stack ? 1 : 0);
-        Grid.SetColumn(Inspector, stack ? 0 : 1);
     }
 
     private void AddFields(bool size, string group, string[] labels)
@@ -107,9 +96,8 @@ public sealed partial class XModelSurfsEditorView : UserControl
         {
             ContextText.Text = vm.Context;
             Heading.Text = vm.Heading;
-            FileName.Text = vm.Name;
+            Footer.Update(vm.Name, vm.Status);
             Hint.Text = vm.Hint;
-            Status.Text = vm.Status;
             Counts.Text = vm.SurfaceInfo;
             UndoButton.IsEnabled = vm.CanUndo;
             RedoButton.IsEnabled = vm.CanRedo;

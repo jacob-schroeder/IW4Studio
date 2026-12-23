@@ -12,92 +12,53 @@
              mc:Ignorable="d"
              d:DesignWidth="360"
              d:DesignHeight="640">
+  <UserControl.Resources>
+    <DataTemplate x:Key="StreamDetailsHeader" x:DataType="x:String">
+      <Grid ColumnDefinitions="*,Auto"
+            VerticalAlignment="Center">
+        <TextBlock Text="{Binding}"
+                   VerticalAlignment="Center"
+                   FontSize="9"
+                   FontWeight="Bold"
+                   LetterSpacing="0.8"
+                   Foreground="{DynamicResource StudioTextSubtleBrush}" />
+        <Border Grid.Column="1"
+                Padding="7,3"
+                CornerRadius="4"
+                Background="{DynamicResource StudioInfoSurfaceBrush}"
+                BorderBrush="{DynamicResource StudioInfoBorderBrush}"
+                BorderThickness="1">
+          <TextBlock Text="READ ONLY"
+                     FontSize="8"
+                     FontWeight="Bold"
+                     Foreground="{DynamicResource StudioInfoBrush}" />
+        </Border>
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
   <UserControl.DataTemplates>
-    <DataTemplate DataType="{x:Type inspector:InspectorTextPropertyRowViewModel}"
-                  x:DataType="inspector:InspectorTextPropertyRowViewModel">
+    <DataTemplate DataType="{x:Type inspector:IInspectorSingleInputRow}"
+                  x:DataType="inspector:IInspectorSingleInputRow">
       <StackPanel Margin="0,0,0,10"
                   Spacing="4"
                   ToolTip.Tip="{Binding Description}">
-        <StackPanel Orientation="Horizontal"
-                    Spacing="4">
-          <TextBlock Text="{Binding Label}"
-                     Classes="propertyLabel" />
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <TextBlock Text="{Binding Label}" Classes="propertyLabel" />
           <avalonia:MaterialIcon Kind="InformationOutline"
-                                 Width="12"
-                                 Height="12"
+                                 Width="12" Height="12"
                                  IsVisible="{Binding HasInfoIcon}"
                                  Foreground="{DynamicResource StudioTextMutedBrush}"
                                  ToolTip.Tip="{Binding Description}" />
         </StackPanel>
-        <TextBox MinHeight="29"
-                 Padding="8,4"
-                 Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                 IsReadOnly="{Binding IsReadOnly}"
-                 IsEnabled="{Binding !IsInteractionBlocked}"
-                 LostFocus="StagedInput_LostFocus"
-                 KeyDown="StagedInput_KeyDown" />
-        <TextBlock Text="{Binding ValidationMessage}"
-                   IsVisible="{Binding HasValidationError}"
-                   FontSize="9"
-                   TextWrapping="Wrap"
-                   Foreground="{DynamicResource StudioErrorBrush}" />
-      </StackPanel>
-    </DataTemplate>
-
-    <DataTemplate DataType="{x:Type inspector:InspectorIntegerPropertyRowViewModel}"
-                  x:DataType="inspector:InspectorIntegerPropertyRowViewModel">
-      <StackPanel Margin="0,0,0,10"
-                  Spacing="4"
-                  ToolTip.Tip="{Binding Description}">
-        <TextBlock Text="{Binding Label}"
-                   Classes="propertyLabel" />
-        <TextBox MinHeight="29"
-                 Padding="8,4"
-                 Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                 IsReadOnly="{Binding IsReadOnly}"
-                 IsEnabled="{Binding !IsInteractionBlocked}"
-                 LostFocus="StagedInput_LostFocus"
-                 KeyDown="StagedInput_KeyDown" />
-        <TextBlock Text="{Binding ValidationMessage}"
-                   IsVisible="{Binding HasValidationError}"
-                   FontSize="9"
-                   TextWrapping="Wrap"
-                   Foreground="{DynamicResource StudioErrorBrush}" />
-      </StackPanel>
-    </DataTemplate>
-
-    <DataTemplate DataType="{x:Type inspector:InspectorUnsignedIntegerPropertyRowViewModel}"
-                  x:DataType="inspector:InspectorUnsignedIntegerPropertyRowViewModel">
-      <StackPanel Margin="0,0,0,10" Spacing="4" ToolTip.Tip="{Binding Description}">
-        <TextBlock Text="{Binding Label}" Classes="propertyLabel" />
         <TextBox MinHeight="29" Padding="8,4"
                  Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                 IsReadOnly="{Binding IsReadOnly}" IsEnabled="{Binding !IsInteractionBlocked}"
-                 LostFocus="StagedInput_LostFocus" KeyDown="StagedInput_KeyDown" />
-        <TextBlock Text="{Binding ValidationMessage}"
-                   IsVisible="{Binding HasValidationError}" FontSize="9" TextWrapping="Wrap"
-                   Foreground="{DynamicResource StudioErrorBrush}" />
-      </StackPanel>
-    </DataTemplate>
-
-    <DataTemplate DataType="{x:Type inspector:InspectorFloatPropertyRowViewModel}"
-                  x:DataType="inspector:InspectorFloatPropertyRowViewModel">
-      <StackPanel Margin="0,0,0,10"
-                  Spacing="4"
-                  ToolTip.Tip="{Binding Description}">
-        <TextBlock Text="{Binding Label}"
-                   Classes="propertyLabel" />
-        <TextBox MinHeight="29"
-                 Padding="8,4"
-                 Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                  IsReadOnly="{Binding IsReadOnly}"
                  IsEnabled="{Binding !IsInteractionBlocked}"
                  LostFocus="StagedInput_LostFocus"
                  KeyDown="StagedInput_KeyDown" />
         <TextBlock Text="{Binding ValidationMessage}"
                    IsVisible="{Binding HasValidationError}"
-                   FontSize="9"
-                   TextWrapping="Wrap"
+                   FontSize="9" TextWrapping="Wrap"
                    Foreground="{DynamicResource StudioErrorBrush}" />
       </StackPanel>
     </DataTemplate>
@@ -572,26 +533,9 @@
 
         <StackPanel IsVisible="{Binding HasStreamedImageDetails}"
                     Spacing="10">
-          <Grid ColumnDefinitions="*,Auto"
-                VerticalAlignment="Center">
-            <TextBlock Text="STREAM DETAILS"
-                       VerticalAlignment="Center"
-                       FontSize="9"
-                       FontWeight="Bold"
-                       LetterSpacing="0.8"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <Border Grid.Column="1"
-                    Padding="7,3"
-                    CornerRadius="4"
-                    Background="{DynamicResource StudioInfoSurfaceBrush}"
-                    BorderBrush="{DynamicResource StudioInfoBorderBrush}"
-                    BorderThickness="1">
-              <TextBlock Text="READ ONLY"
-                         FontSize="8"
-                         FontWeight="Bold"
-                         Foreground="{DynamicResource StudioInfoBrush}" />
-            </Border>
-          </Grid>
+          <ContentControl Content="STREAM DETAILS"
+                          HorizontalContentAlignment="Stretch"
+                          ContentTemplate="{StaticResource StreamDetailsHeader}" />
 
           <Border Padding="12"
                   CornerRadius="7"
@@ -697,26 +641,9 @@
 
         <StackPanel IsVisible="{Binding HasStreamedSoundDetails}"
                     Spacing="10">
-          <Grid ColumnDefinitions="*,Auto"
-                VerticalAlignment="Center">
-            <TextBlock Text="PACKED STREAM DETAILS"
-                       VerticalAlignment="Center"
-                       FontSize="9"
-                       FontWeight="Bold"
-                       LetterSpacing="0.8"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <Border Grid.Column="1"
-                    Padding="7,3"
-                    CornerRadius="4"
-                    Background="{DynamicResource StudioInfoSurfaceBrush}"
-                    BorderBrush="{DynamicResource StudioInfoBorderBrush}"
-                    BorderThickness="1">
-              <TextBlock Text="READ ONLY"
-                         FontSize="8"
-                         FontWeight="Bold"
-                         Foreground="{DynamicResource StudioInfoBrush}" />
-            </Border>
-          </Grid>
+          <ContentControl Content="PACKED STREAM DETAILS"
+                          HorizontalContentAlignment="Stretch"
+                          ContentTemplate="{StaticResource StreamDetailsHeader}" />
 
           <Border Padding="12"
                   CornerRadius="7"

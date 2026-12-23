@@ -1,5 +1,4 @@
 using IW4.Game.Assets.Menu;
-using IW4.Linker.Contracts;
 
 namespace IW4.Studio.Documents.MenuEditing;
 
@@ -26,29 +25,17 @@ public sealed partial class MenuEditingCoordinator
     public bool CanRevertMenuFile(TargetZoneRowIdentity rowIdentity)
     {
         ThrowIfDisposed();
-        MenuFileRow row = RequireMenuFile(rowIdentity);
-        MenuFileAsset candidate = (MenuFileAsset)_session.CaptureSavedDefinition(
-            rowIdentity);
-        MenuFileDocumentIdentity candidateIdentity =
-            MenuFileDocumentIdentity.Create(candidate);
-        return FindMenuFileRevertConflict(
-            rowIdentity,
-            candidate,
-            candidateIdentity) is null;
+        RequireMenuFile(rowIdentity);
+        var candidate = (MenuFileAsset)_session.CaptureSavedDefinition(rowIdentity);
+        return FindMenuFileRevertConflict(rowIdentity, candidate) is null;
     }
 
     public MenuFileRevertResult RevertMenuFile(TargetZoneRowIdentity rowIdentity)
     {
         ThrowIfDisposed();
         MenuFileRow row = RequireMenuFile(rowIdentity);
-        MenuFileAsset candidate = (MenuFileAsset)_session.CaptureSavedDefinition(
-            rowIdentity);
-        MenuFileDocumentIdentity candidateIdentity =
-            MenuFileDocumentIdentity.Create(candidate);
-        if (FindMenuFileRevertConflict(
-                rowIdentity,
-                candidate,
-                candidateIdentity) is { } conflict)
+        var candidate = (MenuFileAsset)_session.CaptureSavedDefinition(rowIdentity);
+        if (FindMenuFileRevertConflict(rowIdentity, candidate) is { } conflict)
         {
             throw new InvalidOperationException(
                 $"MenuFile row {rowIdentity.SerializedIndex} cannot be reverted " +
@@ -57,38 +44,17 @@ public sealed partial class MenuEditingCoordinator
                 $"{conflict.RowIdentity.SerializedIndex}.");
         }
 
-        AssetKey[] affectedMenuKeys = MaterializedMenus(row.Current, row.Identity)
-            .Concat(MaterializedMenus(candidate, candidateIdentity))
-            .Select(AssetKey.FromDefinition)
-            .Distinct()
-            .ToArray();
-        IReadOnlyDictionary<AssetKey, MenuDefAsset> currentProviders =
-            CurrentFirstMaterializedMenus(
-                rowIdentity,
-                candidate,
-                candidateIdentity,
-                affectedMenuKeys);
-        AssetKey[] withdrawnProviderKeys = affectedMenuKeys
-            .Where(key => !currentProviders.ContainsKey(key))
-            .ToArray();
-        if (!_session.PublishAppliedDefinitions(
-                [(rowIdentity, candidate,
-                    currentProviders.Values
-                        .Cast<IW4.Game.Assets.BaseAsset>()
-                        .ToArray())],
-                withdrawnProviderKeys))
+        MenuFileDocumentIdentity candidateIdentity = MenuFileDocumentIdentity.Create(candidate);
+        if (!PublishMenuFileRowChange(rowIdentity, row, candidate, candidateIdentity))
         {
             MenuFileEditorSnapshot current = MenuAssetProjector.Project(
                 row.Current,
                 row.Identity);
             return new MenuFileRevertResult(false, current);
         }
-        row.Current = candidate;
-        row.Identity = candidateIdentity;
-        AdvanceAuthorityRevision();
         MenuFileEditorSnapshot snapshot = MenuAssetProjector.Project(
             candidate,
-            row.Identity);
+            candidateIdentity);
         RaiseChanged(
             MenuEditingCoordinatorChangeKind.MenuFileReverted,
             rowIdentity,
@@ -141,46 +107,22 @@ public sealed partial class MenuEditingCoordinator
         }
     }
 
-    private MenuFileRevertConflict? FindMenuFileRevertConflict(
-        TargetZoneRowIdentity rowIdentity,
-        MenuFileAsset candidate,
-        MenuFileDocumentIdentity identity)
+    private (string Name, TargetZoneRowIdentity RowIdentity)? FindMenuFileRevertConflict(
+        TargetZoneRowIdentity rowIdentity, MenuFileAsset candidate)
     {
-        if (candidate.Menus.Count != identity.Registrations.Count)
+        foreach (MenuDefReference registration in candidate.Menus)
         {
-            throw new InvalidDataException(
-                "MenuFile registrations do not match their detached Menu rows.");
-        }
-
-        for (int index = 0; index < identity.Registrations.Count; index++)
-        {
-            if (!identity.Registrations[index].MaterializesDefinition)
+            if (!registration.Pointer.ConsumesSource)
                 continue;
-            MenuDefAsset savedMenu = candidate.Menus[index].CanonicalMenu ??
+            MenuDefAsset savedMenu = registration.CanonicalMenu ??
                 throw new InvalidDataException(
                     "A materialized saved MenuFile registration has no canonical definition.");
-
             string name = savedMenu.Window.Name ??
-                throw new InvalidDataException(
-                    "A saved inline Menu has no name.");
-            Occurrence[] externalDefinitions = Occurrences(Normalize(name))
-                .Where(occurrence => occurrence.RowIdentity != rowIdentity &&
-                    occurrence.Menu is not null)
-                .ToArray();
-            if (externalDefinitions.Any(occurrence =>
-                    !MenuAssetProjector.SemanticallyEquals(
-                        savedMenu,
-                        occurrence.Menu!)))
-            {
-                return new MenuFileRevertConflict(name,
-                    externalDefinitions[0].RowIdentity);
-            }
+                throw new InvalidDataException("A saved inline Menu has no name.");
+            if (FindExternalConflict(name, savedMenu, rowIdentity) is { } conflict)
+                return (name, conflict.RowIdentity);
         }
 
         return null;
     }
-
-    private sealed record MenuFileRevertConflict(
-        string Name,
-        TargetZoneRowIdentity RowIdentity);
 }

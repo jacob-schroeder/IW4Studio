@@ -64,11 +64,11 @@ internal static partial class MenuInspectorProjection
 
         MenuItemValue value = item.Value;
         Action<Func<MenuItemValue, MenuItemValue>>? update = designer.IsEditable
-            ? change => designer.UpdateItem(item.Id, change)
+            ? change => designer.UpdateItem(item.Id, change, rebuildPayload: false)
             : null;
         Action<Func<MenuItemValue, MenuItemValue>>? updatePayload =
             designer.IsEditable
-                ? change => designer.UpdateItemPayload(item.Id, change)
+                ? change => designer.UpdateItem(item.Id, change, rebuildPayload: true)
                 : null;
         Action<Func<MenuWindowValue, MenuWindowValue>>? updateWindow = designer.IsEditable
             ? change => designer.UpdateItemWindow(item.Id, change)

@@ -709,22 +709,10 @@ public sealed partial class MetalMapRenderer : IMapRenderer
 
         AppendCpuAndGpuTiming(text, telemetry);
 
-        text.Append("DRAW ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.DrawCalls));
-        text.Append("  LOGICAL ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.LogicalDrawCommands));
-        text.Append("  TRI ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.Triangles));
-        text.Append("  PASS ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.Passes));
+        AppendCounter(text, telemetry, "DRAW ", MapRenderFrameCounter.DrawCalls);
+        AppendCounter(text, telemetry, "  LOGICAL ", MapRenderFrameCounter.LogicalDrawCommands);
+        AppendCounter(text, telemetry, "  TRI ", MapRenderFrameCounter.Triangles);
+        AppendCounter(text, telemetry, "  PASS ", MapRenderFrameCounter.Passes);
         text.AppendLine();
 
         text.Append("NORMAL SNAP ");
@@ -747,36 +735,15 @@ public sealed partial class MetalMapRenderer : IMapRenderer
                 Counter(
                     telemetry,
                     MapRenderFrameCounter.NormalCameraAuthorizedReceiverPasses)));
-        text.Append("  BLOCK ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.NormalCameraBlockedPasses));
+        AppendCounter(text, telemetry, "  BLOCK ", MapRenderFrameCounter.NormalCameraBlockedPasses);
         text.AppendLine();
 
-        text.Append("METAL PROG ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.ProgramChanges));
-        text.Append("  BUF ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.BufferChanges));
-        text.Append("  TEX ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.TextureChanges));
-        text.Append("  SAMP ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.SamplerChanges));
-        text.Append("  STATE ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.RenderStateChanges));
-        text.Append("  UNIFORM ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.UniformUpdates));
+        AppendCounter(text, telemetry, "METAL PROG ", MapRenderFrameCounter.ProgramChanges);
+        AppendCounter(text, telemetry, "  BUF ", MapRenderFrameCounter.BufferChanges);
+        AppendCounter(text, telemetry, "  TEX ", MapRenderFrameCounter.TextureChanges);
+        AppendCounter(text, telemetry, "  SAMP ", MapRenderFrameCounter.SamplerChanges);
+        AppendCounter(text, telemetry, "  STATE ", MapRenderFrameCounter.RenderStateChanges);
+        AppendCounter(text, telemetry, "  UNIFORM ", MapRenderFrameCounter.UniformUpdates);
         text.AppendLine();
 
         AppendResourceTelemetry(text, telemetry);

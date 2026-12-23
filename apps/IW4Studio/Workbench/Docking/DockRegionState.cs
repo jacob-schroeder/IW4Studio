@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia.Controls;
 using IW4.Studio.Desktop.ViewModels;
 
 namespace IW4.Studio.Desktop.Workbench.Docking;
@@ -9,8 +10,7 @@ namespace IW4.Studio.Desktop.Workbench.Docking;
 public sealed class DockRegionState : ObservableObject
 {
     private readonly ObservableCollection<DockToolState> _tools;
-    private DockToolState? _activeTool;
-    private double _size;
+    private double _openSize;
 
     internal DockRegionState(
         DockRegion region,
@@ -19,7 +19,7 @@ public sealed class DockRegionState : ObservableObject
     {
         Region = region;
         SizeLimits = sizeLimits ?? throw new ArgumentNullException(nameof(sizeLimits));
-        _size = sizeLimits.Initial;
+        _openSize = sizeLimits.Initial;
         _tools = new ObservableCollection<DockToolState>(
             tools ?? throw new ArgumentNullException(nameof(tools)));
         Tools = new ReadOnlyObservableCollection<DockToolState>(_tools);
@@ -31,13 +31,11 @@ public sealed class DockRegionState : ObservableObject
 
     public ReadOnlyObservableCollection<DockToolState> Tools { get; }
 
-    public DockToolState? ActiveTool
-    {
-        get => _activeTool;
-        private set => SetProperty(ref _activeTool, value);
-    }
+    internal DockToolState? ActiveTool { get; private set; }
 
     public string? ActiveToolId => ActiveTool?.Id;
+
+    public string ActiveToolTitle => ActiveTool?.Title ?? string.Empty;
 
     public bool IsOpen => ActiveTool is not null;
 
@@ -46,10 +44,14 @@ public sealed class DockRegionState : ObservableObject
     /// <summary>
     /// The last requested open size. Collapsing a region does not discard it.
     /// </summary>
-    public double Size
+    public GridLength LayoutSize
     {
-        get => _size;
-        private set => SetProperty(ref _size, value);
+        get => new(IsOpen ? _openSize : 0);
+        set
+        {
+            if (IsOpen && value.IsAbsolute)
+                SetProperty(ref _openSize, SizeLimits.Clamp(value.Value));
+        }
     }
 
     internal void SetActiveTool(DockToolState? tool)
@@ -60,18 +62,18 @@ public sealed class DockRegionState : ObservableObject
         if (ReferenceEquals(ActiveTool, tool))
             return;
 
+        bool wasOpen = IsOpen;
         ActiveTool?.SetActive(false);
         ActiveTool = tool;
         ActiveTool?.SetActive(true);
         OnPropertyChanged(nameof(ActiveToolId));
+        OnPropertyChanged(nameof(ActiveToolTitle));
+        if (wasOpen == IsOpen)
+            return;
+
         OnPropertyChanged(nameof(IsOpen));
         OnPropertyChanged(nameof(MinimumLayoutSize));
-    }
-
-    internal double Resize(double requestedSize)
-    {
-        Size = SizeLimits.Clamp(requestedSize);
-        return Size;
+        OnPropertyChanged(nameof(LayoutSize));
     }
 
     internal void Move(int oldIndex, int newIndex)

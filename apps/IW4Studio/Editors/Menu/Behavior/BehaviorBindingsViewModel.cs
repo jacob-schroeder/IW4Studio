@@ -33,7 +33,7 @@ public sealed class BehaviorBindingsViewModel : ObservableObject
             AddDraft(new BehaviorFloatBindingDraftViewModel(
                 binding, _expressionSupport, OnFloatBindingChanged));
         AddFloatBindingCommand = new ViewModelCommand(AddFloatBinding);
-        RefreshOrdering();
+        BehaviorOrderedRowViewModel.RefreshOrdering(FloatBindings);
         RefreshDuplicateTargets();
     }
 
@@ -85,38 +85,12 @@ public sealed class BehaviorBindingsViewModel : ObservableObject
     {
         AddDraft(new BehaviorFloatBindingDraftViewModel(
             _expressionSupport, OnFloatBindingChanged));
-        RefreshOrdering();
-        RefreshDuplicateTargets();
-        NotifyChanged();
+        BehaviorOrderedRowViewModel.RefreshOrdering(FloatBindings);
+        OnFloatBindingChanged();
     }
 
-    private void AddDraft(BehaviorFloatBindingDraftViewModel binding)
-    {
-        binding.AttachOwner(this);
-        FloatBindings.Add(binding);
-    }
-
-    internal void Remove(BehaviorFloatBindingDraftViewModel binding)
-    {
-        if (!FloatBindings.Remove(binding))
-            return;
-
-        RefreshOrdering();
-        RefreshDuplicateTargets();
-        NotifyChanged();
-    }
-
-    internal void Move(BehaviorFloatBindingDraftViewModel binding, int offset)
-    {
-        int oldIndex = FloatBindings.IndexOf(binding);
-        int newIndex = oldIndex + offset;
-        if (oldIndex < 0 || newIndex < 0 || newIndex >= FloatBindings.Count)
-            return;
-
-        FloatBindings.Move(oldIndex, newIndex);
-        RefreshOrdering();
-        NotifyChanged();
-    }
+    private void AddDraft(BehaviorFloatBindingDraftViewModel binding) =>
+        BehaviorOrderedRowViewModel.Insert(FloatBindings, binding, NotifyChanged, OnFloatBindingChanged);
 
     private void NotifyChanged()
     {
@@ -142,18 +116,11 @@ public sealed class BehaviorBindingsViewModel : ObservableObject
             binding.IsDuplicateTarget = duplicateTargets.Contains(binding.Target);
     }
 
-    private void RefreshOrdering()
-    {
-        foreach (BehaviorFloatBindingDraftViewModel binding in FloatBindings)
-            binding.RefreshOrdering();
-    }
-
     private static string Plural(int count) => count == 1 ? string.Empty : "s";
 }
 
 public sealed class BehaviorFixedBindingViewModel : ObservableObject
 {
-    private readonly Action _changed;
     private readonly MenuBehaviorExpressionSite _site;
 
     internal BehaviorFixedBindingViewModel(
@@ -167,12 +134,7 @@ public sealed class BehaviorFixedBindingViewModel : ObservableObject
         Title = title;
         ExpectedType = expectedType;
         _site = new(site);
-        _changed = changed ?? throw new ArgumentNullException(nameof(changed));
-        Expression = new BehaviorExpressionDraftViewModel(
-            source, expressionSupport, NotifyChanged);
-        BeginReplacementCommand = new ViewModelCommand(Expression.BeginReplacement);
-        ClearExpressionCommand = new ViewModelCommand(
-            Expression.Clear, () => Expression.HasExpression);
+        Expression = new BehaviorExpressionDraftViewModel(source, expressionSupport, changed);
     }
 
     public string Title { get; }
@@ -183,23 +145,13 @@ public sealed class BehaviorFixedBindingViewModel : ObservableObject
 
     public BehaviorExpressionDraftViewModel Expression { get; }
 
-    public ViewModelCommand BeginReplacementCommand { get; }
-
-    public ViewModelCommand ClearExpressionCommand { get; }
-
     internal MenuBehaviorExpressionBinding ToBinding() => Expression.ToBinding();
 
     internal IReadOnlyList<string> Validate() => Expression.Validate(
         Title, required: false, _site);
-
-    private void NotifyChanged()
-    {
-        ClearExpressionCommand.RaiseCanExecuteChanged();
-        _changed();
-    }
 }
 
-public sealed class BehaviorFloatBindingDraftViewModel : ObservableObject
+public sealed class BehaviorFloatBindingDraftViewModel : BehaviorOrderedRowViewModel
 {
     private static readonly IReadOnlyList<BehaviorFloatTargetOption>
         AvailableTargets = Array.AsReadOnly(
@@ -209,12 +161,9 @@ public sealed class BehaviorFloatBindingDraftViewModel : ObservableObject
                 .ToArray());
     private readonly MenuBehaviorFloatExpressionBinding? _source;
     private readonly Action _changed;
-    private BehaviorBindingsViewModel? _owner;
     private readonly BehaviorFloatTargetOption _unknownTargetOption;
     private readonly bool _isImportedUnknownTarget;
     private ItemFloatExpressionTarget _target;
-    private bool _canMoveUp;
-    private bool _canMoveDown;
 
     internal BehaviorFloatBindingDraftViewModel(
         BehaviorExpressionSupportDraftViewModel expressionSupport,
@@ -229,11 +178,6 @@ public sealed class BehaviorFloatBindingDraftViewModel : ObservableObject
             FormatTarget(_target));
         Expression = new BehaviorExpressionDraftViewModel(
             MenuBehaviorExpressionBinding.Empty, expressionSupport, _changed);
-        MoveUpCommand = new ViewModelCommand(
-            () => _owner?.Move(this, -1), () => CanMoveUp);
-        MoveDownCommand = new ViewModelCommand(
-            () => _owner?.Move(this, 1), () => CanMoveDown);
-        RemoveCommand = new ViewModelCommand(() => _owner?.Remove(this));
     }
 
     internal BehaviorFloatBindingDraftViewModel(
@@ -253,11 +197,6 @@ public sealed class BehaviorFloatBindingDraftViewModel : ObservableObject
             : AvailableTargets;
         Expression = new BehaviorExpressionDraftViewModel(
             source.Expression, expressionSupport, _changed);
-        MoveUpCommand = new ViewModelCommand(
-            () => _owner?.Move(this, -1), () => CanMoveUp);
-        MoveDownCommand = new ViewModelCommand(
-            () => _owner?.Move(this, 1), () => CanMoveDown);
-        RemoveCommand = new ViewModelCommand(() => _owner?.Remove(this));
     }
 
     public IReadOnlyList<BehaviorFloatTargetOption> Targets { get; }
@@ -324,32 +263,6 @@ public sealed class BehaviorFloatBindingDraftViewModel : ObservableObject
         ? "Each float target can have only one binding."
         : string.Empty;
 
-    public bool CanMoveUp
-    {
-        get => _canMoveUp;
-        private set
-        {
-            if (SetProperty(ref _canMoveUp, value))
-                MoveUpCommand.RaiseCanExecuteChanged();
-        }
-    }
-
-    public bool CanMoveDown
-    {
-        get => _canMoveDown;
-        private set
-        {
-            if (SetProperty(ref _canMoveDown, value))
-                MoveDownCommand.RaiseCanExecuteChanged();
-        }
-    }
-
-    public ViewModelCommand MoveUpCommand { get; }
-
-    public ViewModelCommand MoveDownCommand { get; }
-
-    public ViewModelCommand RemoveCommand { get; }
-
     internal MenuBehaviorFloatExpressionBinding ToDomain() =>
         _source is { } source
             ? source with
@@ -368,17 +281,6 @@ public sealed class BehaviorFloatBindingDraftViewModel : ObservableObject
             $"Float binding {row} ({Target})", required: true,
             MenuBehaviorExpressionSite.Float(Target)));
         return messages;
-    }
-
-    internal void AttachOwner(BehaviorBindingsViewModel owner) =>
-        _owner = owner ?? throw new ArgumentNullException(nameof(owner));
-
-    internal void RefreshOrdering()
-    {
-        int index = _owner?.FloatBindings.IndexOf(this) ?? -1;
-        CanMoveUp = index > 0;
-        CanMoveDown = _owner is not null && index >= 0 &&
-            index < _owner.FloatBindings.Count - 1;
     }
 
     private static string FormatTarget(ItemFloatExpressionTarget target) => target switch

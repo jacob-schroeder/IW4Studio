@@ -201,6 +201,17 @@ internal sealed class MenuDebugDispatchTraceBuilder
             previousValue,
             value));
 
+    internal bool RejectCommand(string path, string command, string message)
+    {
+        AddDiagnostic(
+            path,
+            MenuDebugDiagnosticKind.Blocker,
+            MenuEvaluationStatus.Error,
+            "runtime-command-invalid",
+            $"{command}: {message}");
+        return false;
+    }
+
     public void AddDiagnostic(
         string path,
         MenuDebugDiagnosticKind kind,

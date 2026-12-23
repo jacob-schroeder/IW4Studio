@@ -184,7 +184,7 @@ public sealed partial class ImageExchange
                 "format that cannot be represented by an RGBA8 image writer.");
         }
 
-        ImageShape shape = GetImageShape(
+        ImageFileShape shape = GetImageShape(
             asset,
             asset.Name ?? "<unnamed>");
         ImageSourceMipLevel[] levels = ValidateMipLevels(
@@ -221,12 +221,12 @@ public sealed partial class ImageExchange
     private static void WriteDds(
         Stream stream,
         IReadOnlyList<ImageSourceMipLevel> mipLevels,
-        ImageShape shape)
+        ImageFileShape shape)
     {
         ImageSourceMipLevel topLevel = mipLevels[0];
         bool hasMipMaps = mipLevels.Count > 1;
-        bool isCube = shape == ImageShape.Cube;
-        bool isVolume = shape == ImageShape.Volume;
+        bool isCube = shape == ImageFileShape.Cube;
+        bool isVolume = shape == ImageFileShape.Volume;
         uint headerFlags = HeaderFlags;
         uint caps = TextureCaps;
         uint caps2 = 0;
@@ -284,16 +284,16 @@ public sealed partial class ImageExchange
     private static void WriteIwi8(
         Stream stream,
         IReadOnlyList<ImageSourceMipLevel> mipLevels,
-        ImageShape shape,
+        ImageFileShape shape,
         bool usesSrgbReads)
     {
         ImageSourceMipLevel topLevel = mipLevels[0];
         if (mipLevels.Count > 1)
         {
-            int requiredMipCount = ComputeFullMipCount(
+            int requiredMipCount = GfxImagePixelLayout.ComputeFullMipCount(
                 topLevel.Width,
                 topLevel.Height,
-                shape == ImageShape.Volume ? topLevel.Depth : 1);
+                shape == ImageFileShape.Volume ? topLevel.Depth : 1);
             if (mipLevels.Count != requiredMipCount)
             {
                 throw new InvalidDataException(
@@ -309,8 +309,8 @@ public sealed partial class ImageExchange
             flags |= Iwi8GammaSrgb;
         flags |= shape switch
         {
-            ImageShape.Cube => Iwi8MapTypeCube,
-            ImageShape.Volume => Iwi8MapType3D,
+            ImageFileShape.Cube => Iwi8MapTypeCube,
+            ImageFileShape.Volume => Iwi8MapType3D,
             _ => 0u
         };
 
@@ -368,7 +368,7 @@ public sealed partial class ImageExchange
     private static ImageSourceMipLevel[] ValidateMipLevels(
         string assetName,
         IReadOnlyList<ImageSourceMipLevel> mipLevels,
-        ImageShape shape)
+        ImageFileShape shape)
     {
         ImageSourceMipLevel[] levels = mipLevels.ToArray();
         if (levels.Length == 0)
@@ -393,24 +393,24 @@ public sealed partial class ImageExchange
             throw new InvalidDataException(
                 $"Image '{assetName}' dimensions exceed the IW4 IWI8 limit.");
         }
-        if (shape == ImageShape.Cube &&
+        if (shape == ImageFileShape.Cube &&
             topLevel.Width != topLevel.Height)
         {
             throw new InvalidDataException(
                 $"Cubemap image '{assetName}' has non-square decoded dimensions " +
                 $"{topLevel.Width}x{topLevel.Height}.");
         }
-        if (shape != ImageShape.Volume && topLevel.Depth != 1)
+        if (shape != ImageFileShape.Volume && topLevel.Depth != 1)
         {
             throw new InvalidDataException(
                 $"Image '{assetName}' has invalid decoded depth {topLevel.Depth} " +
                 $"for its {shape} shape.");
         }
 
-        int maximumMipCount = ComputeFullMipCount(
+        int maximumMipCount = GfxImagePixelLayout.ComputeFullMipCount(
             topLevel.Width,
             topLevel.Height,
-            shape == ImageShape.Volume ? topLevel.Depth : 1);
+            shape == ImageFileShape.Volume ? topLevel.Depth : 1);
         if (levels.Length > maximumMipCount)
         {
             throw new InvalidDataException(
@@ -421,7 +421,7 @@ public sealed partial class ImageExchange
         int expectedWidth = topLevel.Width;
         int expectedHeight = topLevel.Height;
         int expectedDepth = topLevel.Depth;
-        int faceCount = shape == ImageShape.Cube ? 6 : 1;
+        int faceCount = shape == ImageFileShape.Cube ? 6 : 1;
         for (int levelIndex = 0; levelIndex < levels.Length; levelIndex++)
         {
             ImageSourceMipLevel level = levels[levelIndex];
@@ -459,64 +459,27 @@ public sealed partial class ImageExchange
 
             expectedWidth = Math.Max(1, expectedWidth / 2);
             expectedHeight = Math.Max(1, expectedHeight / 2);
-            if (shape == ImageShape.Volume)
+            if (shape == ImageFileShape.Volume)
                 expectedDepth = Math.Max(1, expectedDepth / 2);
         }
 
         return levels;
     }
 
-    private static int ComputeFullMipCount(
-        int width,
-        int height,
-        int depth)
-    {
-        int count = 1;
-        while (width > 1 || height > 1 || depth > 1)
-        {
-            width = Math.Max(1, width / 2);
-            height = Math.Max(1, height / 2);
-            depth = Math.Max(1, depth / 2);
-            count++;
-        }
-        return count;
-    }
-
-    private static ImageShape GetImageShape(
+    private static ImageFileShape GetImageShape(
         GfxImageAsset asset,
         string assetName)
     {
-        if (asset.MapType == MapType.TwoDimensional &&
-            asset.DimensionCount == GfxImageDimension.TwoDimensional &&
-            !asset.IsCubemap &&
-            asset.Depth == 1)
-        {
-            return ImageShape.TwoDimensional;
-        }
-        if (asset.MapType == MapType.Cube &&
-            asset.DimensionCount == GfxImageDimension.TwoDimensional &&
-            asset.IsCubemap &&
-            asset.Depth == 1)
-        {
-            return ImageShape.Cube;
-        }
-        if (asset.MapType == MapType.ThreeDimensional &&
-            asset.DimensionCount == GfxImageDimension.ThreeDimensional &&
-            !asset.IsCubemap)
-        {
-            return ImageShape.Volume;
-        }
+        if (GfxImagePixelLayout.IsTwoDimensional(asset))
+            return ImageFileShape.TwoDimensional;
+        if (GfxImagePixelLayout.IsCube(asset))
+            return ImageFileShape.Cube;
+        if (GfxImagePixelLayout.IsVolume(asset))
+            return ImageFileShape.Volume;
 
         throw new NotSupportedException(
             $"Image '{assetName}' has unsupported map shape " +
             $"{asset.MapType}/{asset.DimensionCount} " +
             $"(cubemap={asset.IsCubemap}, depth={asset.Depth}).");
-    }
-
-    private enum ImageShape
-    {
-        TwoDimensional,
-        Cube,
-        Volume
     }
 }

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using IW4.Game.Assets.Image;
 
 namespace IW4.Formats.SourceFormat.Image;
 
@@ -449,7 +450,7 @@ internal static partial class ImageFileReader
         PixelEncoding encoding = IwiPixelEncoding(storedFormat, version);
         int mipCount = (flags & Iwi8NoMipMaps) != 0
             ? 1
-            : ComputeFullMipCount(
+            : GfxImagePixelLayout.ComputeFullMipCount(
                 width,
                 height,
                 shape == ImageFileShape.Volume ? depth : 1);
@@ -754,7 +755,7 @@ internal static partial class ImageFileReader
         ImageFileShape shape)
     {
         int mipDepth = shape == ImageFileShape.Volume ? depth : 1;
-        int maximumMipCount = ComputeFullMipCount(width, height, mipDepth);
+        int maximumMipCount = GfxImagePixelLayout.ComputeFullMipCount(width, height, mipDepth);
         if (mipCount <= 0 || mipCount > maximumMipCount)
         {
             throw new InvalidDataException(
@@ -826,7 +827,7 @@ internal static partial class ImageFileReader
         int depth,
         ImageFileShape shape)
     {
-        int maximumMipCount = ComputeFullMipCount(
+        int maximumMipCount = GfxImagePixelLayout.ComputeFullMipCount(
             width,
             height,
             shape == ImageFileShape.Volume ? depth : 1);
@@ -913,19 +914,6 @@ internal static partial class ImageFileReader
                 $"1..{MaximumDimension}.");
         }
         return checked((int)value);
-    }
-
-    private static int ComputeFullMipCount(int width, int height, int depth)
-    {
-        int count = 1;
-        while (width > 1 || height > 1 || depth > 1)
-        {
-            width = Math.Max(1, width / 2);
-            height = Math.Max(1, height / 2);
-            depth = Math.Max(1, depth / 2);
-            count++;
-        }
-        return count;
     }
 
     private static uint MakeFourCc(char first, char second, char third, char fourth) =>

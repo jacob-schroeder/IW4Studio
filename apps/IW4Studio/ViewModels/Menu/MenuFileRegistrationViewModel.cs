@@ -14,6 +14,5 @@ public sealed class MenuFileRegistrationViewModel
     public string? MenuName => Snapshot.Name;
     public string Name => Snapshot.Name ?? "Unresolved Menu";
     public bool IsEditableDefinition => Snapshot.IsEditableDefinition;
-    public bool HasDefinition => Snapshot.Menu is not null;
     public string Status => IsEditableDefinition ? "Inline" : "Reference";
 }

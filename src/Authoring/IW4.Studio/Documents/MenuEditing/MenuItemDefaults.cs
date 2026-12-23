@@ -32,7 +32,7 @@ public static class MenuItemDefaults
             0,
             0,
             WindowStaticFlags.None,
-            Array.AsReadOnly(new WindowDynamicFlags[4]),
+            MenuSnapshotFactory.ReadOnly(Enumerable.Repeat(WindowDynamicFlags.None, 4)),
             new MenuColorValue(1, 1, 1, 1),
             new MenuColorValue(0, 0, 0, 0),
             new MenuColorValue(1, 1, 1, 1),
@@ -42,7 +42,7 @@ public static class MenuItemDefaults
 
         return new MenuItemValue(
             window,
-            Array.AsReadOnly(Enumerable.Repeat(emptyRect, 4).ToArray()),
+            MenuSnapshotFactory.ReadOnly(Enumerable.Repeat(emptyRect, 4)),
             type,
             (int)type,
             0,
@@ -62,7 +62,7 @@ public static class MenuItemDefaults
             0,
             null,
             0,
-            Array.AsReadOnly(new int[4]),
+            MenuSnapshotFactory.ReadOnly(Enumerable.Repeat(0, 4)),
             imageTrack,
             new MenuColorValue(0, 0, 0, 0),
             0,
@@ -77,28 +77,24 @@ public static class MenuItemDefaults
         ArgumentNullException.ThrowIfNull(item);
         if (!Enum.IsDefined(type))
             throw new ArgumentOutOfRangeException(nameof(type));
-        return MenuSnapshotFactory.Copy(item with
+        return item with
         {
+            Window = item.Window with
+            {
+                DynamicFlags = MenuSnapshotFactory.ReadOnly(item.Window.DynamicFlags)
+            },
+            TextRectangles = MenuSnapshotFactory.ReadOnly(item.TextRectangles),
+            CursorPositions = MenuSnapshotFactory.ReadOnly(item.CursorPositions),
             Type = type,
             DataType = (int)type,
             Payload = CreatePayload(type)
-        });
+        };
     }
 
     public static MenuItemPayloadValue CreatePayload(ItemDefType type) =>
         type switch
         {
-            ItemDefType.Text or
-            ItemDefType.EditField or
-            ItemDefType.NumericField or
-            ItemDefType.Slider or
-            ItemDefType.YesNo or
-            ItemDefType.Bind or
-            ItemDefType.Validation or
-            ItemDefType.DecimalField or
-            ItemDefType.UpDown or
-            ItemDefType.EmailField or
-            ItemDefType.PassWordField => new MenuEditFieldPayloadValue(
+            _ when ItemDefTypeData.UsesEditField(type) => new MenuEditFieldPayloadValue(
                 0,
                 0,
                 0,
@@ -113,9 +109,8 @@ public static class MenuItemDefaults
                 0,
                 0,
                 0,
-                Array.AsReadOnly(Enumerable.Range(0, 16)
-                    .Select(_ => new MenuListBoxColumnValue(0, 0, 0, 0))
-                    .ToArray()),
+                MenuSnapshotFactory.ReadOnly(Enumerable.Repeat(
+                    new MenuListBoxColumnValue(0, 0, 0, 0), 16)),
                 false,
                 false,
                 0,
@@ -125,9 +120,8 @@ public static class MenuItemDefaults
             ItemDefType.Multi => new MenuMultiPayloadValue(
                 0,
                 0,
-                Array.AsReadOnly(Enumerable.Range(0, MultiDef.EntryCapacity)
-                    .Select(_ => new MenuMultiEntryValue(null, null, 0))
-                    .ToArray())),
+                MenuSnapshotFactory.ReadOnly(Enumerable.Repeat(
+                    new MenuMultiEntryValue(null, null, 0), MultiDef.EntryCapacity))),
             ItemDefType.DvarEnum => new MenuDvarEnumPayloadValue(null),
             ItemDefType.NewsTicker => new MenuNewsTickerPayloadValue(0, 0, 0, 0),
             ItemDefType.TextScroll => MenuTextScrollPayloadValue.Instance,

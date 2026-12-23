@@ -140,13 +140,13 @@
 
   <!-- Console Output and Diagnostics are also exposed on the lower left rail.
        Keep their active launchers neutral to match their bottom tabs. -->
-  <Style Selector="ToggleButton.studioToolRailButton.studioBottomToolRailButton:checked">
+  <Style Selector="ItemsControl#LeftBottomToolItems ToggleButton.studioToolRailButton:checked">
     <Setter Property="Background" Value="{DynamicResource StudioSurfaceBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderStrongBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
   </Style>
 
-  <Style Selector="ToggleButton.studioToolRailButton.studioBottomToolRailButton:checked:pointerover">
+  <Style Selector="ItemsControl#LeftBottomToolItems ToggleButton.studioToolRailButton:checked:pointerover">
     <Setter Property="Background" Value="{DynamicResource StudioControlHoverBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderStrongBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
@@ -419,9 +419,29 @@
   <!-- Dense rows shared by Console Output and Diagnostics. -->
   <Style Selector="Border.outputColumnHeader">
     <Setter Property="Padding" Value="17,0" />
+    <Setter Property="Background" Value="{DynamicResource StudioSurfaceSunkenBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="Border.outputColumnHeader Grid">
+    <Setter Property="ColumnSpacing" Value="10" />
   </Style>
   <Style Selector="Border.outputColumnHeader TextBlock">
     <Setter Property="FontSize" Value="11" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextSubtleBrush}" />
+  </Style>
+  <Style Selector="Grid.outputRow">
+    <Setter Property="ColumnSpacing" Value="10" />
+    <Setter Property="Margin" Value="4,3" />
+  </Style>
+  <Style Selector="Grid.outputColumns">
+    <Setter Property="ColumnSpacing" Value="10" />
+  </Style>
+  <Style Selector="ListBox.outputTable">
+    <Setter Property="Margin" Value="6" />
+    <Setter Property="SelectionMode" Value="Single" />
   </Style>
   <Style Selector="ListBox.outputTable TextBlock">
     <Setter Property="FontSize" Value="12" />
@@ -469,6 +489,83 @@
 
   <Style Selector="ListBox.studioOutputList > ListBoxItem:focus-visible">
     <Setter Property="BorderBrush" Value="{DynamicResource StudioFocusBrush}" />
+  </Style>
+
+  <Style Selector="Border.studioPackageSearchHeader">
+    <Setter Property="Padding" Value="10,9" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="TextBox.studioPackageSearchInput">
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="TextBlock.studioPackageSearchResult">
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextSubtleBrush}" />
+  </Style>
+  <Style Selector="Grid.studioPackageEntry">
+    <Setter Property="ColumnSpacing" Value="7" />
+    <Setter Property="Margin" Value="2,3" />
+  </Style>
+  <Style Selector="Grid.studioPackageEntry > Border">
+    <Setter Property="Width" Value="25" />
+    <Setter Property="Height" Value="25" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Background" Value="{DynamicResource StudioSurfaceSunkenBrush}" />
+  </Style>
+  <Style Selector="Grid.studioPackageEntry TextBlock.studioPackageEntryName">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+  </Style>
+  <Style Selector="Grid.studioPackageEntry TextBlock.studioPackageEntrySource">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextSubtleBrush}" />
+  </Style>
+  <Style Selector="Grid.studioPackageEntry TextBlock.studioPackageEntryPackage">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioInfoBrush}" />
+  </Style>
+  <Style Selector="Grid.studioPackageEntry TextBlock.studioPackageEntrySize">
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextSubtleBrush}" />
+  </Style>
+  <Style Selector="StackPanel.studioPackageEmpty">
+    <Setter Property="Margin" Value="24" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Spacing" Value="7" />
+  </Style>
+  <Style Selector="StackPanel.studioPackageEmpty TextBlock">
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.studioDetailTitle">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+  </Style>
+  <Style Selector="TextBlock.studioDetailSubtitle">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="LetterSpacing" Value="0.7" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextSubtleBrush}" />
+  </Style>
+  <Style Selector="Border.studioDetailSummary">
+    <Setter Property="Padding" Value="12" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Background" Value="{DynamicResource StudioSurfaceSunkenBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
   </Style>
 
   <!-- Explorer and Contents use the same single-line selection and focus treatment. -->

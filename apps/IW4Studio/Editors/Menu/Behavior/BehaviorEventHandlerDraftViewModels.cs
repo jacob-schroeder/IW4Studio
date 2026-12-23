@@ -33,7 +33,7 @@ public sealed class BehaviorEventHandlerSetDraftViewModel : ObservableObject
         AddScriptCommand = new ViewModelCommand(() => AddScript(null));
         AddConditionalCommand = new ViewModelCommand(AddConditional);
         AddSetLocalCommand = new ViewModelCommand(AddSetLocal);
-        RefreshOrdering();
+        BehaviorOrderedRowViewModel.RefreshOrdering(Handlers);
     }
 
     public ObservableCollection<BehaviorEventHandlerDraftViewModel> Handlers { get; }
@@ -139,7 +139,7 @@ public sealed class BehaviorEventHandlerSetDraftViewModel : ObservableObject
             return;
         }
         AddDraft(new BehaviorScriptEventHandlerDraftViewModel(NotifyChanged, script), index);
-        NotifyChanged();
+        NotifyAdded();
     }
 
     private void AddConditional()
@@ -147,7 +147,7 @@ public sealed class BehaviorEventHandlerSetDraftViewModel : ObservableObject
         AddDraft(new BehaviorConditionalEventHandlerDraftViewModel(
             _expressionSupport,
             NotifyChanged));
-        NotifyChanged();
+        NotifyAdded();
     }
 
     private void AddSetLocal()
@@ -155,33 +155,15 @@ public sealed class BehaviorEventHandlerSetDraftViewModel : ObservableObject
         AddDraft(new BehaviorSetLocalEventHandlerDraftViewModel(
             _expressionSupport,
             NotifyChanged));
-        NotifyChanged();
+        NotifyAdded();
     }
 
-    private void AddDraft(BehaviorEventHandlerDraftViewModel draft, int? index = null)
+    private void AddDraft(BehaviorEventHandlerDraftViewModel draft, int? index = null) =>
+        BehaviorOrderedRowViewModel.Insert(Handlers, draft, NotifyChanged, NotifyChanged, index);
+
+    private void NotifyAdded()
     {
-        draft.AttachOwner(this);
-        Handlers.Insert(index ?? Handlers.Count, draft);
-    }
-
-    internal void Remove(BehaviorEventHandlerDraftViewModel draft)
-    {
-        if (!Handlers.Remove(draft))
-            return;
-
-        RefreshOrdering();
-        NotifyChanged();
-    }
-
-    internal void Move(BehaviorEventHandlerDraftViewModel draft, int offset)
-    {
-        int oldIndex = Handlers.IndexOf(draft);
-        int newIndex = oldIndex + offset;
-        if (oldIndex < 0 || newIndex < 0 || newIndex >= Handlers.Count)
-            return;
-
-        Handlers.Move(oldIndex, newIndex);
-        RefreshOrdering();
+        BehaviorOrderedRowViewModel.RefreshOrdering(Handlers);
         NotifyChanged();
     }
 
@@ -190,14 +172,7 @@ public sealed class BehaviorEventHandlerSetDraftViewModel : ObservableObject
         _wasChanged = true;
         OnPropertyChanged(nameof(HasHandlers));
         OnPropertyChanged(nameof(Summary));
-        RefreshOrdering();
         _changed();
-    }
-
-    private void RefreshOrdering()
-    {
-        foreach (BehaviorEventHandlerDraftViewModel handler in Handlers)
-            handler.RefreshOrdering();
     }
 
     private static string Plural(int count) => count == 1 ? string.Empty : "s";
@@ -226,50 +201,11 @@ public sealed class BehaviorEventHandlerSetDraftViewModel : ObservableObject
     }
 }
 
-public abstract class BehaviorEventHandlerDraftViewModel : ObservableObject
+public abstract class BehaviorEventHandlerDraftViewModel : BehaviorOrderedRowViewModel
 {
-    private BehaviorEventHandlerSetDraftViewModel? _owner;
-
-    protected BehaviorEventHandlerDraftViewModel(string title)
-    {
-        Title = title;
-        MoveUpCommand = new ViewModelCommand(
-            () => _owner?.Move(this, -1),
-            () => CanMoveUp);
-        MoveDownCommand = new ViewModelCommand(
-            () => _owner?.Move(this, 1),
-            () => CanMoveDown);
-        DeleteCommand = new ViewModelCommand(() => _owner?.Remove(this));
-    }
+    protected BehaviorEventHandlerDraftViewModel(string title) => Title = title;
 
     public string Title { get; }
-
-    public bool CanMoveUp { get; private set; }
-
-    public bool CanMoveDown { get; private set; }
-
-    public ViewModelCommand MoveUpCommand { get; }
-
-    public ViewModelCommand MoveDownCommand { get; }
-
-    public ViewModelCommand DeleteCommand { get; }
-
-    internal void AttachOwner(BehaviorEventHandlerSetDraftViewModel owner) =>
-        _owner = owner ?? throw new ArgumentNullException(nameof(owner));
-
-    internal void RefreshOrdering()
-    {
-        bool canMoveUp = _owner is not null && _owner.Handlers.IndexOf(this) > 0;
-        bool canMoveDown = _owner is not null &&
-            _owner.Handlers.IndexOf(this) < _owner.Handlers.Count - 1;
-        if (SetProperty(ref _canMoveUp, canMoveUp, nameof(CanMoveUp)))
-            MoveUpCommand.RaiseCanExecuteChanged();
-        if (SetProperty(ref _canMoveDown, canMoveDown, nameof(CanMoveDown)))
-            MoveDownCommand.RaiseCanExecuteChanged();
-    }
-
-    private bool _canMoveUp;
-    private bool _canMoveDown;
 
     internal abstract IEnumerable<MenuBehaviorEventHandlerEntry> ToEntries();
 

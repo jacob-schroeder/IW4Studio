@@ -1,4 +1,5 @@
 using IW4.Game.Assets.Menu;
+using IW4.Studio.Documents.MenuEditing.Behavior.Expressions;
 
 namespace IW4.Studio.Documents.MenuEditing.Debugging;
 
@@ -56,21 +57,12 @@ public sealed partial class MenuExpressionEvaluator
                 [EnvironmentDependency(expression.Operation, "milliseconds", MenuDebugValueKind.Integer)]);
         }
 
-        if (IsDvar(expression.Operation))
+        if (expression.Variable is { } variable)
         {
-            return LookupNamedValue(
-                expression,
-                context,
-                context.Scenario.Dvars,
-                MenuDebugDependencyKind.Dvar);
-        }
-        if (IsLocalVariable(expression.Operation))
-        {
-            return LookupNamedValue(
-                expression,
-                context,
-                context.Scenario.LocalVariables,
-                MenuDebugDependencyKind.LocalVariable);
+            var values = variable.Source == MenuDebugDependencyKind.Dvar
+                ? context.Scenario.Dvars
+                : context.Scenario.LocalVariables;
+            return LookupNamedValue(expression, context, values, variable.Source, variable.Kind);
         }
 
         switch (expression.Operation)
@@ -118,7 +110,8 @@ public sealed partial class MenuExpressionEvaluator
         DebugCallExpressionNode expression,
         EvaluationContext context,
         IReadOnlyDictionary<string, MenuDebugValue> values,
-        MenuDebugDependencyKind dependencyKind)
+        MenuDebugDependencyKind dependencyKind,
+        MenuDebugValueKind expected)
     {
         if (expression.Arguments.Count != 1)
             return ArityError(expression.Operation, 1, expression.Arguments.Count);
@@ -127,7 +120,7 @@ public sealed partial class MenuExpressionEvaluator
         string? name = expression.StaticDvarName;
         if (name is null)
         {
-            if (IsStaticDvar(expression.Operation))
+            if (BehaviorExpressionCatalog.IsStaticDvar(expression.Operation))
             {
                 string index = expression.Arguments[0] is DebugLiteralExpressionNode literal
                     ? literal.Value.AsString()
@@ -135,7 +128,7 @@ public sealed partial class MenuExpressionEvaluator
                 var unresolved = new MenuDebugDependency(
                     dependencyKind,
                     $"<static:{index}>",
-                    RequestedKind(expression.Operation),
+                    expected,
                     expression.Operation);
                 return Unknown(
                     $"The static dvar index '{index}' could not be resolved from expression supporting data.",
@@ -148,7 +141,6 @@ public sealed partial class MenuExpressionEvaluator
             name = nameResult.Value.AsString();
         }
 
-        MenuDebugValueKind expected = RequestedKind(expression.Operation);
         var dependency = new MenuDebugDependency(
             dependencyKind,
             name,
@@ -665,46 +657,6 @@ public sealed partial class MenuExpressionEvaluator
             qualifier is null ? operation.ToString() : qualifier,
             valueKind,
             operation);
-
-    private static bool IsDvar(OperationEnum operation) => operation is
-        OperationEnum.OP_STATICDVARINT or
-        OperationEnum.OP_STATICDVARBOOL or
-        OperationEnum.OP_STATICDVARFLOAT or
-        OperationEnum.OP_STATICDVARSTRING or
-        OperationEnum.OP_DVARINT or
-        OperationEnum.OP_DVARBOOL or
-        OperationEnum.OP_DVARFLOAT or
-        OperationEnum.OP_DVARSTRING;
-
-    private static bool IsStaticDvar(OperationEnum operation) => operation is
-        OperationEnum.OP_STATICDVARINT or
-        OperationEnum.OP_STATICDVARBOOL or
-        OperationEnum.OP_STATICDVARFLOAT or
-        OperationEnum.OP_STATICDVARSTRING;
-
-    private static bool IsLocalVariable(OperationEnum operation) => operation is
-        OperationEnum.OP_LOCALVARINT or
-        OperationEnum.OP_LOCALVARBOOL or
-        OperationEnum.OP_LOCALVARFLOAT or
-        OperationEnum.OP_LOCALVARSTRING;
-
-    private static MenuDebugValueKind RequestedKind(OperationEnum operation) => operation switch
-    {
-        OperationEnum.OP_STATICDVARINT or
-        OperationEnum.OP_DVARINT or
-        OperationEnum.OP_LOCALVARINT => MenuDebugValueKind.Integer,
-        OperationEnum.OP_STATICDVARBOOL or
-        OperationEnum.OP_DVARBOOL or
-        OperationEnum.OP_LOCALVARBOOL => MenuDebugValueKind.Boolean,
-        OperationEnum.OP_STATICDVARFLOAT or
-        OperationEnum.OP_DVARFLOAT or
-        OperationEnum.OP_LOCALVARFLOAT => MenuDebugValueKind.Float,
-        OperationEnum.OP_STATICDVARSTRING or
-        OperationEnum.OP_DVARSTRING or
-        OperationEnum.OP_LOCALVARSTRING => MenuDebugValueKind.String,
-        _ => throw new InvalidOperationException($"'{operation}' is not a variable operation.")
-    };
-
 }
 
 internal sealed record EvaluationContext(

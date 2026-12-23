@@ -9,32 +9,14 @@ public sealed class FontDraft
     internal FontDraft(FontAsset value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        Font = Copy(value);
+        Font = value.CopyWithDetachedGlyphs();
     }
-
-    private FontDraft(FontDraft value) => Font = Copy(value.Font);
 
     public FontAsset Font { get; }
 
-    internal FontDraft Clone() => new(this);
+    internal FontDraft Clone() => new(Font);
 
-    internal FontAsset ToAsset() => Copy(Font);
-
-    private static FontAsset Copy(FontAsset value) => new()
-    {
-        Offset = value.Offset,
-        RuntimeAddress = value.RuntimeAddress,
-        NamePointer = value.NamePointer,
-        Name = value.Name,
-        PixelHeight = value.PixelHeight,
-        GlyphCount = value.GlyphCount,
-        MaterialPointer = value.MaterialPointer,
-        Material = value.Material,
-        GlowMaterialPointer = value.GlowMaterialPointer,
-        GlowMaterial = value.GlowMaterial,
-        GlyphsPointer = value.GlyphsPointer,
-        Glyphs = value.Glyphs.ToArray()
-    };
+    internal FontAsset ToAsset() => Font.CopyWithDetachedGlyphs();
 }
 
 internal sealed class FontAdapter : AssetAuthoringAdapter<FontAsset, FontDraft>

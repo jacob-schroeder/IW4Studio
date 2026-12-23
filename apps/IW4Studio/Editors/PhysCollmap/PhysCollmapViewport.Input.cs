@@ -50,7 +50,7 @@ public sealed partial class PhysCollmapViewport
             (axis >= 0 || _tool == PhysCollmapViewportTool.Move && shapeIndex >= 0);
         _drag = new Drag
         {
-            Pointer = e.Pointer, Start = point, StartOrbit = _orbitDegrees,
+            Pointer = e.Pointer, Start = point, StartOrbit = OrbitDegrees,
             Index = balance ? -1 : shapeIndex, Axis = axis, Shape = shape ??
                 new PhysCollmapViewportShape(PhysGeomShape.Box, Vector3.Zero, Vector3.One, Vector3.Zero),
             Balance = balance, Orbit = orbit, Editable = editable, Position = shape?.Position ?? Vector3.Zero,
@@ -175,8 +175,8 @@ public sealed partial class PhysCollmapViewport
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (_drag?.Pointer != e.Pointer) return;
-        MoveDrag(_drag, e.GetPosition(this));
+        if (_drag is not { } drag || drag.Pointer != e.Pointer) return;
+        MoveDrag(drag, e.GetPosition(this));
         EndDrag(false);
         e.Handled = true;
     }
@@ -197,7 +197,7 @@ public sealed partial class PhysCollmapViewport
 
     private void EndDrag(bool cancel)
     {
-        Drag drag = _drag!;
+        if (_drag is not { } drag) return;
         _drag = null;
         _hotAxis = -1;
         if (drag.Orbit && cancel)

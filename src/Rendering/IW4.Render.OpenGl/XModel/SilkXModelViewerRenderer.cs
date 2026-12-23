@@ -49,6 +49,14 @@ public sealed class XModelViewerUploadResult
     public int BlockedGroupCount { get; }
 
     public IReadOnlyList<string> Diagnostics { get; }
+
+    public static bool StatusEquals(XModelViewerUploadResult? left, XModelViewerUploadResult? right) =>
+        ReferenceEquals(left, right) ||
+        left is not null &&
+        right is not null &&
+        left.ExecutableGroupCount == right.ExecutableGroupCount &&
+        left.BlockedGroupCount == right.BlockedGroupCount &&
+        left.Diagnostics.SequenceEqual(right.Diagnostics, StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -2006,51 +2014,9 @@ public sealed unsafe partial class SilkXModelViewerRenderer : IDisposable
     private uint LinkProgram(
         string vertexSource,
         string fragmentSource,
-        bool requestRetrievableBinary = false)
-    {
-        uint vertexShader = CompileShader(
-            ShaderType.VertexShader,
-            vertexSource);
-        try
-        {
-            uint fragmentShader = CompileShader(
-                ShaderType.FragmentShader,
-                fragmentSource);
-            try
-            {
-                uint program = _gl.CreateProgram();
-                _gl.AttachShader(program, vertexShader);
-                _gl.AttachShader(program, fragmentShader);
-                if (requestRetrievableBinary)
-                {
-                    _gl.ProgramParameter(
-                        program,
-                        ProgramParameterPName.BinaryRetrievableHint,
-                        1);
-                }
-                _gl.LinkProgram(program);
-                _gl.GetProgram(
-                    program,
-                    ProgramPropertyARB.LinkStatus,
-                    out int status);
-                if (status != 0)
-                    return program;
-
-                string info = _gl.GetProgramInfoLog(program);
-                _gl.DeleteProgram(program);
-                throw new InvalidOperationException(
-                    $"XModel viewer OpenGL program link failed: {info}");
-            }
-            finally
-            {
-                _gl.DeleteShader(fragmentShader);
-            }
-        }
-        finally
-        {
-            _gl.DeleteShader(vertexShader);
-        }
-    }
+        bool requestRetrievableBinary = false) =>
+        OpenGlProgramLinker.Link(
+            _gl, vertexSource, fragmentSource, "XModel viewer OpenGL", requestRetrievableBinary);
 
     private OpenGlLinkedProgramHandleResolution
         ResolveLinkedProgram(
@@ -2087,24 +2053,6 @@ public sealed unsafe partial class SilkXModelViewerRenderer : IDisposable
                 _viewerOwnedProgramHandles.Add(resolution.Handle);
         }
         return resolution;
-    }
-
-    private uint CompileShader(ShaderType type, string source)
-    {
-        uint shader = _gl.CreateShader(type);
-        _gl.ShaderSource(shader, source);
-        _gl.CompileShader(shader);
-        _gl.GetShader(
-            shader,
-            ShaderParameterName.CompileStatus,
-            out int status);
-        if (status != 0)
-            return shader;
-
-        string info = _gl.GetShaderInfoLog(shader);
-        _gl.DeleteShader(shader);
-        throw new InvalidOperationException(
-            $"XModel viewer OpenGL {type} compile failed: {info}");
     }
 
     private int RequireUniform(uint program, string name)

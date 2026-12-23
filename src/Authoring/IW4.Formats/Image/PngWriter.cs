@@ -1,12 +1,13 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+
 namespace IW4.Formats.Image;
 
 public static class PngWriter
 {
     private static readonly byte[] Signature = [137, 80, 78, 71, 13, 10, 26, 10];
 
-    public static byte[] WriteRgba(int width, int height, byte[] rgba)
+    public static byte[] WriteRgba(int width, int height, ReadOnlySpan<byte> rgba)
     {
         using var output = new MemoryStream();
         output.Write(Signature);
@@ -18,18 +19,18 @@ public static class PngWriter
         ihdr[10..].Clear();
         WriteChunk(output, "IHDR"u8, ihdr);
 
-        using var filtered = new MemoryStream();
-        for (int y = 0; y < height; y++)
-        {
-            filtered.WriteByte(0);
-            filtered.Write(rgba, y * width * 4, width * 4);
-        }
-
+        int rowBytes = checked(width * 4);
         using var compressed = new MemoryStream();
         using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
-            zlib.Write(filtered.GetBuffer(), 0, (int)filtered.Length);
+        {
+            for (int y = 0; y < height; y++)
+            {
+                zlib.WriteByte(0); // PNG filter type None
+                zlib.Write(rgba.Slice(checked(y * rowBytes), rowBytes));
+            }
+        }
 
-        WriteChunk(output, "IDAT"u8, compressed.ToArray());
+        WriteChunk(output, "IDAT"u8, compressed.GetBuffer().AsSpan(0, checked((int)compressed.Length)));
         WriteChunk(output, "IEND"u8, ReadOnlySpan<byte>.Empty);
         return output.ToArray();
     }

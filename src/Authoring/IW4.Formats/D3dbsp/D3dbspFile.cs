@@ -195,13 +195,15 @@ public sealed class D3dbspFile
         return new D3dbspFile(Array.AsReadOnly(lumps));
     }
 
-    public void Write(string path)
+    public void Write(string path) => Write(path, overwrite: false);
+
+    public void Write(string path, bool overwrite)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (Lumps.Count > MaximumChunkCount)
             throw new InvalidOperationException($"A version 22 d3dbsp cannot contain more than {MaximumChunkCount} chunks.");
         string outputPath = Path.GetFullPath(path);
-        if (File.Exists(outputPath))
+        if (!overwrite && File.Exists(outputPath))
             throw new IOException($"Output file '{outputPath}' already exists.");
         string directory = Path.GetDirectoryName(outputPath) ??
             throw new InvalidDataException("The d3dbsp output path has no containing directory.");
@@ -221,7 +223,7 @@ public sealed class D3dbspFile
                 WriteTo(stream);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temporaryPath, outputPath);
+            File.Move(temporaryPath, outputPath, overwrite);
         }
         finally
         {

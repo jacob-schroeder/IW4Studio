@@ -12,16 +12,7 @@ namespace IW4.Studio.Desktop.Editors.StringTable;
 
 public sealed partial class StringTableEditorView : UserControl
 {
-    public StringTableEditorView()
-    {
-        InitializeComponent();
-    }
-
-    private void RevertDraftButton_Click(object? sender, RoutedEventArgs e) =>
-        (DataContext as StringTableEditorViewModel)?.RevertDraft();
-
-    private void ApplyChangesButton_Click(object? sender, RoutedEventArgs e) =>
-        (DataContext as StringTableEditorViewModel)?.ApplyChanges();
+    public StringTableEditorView() => InitializeComponent();
 
     private async void ImportCsvButton_Click(object? sender, RoutedEventArgs e)
     {

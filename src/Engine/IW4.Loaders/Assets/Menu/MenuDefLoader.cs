@@ -1012,38 +1012,12 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         ItemDefType itemType,
         DbLoadExecutionContext context)
     {
-        bool hasPointerPayload = itemType is ItemDefType.Text
-            or ItemDefType.EditField
-            or ItemDefType.NumericField
-            or ItemDefType.Slider
-            or ItemDefType.YesNo
-            or ItemDefType.Bind
-            or ItemDefType.Validation
-            or ItemDefType.DecimalField
-            or ItemDefType.UpDown
-            or ItemDefType.EmailField
-            or ItemDefType.PassWordField
-            or ItemDefType.ListBox
-            or ItemDefType.Multi
-            or ItemDefType.DvarEnum
-            or ItemDefType.NewsTicker
-            or ItemDefType.TextScroll;
-        XPointerReference pointer = hasPointerPayload
+        XPointerReference pointer = ItemDefTypeData.UsesPointer(itemType)
             ? context.PointerReader.ReadCell(cursor, XPointerResolutionMode.Direct)
             : ReadRawCell(cursor, XPointerResolutionMode.Direct);
         return itemType switch
         {
-            ItemDefType.Text
-                or ItemDefType.EditField
-                or ItemDefType.NumericField
-                or ItemDefType.Slider
-                or ItemDefType.YesNo
-                or ItemDefType.Bind
-                or ItemDefType.Validation
-                or ItemDefType.DecimalField
-                or ItemDefType.UpDown
-                or ItemDefType.EmailField
-                or ItemDefType.PassWordField => new EditFieldItemDefData
+            _ when ItemDefTypeData.UsesEditField(itemType) => new EditFieldItemDefData
                 {
                     EditFieldPointer = pointer.AsPointer<EditFieldDef>()
                 },
@@ -1328,17 +1302,7 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
     {
         switch (item.Type)
         {
-            case ItemDefType.Text:
-            case ItemDefType.EditField:
-            case ItemDefType.NumericField:
-            case ItemDefType.Slider:
-            case ItemDefType.YesNo:
-            case ItemDefType.Bind:
-            case ItemDefType.Validation:
-            case ItemDefType.DecimalField:
-            case ItemDefType.UpDown:
-            case ItemDefType.EmailField:
-            case ItemDefType.PassWordField:
+            case ItemDefType type when ItemDefTypeData.UsesEditField(type):
                 if (item.TypeData.EditField is { } editField)
                     item.EditField = ReadEditFieldDefPointer(cursor, editField.EditFieldPointer.Untyped, context);
                 break;

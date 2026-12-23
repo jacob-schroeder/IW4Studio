@@ -47,7 +47,7 @@ public static class ImageSourceCompiler
                 $"{topLevel.Height}x{topLevel.Depth} are invalid; cubemap " +
                 "faces must be square and have depth 1.");
         }
-        int completeMipCount = ComputeFullMipCount(
+        int completeMipCount = GfxImagePixelLayout.ComputeFullMipCount(
             topLevel.Width,
             topLevel.Height,
             source.Shape == ImageFileShape.Volume
@@ -212,22 +212,6 @@ public static class ImageSourceCompiler
         }
 
         return image;
-    }
-
-    private static int ComputeFullMipCount(
-        int width,
-        int height,
-        int depth)
-    {
-        int count = 1;
-        while (width > 1 || height > 1 || depth > 1)
-        {
-            width = Math.Max(1, width / 2);
-            height = Math.Max(1, height / 2);
-            depth = Math.Max(1, depth / 2);
-            count++;
-        }
-        return count;
     }
 
     private static int AlignTo128(long byteCount) => checked((int)(

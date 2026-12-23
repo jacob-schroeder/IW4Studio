@@ -38,18 +38,9 @@ public sealed partial class PhysCollmapViewport
 
     private void DrawModelTriangles(double scale)
     {
-        float yaw = (float)(_orbitDegrees * Math.PI / 180);
-        var (sin, cos) = MathF.SinCos(yaw);
-        var eye = Vector3.Normalize(new Vector3(cos + sin, cos - sin, 1 / 0.92f));
-        var right = Vector3.Normalize(new Vector3(cos - sin, -sin - cos, 0));
-        var light = Vector3.Normalize(eye * .45f + Vector3.UnitZ - right * .6f);
         var projected = new Vector3[_modelVertices.Count];
         for (int i = 0; i < projected.Length; i++)
-        {
-            Vector3 vertex = _modelVertices[i];
-            Point point = Project(vertex);
-            projected[i] = new Vector3((float)(point.X * scale), (float)(point.Y * scale), Vector3.Dot(vertex - _viewCenter, eye));
-        }
+            projected[i] = _projection.ProjectVertex(_modelVertices[i], Bounds.Size, scale);
 
         using var target = _modelImage!.Lock();
         int width = target.Size.Width, height = target.Size.Height;
@@ -61,7 +52,7 @@ public sealed partial class PhysCollmapViewport
             var b = projected[triangle.Second.VertexIndex];
             var c = projected[triangle.Third.VertexIndex];
             ViewportMeshRasterizer.Triangle(a, b, c, triangle.First.Normal, triangle.Second.Normal,
-                triangle.Third.Normal, light, 0xbdbdbd, -1, width, height, _modelDepth, _modelPixels,
+                triangle.Third.Normal, _projection.Light, 0xbdbdbd, -1, width, height, _modelDepth, _modelPixels,
                 redOffset: 2, greenOffset: 7, blueOffset: 5);
         }
         if (target.RowBytes == width * 4)

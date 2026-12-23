@@ -4,6 +4,28 @@
         xmlns:gsc="using:IW4.Studio.Desktop.Editors.Gsc"
         xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia">
 
+  <Style Selector="Border.gscCompletionIcon">
+    <Setter Property="Width" Value="20" />
+    <Setter Property="Height" Value="20" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Background" Value="{DynamicResource StudioAccentSecondarySurfaceBrush}" />
+  </Style>
+  <Style Selector="materialIcons|MaterialIcon.gscCompletionIcon">
+    <Setter Property="Width" Value="13" />
+    <Setter Property="Height" Value="13" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioAccentSecondaryForegroundBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.gscCompletionTitle">
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="FontFamily" Value="JetBrains Mono, Menlo, Consolas" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
   <!-- Keep AvaloniaEdit's interaction model and replace only its presentation. -->
   <Style Selector="completion|CompletionList">
     <Setter Property="Template">
@@ -40,25 +62,13 @@
                 <Grid MinWidth="340"
                       ColumnDefinitions="22,*,Auto"
                       ColumnSpacing="7">
-                  <Border Width="20"
-                          Height="20"
-                          CornerRadius="4"
-                          Background="{DynamicResource StudioAccentSecondarySurfaceBrush}">
-                    <materialIcons:MaterialIcon Width="13"
-                                                Height="13"
-                                                HorizontalAlignment="Center"
-                                                VerticalAlignment="Center"
-                                                Foreground="{DynamicResource StudioAccentSecondaryForegroundBrush}"
+                  <Border Classes="gscCompletionIcon">
+                    <materialIcons:MaterialIcon Classes="gscCompletionIcon"
                                                 Kind="{Binding IconKind}" />
                   </Border>
 
-                  <TextBlock Grid.Column="1"
-                             VerticalAlignment="Center"
-                             FontFamily="JetBrains Mono, Menlo, Consolas"
-                             FontSize="12"
-                             Foreground="{DynamicResource StudioTextBrush}"
-                             Text="{Binding DisplayText}"
-                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="1" Classes="gscCompletionTitle"
+                             Text="{Binding DisplayText}" />
 
                   <TextBlock Grid.Column="2"
                              Margin="12,0,3,0"
@@ -109,26 +119,14 @@
               RowSpacing="8">
           <Grid ColumnDefinitions="22,*,Auto"
                 ColumnSpacing="8">
-            <Border Width="20"
-                    Height="20"
-                    CornerRadius="4"
-                    Background="{DynamicResource StudioAccentSecondarySurfaceBrush}">
-              <materialIcons:MaterialIcon Width="13"
-                                          Height="13"
-                                          HorizontalAlignment="Center"
-                                          VerticalAlignment="Center"
-                                          Foreground="{DynamicResource StudioAccentSecondaryForegroundBrush}"
+            <Border Classes="gscCompletionIcon">
+              <materialIcons:MaterialIcon Classes="gscCompletionIcon"
                                           Kind="{Binding IconKind}" />
             </Border>
 
-            <TextBlock Grid.Column="1"
-                       VerticalAlignment="Center"
-                       FontFamily="JetBrains Mono, Menlo, Consolas"
-                       FontSize="12"
+            <TextBlock Grid.Column="1" Classes="gscCompletionTitle"
                        FontWeight="SemiBold"
-                       Foreground="{DynamicResource StudioTextBrush}"
-                       Text="{Binding Title}"
-                       TextTrimming="CharacterEllipsis" />
+                       Text="{Binding Title}" />
 
             <Border Grid.Column="2"
                     Padding="7,2"

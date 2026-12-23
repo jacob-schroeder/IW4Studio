@@ -13,10 +13,6 @@ internal static partial class MenuDocumentCompiler
         ? pointers[index]
         : default;
 
-    private static XPointer<string> StringPointer(
-        XPointer<string> source,
-        string? value) => value is null ? default : source;
-
     private static XPointer<T> ReferencePointer<T>(
         XPointer<T> source,
         string? value) => value is null ? default : source;
@@ -97,23 +93,6 @@ internal static partial class MenuDocumentCompiler
         A = value.A
     };
 
-    private static Vec4 Copy(Vec4 value) => value;
-
-    private static IReadOnlyList<MenuTransition> Clone(
-        IReadOnlyList<MenuTransition> values) =>
-        values.Select(Clone).ToArray();
-
-    private static MenuTransition Clone(MenuTransition value) => new()
-    {
-        TransitionType = value.TransitionType,
-        TargetField = value.TargetField,
-        StartTime = value.StartTime,
-        StartValue = value.StartValue,
-        EndValue = value.EndValue,
-        Time = value.Time,
-        EndTriggerType = value.EndTriggerType
-    };
-
     private static IReadOnlyList<MenuTransition> Transitions(
         IReadOnlyList<MenuTransitionValue> values) =>
         values.Select(value => new MenuTransition
@@ -126,9 +105,6 @@ internal static partial class MenuDocumentCompiler
             Time = value.Time,
             EndTriggerType = value.EndTriggerType
         }).ToArray();
-
-    private static string? LogicalReferenceName(string? value) =>
-        string.IsNullOrEmpty(value) ? value : value.TrimStart(',');
 
     internal sealed record MenuEditResult(
         MenuDefAsset Data,

@@ -479,7 +479,7 @@ public sealed class MenuItemBehaviorCodec
             PointerFor(source.SourcePointer, statement is not null));
     }
 
-    private static XPointerReference ReadEventDataPointer(EventData value) => value switch
+    internal static XPointerReference ReadEventDataPointer(EventData value) => value switch
     {
         UnconditionalScriptEventData script => script.Script.Untyped,
         ConditionalScriptEventData conditional => conditional.ConditionalScriptPointer.Untyped,

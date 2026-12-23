@@ -1,0 +1,68 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:menu="using:IW4.Studio.Desktop.Editors.Menu"
+             xmlns:menuVm="using:IW4.Studio.Desktop.ViewModels.Menu"
+             xmlns:editors="using:IW4.Studio.Desktop.Editors"
+             xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             x:Class="IW4.Studio.Desktop.Editors.Menu.MenuEditorHeader"
+             x:DataType="menuVm:MenuEditorHostViewModel">
+  <UserControl.Styles>
+    <Style Selector="menu|MenuEditorHeader.topLevel TextBlock.status">
+      <Setter Property="FontSize" Value="9" />
+      <Setter Property="IsVisible" Value="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    </Style>
+    <Style Selector="menu|MenuEditorHeader.file StackPanel.summary > TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxLines" Value="2" />
+      <Setter Property="ToolTip.Tip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+    </Style>
+    <Style Selector="menu|MenuEditorHeader.file TextBlock.status">
+      <Setter Property="FontSize" Value="11" />
+    </Style>
+  </UserControl.Styles>
+
+  <Border Padding="12,9"
+          CornerRadius="7"
+          Background="{DynamicResource StudioSurfaceBrush}"
+          BorderBrush="{DynamicResource StudioBorderBrush}"
+          BorderThickness="1">
+    <Grid ColumnDefinitions="*,Auto"
+          ColumnSpacing="12">
+      <StackPanel Classes="summary" Spacing="2">
+        <TextBlock Text="{Binding Name}"
+                   FontSize="16"
+                   FontWeight="SemiBold"
+                   TextTrimming="CharacterEllipsis"
+                   Foreground="{DynamicResource StudioTextBrush}" />
+        <TextBlock Classes="status"
+                   Text="{Binding StatusMessage}"
+                   TextTrimming="CharacterEllipsis"
+                   Foreground="{DynamicResource StudioTextMutedBrush}" />
+      </StackPanel>
+
+      <StackPanel Grid.Column="1"
+                  Orientation="Horizontal"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Center"
+                  Spacing="7">
+        <Button Classes="ghost"
+                MinHeight="30"
+                Padding="7,4"
+                Command="{Binding RevertCommand}"
+                AutomationProperties.Name="{Binding RevertDescription}"
+                ToolTip.Tip="{Binding RevertDescription}">
+          <materialIcons:MaterialIcon Kind="Undo" Width="15" Height="15" />
+        </Button>
+        <Button Classes="primary"
+                MinHeight="30"
+                Padding="12,5"
+                IsEnabled="{Binding Designer.HasStagedInput}"
+                AutomationProperties.Name="Apply menu property change"
+                ToolTip.Tip="Apply this property change. Save As writes the fastfile."
+                Click="ApplyChangesButton_Click">
+          <editors:EditorActionLabel Icon="Check" Text="Apply" />
+        </Button>
+      </StackPanel>
+    </Grid>
+  </Border>
+</UserControl>

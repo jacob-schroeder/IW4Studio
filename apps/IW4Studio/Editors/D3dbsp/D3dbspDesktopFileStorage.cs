@@ -59,29 +59,10 @@ internal static class D3dbspDesktopFileStorage
     {
         ArgumentNullException.ThrowIfNull(file);
         ArgumentNullException.ThrowIfNull(destination);
-        string? localPath = destination.TryGetLocalPath();
-        if (localPath is not null)
-        {
-            string directory = Path.GetDirectoryName(localPath) ??
-                throw new IOException(
-                    "The selected destination has no parent directory.");
-            string temporaryPath = Path.Combine(
-                directory,
-                $".{Path.GetFileName(localPath)}.{Guid.NewGuid():N}.tmp");
-            try
-            {
-                await Task.Run(() => file.Write(temporaryPath));
-                File.Move(temporaryPath, localPath, overwrite: true);
-            }
-            finally
-            {
-                TryDelete(temporaryPath);
-            }
-            return;
-        }
-
-        throw new NotSupportedException(
-            "The selected non-local storage destination cannot guarantee an atomic replacement write.");
+        string localPath = destination.TryGetLocalPath() ??
+            throw new NotSupportedException(
+                "The selected non-local storage destination cannot guarantee an atomic replacement write.");
+        await Task.Run(() => file.Write(localPath, overwrite: true));
     }
 
     public static void TryDelete(string? path)

@@ -12,7 +12,7 @@ internal sealed class DebugExpressionTreeCompiler
     private readonly IReadOnlyList<ExpressionEntry> _entries;
     private readonly ExpressionSupportingData? _supportingData;
     private readonly List<List<DebugExpressionNode>> _operandLists = [];
-    private readonly List<OperatorFrame> _operators = [];
+    private readonly Stack<BehaviorOperatorFrame> _operators = new();
     private string? _error;
 
     public DebugExpressionTreeCompiler(
@@ -54,23 +54,11 @@ internal sealed class DebugExpressionTreeCompiler
                 continue;
             }
 
-            if (operation != OperationEnum.OP_LEFTPAREN)
-                RunHigherPriorityOperators(operation);
-            if (_error is null)
-            {
-                if (_operators.Count == BehaviorExpressionNativeGrammar.MaximumStackDepth)
-                {
-                    Fail("Expression operators are nested beyond the engine stack limit.");
-                }
-                else
-                {
-                    _operators.Add(new OperatorFrame(
-                        operation,
-                        BehaviorExpressionNativeGrammar.IsFunction(operation)
-                            ? _operandLists.Count
-                            : -1));
-                }
-            }
+            while (_error is null && BehaviorExpressionNativeGrammar.ShouldReduce(_operators, operation))
+                RunOperator();
+            if (_error is null &&
+                !BehaviorExpressionNativeGrammar.TryPushOperator(_operators, operation, _operandLists.Count))
+                Fail(BehaviorExpressionNativeGrammar.OperatorStackOverflow);
         }
 
         while (_operators.Count > 0 && _error is null)
@@ -92,29 +80,9 @@ internal sealed class DebugExpressionTreeCompiler
         return _operandLists[0][0];
     }
 
-    private void RunHigherPriorityOperators(OperationEnum incoming)
-    {
-        while (_operators.Count > 0 && _error is null)
-        {
-            OperationEnum top = _operators[^1].Operation;
-            int topPrecedence = BehaviorExpressionNativeGrammar.Precedence(top);
-            int incomingPrecedence = BehaviorExpressionNativeGrammar.Precedence(incoming);
-            bool stop =
-                (topPrecedence >= incomingPrecedence ||
-                 BehaviorExpressionNativeGrammar.HasDefaultPrecedence(top) &&
-                 incoming != OperationEnum.OP_RIGHTPAREN) &&
-                (BehaviorExpressionNativeGrammar.IsAssociative(incoming) || top != incoming);
-            if (stop)
-                return;
-
-            RunOperator();
-        }
-    }
-
     private void RunOperator()
     {
-        OperatorFrame frame = _operators[^1];
-        _operators.RemoveAt(_operators.Count - 1);
+        BehaviorOperatorFrame frame = _operators.Pop();
 
         switch (frame.Operation)
         {
@@ -124,30 +92,14 @@ internal sealed class DebugExpressionTreeCompiler
             case OperationEnum.OP_RIGHTPAREN:
                 CloseRightParenthesis();
                 return;
-            case OperationEnum.OP_MULTIPLY:
-            case OperationEnum.OP_DIVIDE:
-            case OperationEnum.OP_MODULUS:
-            case OperationEnum.OP_ADD:
-            case OperationEnum.OP_LESSTHAN:
-            case OperationEnum.OP_LESSTHANEQUALTO:
-            case OperationEnum.OP_GREATERTHAN:
-            case OperationEnum.OP_GREATERTHANEQUALTO:
-            case OperationEnum.OP_EQUALS:
-            case OperationEnum.OP_NOTEQUAL:
-            case OperationEnum.OP_AND:
-            case OperationEnum.OP_OR:
-            case OperationEnum.OP_BITWISEAND:
-            case OperationEnum.OP_BITWISEOR:
-            case OperationEnum.OP_BITSHIFTLEFT:
-            case OperationEnum.OP_BITSHIFTRIGHT:
-                CompileBinary(frame.Operation);
+            case var operation when BehaviorExpressionNativeGrammar.IsBinaryOperator(operation):
+                CompileBinary(operation);
                 return;
             case OperationEnum.OP_SUBTRACT:
                 CompileSubtract();
                 return;
-            case OperationEnum.OP_NOT:
-            case OperationEnum.OP_BITWISENOT:
-                CompileUnary(frame.Operation);
+            case var operation when BehaviorExpressionNativeGrammar.IsUnaryOperator(operation):
+                CompileUnary(operation);
                 return;
             case OperationEnum.OP_LEFTPAREN:
                 return;
@@ -169,7 +121,7 @@ internal sealed class DebugExpressionTreeCompiler
     {
         while (_operators.Count > 0 && _error is null)
         {
-            OperationEnum paired = _operators[^1].Operation;
+            OperationEnum paired = _operators.Peek().Operation;
             RunOperator();
             if (BehaviorExpressionNativeGrammar.PairsWithRightParenthesis(paired))
                 return;
@@ -242,7 +194,7 @@ internal sealed class DebugExpressionTreeCompiler
         _operandLists.Add(left);
     }
 
-    private void CompileFunction(OperatorFrame frame)
+    private void CompileFunction(BehaviorOperatorFrame frame)
     {
         int availableLists = _operandLists.Count - frame.OperandDepth;
         if (availableLists is < 0 or > 1)
@@ -264,7 +216,7 @@ internal sealed class DebugExpressionTreeCompiler
             arguments = values.ToArray();
         }
 
-        string? staticDvarName = IsStaticDvar(frame.Operation)
+        string? staticDvarName = BehaviorExpressionCatalog.IsStaticDvar(frame.Operation)
             ? ResolveStaticDvarName(arguments.FirstOrDefault())
             : null;
         PushSingle(new DebugCallExpressionNode(
@@ -341,14 +293,4 @@ internal sealed class DebugExpressionTreeCompiler
     private void Fail(string message) => _error ??= message;
 
     private static DebugInvalidExpressionNode Invalid(string message) => new(message);
-
-    private static bool IsStaticDvar(OperationEnum operation) => operation is
-        OperationEnum.OP_STATICDVARINT or
-        OperationEnum.OP_STATICDVARBOOL or
-        OperationEnum.OP_STATICDVARFLOAT or
-        OperationEnum.OP_STATICDVARSTRING;
-
-    private readonly record struct OperatorFrame(
-        OperationEnum Operation,
-        int OperandDepth);
 }

@@ -1,4 +1,3 @@
-using System.Text;
 using IW4.Game.Assets.TechniqueSet;
 
 namespace IW4.Studio.Desktop.ViewModels;
@@ -11,7 +10,7 @@ public sealed class MaterialTechsetViewerViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(techniqueSet);
         Name = techniqueSet.Name ?? "<unnamed techset>";
-        WorldVertexFormat = FormatIdentifier(techniqueSet.WorldVertexFormat.ToString());
+        WorldVertexFormat = IdentifierDisplayText.Format(techniqueSet.WorldVertexFormat.ToString());
         Techniques = Array.AsReadOnly(
             techniqueSet.TechniqueSlots
                 .Select(slot => new MaterialTechniqueSlotViewModel(slot))
@@ -49,29 +48,6 @@ public sealed class MaterialTechsetViewerViewModel : ObservableObject
             ? $"{selected.PassCount} {(selected.PassCount == 1 ? "pass" : "passes")} - {selected.FlagsText}"
             : "This technique slot is not populated."
         : "No technique slot is selected.";
-
-    internal static string FormatIdentifier(string value)
-    {
-        if (string.IsNullOrEmpty(value))
-            return value;
-
-        var result = new StringBuilder(value.Length + 8);
-        for (int index = 0; index < value.Length; index++)
-        {
-            char current = value[index];
-            if (index > 0 &&
-                char.IsUpper(current) &&
-                (char.IsLower(value[index - 1]) ||
-                 index + 1 < value.Length && char.IsLower(value[index + 1])))
-            {
-                result.Append(' ');
-            }
-
-            result.Append(current);
-        }
-
-        return result.ToString();
-    }
 }
 
 public sealed class MaterialTechniqueSlotViewModel
@@ -79,7 +55,7 @@ public sealed class MaterialTechniqueSlotViewModel
     public MaterialTechniqueSlotViewModel(MaterialTechniqueSlot slot)
     {
         Slot = slot ?? throw new ArgumentNullException(nameof(slot));
-        DisplayName = MaterialTechsetViewerViewModel.FormatIdentifier(slot.Type.ToString());
+        DisplayName = IdentifierDisplayText.Format(slot.Type.ToString());
     }
 
     public MaterialTechniqueSlot Slot { get; }

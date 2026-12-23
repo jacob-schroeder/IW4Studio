@@ -210,17 +210,8 @@ internal readonly record struct WorkbenchEditorTabKey(
     }
 }
 
-public sealed class WorkbenchEditorTabCloseRequestedEventArgs(
-    WorkbenchEditorTabViewModel tab) : EventArgs
-{
-    public WorkbenchEditorTabViewModel Tab { get; } =
-        tab ?? throw new ArgumentNullException(nameof(tab));
-}
-
 public sealed class WorkbenchEditorTabsCloseRequestedEventArgs(
-    IEnumerable<WorkbenchEditorTabViewModel> tabs) : EventArgs
+    WorkbenchEditorTabViewModel[] tabs) : EventArgs
 {
-    public IReadOnlyList<WorkbenchEditorTabViewModel> Tabs { get; } =
-        Array.AsReadOnly(
-            (tabs ?? throw new ArgumentNullException(nameof(tabs))).ToArray());
+    public IReadOnlyList<WorkbenchEditorTabViewModel> Tabs { get; } = Array.AsReadOnly(tabs);
 }

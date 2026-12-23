@@ -29,14 +29,14 @@ internal sealed class MenuDebugItemColorController
     {
         if (!TryTarget(tokens[2], out MenuDebugItemColorTarget target))
         {
-            return Reject(
+            return _trace.RejectCommand(
                 path,
                 tokens[0],
                 $"Color channel '{tokens[2]}' is not supported.");
         }
         if (!TryColor(tokens, out MenuColorValue color))
         {
-            return Reject(
+            return _trace.RejectCommand(
                 path,
                 tokens[0],
                 "Color components must be finite invariant-culture numbers.");
@@ -143,15 +143,4 @@ internal sealed class MenuDebugItemColorController
 
     private static MenuColorValue Color(DebugColorDefinition value) =>
         new(value.A, value.R, value.G, value.B);
-
-    private bool Reject(string path, string command, string message)
-    {
-        _trace.AddDiagnostic(
-            path,
-            MenuDebugDiagnosticKind.Blocker,
-            MenuEvaluationStatus.Error,
-            "runtime-command-invalid",
-            $"{command}: {message}");
-        return false;
-    }
 }

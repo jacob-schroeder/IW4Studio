@@ -133,7 +133,7 @@ public static class UiMaterialPreviewPlanner
                     "slice.",
                     selected.TextureTableOrdinal));
             }
-            if (!IsTwoDimensional(image))
+            if (!GfxImagePixelLayout.IsTwoDimensional(image))
             {
                 diagnostics.Add(new UiMaterialPreviewDiagnostic(
                     UiMaterialPreviewDiagnosticCode.NonTwoDimensionalImage,
@@ -262,10 +262,4 @@ public static class UiMaterialPreviewPlanner
             image.MapType,
             image.DimensionCount,
             image.MultiFaceControl);
-
-    private static bool IsTwoDimensional(GfxImageAsset image) =>
-        image.MapType == MapType.TwoDimensional &&
-        image.DimensionCount == GfxImageDimension.TwoDimensional &&
-        !image.IsCubemap &&
-        image.Depth == 1;
 }

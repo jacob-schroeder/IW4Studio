@@ -4,10 +4,8 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 using IW4.Formats.XModel;
 using IW4.Render;
-using IW4.Render.OpenGl.XModel;
 using IW4.Studio.Desktop.Editors.AssetReferences;
 using IW4.Studio.Desktop.Editors.Inspector;
 using IW4.Studio.Desktop.Editors.XModel;
@@ -272,54 +270,19 @@ public sealed partial class WeaponEditorView : UserControl
         }
     }
 
-    private void StagedInput_LostFocus(
-        object? sender,
-        RoutedEventArgs e)
-    {
-        if (sender is Control
-            {
-                DataContext: IInspectorStagedPropertyRow row
-            })
-        {
-            _ = row.CommitInput();
-        }
-    }
+    private void StagedInput_LostFocus(object? sender, RoutedEventArgs e) =>
+        InspectorStagedInput.Commit(sender);
 
-    private void StagedInput_KeyDown(object? sender, KeyEventArgs e)
-    {
-        if (sender is not Control
-            {
-                DataContext: IInspectorStagedPropertyRow row
-            })
-        {
-            return;
-        }
-
-        if (e.Key == Key.Enter)
-        {
-            _ = row.CommitInput();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
-        {
-            row.ResetInput();
-            e.Handled = true;
-        }
-    }
+    private void StagedInput_KeyDown(object? sender, KeyEventArgs e) =>
+        InspectorStagedInput.HandleKeyDown(sender, e);
 
     private void Preview_RendererStatusChanged(object? sender, EventArgs e)
     {
-        if (sender is not XModelPreviewControl preview) return;
-        int lodIndex = preview.ReportedLodIndex;
-        XModelViewerUploadResult? upload = preview.UploadResult;
-        string? failure = preview.RendererFailure;
-        long revision = preview.RendererStatusRevision;
-        XModelRenderScene? scene = preview.Scene;
-        void Apply()
+        if (sender is XModelPreviewControl preview &&
+            DataContext is WeaponEditorViewModel viewModel &&
+            ReferenceEquals(viewModel.Scene, preview.Scene))
         {
-            if (!ReferenceEquals(preview.Scene, scene) || preview.RendererStatusRevision != revision || preview.ReportedLodIndex != lodIndex || DataContext is not WeaponEditorViewModel vm || !ReferenceEquals(vm.Scene, scene)) return;
-            vm.UpdateRendererStatus(lodIndex, upload, failure);
+            viewModel.UpdateRendererStatus(preview.ReportedLodIndex, preview.UploadResult, preview.RendererFailure);
         }
-        if (Dispatcher.UIThread.CheckAccess()) Apply(); else Dispatcher.UIThread.Post(Apply);
     }
 }

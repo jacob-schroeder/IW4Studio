@@ -1,4 +1,3 @@
-using System.Numerics;
 using IW4.AI.XModel;
 using IW4.Formats.SourceFormat.Character;
 using IW4.Formats.XModel;
@@ -196,7 +195,7 @@ public static class XModelCharacterImporter
                 (uint)source.ParentIndex < (uint)imported.Bones.Count
                     ? targetIndexBySource[source.ParentIndex]
                     : throw new InvalidDataException($"GLB joint '{source.Name}' has an invalid parent index.");
-            if (parent != expected.ParentIndex || !SamePose(source, expected))
+            if (parent != expected.ParentIndex || !XModelLodAssemblyValidator.SameBindPose(source, expected))
                 throw new InvalidDataException($"GLB joint '{source.Name}' does not match the stock parent and bind pose.");
         }
         XModelExportVertex[] vertices = imported.Vertices.Select(vertex => new XModelExportVertex(
@@ -213,17 +212,5 @@ public static class XModelCharacterImporter
             imported.Triangles,
             imported.Objects,
             imported.Materials);
-    }
-
-    private static bool SamePose(XModelExportBone left, XModelExportBone right)
-    {
-        const float tolerance = 0.0005f;
-        if (Vector3.Distance(left.GlobalOffset, right.GlobalOffset) > tolerance ||
-            !float.IsFinite(left.GlobalRotation.LengthSquared()) ||
-            !float.IsFinite(right.GlobalRotation.LengthSquared()) ||
-            left.GlobalRotation.LengthSquared() <= 0f || right.GlobalRotation.LengthSquared() <= 0f)
-            return false;
-        float dot = MathF.Abs(Quaternion.Dot(Quaternion.Normalize(left.GlobalRotation), Quaternion.Normalize(right.GlobalRotation)));
-        return 1f - dot <= tolerance;
     }
 }

@@ -13,13 +13,12 @@ public sealed class LocalizeEditorViewModel
     : ObservableObject,
       IAssetEditorProperties,
       IAssetEditorDiagnostics,
-      IAssetEditorStagingState
+      ITextDraftEditor
 {
     private readonly AssetEditorSession _editorSession;
     private LocalizeDraft? _draft;
-    private LocalizeReadOnlySnapshot? _readOnlySnapshot;
+    private readonly LocalizeReadOnlySnapshot? _readOnlySnapshot;
     private string _valueInput = string.Empty;
-    private string _statusMessage = string.Empty;
     private IReadOnlyList<AssetValidationIssue> _diagnostics = [];
 
     public LocalizeEditorViewModel(AssetEditorSession editorSession)
@@ -38,8 +37,6 @@ public sealed class LocalizeEditorViewModel
                 _draft = editorSession.OpenDraft<LocalizeDraft>();
                 _valueInput = DisplayValue(_draft.Value);
                 _diagnostics = editorSession.Validation.Issues;
-                _statusMessage =
-                    "Edit the value, then Apply. The key cannot be changed.";
                 break;
 
             case WorkspaceAssetAccess.ReadOnly:
@@ -49,12 +46,9 @@ public sealed class LocalizeEditorViewModel
                         LocalizeReadOnlySnapshot.CaptureResolvedProvider(
                             editorSession);
                     _valueInput = DisplayValue(_readOnlySnapshot.Value);
-                    _statusMessage =
-                        "This value comes from a read-only source.";
                 }
                 catch (InvalidDataException exception)
                 {
-                    _statusMessage = exception.Message;
                     _diagnostics =
                     [
                         new AssetValidationIssue(
@@ -66,8 +60,6 @@ public sealed class LocalizeEditorViewModel
                 break;
 
             case WorkspaceAssetAccess.ContentUnavailable:
-                _statusMessage =
-                    "This reference has no available Localize value.";
                 break;
 
             default:
@@ -76,18 +68,14 @@ public sealed class LocalizeEditorViewModel
         }
     }
 
-    public WorkspaceAssetAccess Mode => _editorSession.Mode;
-    public bool IsEditable => Mode == WorkspaceAssetAccess.Editable;
-    public bool IsInputReadOnly => !IsEditable;
-    public bool CanApply =>
+    public bool IsEditable => _editorSession.CanEdit;
+    public bool HasUnappliedChanges =>
         IsEditable &&
         _draft is not null &&
         !string.Equals(
             ValueInput,
             DisplayValue(_draft.Value),
             StringComparison.Ordinal);
-    public bool HasUnappliedChanges => CanApply;
-    public bool CanRevert => IsEditable;
 
     public string OriginalName =>
         _draft?.Name
@@ -104,35 +92,17 @@ public sealed class LocalizeEditorViewModel
             if (!SetProperty(ref _valueInput, value))
                 return;
 
-            NotifyStagingStateChanged();
-            OnPropertyChanged(nameof(EditorProperties));
+            if (IsEditable)
+                Diagnostics = _editorSession.Validation.Issues;
+            NotifyValueChanged();
         }
-    }
-
-    public string StatusMessage
-    {
-        get => _statusMessage;
-        private set => SetProperty(ref _statusMessage, value);
     }
 
     public IReadOnlyList<AssetValidationIssue> Diagnostics
     {
         get => _diagnostics;
-        private set
-        {
-            _diagnostics = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(HasDiagnostics));
-            OnPropertyChanged(nameof(DiagnosticsSummary));
-        }
+        private set => SetProperty(ref _diagnostics, value);
     }
-
-    public bool HasDiagnostics => Diagnostics.Count != 0;
-
-    public string DiagnosticsSummary => string.Join(
-        Environment.NewLine,
-        Diagnostics.Select(issue =>
-            $"{issue.Severity}: {issue.FieldPath} — {issue.Message}"));
 
     public string PropertySectionName => "Localize";
 
@@ -147,61 +117,46 @@ public sealed class LocalizeEditorViewModel
 
     public void ApplyChanges()
     {
-        if (!CanApply || _draft is null)
-        {
-            StatusMessage = IsEditable
-                ? "No changes to apply."
-                : "This Localize value is read-only or unavailable.";
+        if (!HasUnappliedChanges)
             return;
-        }
 
-        string valueSnapshot = ValueInput;
+        string value = ValueInput;
         try
         {
-            _draft = _editorSession.ApplyAndRead<LocalizeDraft>(
-                draft => draft.SetValue(valueSnapshot),
-                out bool changed);
-
-            Diagnostics = _editorSession.Validation.Issues;
-            ValueInput = DisplayValue(_draft.Value);
-            StatusMessage = changed
-                ? "Applied the localized value."
-                : "The localized value is already up to date.";
-            NotifyStagingStateChanged();
-            OnPropertyChanged(nameof(EditorProperties));
+            UpdateDraft(_editorSession.ApplyAndRead<LocalizeDraft>(draft => draft.SetValue(value)));
         }
         catch (Exception exception) when (
-            exception is ArgumentException or
-            InvalidOperationException or
-            OverflowException)
+            exception is ArgumentException or InvalidOperationException or OverflowException)
         {
-            StatusMessage = exception.Message;
+            Diagnostics =
+            [
+                .. _editorSession.Validation.Issues,
+                new AssetValidationIssue("value", exception.Message, AssetValidationSeverity.Error)
+            ];
         }
     }
 
     public void RevertDraft()
     {
-        if (!CanRevert)
-        {
-            StatusMessage =
-                "This Localize value is read-only and cannot be reverted.";
+        if (!IsEditable)
             return;
-        }
 
-        _ = _editorSession.Revert();
-        _draft = _editorSession.ReadDraft<LocalizeDraft>();
-        Diagnostics = _editorSession.Validation.Issues;
-        ValueInput = DisplayValue(_draft.Value);
-        StatusMessage =
-            "Reverted the Localize value to its saved version.";
-        NotifyStagingStateChanged();
-        OnPropertyChanged(nameof(EditorProperties));
+        _editorSession.Revert();
+        UpdateDraft(_editorSession.OpenDraft<LocalizeDraft>());
     }
 
-    private void NotifyStagingStateChanged()
+    private void UpdateDraft(LocalizeDraft draft)
     {
-        OnPropertyChanged(nameof(CanApply));
+        _draft = draft;
+        Diagnostics = _editorSession.Validation.Issues;
+        SetProperty(ref _valueInput, DisplayValue(draft.Value), nameof(ValueInput));
+        NotifyValueChanged();
+    }
+
+    private void NotifyValueChanged()
+    {
         OnPropertyChanged(nameof(HasUnappliedChanges));
+        OnPropertyChanged(nameof(EditorProperties));
     }
 
     private string? CurrentStoredValue() => _draft is not null

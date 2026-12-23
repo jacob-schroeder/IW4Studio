@@ -23,7 +23,7 @@ public sealed partial class SndCurveEditorView : UserControl
     {
         InitializeComponent();
         DataContextChanged += (_, _) => BindEditor();
-        Panes.SizeChanged += (_, e) => ArrangePanes(e.NewSize.Width);
+        EditorPaneLayout.StackWhenNarrow(Panes, Inspector, 640);
         Graph.EditRequested += (_, edit) => _editor?.HandleGraphEdit(edit);
         Graph.PropertyChanged += (_, e) =>
         {
@@ -52,17 +52,6 @@ public sealed partial class SndCurveEditorView : UserControl
         Refresh();
     }
 
-    private void ArrangePanes(double width)
-    {
-        bool stack = width < 640;
-        if (stack == (Grid.GetRow(Inspector) == 1)) return;
-        Panes.RowDefinitions = new RowDefinitions(stack ? "3*,2*" : "*");
-        Panes.ColumnDefinitions = new ColumnDefinitions(stack ? "*" : "*,258");
-        Panes.RowSpacing = stack ? 8 : 0;
-        Grid.SetRow(Inspector, stack ? 1 : 0);
-        Grid.SetColumn(Inspector, stack ? 0 : 1);
-    }
-
     private void WireField(TextBox input)
     {
         input.LostFocus += (_, _) => CommitField(input);
@@ -86,7 +75,7 @@ public sealed partial class SndCurveEditorView : UserControl
         input.Text = display;
         if (!float.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var percent) || !float.IsFinite(percent))
         {
-            Status.Text = "Enter a percentage from 0 to 100.";
+            Footer.Update(vm.Name, "Enter a percentage from 0 to 100.");
             return;
         }
         var p = vm.Points[vm.SelectedIndex];
@@ -100,8 +89,7 @@ public sealed partial class SndCurveEditorView : UserControl
         try
         {
             Heading.Text = vm.Heading;
-            AssetName.Text = vm.Name;
-            Status.Text = vm.Status;
+            Footer.Update(vm.Name, vm.Status);
             Count.Text = $"{vm.Points.Count} of {IW4.Game.Assets.Sound.SndCurve.MaxKnotCount} points";
             Hint.Text = vm.CanEdit ? "Drag a point to shape how quickly the sound fades." :
                 vm.HasPreview ? "Move the listener to explore this curve." : vm.Status;

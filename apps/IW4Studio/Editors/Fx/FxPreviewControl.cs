@@ -1,10 +1,10 @@
 using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Media;
 using IW4.Game.Assets.Fx;
 using IW4.Render.EditorPreview;
+using IW4.Studio.Desktop.Editors;
 
 namespace IW4.Studio.Desktop.Editors.Fx;
 
@@ -58,16 +58,10 @@ public sealed class FxPreviewControl : Control
     private static readonly Pen RunnerPen =
         new(new SolidColorBrush(Color.FromArgb(220, 113, 225, 153)), 1.5);
 
-    private const float DefaultYaw = -0.68f;
-    private const float DefaultPitch = -0.32f;
     private const float VelocityLookAheadSeconds = 0.08f;
     private const float MaximumVelocityDisplacement = 192f;
 
-    private IPointer? _dragPointer;
-    private Point _lastPointerPosition;
-    private float _yaw = DefaultYaw;
-    private float _pitch = DefaultPitch;
-    private float _zoom = 1f;
+    private readonly PreviewOrbitCamera _camera;
     private bool _hasWorldBounds;
     private Vector3 _worldMinimum;
     private Vector3 _worldMaximum;
@@ -83,12 +77,12 @@ public sealed class FxPreviewControl : Control
     {
         ClipToBounds = true;
         Focusable = true;
-        PointerPressed += Preview_PointerPressed;
-        PointerMoved += Preview_PointerMoved;
-        PointerReleased += Preview_PointerReleased;
-        PointerCaptureLost += Preview_PointerCaptureLost;
-        PointerWheelChanged += Preview_PointerWheelChanged;
-        SizeChanged += (_, _) => InvalidateVisual();
+        _camera = new PreviewOrbitCamera(this, (-0.68f, -0.32f, 1f), InvalidateVisual)
+        {
+            PitchLimit = MathF.PI * 0.47f,
+            MinZoom = 0.25f,
+            MaxZoom = 10f
+        };
     }
 
     public FxPreviewFrame? Frame
@@ -106,11 +100,8 @@ public sealed class FxPreviewControl : Control
     /// <summary>Restores the isometric camera and forgets sampled bounds.</summary>
     public void Fit()
     {
-        _yaw = DefaultYaw;
-        _pitch = DefaultPitch;
-        _zoom = 1f;
         ClearWorldBounds();
-        InvalidateVisual();
+        _camera.Reset();
     }
 
     public override void Render(DrawingContext context)
@@ -214,8 +205,8 @@ public sealed class FxPreviewControl : Control
 
     private Projection CreateProjection()
     {
-        Matrix4x4 view = Matrix4x4.CreateRotationY(_yaw) *
-            Matrix4x4.CreateRotationX(_pitch);
+        Matrix4x4 view = Matrix4x4.CreateRotationY(_camera.Yaw) *
+            Matrix4x4.CreateRotationX(_camera.Pitch);
         Vector3 minimum = _hasWorldBounds
             ? _worldMinimum
             : new Vector3(-64f, -24f, -64f);
@@ -247,7 +238,7 @@ public sealed class FxPreviewControl : Control
         double fitScale = Math.Min(
             availableWidth / Math.Max(1f, projectedSize.X),
             availableHeight / Math.Max(1f, projectedSize.Y));
-        double scale = Math.Clamp(fitScale * _zoom, 0.015, 80d);
+        double scale = Math.Clamp(fitScale * _camera.Zoom, 0.015, 80d);
         Vector2 center = (projectedMinimum + projectedMaximum) * 0.5f;
         return new Projection(view, center, scale, Bounds.Center);
     }
@@ -498,7 +489,7 @@ public sealed class FxPreviewControl : Control
         Pen border = selected
             ? SelectedPen
             : new Pen(new SolidColorBrush(borderColor), 1.35);
-        context.DrawGeometry(fill, border, CreatePolygon(corners));
+        context.DrawGeometry(fill, border, EditorDrawing.CreatePolygon(corners));
 
         if (oriented)
         {
@@ -530,7 +521,7 @@ public sealed class FxPreviewControl : Control
             new(back.X + sideX * width * 0.18d,
                 back.Y + sideY * width * 0.18d)
         ];
-        context.DrawGeometry(ProxyFillBrush, outline, CreatePolygon(wedge));
+        context.DrawGeometry(ProxyFillBrush, outline, EditorDrawing.CreatePolygon(wedge));
     }
 
     private static void DrawTrail(
@@ -635,8 +626,8 @@ public sealed class FxPreviewControl : Control
         Point[] front = RectanglePoints(center, width, height);
         Point shiftedCenter = new(center.X + offset, center.Y - offset);
         Point[] back = RectanglePoints(shiftedCenter, width, height);
-        context.DrawGeometry(ModelFillBrush, outline, CreatePolygon(front));
-        context.DrawGeometry(null, outline, CreatePolygon(back));
+        context.DrawGeometry(ModelFillBrush, outline, EditorDrawing.CreatePolygon(front));
+        context.DrawGeometry(null, outline, EditorDrawing.CreatePolygon(back));
         for (int index = 0; index < front.Length; index++)
             context.DrawLine(outline, front[index], back[index]);
     }
@@ -694,7 +685,7 @@ public sealed class FxPreviewControl : Control
             new(tip.X + sideX * spread, tip.Y + sideY * spread),
             new(tip.X - sideX * spread, tip.Y - sideY * spread)
         ];
-        context.DrawGeometry(fill, outline, CreatePolygon(cone));
+        context.DrawGeometry(fill, outline, EditorDrawing.CreatePolygon(cone));
         context.DrawEllipse(fill, outline, center, 3d, 3d);
     }
 
@@ -730,7 +721,7 @@ public sealed class FxPreviewControl : Control
             RotateOffset(center, 0d, height, rotation),
             RotateOffset(center, -width, 0d, rotation)
         ];
-        context.DrawGeometry(DecalFillBrush, outline, CreatePolygon(diamond));
+        context.DrawGeometry(DecalFillBrush, outline, EditorDrawing.CreatePolygon(diamond));
         context.DrawLine(outline, diamond[0], diamond[2]);
         context.DrawLine(outline, diamond[1], diamond[3]);
     }
@@ -751,7 +742,7 @@ public sealed class FxPreviewControl : Control
                     center.Y + Math.Sin(angle) * radius);
             })
             .ToArray();
-        context.DrawGeometry(ProxyFillBrush, outline, CreatePolygon(hexagon));
+        context.DrawGeometry(ProxyFillBrush, outline, EditorDrawing.CreatePolygon(hexagon));
         Point left = new(center.X - radius * 0.35d, center.Y - radius * 0.38d);
         Point middle = new(center.X + radius * 0.1d, center.Y);
         Point right = new(center.X - radius * 0.35d, center.Y + radius * 0.38d);
@@ -845,20 +836,6 @@ public sealed class FxPreviewControl : Control
         new(center.X - halfWidth, center.Y + halfHeight)
     ];
 
-    private static StreamGeometry CreatePolygon(IReadOnlyList<Point> points)
-    {
-        var geometry = new StreamGeometry();
-        if (points.Count == 0)
-            return geometry;
-
-        using StreamGeometryContext path = geometry.Open();
-        path.BeginFigure(points[0], isFilled: true);
-        for (int index = 1; index < points.Count; index++)
-            path.LineTo(points[index]);
-        path.EndFigure(isClosed: true);
-        return geometry;
-    }
-
     private static Color ToColor(Vector4 value)
     {
         float red = float.IsFinite(value.X) ? Math.Clamp(value.X, 0f, 1f) : 1f;
@@ -941,77 +918,6 @@ public sealed class FxPreviewControl : Control
         float.IsFinite(value.X) &&
         float.IsFinite(value.Y) &&
         float.IsFinite(value.Z);
-
-    private void Preview_PointerPressed(
-        object? sender,
-        PointerPressedEventArgs e)
-    {
-        if (_dragPointer is not null ||
-            !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-        {
-            return;
-        }
-
-        _dragPointer = e.Pointer;
-        _lastPointerPosition = e.GetPosition(this);
-        e.Pointer.Capture(this);
-        Focus();
-        e.Handled = true;
-    }
-
-    private void Preview_PointerMoved(
-        object? sender,
-        PointerEventArgs e)
-    {
-        if (!ReferenceEquals(e.Pointer, _dragPointer))
-            return;
-
-        Point position = e.GetPosition(this);
-        Avalonia.Vector delta = position - _lastPointerPosition;
-        _lastPointerPosition = position;
-        if (!double.IsFinite(delta.X) || !double.IsFinite(delta.Y))
-            return;
-
-        _yaw += (float)delta.X * 0.01f;
-        _pitch = Math.Clamp(
-            _pitch + (float)delta.Y * 0.01f,
-            -MathF.PI * 0.47f,
-            MathF.PI * 0.47f);
-        InvalidateVisual();
-        e.Handled = true;
-    }
-
-    private void Preview_PointerReleased(
-        object? sender,
-        PointerReleasedEventArgs e)
-    {
-        if (!ReferenceEquals(e.Pointer, _dragPointer))
-            return;
-
-        _dragPointer = null;
-        e.Pointer.Capture(null);
-        e.Handled = true;
-    }
-
-    private void Preview_PointerCaptureLost(
-        object? sender,
-        PointerCaptureLostEventArgs e) => _dragPointer = null;
-
-    private void Preview_PointerWheelChanged(
-        object? sender,
-        PointerWheelEventArgs e)
-    {
-        double wheel = e.Delta.Y != 0d ? e.Delta.Y : e.Delta.X;
-        if (!double.IsFinite(wheel) || wheel == 0d)
-            return;
-
-        _zoom = Math.Clamp(
-            _zoom * MathF.Exp((float)wheel * 0.14f),
-            0.25f,
-            10f);
-        InvalidateVisual();
-        e.Handled = true;
-    }
 
     private readonly record struct ProjectedPoint(Point Screen, float Depth);
 

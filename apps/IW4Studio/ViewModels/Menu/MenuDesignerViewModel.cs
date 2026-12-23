@@ -742,22 +742,14 @@ public sealed class MenuDesignerViewModel : ObservableObject, IDisposable
         ApplyValue(
             snapshot => new ReplaceRootWindowEdit(update(snapshot.Window.Value)));
 
-    public void UpdateItem(
+    internal void UpdateItem(
         MenuNodeId itemId,
-        Func<MenuItemValue, MenuItemValue> update) =>
+        Func<MenuItemValue, MenuItemValue> update,
+        bool rebuildPayload) =>
         ApplyValue(snapshot =>
         {
             MenuItemSnapshot item = RequireItem(snapshot, itemId);
-            return new ReplaceItemEdit(itemId, update(item.Value));
-        });
-
-    public void UpdateItemPayload(
-        MenuNodeId itemId,
-        Func<MenuItemValue, MenuItemValue> update) =>
-        ApplyValue(snapshot =>
-        {
-            MenuItemSnapshot item = RequireItem(snapshot, itemId);
-            return new ReplaceItemPayloadEdit(itemId, update(item.Value));
+            return new ReplaceItemEdit(itemId, update(item.Value), rebuildPayload);
         });
 
     public void UpdateItemWindow(

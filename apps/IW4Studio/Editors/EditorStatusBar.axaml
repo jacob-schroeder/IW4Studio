@@ -1,0 +1,9 @@
+<Grid xmlns="https://github.com/avaloniaui"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      x:Class="IW4.Studio.Desktop.Editors.EditorStatusBar"
+      ColumnDefinitions="*,2*" ColumnSpacing="8" Margin="5,0">
+  <TextBlock x:Name="AssetName" Classes="editorNote"
+             TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+  <TextBlock x:Name="Status" Grid.Column="1" Classes="editorNote"
+             HorizontalAlignment="Right" AutomationProperties.LiveSetting="Polite" />
+</Grid>

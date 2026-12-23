@@ -42,15 +42,8 @@ public sealed class MenuFontSelectionContext
                 nameof(virtualToPhysicalScaleY),
                 "The virtual-to-physical Y scale must be finite and positive.");
         }
-        ValidateNonNegativeFinite(
-            smallFontThreshold,
-            nameof(smallFontThreshold));
-        ValidateNonNegativeFinite(
-            bigFontThreshold,
-            nameof(bigFontThreshold));
-        ValidateNonNegativeFinite(
-            extraBigFontThreshold,
-            nameof(extraBigFontThreshold));
+        ValidateThresholds(
+            smallFontThreshold, bigFontThreshold, extraBigFontThreshold);
         if (!float.IsFinite(textScale * virtualToPhysicalScaleY))
         {
             throw new ArgumentOutOfRangeException(
@@ -76,6 +69,16 @@ public sealed class MenuFontSelectionContext
     public float ExtraBigFontThreshold { get; }
 
     public float EffectiveTextScale => TextScale * VirtualToPhysicalScaleY;
+
+    internal static void ValidateThresholds(
+        float smallFontThreshold,
+        float bigFontThreshold,
+        float extraBigFontThreshold)
+    {
+        ValidateNonNegativeFinite(smallFontThreshold, nameof(smallFontThreshold));
+        ValidateNonNegativeFinite(bigFontThreshold, nameof(bigFontThreshold));
+        ValidateNonNegativeFinite(extraBigFontThreshold, nameof(extraBigFontThreshold));
+    }
 
     private static void ValidateNonNegativeFinite(float value, string name)
     {

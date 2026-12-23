@@ -6,8 +6,6 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using IW4.Formats.XModel;
 using IW4.Game.Zone;
-using IW4.Render;
-using IW4.Render.OpenGl.XModel;
 using IW4.Studio.Desktop.ViewModels;
 using IW4.Studio.Desktop.Editors.AssetReferences;
 
@@ -276,45 +274,7 @@ public sealed partial class XModelEditorView : UserControl
 
         try
         {
-            string? localPath = destination.TryGetLocalPath();
-            if (localPath is not null)
-            {
-                string directory = Path.GetDirectoryName(localPath) ?? throw new IOException(
-                    "The selected destination has no parent directory.");
-                string temporaryPath = Path.Combine(
-                    directory,
-                    $".{Path.GetFileName(localPath)}.{Guid.NewGuid():N}.tmp");
-                try
-                {
-                    await File.WriteAllTextAsync(
-                        temporaryPath,
-                        exported,
-                        new System.Text.UTF8Encoding(
-                            encoderShouldEmitUTF8Identifier: false));
-                    File.Move(temporaryPath, localPath, overwrite: true);
-                }
-                finally
-                {
-                    if (File.Exists(temporaryPath))
-                        File.Delete(temporaryPath);
-                }
-            }
-            else
-            {
-                await using Stream stream = await destination.OpenWriteAsync();
-                if (!stream.CanSeek)
-                    throw new NotSupportedException(
-                        "The selected storage destination does not support a safe replacement write.");
-                stream.SetLength(0);
-                stream.Position = 0;
-                await using var writer = new StreamWriter(
-                    stream,
-                    new System.Text.UTF8Encoding(
-                        encoderShouldEmitUTF8Identifier: false),
-                    leaveOpen: true);
-                await writer.WriteAsync(exported);
-                await writer.FlushAsync();
-            }
+            await AssetExportFile.WriteTextAsync(destination, exported);
             viewModel.ReportXModelExportSuccess(
                 $"Exported XMODEL_EXPORT version 6 for {modelName} LOD {lodIndex} to {destination.Name}.");
         }
@@ -481,38 +441,13 @@ public sealed partial class XModelEditorView : UserControl
         return stem + ".glb";
     }
 
-    private void Preview_RendererStatusChanged(
-        object? sender,
-        EventArgs e)
+    private void Preview_RendererStatusChanged(object? sender, EventArgs e)
     {
-        if (sender is not XModelPreviewControl preview)
-            return;
-
-        int lodIndex = preview.ReportedLodIndex;
-        XModelViewerUploadResult? uploadResult = preview.UploadResult;
-        string? rendererFailure = preview.RendererFailure;
-        long statusRevision = preview.RendererStatusRevision;
-        XModelRenderScene? scene = preview.Scene;
-        void ApplyStatus()
+        if (sender is XModelPreviewControl preview &&
+            DataContext is XModelEditorViewModel viewModel &&
+            ReferenceEquals(viewModel.Scene, preview.Scene))
         {
-            if (!ReferenceEquals(preview.Scene, scene) ||
-                preview.RendererStatusRevision != statusRevision ||
-                preview.ReportedLodIndex != lodIndex ||
-                DataContext is not XModelEditorViewModel viewModel ||
-                !ReferenceEquals(viewModel.Scene, scene))
-            {
-                return;
-            }
-
-            viewModel.UpdateRendererStatus(
-                lodIndex,
-                uploadResult,
-                rendererFailure);
+            viewModel.UpdateRendererStatus(preview.ReportedLodIndex, preview.UploadResult, preview.RendererFailure);
         }
-
-        if (Dispatcher.UIThread.CheckAccess())
-            ApplyStatus();
-        else
-            Dispatcher.UIThread.Post(ApplyStatus);
     }
 }

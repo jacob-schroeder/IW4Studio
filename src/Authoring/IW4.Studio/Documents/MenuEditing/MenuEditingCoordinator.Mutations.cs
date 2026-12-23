@@ -93,6 +93,22 @@ public sealed partial class MenuEditingCoordinator
             candidateIdentity);
         EnsureValid(candidateSnapshot);
 
+        if (!PublishMenuFileRowChange(rowIdentity, row, candidate, candidateIdentity))
+            return new MenuFileEditResult(false, candidateSnapshot);
+        RaiseChanged(
+            MenuEditingCoordinatorChangeKind.MenuFileEdited,
+            rowIdentity,
+            normalizedMenuName: null,
+            resolution: null);
+        return new MenuFileEditResult(true, candidateSnapshot);
+    }
+
+    private bool PublishMenuFileRowChange(
+        TargetZoneRowIdentity rowIdentity,
+        MenuFileRow row,
+        MenuFileAsset candidate,
+        MenuFileDocumentIdentity candidateIdentity)
+    {
         AssetKey[] affectedMenuKeys = MaterializedMenus(row.Current, row.Identity)
             .Concat(MaterializedMenus(candidate, candidateIdentity))
             .Select(AssetKey.FromDefinition)
@@ -113,16 +129,11 @@ public sealed partial class MenuEditingCoordinator
                         .Cast<IW4.Game.Assets.BaseAsset>()
                         .ToArray())],
                 withdrawnProviderKeys))
-            return new MenuFileEditResult(false, candidateSnapshot);
+            return false;
         row.Current = candidate;
         row.Identity = candidateIdentity;
         AdvanceAuthorityRevision();
-        RaiseChanged(
-            MenuEditingCoordinatorChangeKind.MenuFileEdited,
-            rowIdentity,
-            normalizedMenuName: null,
-            resolution: null);
-        return new MenuFileEditResult(true, candidateSnapshot);
+        return true;
     }
 
     private MenuAuthorityEditResult ApplyResolvedMenuEdit(
@@ -139,38 +150,13 @@ public sealed partial class MenuEditingCoordinator
                 "This Menu authority is not editable.");
         }
 
-        return owner.Kind switch
+        if (owner.Kind is not (MenuAuthorityOccurrenceKind.TopLevelDefinition or
+            MenuAuthorityOccurrenceKind.MenuFileInlineDefinition))
         {
-            MenuAuthorityOccurrenceKind.TopLevelDefinition =>
-                ApplyTopLevelOwnerEdit(owner, expectedResolution, edit),
-            MenuAuthorityOccurrenceKind.MenuFileInlineDefinition =>
-                ApplyInlineOwnerEdit(owner, expectedResolution, edit),
-            _ => throw new InvalidDataException(
-                "A reference-only Menu occurrence cannot own an edit.")
-        };
-    }
+            throw new InvalidDataException(
+                "A reference-only Menu occurrence cannot own an edit.");
+        }
 
-    private MenuAuthorityEditResult ApplyTopLevelOwnerEdit(
-        MenuAuthorityOwnerSnapshot owner,
-        MenuAuthorityResolutionSnapshot expectedResolution,
-        MenuEdit edit)
-    {
-        return ApplyMirroredOwnerEdit(owner, expectedResolution, edit);
-    }
-
-    private MenuAuthorityEditResult ApplyInlineOwnerEdit(
-        MenuAuthorityOwnerSnapshot owner,
-        MenuAuthorityResolutionSnapshot expectedResolution,
-        MenuEdit edit)
-    {
-        return ApplyMirroredOwnerEdit(owner, expectedResolution, edit);
-    }
-
-    private MenuAuthorityEditResult ApplyMirroredOwnerEdit(
-        MenuAuthorityOwnerSnapshot owner,
-        MenuAuthorityResolutionSnapshot expectedResolution,
-        MenuEdit edit)
-    {
         Occurrence[] definitions = Occurrences(expectedResolution.NormalizedName)
             .Where(occurrence => occurrence.Menu is not null)
             .ToArray();
@@ -179,10 +165,9 @@ public sealed partial class MenuEditingCoordinator
             occurrence.RegistrationIndex == owner.RegistrationIndex &&
             occurrence.Kind == owner.Kind) ?? throw new InvalidDataException(
                 "The editable Menu authority has no current owner occurrence.");
-        MenuDocumentIdentity sourceIdentity = source.Identity ??
-            throw new InvalidDataException(
-                "The editable Menu authority has no stable node identities.");
-        AssetKey editedMenuKey = AssetKey.FromDefinition(source.Menu!);
+        var (menu, sourceIdentity) = source.RequireDefinition();
+
+        AssetKey editedMenuKey = AssetKey.FromDefinition(menu);
         MirroredMenuRowUpdate[] updates = definitions
             .GroupBy(occurrence => occurrence.RowIdentity)
             .OrderBy(group => group.Key.SerializedIndex)
@@ -443,7 +428,6 @@ public sealed partial class MenuEditingCoordinator
                     Value = DetachMenuBehavior(value.Value)
                 },
             ReplaceItemEdit value => value with { ItemId = Rebind(value.ItemId) },
-            ReplaceItemPayloadEdit value => value with { ItemId = Rebind(value.ItemId) },
             ReplaceItemWindowEdit value => value with { ItemId = Rebind(value.ItemId) },
             ReplaceItemBehaviorEdit value => value with { ItemId = Rebind(value.ItemId) },
             RemoveMenuItemEdit value => value with { ItemId = Rebind(value.ItemId) },

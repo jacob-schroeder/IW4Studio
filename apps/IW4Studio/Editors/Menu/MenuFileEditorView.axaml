@@ -4,7 +4,6 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:menu="using:IW4.Studio.Desktop.Editors.Menu"
              xmlns:menuVm="using:IW4.Studio.Desktop.ViewModels.Menu"
-             xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
              x:Name="FileEditor"
              x:Class="IW4.Studio.Desktop.Editors.Menu.MenuFileEditorView"
              x:DataType="menuVm:MenuFileEditorViewModel"
@@ -12,60 +11,7 @@
              d:DesignWidth="1240"
              d:DesignHeight="720">
   <Grid RowDefinitions="Auto,10,*">
-    <Border Padding="12,9"
-            CornerRadius="7"
-            Background="{DynamicResource StudioSurfaceBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
-      <Grid ColumnDefinitions="*,Auto"
-            ColumnSpacing="12">
-        <StackPanel Spacing="2">
-          <TextBlock Text="{Binding Name}"
-                     FontSize="16"
-                     FontWeight="SemiBold"
-                     TextWrapping="Wrap"
-                     MaxLines="2"
-                     TextTrimming="CharacterEllipsis"
-                     ToolTip.Tip="{Binding Name}"
-                     Foreground="{DynamicResource StudioTextBrush}" />
-          <TextBlock Text="{Binding StatusMessage}"
-                     FontSize="11"
-                     TextWrapping="Wrap"
-                     MaxLines="2"
-                     TextTrimming="CharacterEllipsis"
-                     ToolTip.Tip="{Binding StatusMessage}"
-                     Foreground="{DynamicResource StudioTextMutedBrush}" />
-        </StackPanel>
-
-        <StackPanel Grid.Column="1"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Center"
-                    Spacing="7">
-          <Button Classes="ghost"
-                  MinHeight="30"
-                  Padding="7,4"
-                  Command="{Binding RevertCommand}"
-                  AutomationProperties.Name="Revert MenuFile draft"
-                  ToolTip.Tip="Revert MenuFile draft">
-            <materialIcons:MaterialIcon Kind="Undo" Width="15" Height="15" />
-          </Button>
-          <Button Classes="primary"
-                  MinHeight="30"
-                  Padding="12,5"
-                  IsEnabled="{Binding Designer.HasStagedInput}"
-                  AutomationProperties.Name="Apply menu property change"
-                  ToolTip.Tip="Apply this property change. Save As writes the fastfile."
-                  Click="ApplyChangesButton_Click">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <materialIcons:MaterialIcon Kind="Check" Width="15" Height="15" />
-              <TextBlock Text="Apply" />
-            </StackPanel>
-          </Button>
-        </StackPanel>
-      </Grid>
-    </Border>
-
+    <menu:MenuEditorHeader Classes="file" />
     <menu:MenuDesignerView Grid.Row="2" DataContext="{Binding Designer}"
                            NavigationCaption="Items &amp; registrations">
       <menu:MenuDesignerView.NavigationPane>
@@ -143,12 +89,7 @@
                 <Grid Grid.Row="4" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="*,*"
                       RowSpacing="4" ColumnSpacing="4">
                   <Grid.Styles>
-                    <Style Selector="Button">
-                      <Setter Property="MinHeight" Value="29" />
-                      <Setter Property="Padding" Value="5,3" />
-                      <Setter Property="FontSize" Value="11" />
-                      <Setter Property="HorizontalAlignment" Value="Stretch" />
-                    </Style>
+                    <StyleInclude Source="MenuNavigationButtonStyles.axaml" />
                   </Grid.Styles>
                   <Button Content="Add menu…"
                           IsEnabled="{Binding CanAddRegistration}"

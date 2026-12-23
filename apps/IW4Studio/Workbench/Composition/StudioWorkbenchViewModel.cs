@@ -245,10 +245,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 EditorDiagnosticsBridge_GscFindingsPresented;
             Editor.PropertyChanged += Editor_PropertyChanged;
             Editor.EditingSession.TargetRowsChanged += EditingSession_TargetRowsChanged;
-            DockLayout.State.Left.PropertyChanged += DockRegion_PropertyChanged;
-            DockLayout.State.Bottom.PropertyChanged += DockRegion_PropertyChanged;
+            foreach (DockRegionState region in DockLayout.State.Regions)
+                region.PropertyChanged += DockRegion_PropertyChanged;
             ((INotifyCollectionChanged)DockLayout.State.Bottom.Tools).CollectionChanged += BottomTools_CollectionChanged;
-            DockLayout.State.Right.PropertyChanged += DockRegion_PropertyChanged;
 
             AppendInitialOutput();
             foreach (WorkspaceZone zone in Workspace.LoadedZones)
@@ -309,9 +308,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
     public event EventHandler<GscEngineBuiltInNavigationRequestedEventArgs>?
         EngineBuiltInReferenceRequested;
 
-    public event EventHandler<WorkbenchEditorTabCloseRequestedEventArgs>?
-        EditorTabCloseRequested;
-
     public event EventHandler<WorkbenchEditorTabsCloseRequestedEventArgs>?
         EditorTabsCloseRequested;
 
@@ -371,8 +367,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
 
     public DockLayoutController DockLayout { get; }
 
-    public IReadOnlyList<DockToolState> LeftTools => DockLayout.State.Left.Tools;
-
     public IReadOnlyList<DockToolState> BottomTools => _hasOpenGscSource
         ? DockLayout.State.Bottom.Tools
         : DockLayout.State.Bottom.Tools.Where(tool => !IsGscTool(tool.Id)).ToArray();
@@ -394,64 +388,10 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             return;
 
         _hasOpenGscSource = hasSource;
-        if (!hasSource && IsGscTool(BottomActiveToolId))
+        if (!hasSource && IsGscTool(DockLayout.State.Bottom.ActiveToolId))
             ActivateTool(StudioToolIds.ConsoleOutput);
         OnPropertyChanged(nameof(BottomTools));
     }
-
-    public IReadOnlyList<DockToolState> RightTools => DockLayout.State.Right.Tools;
-
-    public bool IsLeftOpen => DockLayout.State.Left.IsOpen;
-
-    public bool IsBottomOpen => DockLayout.State.Bottom.IsOpen;
-
-    public bool IsRightOpen => DockLayout.State.Right.IsOpen;
-
-    public double LeftSize => DockLayout.State.Left.Size;
-
-    public double BottomSize => DockLayout.State.Bottom.Size;
-
-    public double RightSize => DockLayout.State.Right.Size;
-
-    public GridLength LeftPaneWidth
-    {
-        get => new(IsLeftOpen ? LeftSize : 0);
-        set
-        {
-            if (IsLeftOpen && value.IsAbsolute)
-                DockLayout.ResizeRegion(DockRegion.Left, value.Value);
-        }
-    }
-
-    public GridLength BottomPaneHeight
-    {
-        get => new(IsBottomOpen ? BottomSize : 0);
-        set
-        {
-            if (IsBottomOpen && value.IsAbsolute)
-                DockLayout.ResizeRegion(DockRegion.Bottom, value.Value);
-        }
-    }
-
-    public GridLength RightPaneWidth
-    {
-        get => new(IsRightOpen ? RightSize : 0);
-        set
-        {
-            if (IsRightOpen && value.IsAbsolute)
-                DockLayout.ResizeRegion(DockRegion.Right, value.Value);
-        }
-    }
-
-    public string LeftTitle => DockLayout.State.Left.ActiveTool?.Title ?? string.Empty;
-
-    public string RightTitle => DockLayout.State.Right.ActiveTool?.Title ?? string.Empty;
-
-    public string? LeftActiveToolId => DockLayout.State.Left.ActiveToolId;
-
-    public string? BottomActiveToolId => DockLayout.State.Bottom.ActiveToolId;
-
-    public string? RightActiveToolId => DockLayout.State.Right.ActiveToolId;
 
     public Control? ActiveLeftContent => ContentFor(DockLayout.State.Left.ActiveToolId);
 
@@ -703,9 +643,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         if (!_openEditorTabs.Contains(tab))
             return;
 
-        EditorTabCloseRequested?.Invoke(
-            this,
-            new WorkbenchEditorTabCloseRequestedEventArgs(tab));
+        RequestCloseEditorTabs([tab]);
     }
 
     public void RequestCloseOtherEditorTabs(WorkbenchEditorTabViewModel tab)
@@ -767,10 +705,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         return true;
     }
 
-    private void RequestCloseEditorTabs(
-        IReadOnlyList<WorkbenchEditorTabViewModel> tabs)
+    private void RequestCloseEditorTabs(WorkbenchEditorTabViewModel[] tabs)
     {
-        if (tabs.Count == 0)
+        if (tabs.Length == 0)
             return;
 
         EditorTabsCloseRequested?.Invoke(
@@ -949,10 +886,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             EditorDiagnosticsBridge_GscFindingsPresented;
         Editor.PropertyChanged -= Editor_PropertyChanged;
         Editor.EditingSession.TargetRowsChanged -= EditingSession_TargetRowsChanged;
-        DockLayout.State.Left.PropertyChanged -= DockRegion_PropertyChanged;
-        DockLayout.State.Bottom.PropertyChanged -= DockRegion_PropertyChanged;
+        foreach (DockRegionState region in DockLayout.State.Regions)
+            region.PropertyChanged -= DockRegion_PropertyChanged;
         ((INotifyCollectionChanged)DockLayout.State.Bottom.Tools).CollectionChanged -= BottomTools_CollectionChanged;
-        DockLayout.State.Right.PropertyChanged -= DockRegion_PropertyChanged;
         _editorDiagnosticsBridge.Dispose();
         _gscUsagesPresenter.Dispose();
         FastFileAssets.Dispose();
@@ -1504,38 +1440,19 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         object? sender,
         PropertyChangedEventArgs args)
     {
-        if (sender is not DockRegionState region)
+        if (sender is not DockRegionState region ||
+            args.PropertyName != nameof(DockRegionState.ActiveToolId))
             return;
 
-        switch (region.Region)
+        if (region.Region == DockRegion.Right)
+            RefreshAssetDependencies();
+
+        OnPropertyChanged(region.Region switch
         {
-            case DockRegion.Left:
-                OnPropertyChanged(nameof(IsLeftOpen));
-                OnPropertyChanged(nameof(LeftSize));
-                OnPropertyChanged(nameof(LeftPaneWidth));
-                OnPropertyChanged(nameof(LeftTitle));
-                OnPropertyChanged(nameof(LeftActiveToolId));
-                OnPropertyChanged(nameof(ActiveLeftContent));
-                break;
-            case DockRegion.Bottom:
-                OnPropertyChanged(nameof(IsBottomOpen));
-                OnPropertyChanged(nameof(BottomSize));
-                OnPropertyChanged(nameof(BottomPaneHeight));
-                OnPropertyChanged(nameof(BottomActiveToolId));
-                OnPropertyChanged(nameof(ActiveBottomContent));
-                break;
-            case DockRegion.Right:
-                if (args.PropertyName == nameof(DockRegionState.ActiveToolId))
-                    RefreshAssetDependencies();
-                OnPropertyChanged(nameof(IsRightOpen));
-                OnPropertyChanged(nameof(RightSize));
-                OnPropertyChanged(nameof(RightPaneWidth));
-                OnPropertyChanged(nameof(RightTitle));
-                OnPropertyChanged(nameof(RightActiveToolId));
-                OnPropertyChanged(nameof(ActiveRightContent));
-                break;
-            default:
-                throw new ArgumentOutOfRangeException();
-        }
+            DockRegion.Left => nameof(ActiveLeftContent),
+            DockRegion.Bottom => nameof(ActiveBottomContent),
+            DockRegion.Right => nameof(ActiveRightContent),
+            _ => throw new ArgumentOutOfRangeException()
+        });
     }
 }

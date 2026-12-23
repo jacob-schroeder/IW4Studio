@@ -1,13 +1,10 @@
-using System.ComponentModel;
-using Avalonia.Threading;
 using IW4.Game.Assets.Menu;
 using IW4.Game.Zone;
 using IW4.Runtime.Assets;
 using IW4.Studio.Desktop.Editors;
-using IW4.Studio.Desktop.Editors.Inspector;
+using IW4.Studio.Desktop.Rendering;
 using IW4.Studio.Documents;
 using IW4.Studio.Documents.MenuEditing;
-using IW4.Studio.Desktop.Rendering;
 
 namespace IW4.Studio.Desktop.ViewModels.Menu;
 
@@ -17,34 +14,13 @@ namespace IW4.Studio.Desktop.ViewModels.Menu;
 /// top-level Menu tab, regardless of whether this registration is inline or
 /// packed.
 /// </summary>
-public sealed class MenuFileEditorViewModel
-    : ObservableObject,
-      IAssetEditorProperties,
-      IAssetEditorPropertiesRevealSource,
-      IAssetEditorInspectorSource,
-      IAssetEditorDiagnostics,
-      IAssetEditorStagingState,
-      IDisposable
+internal sealed class MenuFileEditorViewModel : MenuEditorHostViewModel
 {
-    private readonly AssetEditorSession _session;
-    private readonly MenuEditingCoordinator _coordinator;
-    private readonly IMenuPreviewMaterialResolver _materialResolver;
-    private readonly IMenuTextResourceResolver _textResourceResolver;
-    private readonly TargetZoneRowIdentity? _rowIdentity;
-    private readonly Func<XAssetType, string?, bool>?
-        _isAssetReferenceResolved;
     private MenuFileEditorSnapshot? _snapshot;
-    private MenuAuthorityResolutionSnapshot? _selectedResolution;
     private IReadOnlyList<MenuFileRegistrationViewModel> _registrations = [];
     private MenuFileRegistrationViewModel? _selectedRegistration;
-    private MenuDesignerViewModel _designer;
-    private IReadOnlyList<AssetValidationIssue> _diagnostics = [];
-    private string _statusMessage = string.Empty;
     private bool _canRevertWithoutSplittingAuthority;
-    private bool _pendingCoordinatorRefresh;
     private bool _isReplacingRegistrations;
-    private int _coordinatorMutationDepth;
-    private bool _disposed;
 
     public MenuFileEditorViewModel(
         AssetEditorSession session,
@@ -52,66 +28,35 @@ public sealed class MenuFileEditorViewModel
         IMenuPreviewMaterialResolver materialResolver,
         IMenuTextResourceResolver textResourceResolver,
         Func<XAssetType, string?, bool>? isAssetReferenceResolved = null)
+        : base(XAssetType.MenuFile, session, coordinator, materialResolver, textResourceResolver, isAssetReferenceResolved)
     {
-        _session = session ?? throw new ArgumentNullException(nameof(session));
-        _coordinator = coordinator ??
-            throw new ArgumentNullException(nameof(coordinator));
-        _materialResolver = materialResolver ??
-            throw new ArgumentNullException(nameof(materialResolver));
-        _textResourceResolver = textResourceResolver ??
-            throw new ArgumentNullException(nameof(textResourceResolver));
-        if (session.Entry.AssetType != XAssetType.MenuFile)
-        {
-            throw new InvalidDataException(
-                "The MenuFile view model can host only MenuFile editor sessions.");
-        }
-        if (coordinator.DocumentId != session.Workspace.Document.DocumentId)
-        {
-            throw new InvalidOperationException(
-                "The Menu coordinator belongs to another editing document.");
-        }
-
-        _rowIdentity = session.RowIdentity;
-        _isAssetReferenceResolved = isAssetReferenceResolved;
-        InitializeSnapshot();
-        _designer = new MenuDesignerViewModel(
-            snapshot: null,
-            materialResolver: _materialResolver,
-            textResourceResolver: _textResourceResolver,
-            isAssetReferenceResolved: _isAssetReferenceResolved);
-        _designer.PropertyChanged += Designer_PropertyChanged;
-        _designer.PropertiesRevealRequested += Designer_PropertiesRevealRequested;
-        if (Mode == WorkspaceAssetAccess.Editable)
-            _coordinator.Changed += Coordinator_Changed;
-
-        RevertCommand = new ViewModelCommand(RevertDraft, CanRevert);
         RemoveRegistrationCommand = new ViewModelCommand(
             RemoveSelectedRegistration,
             CanEditSelectedRegistration);
         MoveRegistrationUpCommand = new ViewModelCommand(
-            MoveSelectedRegistrationUp,
-            CanMoveSelectedRegistrationUp);
+            () => MoveSelectedRegistration(-1),
+            () => CanEditSelectedRegistration() && SelectedRegistration is { Index: > 0 });
         MoveRegistrationDownCommand = new ViewModelCommand(
-            MoveSelectedRegistrationDown,
-            CanMoveSelectedRegistrationDown);
+            () => MoveSelectedRegistration(1),
+            () => CanEditSelectedRegistration() && SelectedRegistration?.Index < MenuCount - 1);
+        InitializeSnapshot();
         RebuildRegistrations(selectedId: null);
     }
 
-    public WorkspaceAssetAccess Mode => _session.Mode;
-    public bool IsEditable => Mode == WorkspaceAssetAccess.Editable;
-    public bool CanAddRegistration => IsEditable && !Designer.HasStagedInput;
-    public bool CanRetargetRegistration =>
-        CanAddRegistration && SelectedRegistration is not null;
+    public bool CanAddRegistration => Session.CanEdit && !HasUnappliedChanges;
+    public bool CanRetargetRegistration => CanEditSelectedRegistration();
     public bool CanDuplicateRegistration =>
         CanAddRegistration &&
         SelectedRegistration is { IsEditableDefinition: true };
     public bool CanExportSelectedMenu =>
-        SelectedRegistration is { } selected && !Designer.HasStagedInput &&
-        (IsEditable || ReadOnlyRegistrationMenu(selected) is not null);
+        SelectedRegistration is { } selected && !HasUnappliedChanges &&
+        (Session.CanEdit || ReadOnlyRegistrationMenu(selected) is not null);
 
-    public string Name =>
+    public override string RevertDescription => "Revert MenuFile draft";
+
+    public override string Name =>
         _snapshot?.Name
-        ?? _session.Entry.OriginalName
+        ?? Session.Entry.OriginalName
         ?? string.Empty;
 
     public int MenuCount => Registrations.Count;
@@ -128,79 +73,31 @@ public sealed class MenuFileEditorViewModel
         get => _selectedRegistration;
         set
         {
-            if (_isReplacingRegistrations ||
-                ReferenceEquals(value, _selectedRegistration) ||
-                Designer.HasStagedInput)
+            if (HasUnappliedChanges)
             {
-                if (Designer.HasStagedInput)
-                    OnPropertyChanged();
+                OnPropertyChanged();
                 return;
             }
-            MenuFileRegistrationViewModel? previous = _selectedRegistration;
-            if (!SetProperty(ref _selectedRegistration, value))
+            if (_isReplacingRegistrations || ReferenceEquals(value, _selectedRegistration))
                 return;
 
-            AttachDesigner(
-                value,
-                preserveSelection: previous?.Id == value?.Id);
-            OnPropertyChanged(nameof(CanRetargetRegistration));
-            OnPropertyChanged(nameof(CanDuplicateRegistration));
-            OnPropertyChanged(nameof(CanExportSelectedMenu));
-            OnPropertyChanged(nameof(EditorProperties));
-            NotifyCommandsChanged();
+            SelectRegistration(value);
+            NotifySelectionChanged();
         }
     }
 
-    public MenuDesignerViewModel Designer
-    {
-        get => _designer;
-        private set => SetProperty(ref _designer, value);
-    }
-
-    public string StatusMessage
-    {
-        get => _statusMessage;
-        private set => SetProperty(ref _statusMessage, value);
-    }
-
-    public ViewModelCommand RevertCommand { get; }
     public ViewModelCommand RemoveRegistrationCommand { get; }
     public ViewModelCommand MoveRegistrationUpCommand { get; }
     public ViewModelCommand MoveRegistrationDownCommand { get; }
 
-    public IReadOnlyList<AssetValidationIssue> Diagnostics
-    {
-        get => _diagnostics;
-        private set
-        {
-            _diagnostics = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(HasDiagnostics));
-        }
-    }
-
-    public bool HasDiagnostics => Diagnostics.Count != 0;
-    public string PropertySectionName => "MenuFile";
-
-    public IReadOnlyList<AssetEditorProperty> EditorProperties =>
+    public override IReadOnlyList<AssetEditorProperty> EditorProperties =>
     [
         new("Registrations", MenuCount.ToString("N0")),
         new("Selected", SelectedRegistration?.Name ?? "None"),
-        new("Access", AuthorityText(
-            _selectedResolution,
+        new("Access", MenuPresentationText.AuthorityText(
+            Resolution,
             Designer.IsEditable))
     ];
-
-    public InspectorSelectionViewModel? InspectorSelection =>
-        Designer.InspectorSelection;
-    public bool HasUnappliedChanges => Designer.HasStagedInput;
-
-    internal MenuEditorDialogRequests Dialogs { get; } = new();
-
-    public event EventHandler? PropertiesRevealRequested;
-
-    internal void RequestPropertiesReveal() =>
-        PropertiesRevealRequested?.Invoke(this, EventArgs.Empty);
 
     public MenuDefAsset CaptureSelectedMenuForPackage()
     {
@@ -211,15 +108,15 @@ public sealed class MenuFileEditorViewModel
         }
         if (ReadOnlyRegistrationMenu(selected) is { } menu)
             return menu;
-        if (_rowIdentity is not { } rowIdentity)
+        if (RowIdentity is not { } rowIdentity)
             throw new InvalidOperationException("This MenuFile has no editable target row.");
-        return _coordinator.CaptureMenuFileRegistrationForPackage(
+        return Coordinator.CaptureMenuFileRegistrationForPackage(
             rowIdentity, selected.Id);
     }
 
     private MenuDefAsset? ReadOnlyRegistrationMenu(MenuFileRegistrationViewModel selected)
     {
-        if (Mode != WorkspaceAssetAccess.ReadOnly || _session.Definition is not MenuFileAsset file)
+        if (Session.Mode != WorkspaceAssetAccess.ReadOnly || Session.Definition is not MenuFileAsset file)
             return null;
         var registration = file.Menus[selected.Index];
         var physical = registration.SourceMenu;
@@ -236,38 +133,16 @@ public sealed class MenuFileEditorViewModel
             StatusMessage = $"Menu '{menuName}' is already registered in this MenuFile.";
         else if (!CanAddRegistration)
             StatusMessage = $"Apply staged changes, then use Add menu to register '{menuName}'.";
-        else if (_coordinator.ResolveMenu(menuName).Kind == MenuAuthorityResolutionKind.Unavailable)
+        else if (Coordinator.ResolveMenu(menuName).Kind == MenuAuthorityResolutionKind.Unavailable)
             StatusMessage = $"The destination still needs the definition for '{menuName}'. Import the menu with Replace existing, then register it.";
         else
             AddExistingMenu(menuName);
     }
 
-    public void AddExistingMenu(string menuName, int? insertIndex = null)
+    public void AddExistingMenu(string menuName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(menuName);
-        if (!IsEditable || _rowIdentity is not { } rowIdentity)
-            throw new InvalidOperationException("This MenuFile is read-only.");
-
-        HashSet<MenuRegistrationId> previous = (_snapshot?.Registrations ?? [])
-            .Select(value => value.Id)
-            .ToHashSet();
-        int? effectiveIndex = insertIndex ??
-            (SelectedRegistration is { } selected ? selected.Index + 1 : null);
-        MenuFileEditResult result = RunCoordinator(() =>
-            _coordinator.ApplyMenuFileEdit(
-                rowIdentity,
-                new AddExistingMenuRegistrationEdit(menuName, effectiveIndex)));
-        _snapshot = result.MenuFile;
-        MenuRegistrationId? added = _snapshot.Registrations
-            .Where(value => !previous.Contains(value.Id))
-            .Select(value => (MenuRegistrationId?)value.Id)
-            .FirstOrDefault();
-        RefreshValidation();
-        RebuildRegistrations(added);
-        StatusMessage = result.Changed
-            ? $"Added Menu registration '{menuName}'."
-            : $"Menu '{menuName}' is already registered.";
-        NotifyEditorStateChanged();
+        ApplyStructuralEdit(new AddExistingMenuRegistrationEdit(menuName, SelectedRegistration?.Index + 1));
     }
 
     public void RetargetSelectedRegistration(string menuName)
@@ -296,7 +171,7 @@ public sealed class MenuFileEditorViewModel
     }
 
     public string? ValidateNewMenuName(string menuName) =>
-        _coordinator.ValidateNewMenuName(menuName);
+        Coordinator.ValidateNewMenuName(menuName);
 
     public void DuplicateSelectedRegistration(string menuName)
     {
@@ -310,67 +185,43 @@ public sealed class MenuFileEditorViewModel
                 "Select an inline Menu definition to duplicate.");
         }
 
-        ApplyStructuralEdit(
-            new DuplicateMenuFileRegistrationEdit(
-                selected.Id,
-                menuName,
-                selected.Index + 1),
-            selectNewRegistration: true);
-        StatusMessage =
-            $"Duplicated Menu '{selected.Name}' as '{menuName}'.";
+        ApplyStructuralEdit(new DuplicateMenuFileRegistrationEdit(
+            selected.Id, menuName, selected.Index + 1));
     }
 
-    public void RevertDraft()
+    protected override void RevertDraft()
     {
-        if (!CanRevert() || _rowIdentity is not { } rowIdentity)
+        if (RowIdentity is not { } rowIdentity)
             return;
 
         MenuRegistrationId? selectedId = SelectedRegistration?.Id;
         MenuFileRevertResult result = RunCoordinator(() =>
-            _coordinator.RevertMenuFile(rowIdentity));
-        if (_disposed)
+            Coordinator.RevertMenuFile(rowIdentity));
+        if (IsDisposed)
             return;
         _snapshot = result.MenuFile;
-        RefreshValidation();
         RebuildRegistrations(selectedId);
         StatusMessage = result.Changed
             ? "MenuFile changes reverted."
             : "No changes to revert.";
-        NotifyEditorStateChanged();
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-            return;
-
-        _disposed = true;
-        _coordinator.Changed -= Coordinator_Changed;
-        Designer.PropertyChanged -= Designer_PropertyChanged;
-        Designer.PropertiesRevealRequested -= Designer_PropertiesRevealRequested;
-        Designer.Dispose();
     }
 
     private void InitializeSnapshot()
     {
-        if (Mode == WorkspaceAssetAccess.Editable && _rowIdentity is { } rowIdentity)
+        if (RowIdentity is { } rowIdentity)
         {
-            _ = _session.OpenDraft<MenuFileDraft>();
-            _snapshot = _coordinator.ReadMenuFile(rowIdentity);
-            _canRevertWithoutSplittingAuthority =
-                _coordinator.CanRevertMenuFile(rowIdentity);
-            RefreshValidation();
+            _snapshot = Coordinator.ReadMenuFile(rowIdentity);
             StatusMessage =
                 "Select a menu or item to edit.";
             return;
         }
 
-        if (Mode == WorkspaceAssetAccess.ReadOnly)
+        if (Session.Mode == WorkspaceAssetAccess.ReadOnly)
         {
             try
             {
                 _snapshot = MenuFileReadOnlySnapshot
-                    .CaptureResolvedProvider(_session)
+                    .CaptureResolvedProvider(Session)
                     .MenuFile;
                 StatusMessage =
                     "Read-only MenuFile from the asset pool.";
@@ -378,7 +229,7 @@ public sealed class MenuFileEditorViewModel
             catch (InvalidDataException exception)
             {
                 StatusMessage = exception.Message;
-                Diagnostics = ProviderDiagnostic(exception);
+                Diagnostics = MenuPresentationText.ProviderDiagnostic(exception);
             }
             return;
         }
@@ -390,59 +241,56 @@ public sealed class MenuFileEditorViewModel
         MenuRegistrationId registrationId,
         MenuEdit edit)
     {
-        if (_rowIdentity is not { } rowIdentity)
+        if (RowIdentity is not { } rowIdentity)
             throw new InvalidOperationException("This MenuFile is read-only.");
 
         MenuAuthorityResolutionSnapshot expectedResolution =
-            _selectedResolution
+            Resolution
             ?? throw new InvalidOperationException(
                 "The selected Menu has no editable authority resolution.");
         MenuAuthorityEditResult result = RunCoordinator(() =>
-            _coordinator.ApplyMenuFileRegistrationEdit(
+            Coordinator.ApplyMenuFileRegistrationEdit(
                 rowIdentity,
                 registrationId,
                 expectedResolution,
                 edit));
-        _selectedResolution = result.Resolution;
-        _snapshot = _coordinator.ReadMenuFile(rowIdentity);
-        RefreshValidation();
+        Resolution = result.Resolution;
+        _snapshot = Coordinator.ReadMenuFile(rowIdentity);
         StatusMessage = result.Changed
             ? "Menu change applied."
             : "This value is already set.";
         NotifyEditorStateChanged();
+        OnPropertyChanged(nameof(InspectorSelection));
         return result.Resolution.Menu
             ?? throw new InvalidDataException(
                 "The selected Menu authority returned no snapshot.");
     }
 
-    private void ApplyStructuralEdit(
-        MenuFileEdit edit,
-        bool selectNewRegistration = false)
+    private void ApplyStructuralEdit(MenuFileEdit edit)
     {
-        if (!IsEditable || _rowIdentity is not { } rowIdentity)
+        if (!Session.CanEdit || RowIdentity is not { } rowIdentity)
             throw new InvalidOperationException("This MenuFile is read-only.");
-        HashSet<MenuRegistrationId>? previousIds = selectNewRegistration
-            ? (_snapshot?.Registrations ?? [])
-                .Select(value => value.Id)
-                .ToHashSet()
-            : null;
-        MenuRegistrationId? selectedId = SelectedRegistration?.Id;
-        MenuFileEditResult result = RunCoordinator(() =>
-            _coordinator.ApplyMenuFileEdit(rowIdentity, edit));
+
+        MenuFileRegistrationViewModel? selected = SelectedRegistration;
+        MenuFileEditResult result = RunCoordinator(() => Coordinator.ApplyMenuFileEdit(rowIdentity, edit));
         _snapshot = result.MenuFile;
-        if (previousIds is not null)
+
+        // The compiler inserts at the requested position and preserves registration order.
+        MenuRegistrationId? selectedId = edit switch
         {
-            selectedId = _snapshot.Registrations
-                .Where(value => !previousIds.Contains(value.Id))
-                .Select(value => (MenuRegistrationId?)value.Id)
-                .FirstOrDefault() ?? selectedId;
-        }
-        RefreshValidation();
+            AddExistingMenuRegistrationEdit add =>
+                _snapshot.Registrations[add.InsertIndex ?? (_snapshot.Registrations.Count - 1)].Id,
+            DuplicateMenuFileRegistrationEdit { InsertIndex: { } index } => _snapshot.Registrations[index].Id,
+            _ => selected?.Id
+        };
         RebuildRegistrations(selectedId);
-        StatusMessage = result.Changed
-            ? "Menu registrations updated."
-            : "No registration changes to apply.";
-        NotifyEditorStateChanged();
+        StatusMessage = edit switch
+        {
+            AddExistingMenuRegistrationEdit add when result.Changed => $"Added Menu registration '{add.MenuName}'.",
+            AddExistingMenuRegistrationEdit add => $"Menu '{add.MenuName}' is already registered.",
+            DuplicateMenuFileRegistrationEdit duplicate => $"Duplicated Menu '{selected?.Name}' as '{duplicate.NewMenuName}'.",
+            _ => result.Changed ? "Menu registrations updated." : "No registration changes to apply."
+        };
     }
 
     private void RemoveSelectedRegistration()
@@ -452,41 +300,20 @@ public sealed class MenuFileEditorViewModel
         ApplyStructuralEdit(new RemoveMenuFileRegistrationEdit(selected.Id));
     }
 
-    private void MoveSelectedRegistrationUp()
+    private void MoveSelectedRegistration(int offset)
     {
-        if (SelectedRegistration is not { Index: > 0 } selected)
-            return;
-        ApplyStructuralEdit(new MoveMenuFileRegistrationEdit(
-            selected.Id,
-            selected.Index - 1));
+        if (SelectedRegistration is { } selected)
+            ApplyStructuralEdit(new MoveMenuFileRegistrationEdit(selected.Id, selected.Index + offset));
     }
 
-    private void MoveSelectedRegistrationDown()
-    {
-        if (SelectedRegistration is not { } selected ||
-            selected.Index >= MenuCount - 1)
-        {
-            return;
-        }
-        ApplyStructuralEdit(new MoveMenuFileRegistrationEdit(
-            selected.Id,
-            selected.Index + 1));
-    }
+    protected override bool CanRevert() =>
+        Session.CanEdit &&
+        !HasUnappliedChanges &&
+        _canRevertWithoutSplittingAuthority &&
+        Session.HasUnsavedChanges;
 
-    private bool CanRevert() =>
-        IsEditable &&
-        _session.HasUnsavedChanges &&
-        !Designer.HasStagedInput &&
-        _rowIdentity is not null &&
-        _canRevertWithoutSplittingAuthority;
     private bool CanEditSelectedRegistration() =>
-        IsEditable && !Designer.HasStagedInput && SelectedRegistration is not null;
-    private bool CanMoveSelectedRegistrationUp() =>
-        CanEditSelectedRegistration() && SelectedRegistration is { Index: > 0 };
-    private bool CanMoveSelectedRegistrationDown() =>
-        CanEditSelectedRegistration() &&
-        SelectedRegistration is { } selected &&
-        selected.Index < MenuCount - 1;
+        CanAddRegistration && SelectedRegistration is not null;
 
     private void RebuildRegistrations(MenuRegistrationId? selectedId)
     {
@@ -512,241 +339,75 @@ public sealed class MenuFileEditorViewModel
             int index = selectedId is not null ? SelectedRegistration?.Index ?? 0 : 0;
             selection = registrations[Math.Min(index, registrations.Count - 1)];
         }
-        SelectedRegistration = selection;
+        if (!HasUnappliedChanges)
+            SelectRegistration(selection);
         OnPropertyChanged(nameof(MenuCount));
         OnPropertyChanged(nameof(HasNoRegistrations));
-        OnPropertyChanged(nameof(CanAddRegistration));
-        OnPropertyChanged(nameof(CanRetargetRegistration));
-        OnPropertyChanged(nameof(CanDuplicateRegistration));
-        OnPropertyChanged(nameof(CanExportSelectedMenu));
-        OnPropertyChanged(nameof(EditorProperties));
+        NotifyEditorStateChanged();
     }
 
-    private void AttachDesigner(
-        MenuFileRegistrationViewModel? registration,
-        bool preserveSelection)
+    private void SelectRegistration(MenuFileRegistrationViewModel? registration)
     {
-        MenuNodeId? selectedNodeId = preserveSelection
-            ? Designer.SelectedNode?.NodeId
-            : null;
-        MenuOutlineNodeKind? selectedKind = preserveSelection
-            ? Designer.SelectedNode?.Kind
-            : null;
-        int? selectedItemIndex = preserveSelection
-            ? Designer.SelectedNode?.ItemIndex
-            : null;
-        IReadOnlySet<string>? expandedNodeKeys = preserveSelection
-            ? Designer.CaptureExpandedNodeKeys()
-            : null;
-        Designer.PropertyChanged -= Designer_PropertyChanged;
-        Designer.PropertiesRevealRequested -= Designer_PropertiesRevealRequested;
-        Designer.Dispose();
-        _selectedResolution = null;
-        MenuEditorSnapshot? menu = null;
+        bool preserveSelection = registration is not null && registration.Id == _selectedRegistration?.Id;
+        SetProperty(ref _selectedRegistration, registration, nameof(SelectedRegistration));
+
+        string? menuName = registration?.MenuName;
+        Resolution = string.IsNullOrWhiteSpace(menuName) ? null : Coordinator.ResolveMenu(menuName);
         Func<MenuEdit, MenuEditorSnapshot>? apply = null;
-        if (registration is not null &&
-            !string.IsNullOrWhiteSpace(registration.Snapshot.Name))
-        {
-            _selectedResolution = _coordinator.ResolveMenu(
-                registration.Snapshot.Name!);
-            menu = _selectedResolution.Menu ?? registration.Snapshot.Menu;
-            if (IsEditable && _selectedResolution.CanEdit)
-            {
-                apply = edit => ApplyRegistrationMenuEdit(
-                    registration.Id,
-                    edit);
-            }
-        }
-        else
-        {
-            menu = registration?.Snapshot.Menu;
-        }
+        if (registration is not null && Session.CanEdit && Resolution?.CanEdit == true)
+            apply = edit => ApplyRegistrationMenuEdit(registration.Id, edit);
 
-        var designer = new MenuDesignerViewModel(
-            menu,
+        AttachDesigner(
+            Resolution?.Menu ?? registration?.Snapshot.Menu,
             apply,
-            apply is not null
-                ? Dialogs.SelectAsset
-                : null,
-            _materialResolver,
-            _textResourceResolver,
-            apply is null
-                ? null
-                : () => _selectedResolution?.CanEdit == true,
-            _isAssetReferenceResolved,
-            Dialogs.EditItemBehavior,
-            Dialogs.EditMenuBehavior,
-            _coordinator,
-            _snapshot?.Registrations);
-        if (expandedNodeKeys is not null)
-            designer.RestoreExpandedNodeKeys(expandedNodeKeys);
-        designer.RestoreSelection(
-            selectedNodeId,
-            selectedKind,
-            selectedItemIndex);
-        Designer = designer;
-        Designer.PropertyChanged += Designer_PropertyChanged;
-        Designer.PropertiesRevealRequested += Designer_PropertiesRevealRequested;
-        RefreshValidation();
-        OnPropertyChanged(nameof(InspectorSelection));
-        OnPropertyChanged(nameof(HasUnappliedChanges));
-        OnPropertyChanged(nameof(EditorProperties));
+            _snapshot?.Registrations,
+            preserveSelection);
     }
 
-    private void Designer_PropertiesRevealRequested(
-        object? sender,
-        EventArgs e) =>
-        RequestPropertiesReveal();
-
-    private void Coordinator_Changed(
-        object? sender,
-        MenuEditingCoordinatorChangedEventArgs args)
+    protected override void RefreshFromCoordinator(TargetZoneRowIdentity rowIdentity)
     {
-        if (!Dispatcher.UIThread.CheckAccess())
-        {
-            Dispatcher.UIThread.Post(() => Coordinator_Changed(sender, args));
-            return;
-        }
-        // Both the MenuFile and selected Menu authority carry the document-
-        // wide editing revision; every coordinator mutation rebases them.
-        if (
-            _disposed ||
-            Mode != WorkspaceAssetAccess.Editable ||
-            _rowIdentity is null ||
-            _coordinatorMutationDepth != 0)
-            return;
-        if (Designer.HasStagedInput)
-        {
-            _pendingCoordinatorRefresh = true;
-            StatusMessage =
-                "This document changed in another editor. Reset the value in Properties before applying it again.";
-            return;
-        }
-
-        RefreshFromCoordinator();
+        _snapshot = Coordinator.ReadMenuFile(rowIdentity);
+        RebuildRegistrations(SelectedRegistration?.Id);
+        StatusMessage = "Menu registrations refreshed.";
     }
 
-    private void RefreshFromCoordinator()
+    protected override void ClearDocument()
     {
-        if (_rowIdentity is not { } rowIdentity)
-            return;
-        try
-        {
-            MenuRegistrationId? selectedId = SelectedRegistration?.Id;
-            _snapshot = _coordinator.ReadMenuFile(rowIdentity);
-            RebuildRegistrations(selectedId);
-            RefreshValidation();
-            StatusMessage = "Menu registrations refreshed.";
-            _pendingCoordinatorRefresh = false;
-            NotifyEditorStateChanged();
-        }
-        catch (Exception exception) when (exception is
-                   KeyNotFoundException or
-                   InvalidOperationException or
-                   InvalidDataException)
-        {
-            _snapshot = null;
-            _canRevertWithoutSplittingAuthority = false;
-            RebuildRegistrations(null);
-            StatusMessage = exception.Message;
-        }
-    }
-
-    private void Designer_PropertyChanged(
-        object? sender,
-        PropertyChangedEventArgs args)
-    {
-        if (args.PropertyName == nameof(MenuDesignerViewModel.InspectorSelection))
-            OnPropertyChanged(nameof(InspectorSelection));
-        if (args.PropertyName == nameof(MenuDesignerViewModel.HasStagedInput))
-        {
-            OnPropertyChanged(nameof(HasUnappliedChanges));
-            OnPropertyChanged(nameof(CanAddRegistration));
-            OnPropertyChanged(nameof(CanRetargetRegistration));
-            OnPropertyChanged(nameof(CanDuplicateRegistration));
-            OnPropertyChanged(nameof(CanExportSelectedMenu));
-            NotifyCommandsChanged();
-            if (!Designer.HasStagedInput && _pendingCoordinatorRefresh)
-                RefreshFromCoordinator();
-        }
-    }
-
-    private void RefreshValidation()
-    {
-        var issues = new List<AssetValidationIssue>();
-        if (Mode == WorkspaceAssetAccess.Editable && _session.IsDraftOpen)
-            issues.AddRange(_session.RefreshValidation().Issues);
-        if (_selectedResolution is { } resolution)
-        {
-            issues.AddRange(resolution.OwnerValidationIssues);
-            issues.AddRange(resolution.Issues.Select(issue =>
-                new AssetValidationIssue(
-                    "menu.authority",
-                    issue.Message,
-                    AssetValidationSeverity.Error)));
-        }
-        Diagnostics = Array.AsReadOnly(issues
-            .GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity))
-            .Select(group => group.First())
-            .ToArray());
-    }
-
-    private T RunCoordinator<T>(Func<T> action)
-    {
-        _coordinatorMutationDepth++;
-        try
-        {
-            return action();
-        }
-        finally
-        {
-            _coordinatorMutationDepth--;
-        }
+        _snapshot = null;
+        RebuildRegistrations(null);
     }
 
     private void NotifyEditorStateChanged()
     {
-        if (IsEditable && _rowIdentity is { } rowIdentity)
-        {
-            _canRevertWithoutSplittingAuthority =
-                _coordinator.CanRevertMenuFile(rowIdentity);
-        }
+        _canRevertWithoutSplittingAuthority = _snapshot is not null &&
+            Session.CanEdit && RowIdentity is { } rowIdentity && Coordinator.CanRevertMenuFile(rowIdentity);
+        if (_snapshot is not null && Session.IsDraftOpen)
+            Session.RefreshValidation();
         OnPropertyChanged(nameof(Name));
-        OnPropertyChanged(nameof(MenuCount));
+        NotifySelectionChanged();
+    }
+
+    private void NotifySelectionChanged()
+    {
+        if (_snapshot is not null)
+            RefreshValidation(Session.IsDraftOpen ? Session.Validation.Issues : []);
+        else if (Session.CanEdit)
+            Diagnostics = [];
+        OnPropertyChanged(nameof(EditorProperties));
+        NotifyCommandsChanged();
+    }
+
+    protected override void NotifyCommandsChanged()
+    {
+        base.NotifyCommandsChanged();
         OnPropertyChanged(nameof(CanAddRegistration));
         OnPropertyChanged(nameof(CanRetargetRegistration));
         OnPropertyChanged(nameof(CanDuplicateRegistration));
         OnPropertyChanged(nameof(CanExportSelectedMenu));
-        OnPropertyChanged(nameof(EditorProperties));
-        OnPropertyChanged(nameof(InspectorSelection));
-        NotifyCommandsChanged();
-    }
-
-    private void NotifyCommandsChanged()
-    {
-        RevertCommand.RaiseCanExecuteChanged();
         RemoveRegistrationCommand.RaiseCanExecuteChanged();
         MoveRegistrationUpCommand.RaiseCanExecuteChanged();
         MoveRegistrationDownCommand.RaiseCanExecuteChanged();
     }
-
-    private static string AuthorityText(
-        MenuAuthorityResolutionSnapshot? resolution,
-        bool canEditHere) => (resolution?.Kind, canEditHere) switch
-    {
-        (MenuAuthorityResolutionKind.Editable, true) => "Editable",
-        (MenuAuthorityResolutionKind.Editable, false) => "Read-only here",
-        (MenuAuthorityResolutionKind.ReadOnlyProvider, _) => "Read-only dependency",
-        (MenuAuthorityResolutionKind.Conflict, _) => "Conflict",
-        (MenuAuthorityResolutionKind.Unavailable, _) => "Unavailable",
-        _ => "—"
-    };
-
-    private static IReadOnlyList<AssetValidationIssue> ProviderDiagnostic(
-        InvalidDataException exception) =>
-    [
-        new("provider", exception.Message, AssetValidationSeverity.Error)
-    ];
 
     private static bool SameLogicalName(string? left, string? right) =>
         !string.IsNullOrWhiteSpace(left) &&

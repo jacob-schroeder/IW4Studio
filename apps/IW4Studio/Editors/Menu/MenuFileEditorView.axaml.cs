@@ -20,12 +20,6 @@ public sealed partial class MenuFileEditorView : UserControl
 
     public MenuFileEditorView() => InitializeComponent();
 
-    private void ApplyChangesButton_Click(
-        object? sender,
-        RoutedEventArgs e) =>
-        _ = (DataContext as MenuFileEditorViewModel)?
-            .Designer.ApplyStagedInput();
-
     private void RegistrationRow_PointerReleased(
         object? sender,
         PointerReleasedEventArgs e)

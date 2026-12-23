@@ -132,12 +132,6 @@ public sealed partial class FxEditorView : UserControl
         _viewModel.ReportSelectedVisualRendererStatus(diagnostic);
     }
 
-    private void SoundPlayPauseButton_Click(
-        object? sender,
-        RoutedEventArgs e) =>
-        ((sender as Control)?.DataContext as SoundPreviewViewModel)?
-            .TogglePlayback();
-
     private void FitButton_Click(object? sender, RoutedEventArgs e) => Preview.Fit();
 
     private void FitVisualButton_Click(object? sender, RoutedEventArgs e) => SelectedVisualPreview.Fit();

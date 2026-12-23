@@ -170,10 +170,10 @@ public sealed class MaterialDraft
         left.RuntimeTechniqueSlotStateBits.SequenceEqual(
             right.RuntimeTechniqueSlotStateBits) &&
         ProviderNameEquals(left.TechniqueSet, right.TechniqueSet) &&
-        SequenceEqual(left.Textures, right.Textures, TextureEquals) &&
-        SequenceEqual(left.Constants, right.Constants, ConstantEquals) &&
-        SequenceEqual(left.StateBits, right.StateBits, StateBitsEquals) &&
-        SequenceEqual(left.SubMaterialNames, right.SubMaterialNames, LayerNameEquals);
+        AssetSequenceComparison.SequenceEqual(left.Textures, right.Textures, TextureEquals) &&
+        AssetSequenceComparison.SequenceEqual(left.Constants, right.Constants, ConstantEquals) &&
+        AssetSequenceComparison.SequenceEqual(left.StateBits, right.StateBits, StateBitsEquals) &&
+        AssetSequenceComparison.SequenceEqual(left.SubMaterialNames, right.SubMaterialNames, LayerNameEquals);
 
     private static bool InfoEquals(MaterialInfo left, MaterialInfo right) =>
         string.Equals(left.Name, right.Name, StringComparison.Ordinal) &&
@@ -278,20 +278,6 @@ public sealed class MaterialDraft
             right.SerializedAssetName,
             StringComparison.Ordinal);
 
-    private static bool SequenceEqual<T>(
-        IReadOnlyList<T> left,
-        IReadOnlyList<T> right,
-        Func<T, T, bool> equals)
-    {
-        if (left.Count != right.Count)
-            return false;
-        for (int index = 0; index < left.Count; index++)
-        {
-            if (!equals(left[index], right[index]))
-                return false;
-        }
-        return true;
-    }
 }
 
 internal sealed class MaterialAdapter :

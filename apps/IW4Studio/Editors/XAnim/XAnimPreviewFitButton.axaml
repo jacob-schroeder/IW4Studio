@@ -1,0 +1,18 @@
+<Button xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+        x:Class="IW4.Studio.Desktop.Editors.XAnim.XAnimPreviewFitButton"
+        Margin="12"
+        Padding="8,5"
+        HorizontalAlignment="Left"
+        VerticalAlignment="Top"
+        Classes="ghost">
+  <Grid ColumnDefinitions="Auto,5,Auto">
+    <materialIcons:MaterialIcon Kind="FitToPageOutline"
+                                Width="15"
+                                Height="15" />
+    <TextBlock Grid.Column="2"
+               Text="Fit"
+               FontSize="9" />
+  </Grid>
+</Button>

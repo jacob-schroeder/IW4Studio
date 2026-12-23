@@ -101,27 +101,23 @@
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
     </Style>
+    <Style Selector="TextBox.weaponStagedInput">
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Padding" Value="8,4" />
+    </Style>
+    <Style Selector="TextBlock.weaponValidation">
+      <Setter Property="FontSize" Value="9" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioErrorBrush}" />
+    </Style>
   </UserControl.Styles>
 
   <UserControl.DataTemplates>
-    <DataTemplate DataType="{x:Type inspector:InspectorTextPropertyRowViewModel}"
-                  x:DataType="inspector:InspectorTextPropertyRowViewModel">
-      <StackPanel Width="250" Margin="0,0,12,12" Spacing="4" ToolTip.Tip="{Binding Description}">
-        <TextBlock Text="{Binding Label}" Classes="propertyLabel" />
-        <TextBox MinHeight="30" Padding="8,4"
-                 Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                 IsReadOnly="{Binding IsReadOnly}"
-                 IsEnabled="{Binding !IsInteractionBlocked}"
-                 LostFocus="StagedInput_LostFocus" KeyDown="StagedInput_KeyDown" />
-        <TextBlock Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}"
-                   FontSize="9" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
-      </StackPanel>
-    </DataTemplate>
     <DataTemplate DataType="{x:Type inspector:InspectorScriptStringPropertyRowViewModel}"
                   x:DataType="inspector:InspectorScriptStringPropertyRowViewModel">
       <StackPanel Width="250" Margin="0,0,12,12" Spacing="4">
         <TextBlock Text="{Binding Label}" Classes="propertyLabel" />
-        <TextBox MinHeight="30" Padding="8,4"
+        <TextBox Classes="weaponStagedInput"
                  Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                  IsReadOnly="{Binding IsReadOnly}"
                  IsEnabled="{Binding !IsInteractionBlocked}"
@@ -131,34 +127,8 @@
           <Button Content="Set null" Command="{Binding SetNullCommand}" />
           <Button Content="Set empty" Command="{Binding SetEmptyCommand}" />
         </StackPanel>
-        <TextBlock Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}"
-                   FontSize="9" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
-      </StackPanel>
-    </DataTemplate>
-    <DataTemplate DataType="{x:Type inspector:InspectorIntegerPropertyRowViewModel}"
-                  x:DataType="inspector:InspectorIntegerPropertyRowViewModel">
-      <StackPanel Width="250" Margin="0,0,12,12" Spacing="4" ToolTip.Tip="{Binding Description}">
-        <TextBlock Text="{Binding Label}" Classes="propertyLabel" />
-        <TextBox MinHeight="30" Padding="8,4"
-                 Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                 IsReadOnly="{Binding IsReadOnly}"
-                 IsEnabled="{Binding !IsInteractionBlocked}"
-                 LostFocus="StagedInput_LostFocus" KeyDown="StagedInput_KeyDown" />
-        <TextBlock Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}"
-                   FontSize="9" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
-      </StackPanel>
-    </DataTemplate>
-    <DataTemplate DataType="{x:Type inspector:InspectorUnsignedIntegerPropertyRowViewModel}"
-                  x:DataType="inspector:InspectorUnsignedIntegerPropertyRowViewModel">
-      <StackPanel Width="250" Margin="0,0,12,12" Spacing="4" ToolTip.Tip="{Binding Description}">
-        <TextBlock Text="{Binding Label}" Classes="propertyLabel" />
-        <TextBox MinHeight="30" Padding="8,4"
-                 Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                 IsReadOnly="{Binding IsReadOnly}"
-                 IsEnabled="{Binding !IsInteractionBlocked}"
-                 LostFocus="StagedInput_LostFocus" KeyDown="StagedInput_KeyDown" />
-        <TextBlock Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}"
-                   FontSize="9" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
+        <TextBlock Classes="weaponValidation"
+                   Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type inspector:InspectorFloatPropertyRowViewModel}"
@@ -175,21 +145,34 @@
                   Value="{Binding SliderValue, Mode=TwoWay}"
                   LostFocus="StagedInput_LostFocus"
                   KeyDown="StagedInput_KeyDown" />
-          <TextBox Grid.Column="1" MinHeight="30" Padding="8,4"
+          <TextBox Grid.Column="1" Classes="weaponStagedInput"
                    IsVisible="{Binding HasSlider}"
                    Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                    IsReadOnly="{Binding IsReadOnly}"
                    IsEnabled="{Binding !IsInteractionBlocked}"
                    LostFocus="StagedInput_LostFocus" KeyDown="StagedInput_KeyDown" />
-          <TextBox Grid.ColumnSpan="2" MinHeight="30" Padding="8,4"
+          <TextBox Grid.ColumnSpan="2" Classes="weaponStagedInput"
                    IsVisible="{Binding !HasSlider}"
                    Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                    IsReadOnly="{Binding IsReadOnly}"
                    IsEnabled="{Binding !IsInteractionBlocked}"
                    LostFocus="StagedInput_LostFocus" KeyDown="StagedInput_KeyDown" />
         </Grid>
-        <TextBlock Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}"
-                   FontSize="9" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
+        <TextBlock Classes="weaponValidation"
+                   Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}" />
+      </StackPanel>
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type inspector:IInspectorSingleInputRow}"
+                  x:DataType="inspector:IInspectorSingleInputRow">
+      <StackPanel Width="250" Margin="0,0,12,12" Spacing="4" ToolTip.Tip="{Binding Description}">
+        <TextBlock Text="{Binding Label}" Classes="propertyLabel" />
+        <TextBox Classes="weaponStagedInput"
+                 Text="{Binding Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                 IsReadOnly="{Binding IsReadOnly}"
+                 IsEnabled="{Binding !IsInteractionBlocked}"
+                 LostFocus="StagedInput_LostFocus" KeyDown="StagedInput_KeyDown" />
+        <TextBlock Classes="weaponValidation"
+                   Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type inspector:InspectorBooleanPropertyRowViewModel}"
@@ -197,8 +180,8 @@
       <StackPanel Width="250" Margin="0,0,12,12" Spacing="5" ToolTip.Tip="{Binding Description}">
         <TextBlock Text="{Binding Label}" Classes="propertyLabel" />
         <CheckBox IsChecked="{Binding Value, Mode=TwoWay}" IsEnabled="{Binding IsEditable}" />
-        <TextBlock Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}"
-                   FontSize="9" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
+        <TextBlock Classes="weaponValidation"
+                   Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type inspector:InspectorChoicePropertyRowViewModel}"
@@ -207,8 +190,8 @@
         <TextBlock Text="{Binding Label}" Classes="propertyLabel" />
         <ComboBox MinHeight="30" Padding="8,3" ItemsSource="{Binding Choices}"
                   SelectedItem="{Binding SelectedChoice, Mode=TwoWay}" IsEnabled="{Binding IsEditable}" />
-        <TextBlock Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}"
-                   FontSize="9" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
+        <TextBlock Classes="weaponValidation"
+                   Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type inspector:InspectorAssetReferencePropertyRowViewModel}"
@@ -237,8 +220,8 @@
         </Grid>
         <TextBlock Text="Reference is not resolved in the current asset pool." IsVisible="{Binding IsMissing}"
                    FontSize="9" TextWrapping="Wrap" Foreground="{DynamicResource StudioWarningBrush}" />
-        <TextBlock Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}"
-                   FontSize="9" TextWrapping="Wrap" Foreground="{DynamicResource StudioErrorBrush}" />
+        <TextBlock Classes="weaponValidation"
+                   Text="{Binding ValidationMessage}" IsVisible="{Binding HasValidationError}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type inspector:InspectorReadOnlyPropertyRowViewModel}"

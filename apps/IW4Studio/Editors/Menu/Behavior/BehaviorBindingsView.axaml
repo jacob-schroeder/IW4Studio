@@ -8,16 +8,13 @@
              mc:Ignorable="d"
              d:DesignWidth="680"
              d:DesignHeight="500">
+  <UserControl.Styles>
+    <StyleInclude Source="BehaviorSectionHeaderStyles.axaml" />
+  </UserControl.Styles>
   <Grid RowDefinitions="Auto,12,*">
     <StackPanel Spacing="3">
-      <TextBlock Text="BINDINGS"
-                 FontSize="10"
-                 FontWeight="Bold"
-                 LetterSpacing="0.8"
-                 Foreground="{DynamicResource StudioTextSubtleBrush}" />
-      <TextBlock Text="{Binding Summary}"
-                 FontSize="10"
-                 Foreground="{DynamicResource StudioTextMutedBrush}" />
+      <TextBlock Classes="behaviorSectionTitle" Text="BINDINGS" />
+      <TextBlock Classes="behaviorSectionSummary" Text="{Binding Summary}" />
     </StackPanel>
 
     <ScrollViewer Grid.Row="2"
@@ -56,7 +53,7 @@
                               Command="{Binding Expression.BeginReplacementCommand}"
                               Content="Replace" ToolTip.Tip="Replace unsupported imported expression" />
                       <Button Content="Clear"
-                              Command="{Binding ClearExpressionCommand}"
+                              Command="{Binding Expression.ClearCommand}"
                               ToolTip.Tip="Clear expression" />
                     </StackPanel>
                   </Grid>

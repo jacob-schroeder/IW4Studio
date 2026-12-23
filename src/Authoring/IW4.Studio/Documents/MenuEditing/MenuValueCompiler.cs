@@ -1,5 +1,4 @@
 using IW4.Game.Assets.Menu;
-using IW4.Game.Math;
 using IW4.Game.Pointers;
 using IW4.Studio.Documents;
 using IW4.Studio.Documents.MenuEditing.Behavior;
@@ -8,18 +7,10 @@ namespace IW4.Studio.Documents.MenuEditing;
 
 internal static partial class MenuDocumentCompiler
 {
-    private static MenuItemValue SnapshotItem(
-        MenuDefAsset data,
-        MenuDocumentIdentity identity,
-        int index) =>
-        MenuSnapshotFactory.Create(data, identity).Items[index].Value;
-
     private static IReadOnlyList<ItemDefReference> BuildItemsForImageTrack(
         MenuDefAsset source,
-        MenuDocumentIdentity identity,
         int imageTrack)
     {
-        MenuEditorSnapshot snapshot = MenuSnapshotFactory.Create(source, identity);
         var items = source.Items.ToArray();
         for (int index = 0; index < items.Length; index++)
         {
@@ -29,7 +20,7 @@ internal static partial class MenuDocumentCompiler
 
             ItemDefAsset item = BuildItem(
                 existing,
-                snapshot.Items[index].Value,
+                MenuSnapshotFactory.ItemValue(existing),
                 rebuildPayload: false,
                 imageTrack: imageTrack);
             ItemDefReference reference = items[index];
@@ -73,7 +64,7 @@ internal static partial class MenuDocumentCompiler
             Window = window ?? source.Window,
             FontPointer = settings is null
                 ? source.FontPointer
-                : StringPointer(source.FontPointer, settings.Font),
+                : ReferencePointer(source.FontPointer, settings.Font),
             Font = settings is null ? source.Font : settings.Font,
             Fullscreen = settings?.Fullscreen ?? source.Fullscreen,
             ItemCount = effectiveItems.Count,
@@ -114,19 +105,19 @@ internal static partial class MenuDocumentCompiler
             VisibleStatement = source.VisibleStatement,
             AllowedBinding = settings is null
                 ? source.AllowedBinding
-                : StringPointer(source.AllowedBinding, settings.AllowedBinding),
+                : ReferencePointer(source.AllowedBinding, settings.AllowedBinding),
             AllowedBindingString = settings is null
                 ? source.AllowedBindingString
                 : settings.AllowedBinding,
             SoundName = settings is null
                 ? source.SoundName
-                : StringPointer(source.SoundName, settings.SoundName),
+                : ReferencePointer(source.SoundName, settings.SoundName),
             SoundNameString = settings is null
                 ? source.SoundNameString
                 : settings.SoundName,
             ImageTrack = settings?.ImageTrack ?? source.ImageTrack,
             FocusColor = settings is null
-                ? Copy(source.FocusColor)
+                ? source.FocusColor
                 : Vec(settings.FocusColor),
             RectXExpression = source.RectXExpression,
             RectXStatement = source.RectXStatement,
@@ -143,16 +134,16 @@ internal static partial class MenuDocumentCompiler
                     : source.ItemsPointer,
             Items = effectiveItems.ToArray(),
             ScaleTransitions = settings is null
-                ? Clone(source.ScaleTransitions)
+                ? source.ScaleTransitions.ToArray()
                 : Transitions(settings.ScaleTransitions),
             AlphaTransitions = settings is null
-                ? Clone(source.AlphaTransitions)
+                ? source.AlphaTransitions.ToArray()
                 : Transitions(settings.AlphaTransitions),
             XTransitions = settings is null
-                ? Clone(source.XTransitions)
+                ? source.XTransitions.ToArray()
                 : Transitions(settings.XTransitions),
             YTransitions = settings is null
-                ? Clone(source.YTransitions)
+                ? source.YTransitions.ToArray()
                 : Transitions(settings.YTransitions),
             ExpressionData = source.ExpressionData,
             ExpressionDataValue = source.ExpressionDataValue
@@ -163,11 +154,11 @@ internal static partial class MenuDocumentCompiler
         WindowDef source,
         MenuWindowValue value) => new()
     {
-        NamePointer = StringPointer(source.NamePointer, value.Name),
+        NamePointer = ReferencePointer(source.NamePointer, value.Name),
         Name = value.Name,
         Rect = Rect(source.Rect, value.Rect),
         RectClient = Rect(source.RectClient, value.RectClient),
-        GroupPointer = StringPointer(source.GroupPointer, value.Group),
+        GroupPointer = ReferencePointer(source.GroupPointer, value.Group),
         Group = value.Group,
         Style = value.Style,
         Border = value.Border,
@@ -183,7 +174,7 @@ internal static partial class MenuDocumentCompiler
         OutlineColor = Vec(value.OutlineColor),
         DisableColor = Vec(value.DisableColor),
         Background = ReferencePointer(source.Background, value.BackgroundMaterialName),
-        BackgroundMaterialName = LogicalReferenceName(value.BackgroundMaterialName)
+        BackgroundMaterialName = MenuAssetProjector.LogicalReferenceName(value.BackgroundMaterialName)
     };
 
     private static ItemDefAsset BuildItem(
@@ -219,7 +210,7 @@ internal static partial class MenuDocumentCompiler
             TextStyle = value.TextStyle,
             GameMsgWindowIndex = value.GameMessageWindowIndex,
             GameMsgWindowMode = value.GameMessageWindowMode,
-            Text = StringPointer(source?.Text ?? default, value.Text),
+            Text = ReferencePointer(source?.Text ?? default, value.Text),
             TextString = value.Text,
             ItemFlags = value.ItemFlags,
             RuntimeParentPointer = source?.RuntimeParentPointer ?? 0,
@@ -271,9 +262,9 @@ internal static partial class MenuDocumentCompiler
             LeaveFocusSet = behavior is null
                 ? source?.LeaveFocusSet
                 : behavior.LeaveFocus.Handlers,
-            Dvar = StringPointer(source?.Dvar ?? default, value.Dvar),
+            Dvar = ReferencePointer(source?.Dvar ?? default, value.Dvar),
             DvarString = value.Dvar,
-            DvarTest = StringPointer(source?.DvarTest ?? default, value.DvarTest),
+            DvarTest = ReferencePointer(source?.DvarTest ?? default, value.DvarTest),
             DvarTestString = value.DvarTest,
             OnKey = behavior is null
                 ? source?.OnKey ?? default
@@ -281,13 +272,13 @@ internal static partial class MenuDocumentCompiler
             OnKeyHandler = behavior is null
                 ? source?.OnKeyHandler
                 : behavior.OnKeyHandler,
-            EnableDvar = StringPointer(source?.EnableDvar ?? default, value.EnableDvar),
+            EnableDvar = ReferencePointer(source?.EnableDvar ?? default, value.EnableDvar),
             EnableDvarString = value.EnableDvar,
             DvarFlags = value.DvarFlags,
             FocusSound = ReferencePointer(
                 source?.FocusSound ?? default,
                 value.FocusSoundName),
-            FocusSoundName = LogicalReferenceName(value.FocusSoundName),
+            FocusSoundName = MenuAssetProjector.LogicalReferenceName(value.FocusSoundName),
             Special = value.Special,
             CursorPos = value.CursorPositions.ToArray(),
             TypeData = payload.TypeData,
@@ -362,19 +353,13 @@ internal static partial class MenuDocumentCompiler
             ElementHeight = source.ElementHeight,
             ElementStyle = source.ElementStyle,
             NumColumns = source.NumColumns,
-            ColumnInfo = source.ColumnInfo.Select(column => new ColumnInfo
-            {
-                Pos = column.Pos,
-                Width = column.Width,
-                MaxChars = column.MaxChars,
-                Alignment = column.Alignment
-            }).ToArray(),
+            ColumnInfo = source.ColumnInfo.ToArray(),
             DoubleClick = doubleClick.Pointer,
             DoubleClickSet = doubleClick.Handlers,
             NotSelectable = source.NotSelectable,
             NoScrollbars = source.NoScrollbars,
             UsePaging = source.UsePaging,
-            SelectBorder = Copy(source.SelectBorder),
+            SelectBorder = source.SelectBorder,
             SelectIcon = source.SelectIcon,
             SelectIconMaterial = source.SelectIconMaterial,
             SelectIconMaterialName = source.SelectIconMaterialName

@@ -22,7 +22,7 @@ public sealed partial class LoadedSoundEditorView : UserControl
         ReplacementWave.SeekRequested += (_, time) => _editor?.Seek(_editor.Replacement, time);
         AddHandler(DragDrop.DragOverEvent, DragOver);
         AddHandler(DragDrop.DropEvent, Drop);
-        Panes.SizeChanged += (_, e) => ArrangePanes(e.NewSize.Width);
+        EditorPaneLayout.StackWhenNarrow(Panes, Inspector, 630);
     }
 
     private void BindEditor()
@@ -40,23 +40,11 @@ public sealed partial class LoadedSoundEditorView : UserControl
         Refresh();
     }
 
-    private void ArrangePanes(double width)
-    {
-        bool stacked = width < 630;
-        if (stacked == (Grid.GetRow(Inspector) == 1)) return;
-        Panes.RowDefinitions = new RowDefinitions(stacked ? "3*,2*" : "*");
-        Panes.ColumnDefinitions = new ColumnDefinitions(stacked ? "*" : "*,258");
-        Panes.RowSpacing = stacked ? 8 : 0;
-        Grid.SetRow(Inspector, stacked ? 1 : 0);
-        Grid.SetColumn(Inspector, stacked ? 0 : 1);
-    }
-
     private void Refresh()
     {
         if (_editor is not { } vm) return;
         Heading.Text = vm.Heading;
-        AssetName.Text = vm.Name;
-        Status.Text = vm.Status;
+        Footer.Update(vm.Name, vm.Status);
         OriginalDetails.Text = vm.Original.Details;
         ReplacementDetails.Text = vm.Replacement?.Details;
         ReplacementDetails.IsVisible = ReplacementPlay.IsVisible = ReplacementWave.IsVisible = vm.Replacement is not null;

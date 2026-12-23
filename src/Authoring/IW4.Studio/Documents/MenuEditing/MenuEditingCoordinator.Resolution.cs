@@ -93,28 +93,22 @@ public sealed partial class MenuEditingCoordinator
         }
 
         Occurrence owner = definitions[0];
-        bool hasConflict = definitions.Skip(1).Any(occurrence =>
-            !MenuAssetProjector.SemanticallyEquals(
-                owner.Menu!,
-                occurrence.Menu!));
-        MenuEditorSnapshot snapshot = MenuAssetProjector.Project(
-            owner.Menu!,
-            owner.Identity!);
-        MenuAuthorityIssue[] issues = hasConflict
-            ? definitions.Skip(1).Select(occurrence => new MenuAuthorityIssue(
+        var (ownerMenu, ownerIdentity) = owner.RequireDefinition();
+
+        MenuEditorSnapshot snapshot = MenuAssetProjector.Project(ownerMenu, ownerIdentity);
+        MenuAuthorityIssue[] issues = definitions.Skip(1)
+            .Where(occurrence => occurrence.ConflictsWith(ownerMenu))
+            .Select(occurrence => new MenuAuthorityIssue(
                 normalizedName,
                 occurrence.RowIdentity,
-                occurrence.RegistrationIndex < 0
-                    ? null
-                    : occurrence.RegistrationIndex,
-                "More than one complete definition exists for this logical Menu."))
-                .ToArray()
-            : [];
+                occurrence.RegistrationIndex < 0 ? null : occurrence.RegistrationIndex,
+                "This definition differs from the owning Menu."))
+            .ToArray();
         return new MenuAuthorityResolutionSnapshot(
             _authorityRevision,
             menuName,
             normalizedName,
-            hasConflict
+            issues.Length != 0
                 ? MenuAuthorityResolutionKind.Conflict
                 : MenuAuthorityResolutionKind.Editable,
             snapshot,
@@ -200,6 +194,11 @@ public sealed partial class MenuEditingCoordinator
         MenuFileRow row = RequireMenuFile(rowIdentity);
         return MenuAssetProjector.Project(row.Current, row.Identity);
     }
+
+    private Occurrence? FindExternalConflict(
+        string name, MenuDefAsset candidate, TargetZoneRowIdentity excludedRow) =>
+        Occurrences(Normalize(name)).FirstOrDefault(occurrence =>
+            occurrence.RowIdentity != excludedRow && occurrence.ConflictsWith(candidate));
 
     private IEnumerable<Occurrence> Occurrences(string normalizedName)
     {

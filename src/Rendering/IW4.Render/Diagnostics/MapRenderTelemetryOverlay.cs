@@ -79,80 +79,39 @@ internal static class MapRenderTelemetryOverlayText
                 telemetry,
                 MapRenderFrameCounter.CpuWorkerWaitMicroseconds) /
             1000.0);
-        text.Append(" MS  JOB ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.CpuWorkerJobs));
-        text.Append(" HIT ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.CpuWorkerCacheHits));
+        AppendCounter(text, telemetry, " MS  JOB ", MapRenderFrameCounter.CpuWorkerJobs);
+        AppendCounter(text, telemetry, " HIT ", MapRenderFrameCounter.CpuWorkerCacheHits);
         text.AppendLine();
 
-        text.Append("TEX RES ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.TextureResidentCount));
+        AppendCounter(text, telemetry, "TEX RES ", MapRenderFrameCounter.TextureResidentCount);
         text.Append(' ');
         AppendBytes(
             text,
             Counter(telemetry, MapRenderFrameCounter.TextureResidentBytes));
-        text.Append("  UP ");
-        AppendCompactCount(
-            text,
-            Counter(
-                telemetry,
-                MapRenderFrameCounter.TextureResidencyUploadCount));
+        AppendCounter(text, telemetry, "  UP ", MapRenderFrameCounter.TextureResidencyUploadCount);
         text.Append(' ');
         AppendBytes(
             text,
             Counter(
                 telemetry,
                 MapRenderFrameCounter.TextureResidencyUploadBytes));
-        text.Append("  EVICT ");
-        AppendCompactCount(
-            text,
-            Counter(
-                telemetry,
-                MapRenderFrameCounter.TextureResidencyEvictionCount));
+        AppendCounter(text, telemetry, "  EVICT ", MapRenderFrameCounter.TextureResidencyEvictionCount);
         text.Append(' ');
         AppendBytes(
             text,
             Counter(
                 telemetry,
                 MapRenderFrameCounter.TextureResidencyEvictionBytes));
-        text.Append("  DEFER ");
-        AppendCompactCount(
-            text,
-            Counter(
-                telemetry,
-                MapRenderFrameCounter.TextureResidencyDeferredCount));
+        AppendCounter(text, telemetry, "  DEFER ", MapRenderFrameCounter.TextureResidencyDeferredCount);
         text.AppendLine();
 
-        text.Append("VISIBLE WORLD ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.WorldVisible));
-        text.Append(" / ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.WorldCandidates));
-        text.Append("  STATIC ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.StaticModelsVisible));
-        text.Append(" / ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.StaticModelCandidates));
+        AppendCounter(text, telemetry, "VISIBLE WORLD ", MapRenderFrameCounter.WorldVisible);
+        AppendCounter(text, telemetry, " / ", MapRenderFrameCounter.WorldCandidates);
+        AppendCounter(text, telemetry, "  STATIC ", MapRenderFrameCounter.StaticModelsVisible);
+        AppendCounter(text, telemetry, " / ", MapRenderFrameCounter.StaticModelCandidates);
         text.AppendLine();
 
-        text.Append("SHADER COMPILE DELTA ");
-        AppendCompactCount(
-            text,
-            Counter(
-                telemetry,
-                MapRenderFrameCounter.ShaderProgramCompilations));
+        AppendCounter(text, telemetry, "SHADER COMPILE DELTA ", MapRenderFrameCounter.ShaderProgramCompilations);
     }
 
     internal static void AppendTopCpuPhases(
@@ -251,6 +210,16 @@ internal static class MapRenderTelemetryOverlayText
             text.Append(" MS");
         }
         text.AppendLine();
+    }
+
+    internal static void AppendCounter(
+        StringBuilder text,
+        MapRenderFrameTelemetrySnapshot telemetry,
+        string label,
+        MapRenderFrameCounter counter)
+    {
+        text.Append(label);
+        AppendCompactCount(text, Counter(telemetry, counter));
     }
 
     internal static long Counter(

@@ -197,21 +197,9 @@ internal static class MenuEditorValidation
         string path,
         List<AssetValidationIssue> issues)
     {
-        bool editType = type is
-            ItemDefType.Text or
-            ItemDefType.EditField or
-            ItemDefType.NumericField or
-            ItemDefType.Slider or
-            ItemDefType.YesNo or
-            ItemDefType.Bind or
-            ItemDefType.Validation or
-            ItemDefType.DecimalField or
-            ItemDefType.UpDown or
-            ItemDefType.EmailField or
-            ItemDefType.PassWordField;
         bool matches = payload switch
         {
-            MenuEditFieldPayloadValue => editType,
+            MenuEditFieldPayloadValue => ItemDefTypeData.UsesEditField(type),
             MenuListBoxPayloadValue => type == ItemDefType.ListBox,
             MenuMultiPayloadValue => type == ItemDefType.Multi,
             MenuDvarEnumPayloadValue => type == ItemDefType.DvarEnum,

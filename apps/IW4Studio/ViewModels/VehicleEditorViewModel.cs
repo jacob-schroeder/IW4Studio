@@ -113,8 +113,8 @@ public sealed class VehicleEditorViewModel : ObservableObject, IAssetEditorStagi
     public void RevertChanges()
     {
         if (!CanRevert) return;
-        if (!HasUnappliedChanges) _session.RevertDraft();
-        Reset(_session.ReadDraft<VehicleDraft>());
+        if (!HasUnappliedChanges) _session.Revert();
+        Reset(_session.OpenDraft<VehicleDraft>());
     }
 
     private void Reset(VehicleDraft applied)

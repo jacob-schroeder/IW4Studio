@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
@@ -28,27 +27,13 @@ public sealed partial class XModelSurfsViewport : Control
 {
     private static readonly IBrush Stage = new SolidColorBrush(Color.FromRgb(39, 47, 46));
     private static readonly Pen Grid = new(new SolidColorBrush(Color.FromArgb(35, 176, 195, 183)), 1);
-    private static readonly IBrush[] AxisBrushes =
-    [
-        new SolidColorBrush(Color.FromRgb(250, 141, 124)),
-        new SolidColorBrush(Color.FromRgb(130, 214, 142)),
-        new SolidColorBrush(Color.FromRgb(138, 182, 255))
-    ];
-    private static readonly FormattedText[] AxisLabels =
-    [
-        new("X", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 11, AxisBrushes[0]),
-        new("Y", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 11, AxisBrushes[1]),
-        new("Z", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 11, AxisBrushes[2])
-    ];
     private IReadOnlyList<XModelSurfsViewportSurface> _surfaces = [];
     private int _selectedIndex = -1;
     private XModelSurfsViewportTool _tool;
     private bool _wireframe;
     private bool _canEdit = true;
     private bool _fitted;
-    private Vector3 _viewCenter;
-    private double _unitsPerPixel = 1;
-    private double _orbitDegrees = 349;
+    private readonly ViewportProjection _projection = new();
     private int _hotAxis = -1;
     private Drag? _drag;
 
@@ -81,8 +66,8 @@ public sealed partial class XModelSurfsViewport : Control
 
     public double OrbitDegrees
     {
-        get => _orbitDegrees;
-        set { _orbitDegrees = value % 360; _redrawMesh = true; InvalidateVisual(); }
+        get => _projection.OrbitDegrees;
+        set { _projection.OrbitDegrees = value; _redrawMesh = true; InvalidateVisual(); }
     }
 
     public void RotateView(double deltaDegrees) => OrbitDegrees += deltaDegrees;
@@ -124,23 +109,14 @@ public sealed partial class XModelSurfsViewport : Control
         if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
         context.DrawRectangle(Stage, null, new Rect(Bounds.Size));
         if (!_fitted) FitScene();
-        DrawGrid(context);
+        EditorViewportDrawing.DrawGrid(context, Grid, _projection, Bounds.Size);
         DrawMesh(context);
         if (_canEdit && _selectedIndex >= 0 && _selectedIndex < _surfaces.Count &&
             _surfaces[_selectedIndex].CanEdit)
             DrawGizmo(context);
     }
 
-    private Point Project(Vector3 point)
-    {
-        double yaw = _orbitDegrees * Math.PI / 180;
-        double cy = Math.Cos(yaw), sy = Math.Sin(yaw);
-        Vector3 p = point - _viewCenter;
-        double rx = p.X * cy - p.Y * sy;
-        double ry = p.X * sy + p.Y * cy;
-        return new Point(Bounds.Width * .5 + (rx - ry) * .866 / _unitsPerPixel,
-            Bounds.Height * .52 + ((rx + ry) * .5 - p.Z * .92) / _unitsPerPixel);
-    }
+    private Point Project(Vector3 point) => _projection.Project(point, Bounds.Size);
 
     private void FitScene()
     {
@@ -157,43 +133,10 @@ public sealed partial class XModelSurfsViewport : Control
             }
         }
         if (!Finite(min)) { min = new Vector3(-1); max = new Vector3(1); }
-        _viewCenter = (min + max) * .5f;
-        double spanX = 0, spanY = 0;
-        for (int x = 0; x < 2; x++) for (int y = 0; y < 2; y++) for (int z = 0; z < 2; z++)
-        {
-            Vector3 corner = new(x == 0 ? min.X : max.X, y == 0 ? min.Y : max.Y, z == 0 ? min.Z : max.Z);
-            Point projected = ProjectUnscaled(corner);
-            spanX = Math.Max(spanX, Math.Abs(projected.X));
-            spanY = Math.Max(spanY, Math.Abs(projected.Y));
-        }
-        _unitsPerPixel = Math.Max(.001, Math.Max(2 * spanX / Math.Max(1, Bounds.Width * .82),
-            2 * spanY / Math.Max(1, Bounds.Height * .76)));
+        _projection.Center = (min + max) * .5f;
+        _projection.FitScale(min, max, Bounds.Size, symmetric: true);
         _fitted = true;
         _redrawMesh = true;
-    }
-
-    private Point ProjectUnscaled(Vector3 point)
-    {
-        double yaw = _orbitDegrees * Math.PI / 180;
-        double cy = Math.Cos(yaw), sy = Math.Sin(yaw);
-        Vector3 p = point - _viewCenter;
-        double rx = p.X * cy - p.Y * sy, ry = p.X * sy + p.Y * cy;
-        return new Point((rx - ry) * .866, (rx + ry) * .5 - p.Z * .92);
-    }
-
-    private void DrawGrid(DrawingContext context)
-    {
-        double extent = Math.Max(8, _unitsPerPixel * Math.Max(Bounds.Width, Bounds.Height));
-        double spacing = Math.Pow(2, Math.Ceiling(Math.Log2(extent / 12)));
-        float originX = (float)(Math.Floor(_viewCenter.X / spacing) * spacing);
-        float originY = (float)(Math.Floor(_viewCenter.Y / spacing) * spacing);
-        float reach = (float)(spacing * 14);
-        for (int i = -14; i <= 14; i++)
-        {
-            float x = originX + (float)(i * spacing), y = originY + (float)(i * spacing);
-            context.DrawLine(Grid, Project(new Vector3(x, originY - reach, 0)), Project(new Vector3(x, originY + reach, 0)));
-            context.DrawLine(Grid, Project(new Vector3(originX - reach, y, 0)), Project(new Vector3(originX + reach, y, 0)));
-        }
     }
 
     private static bool Finite(Vector3 p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z);
@@ -234,7 +177,7 @@ public sealed partial class XModelSurfsViewport : Control
     {
         foreach (Grip grip in GetGrips())
         {
-            IBrush brush = AxisBrushes[grip.Axis];
+            IBrush brush = EditorViewportDrawing.AxisBrushes[grip.Axis];
             var pen = new Pen(brush, grip.Axis == _hotAxis ? 3.5 : 2.5);
             context.DrawLine(pen, grip.Start, grip.End);
             if (_tool == XModelSurfsViewportTool.Size)
@@ -254,7 +197,7 @@ public sealed partial class XModelSurfsViewport : Control
                 }
                 context.DrawGeometry(brush, new Pen(Stage, 1.5), arrow);
             }
-            context.DrawText(AxisLabels[grip.Axis], grip.End + new Vector(8, -9));
+            context.DrawText(EditorViewportDrawing.AxisLabels[grip.Axis], grip.End + new Vector(8, -9));
         }
     }
 

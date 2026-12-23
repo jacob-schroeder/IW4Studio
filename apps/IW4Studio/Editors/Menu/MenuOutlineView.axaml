@@ -81,12 +81,7 @@
       <Grid Grid.Row="4" RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="*,*"
             RowSpacing="4" ColumnSpacing="4">
         <Grid.Styles>
-          <Style Selector="Button">
-            <Setter Property="MinHeight" Value="29" />
-            <Setter Property="Padding" Value="5,3" />
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-          </Style>
+          <StyleInclude Source="MenuNavigationButtonStyles.axaml" />
         </Grid.Styles>
         <Button Content="Add item"
                 Command="{Binding AddItemCommand}"

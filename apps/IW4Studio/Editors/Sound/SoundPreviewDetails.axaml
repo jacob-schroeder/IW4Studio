@@ -1,0 +1,130 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             xmlns:sound="using:IW4.Studio.Desktop.Editors.Sound"
+             xmlns:viewModels="using:IW4.Studio.Desktop.ViewModels"
+             x:Class="IW4.Studio.Desktop.Editors.Sound.SoundPreviewDetails"
+             x:DataType="viewModels:SoundPreviewViewModel">
+  <UserControl.Styles>
+    <Style Selector="Grid.layout">
+      <Setter Property="RowSpacing" Value="18" />
+    </Style>
+    <Style Selector="TextBlock.caption">
+      <Setter Property="FontSize" Value="8" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="LetterSpacing" Value="0.7" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextSubtleBrush}" />
+    </Style>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="Text" Value="SOUND PREVIEW" />
+      <Setter Property="FontSize" Value="9" />
+      <Setter Property="LetterSpacing" Value="0.9" />
+    </Style>
+    <Style Selector="ComboBox.variant">
+      <Setter Property="MinHeight" Value="31" />
+      <Setter Property="MaxWidth" Value="520" />
+    </Style>
+    <Style Selector="TextBlock.variant">
+      <Setter Property="FontSize" Value="14" />
+    </Style>
+    <Style Selector="Grid.metadata > StackPanel">
+      <Setter Property="Spacing" Value="3" />
+      <Setter Property="Margin" Value="14,0" />
+    </Style>
+    <Style Selector="Grid.metadata > StackPanel.codec">
+      <Setter Property="Margin" Value="4,0,14,0" />
+    </Style>
+    <Style Selector="Grid.metadata > Border">
+      <Setter Property="Background" Value="{DynamicResource StudioBorderBrush}" />
+    </Style>
+    <Style Selector="TextBlock.value">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style Selector="sound|SoundPreviewDetails.alias Grid.layout">
+      <Setter Property="RowSpacing" Value="14" />
+    </Style>
+    <Style Selector="sound|SoundPreviewDetails.alias TextBlock.heading">
+      <Setter Property="Text" Value="MANUAL SOUND ALIAS PREVIEW" />
+      <Setter Property="FontSize" Value="8" />
+      <Setter Property="LetterSpacing" Value="0.7" />
+    </Style>
+    <Style Selector="sound|SoundPreviewDetails.alias ComboBox.variant">
+      <Setter Property="MinHeight" Value="29" />
+      <Setter Property="MaxWidth" Value="540" />
+    </Style>
+    <Style Selector="sound|SoundPreviewDetails.alias TextBlock.variant">
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="sound|SoundPreviewDetails.alias Grid.metadata > StackPanel">
+      <Setter Property="Spacing" Value="2" />
+      <Setter Property="Margin" Value="12,0" />
+    </Style>
+    <Style Selector="sound|SoundPreviewDetails.alias Grid.metadata > StackPanel.codec">
+      <Setter Property="Margin" Value="2,0,12,0" />
+    </Style>
+    <Style Selector="sound|SoundPreviewDetails.alias Grid.metadata TextBlock.caption">
+      <Setter Property="LetterSpacing" Value="0" />
+    </Style>
+    <Style Selector="sound|SoundPreviewDetails.alias TextBlock.value">
+      <Setter Property="FontSize" Value="10" />
+      <Setter Property="FontWeight" Value="Normal" />
+    </Style>
+    <Style Selector="sound|SoundPreviewDetails.alias StackPanel.stored, sound|SoundPreviewDetails:not(.alias) StackPanel.source">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="Auto,Auto" Classes="layout">
+    <Grid ColumnDefinitions="Auto,12,*" VerticalAlignment="Center">
+      <Border Width="42" Height="42" CornerRadius="9"
+              Background="{DynamicResource StudioAccentSurfaceBrush}"
+              BorderBrush="{DynamicResource StudioAccentSecondaryBrush}" BorderThickness="1">
+        <icons:MaterialIcon Kind="Waveform" Width="22" Height="22"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Foreground="{DynamicResource StudioAccentBrush}" />
+      </Border>
+      <StackPanel Grid.Column="2" Spacing="3">
+        <TextBlock Classes="caption heading" />
+        <ComboBox Classes="variant" HorizontalAlignment="Left"
+                  IsVisible="{Binding HasVariantSelector}" IsEnabled="{Binding CanSelectVariant}"
+                  ItemsSource="{Binding Variants}" SelectedItem="{Binding SelectedVariant, Mode=TwoWay}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="viewModels:SoundPreviewVariantViewModel">
+              <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBlock Classes="variant" Text="{Binding SelectedVariant.DisplayName}"
+                   IsVisible="{Binding !HasVariantSelector}" FontWeight="SemiBold"
+                   TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </Grid>
+
+    <Grid Grid.Row="1" Classes="metadata" ColumnDefinitions="*,1,*,1,*,1,*">
+      <StackPanel Classes="codec">
+        <TextBlock Classes="caption" Text="CODEC" />
+        <TextBlock Classes="value" Text="{Binding FormatText}" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+      <Border Grid.Column="1" />
+      <StackPanel Grid.Column="2">
+        <TextBlock Classes="caption" Text="SAMPLE RATE" />
+        <TextBlock Classes="value" Text="{Binding SampleRateText}" />
+      </StackPanel>
+      <Border Grid.Column="3" />
+      <StackPanel Grid.Column="4">
+        <TextBlock Classes="caption" Text="CHANNELS" />
+        <TextBlock Classes="value" Text="{Binding ChannelsText}" />
+      </StackPanel>
+      <Border Grid.Column="5" />
+      <StackPanel Grid.Column="6" Classes="stored" Margin="14,0,4,0">
+        <TextBlock Classes="caption" Text="STORED DATA" />
+        <TextBlock Classes="value" Text="{Binding StoredSizeText}" />
+      </StackPanel>
+      <StackPanel Grid.Column="6" Classes="source" Margin="12,0,2,0">
+        <TextBlock Classes="caption" Text="SOURCE" />
+        <TextBlock Classes="value" Text="{Binding SelectedSourceText}" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</UserControl>

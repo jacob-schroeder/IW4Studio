@@ -10,37 +10,11 @@ public sealed partial class PropertiesToolView : UserControl
 {
     public PropertiesToolView() => AvaloniaXamlLoader.Load(this);
 
-    private void StagedInput_LostFocus(
-        object? sender,
-        RoutedEventArgs e)
-    {
-        if (sender is Control { DataContext: IInspectorStagedPropertyRow row })
-            _ = row.CommitInput();
-    }
+    private void StagedInput_LostFocus(object? sender, RoutedEventArgs e) =>
+        InspectorStagedInput.Commit(sender);
 
-    private void StagedInput_KeyDown(
-        object? sender,
-        KeyEventArgs e)
-    {
-        if (sender is not Control
-            {
-                DataContext: IInspectorStagedPropertyRow row
-            })
-        {
-            return;
-        }
-
-        if (e.Key == Key.Enter)
-        {
-            _ = row.CommitInput();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
-        {
-            row.ResetInput();
-            e.Handled = true;
-        }
-    }
+    private void StagedInput_KeyDown(object? sender, KeyEventArgs e) =>
+        InspectorStagedInput.HandleKeyDown(sender, e);
 
     private async void ColorPreview_Click(
         object? sender,

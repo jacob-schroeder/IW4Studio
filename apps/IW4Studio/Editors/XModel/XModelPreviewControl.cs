@@ -1,18 +1,16 @@
-using System.Diagnostics;
 using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using IW4.Render;
 using IW4.Render.EditorPreview;
 using IW4.Render.OpenGl.XModel;
 using IW4.Studio.Desktop.Persistence;
 using Silk.NET.OpenGL;
+using IW4.Studio.Desktop.ViewModels;
 
 namespace IW4.Studio.Desktop.Editors.XModel;
 
@@ -69,13 +67,7 @@ public sealed class XModelPreviewControl : OpenGlControlBase
             nameof(IsMaterialAnimationPaused));
 
     private const float FieldOfView = MathF.PI / 4f;
-    private static readonly TimeSpan MaterialAnimationFrameInterval =
-        TimeSpan.FromMilliseconds(16);
-    private readonly DispatcherTimer _materialAnimationClock =
-        new(DispatcherPriority.Render)
-        {
-            Interval = MaterialAnimationFrameInterval
-        };
+    private readonly PreviewPlaybackClock _materialAnimationClock;
     private SilkXModelViewerRenderer? _renderer;
     private XModelRenderLod? _uploadedLod;
     private bool _uploadRequired = true;
@@ -83,28 +75,18 @@ public sealed class XModelPreviewControl : OpenGlControlBase
     private XModelViewerUploadResult? _uploadResult;
     private string? _rendererFailure;
     private long _rendererStatusRevision;
-    private Control? _cameraInput;
-    private IPointer? _cameraPointer;
-    private CameraDragMode _cameraDragMode;
-    private Point _lastPointerPosition;
-    private float _yaw = MathF.PI * 0.75f;
-    private float _pitch = MathF.PI * 0.18f;
-    private float _zoom = 1f;
+    private readonly PreviewOrbitCamera _camera;
     private Vector3 _panOffset;
     private IReadOnlyList<ProjectedBoneTag> _projectedBoneTags = [];
-    private readonly List<Visual> _materialAnimationVisibilityAncestors = [];
-    private long _materialAnimationStartTimestamp;
-    private double _materialAnimationElapsedSeconds;
-    private bool _isMaterialAnimationClockRunning;
-    private bool _isAttachedToVisualTree;
+    private readonly PreviewVisibility _visibility;
 
     public XModelPreviewControl()
     {
         ClipToBounds = true;
         Focusable = true;
-        SizeChanged += Preview_SizeChanged;
-        _materialAnimationClock.Tick += MaterialAnimationClock_Tick;
-        AttachCameraInput(this);
+        _camera = new PreviewOrbitCamera(this, (MathF.PI * 0.75f, MathF.PI * 0.18f, 1f), RedrawPreview, Pan);
+        _materialAnimationClock = new PreviewPlaybackClock(RequestNextFrameRendering);
+        _visibility = new PreviewVisibility(this, UpdateMaterialAnimationClock);
     }
 
     internal event EventHandler? ProjectedBoneTagsChanged;
@@ -119,8 +101,6 @@ public sealed class XModelPreviewControl : OpenGlControlBase
     internal XModelViewerUploadResult? UploadResult => _uploadResult;
 
     internal string? RendererFailure => _rendererFailure;
-
-    internal long RendererStatusRevision => _rendererStatusRevision;
 
     public XModelRenderScene? Scene
     {
@@ -189,72 +169,23 @@ public sealed class XModelPreviewControl : OpenGlControlBase
 
     public void ResetMaterialAnimation()
     {
-        _materialAnimationElapsedSeconds = 0;
-        if (_isMaterialAnimationClockRunning)
-            _materialAnimationStartTimestamp = Stopwatch.GetTimestamp();
+        _materialAnimationClock.Rebase(0);
         RequestNextFrameRendering();
     }
 
     public void Fit()
     {
-        (_yaw, _pitch, _zoom) = CameraPreset switch
+        _panOffset = Vector3.Zero;
+        _camera.Reset(CameraPreset switch
         {
             XModelCameraPreset.Character => (MathF.PI * 0.18f, MathF.PI * 0.035f, 1.16f),
             XModelCameraPreset.Side => (-MathF.PI * 0.5f, 0f, 1.3f),
             XModelCameraPreset.Vehicle => (MathF.PI * 0.34f, MathF.PI * 0.065f, 1.45f),
-            _ => (MathF.PI * 0.75f, MathF.PI * 0.18f, 1f)
-        };
-        _panOffset = Vector3.Zero;
-        RefreshProjectedBoneTags();
-        RequestNextFrameRendering();
+            _ => null
+        });
     }
 
-    protected override void OnAttachedToVisualTree(
-        VisualTreeAttachmentEventArgs e)
-    {
-        base.OnAttachedToVisualTree(e);
-        _isAttachedToVisualTree = true;
-        SubscribeMaterialAnimationVisibility();
-        UpdateMaterialAnimationClock();
-    }
-
-    protected override void OnDetachedFromVisualTree(
-        VisualTreeAttachmentEventArgs e)
-    {
-        _isAttachedToVisualTree = false;
-        UpdateMaterialAnimationClock();
-        UnsubscribeMaterialAnimationVisibility();
-        base.OnDetachedFromVisualTree(e);
-    }
-
-    internal void AttachCameraInput(Control input)
-    {
-        ArgumentNullException.ThrowIfNull(input);
-        if (ReferenceEquals(_cameraInput, input))
-            return;
-
-        if (_cameraInput is not null)
-        {
-            _cameraInput.PointerPressed -= CameraInput_PointerPressed;
-            _cameraInput.PointerMoved -= CameraInput_PointerMoved;
-            _cameraInput.PointerReleased -= CameraInput_PointerReleased;
-            _cameraInput.PointerWheelChanged -=
-                CameraInput_PointerWheelChanged;
-            _cameraInput.PointerCaptureLost -=
-                CameraInput_PointerCaptureLost;
-        }
-
-        _cameraPointer?.Capture(null);
-        _cameraPointer = null;
-        _cameraDragMode = CameraDragMode.None;
-        _cameraInput = input;
-        _cameraInput.PointerPressed += CameraInput_PointerPressed;
-        _cameraInput.PointerMoved += CameraInput_PointerMoved;
-        _cameraInput.PointerReleased += CameraInput_PointerReleased;
-        _cameraInput.PointerWheelChanged +=
-            CameraInput_PointerWheelChanged;
-        _cameraInput.PointerCaptureLost += CameraInput_PointerCaptureLost;
-    }
+    internal void AttachCameraInput(Control input) => _camera.AttachInput(input);
 
     protected override void OnOpenGlInit(GlInterface gl)
     {
@@ -397,8 +328,7 @@ public sealed class XModelPreviewControl : OpenGlControlBase
         }
         else if (change.Property == AnimationPoseProperty)
         {
-            RefreshProjectedBoneTags();
-            RequestNextFrameRendering();
+            RedrawPreview();
         }
         else if (change.Property == ShowBoneTagsProperty)
         {
@@ -413,188 +343,16 @@ public sealed class XModelPreviewControl : OpenGlControlBase
             else
                 RequestNextFrameRendering();
         }
-        else if (change.Property == IsVisibleProperty)
-        {
-            UpdateMaterialAnimationClock();
-        }
     }
 
-    private void MaterialAnimationClock_Tick(
-        object? sender,
-        EventArgs e) => RequestNextFrameRendering();
+    private void UpdateMaterialAnimationClock() =>
+        _materialAnimationClock.SetRunning(_visibility.IsVisible &&
+            IsMaterialAnimationEnabled && !IsMaterialAnimationPaused && Scene is not null);
 
-    private void SubscribeMaterialAnimationVisibility()
-    {
-        UnsubscribeMaterialAnimationVisibility();
-        foreach (Visual ancestor in this.GetVisualAncestors())
-        {
-            ancestor.PropertyChanged +=
-                MaterialAnimationVisibilityAncestor_PropertyChanged;
-            _materialAnimationVisibilityAncestors.Add(ancestor);
-        }
-    }
+    private float GetMaterialAnimationTimeSeconds() =>
+        IsMaterialAnimationEnabled ? (float)_materialAnimationClock.Position() : 0;
 
-    private void UnsubscribeMaterialAnimationVisibility()
-    {
-        foreach (Visual ancestor in _materialAnimationVisibilityAncestors)
-        {
-            ancestor.PropertyChanged -=
-                MaterialAnimationVisibilityAncestor_PropertyChanged;
-        }
-
-        _materialAnimationVisibilityAncestors.Clear();
-    }
-
-    private void MaterialAnimationVisibilityAncestor_PropertyChanged(
-        object? sender,
-        AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == IsVisibleProperty)
-            UpdateMaterialAnimationClock();
-    }
-
-    private void UpdateMaterialAnimationClock()
-    {
-        bool shouldRun =
-            _isAttachedToVisualTree &&
-            IsVisible &&
-            _materialAnimationVisibilityAncestors.All(
-                ancestor => ancestor.IsVisible) &&
-            IsMaterialAnimationEnabled &&
-            !IsMaterialAnimationPaused &&
-            Scene is not null;
-        if (shouldRun == _isMaterialAnimationClockRunning)
-            return;
-
-        if (shouldRun)
-        {
-            _materialAnimationStartTimestamp = Stopwatch.GetTimestamp();
-            _isMaterialAnimationClockRunning = true;
-            _materialAnimationClock.Start();
-        }
-        else
-        {
-            _materialAnimationElapsedSeconds +=
-                Stopwatch.GetElapsedTime(
-                    _materialAnimationStartTimestamp).TotalSeconds;
-            _isMaterialAnimationClockRunning = false;
-            _materialAnimationClock.Stop();
-        }
-    }
-
-    private float GetMaterialAnimationTimeSeconds()
-    {
-        if (!IsMaterialAnimationEnabled)
-            return 0;
-
-        double elapsedSeconds = _materialAnimationElapsedSeconds;
-        if (_isMaterialAnimationClockRunning)
-        {
-            elapsedSeconds += Stopwatch.GetElapsedTime(
-                _materialAnimationStartTimestamp).TotalSeconds;
-        }
-
-        return (float)elapsedSeconds;
-    }
-
-    private void CameraInput_PointerPressed(
-        object? sender,
-        PointerPressedEventArgs e)
-    {
-        if (sender is not Control input || _cameraPointer is not null)
-            return;
-
-        PointerPointProperties properties =
-            e.GetCurrentPoint(input).Properties;
-        CameraDragMode dragMode = properties.IsLeftButtonPressed
-            ? CameraDragMode.Orbit
-            : properties.IsRightButtonPressed ||
-                properties.IsMiddleButtonPressed
-                ? CameraDragMode.Pan
-                : CameraDragMode.None;
-        if (dragMode == CameraDragMode.None)
-            return;
-
-        Focus(NavigationMethod.Pointer, e.KeyModifiers);
-        _cameraPointer = e.Pointer;
-        _cameraDragMode = dragMode;
-        _lastPointerPosition = e.GetPosition(input);
-        e.Pointer.Capture(input);
-        e.Handled = true;
-    }
-
-    private void CameraInput_PointerMoved(
-        object? sender,
-        PointerEventArgs e)
-    {
-        if (sender is not Control input ||
-            !ReferenceEquals(e.Pointer, _cameraPointer))
-        {
-            return;
-        }
-
-        Point position = e.GetPosition(input);
-        Avalonia.Vector delta = position - _lastPointerPosition;
-        _lastPointerPosition = position;
-        if (_cameraDragMode == CameraDragMode.Orbit)
-        {
-            _yaw += (float)delta.X * 0.01f;
-            _pitch = Math.Clamp(
-                _pitch + (float)delta.Y * 0.01f,
-                -MathF.PI * 0.48f,
-                MathF.PI * 0.48f);
-        }
-        else if (_cameraDragMode == CameraDragMode.Pan)
-        {
-            Pan(delta);
-        }
-
-        RefreshProjectedBoneTags();
-        RequestNextFrameRendering();
-        e.Handled = true;
-    }
-
-    private void CameraInput_PointerReleased(
-        object? sender,
-        PointerReleasedEventArgs e)
-    {
-        if (!ReferenceEquals(e.Pointer, _cameraPointer))
-        {
-            return;
-        }
-
-        _cameraPointer = null;
-        _cameraDragMode = CameraDragMode.None;
-        e.Pointer.Capture(null);
-        e.Handled = true;
-    }
-
-    private void CameraInput_PointerWheelChanged(
-        object? sender,
-        PointerWheelEventArgs e)
-    {
-        double wheel = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
-        if (!double.IsFinite(wheel) || wheel == 0)
-            return;
-
-        _zoom = Math.Clamp(
-            _zoom * MathF.Exp((float)wheel * 0.14f),
-            0.35f,
-            12f);
-        RefreshProjectedBoneTags();
-        RequestNextFrameRendering();
-        e.Handled = true;
-    }
-
-    private void CameraInput_PointerCaptureLost(
-        object? sender,
-        PointerCaptureLostEventArgs e)
-    {
-        _cameraPointer = null;
-        _cameraDragMode = CameraDragMode.None;
-    }
-
-    private void Preview_SizeChanged(object? sender, SizeChangedEventArgs e)
+    private void RedrawPreview()
     {
         RefreshProjectedBoneTags();
         RequestNextFrameRendering();
@@ -604,13 +362,8 @@ public sealed class XModelPreviewControl : OpenGlControlBase
     {
         XModelRenderLod? lod = Scene?.Lods.FirstOrDefault(candidate =>
             candidate.LodIndex == SelectedLodIndex);
-        if (lod is null ||
-            !lod.Bounds.IsValid ||
-            !double.IsFinite(delta.X) ||
-            !double.IsFinite(delta.Y))
-        {
+        if (lod is null || !lod.Bounds.IsValid)
             return;
-        }
 
         var pixelSize = new PixelSize(
             Math.Max(1, (int)Math.Ceiling(Bounds.Width)),
@@ -678,16 +431,16 @@ public sealed class XModelPreviewControl : OpenGlControlBase
             MathF.Max(0.01f, MathF.Sin(limitingHalfFov)) * 1.08f;
         return MathF.Max(
             radius * 1.08f,
-            fittedDistance / _zoom);
+            fittedDistance / _camera.Zoom);
     }
 
     private Vector3 CreateViewDirection()
     {
-        float cosPitch = MathF.Cos(_pitch);
+        float cosPitch = MathF.Cos(_camera.Pitch);
         return Vector3.Normalize(new Vector3(
-            MathF.Cos(_yaw) * cosPitch,
-            MathF.Sin(_pitch),
-            MathF.Sin(_yaw) * cosPitch));
+            MathF.Cos(_camera.Yaw) * cosPitch,
+            MathF.Sin(_camera.Pitch),
+            MathF.Sin(_camera.Yaw) * cosPitch));
     }
 
     private void RefreshProjectedBoneTags()
@@ -775,13 +528,8 @@ public sealed class XModelPreviewControl : OpenGlControlBase
     private void SetProjectedBoneTags(
         IReadOnlyList<ProjectedBoneTag> projected)
     {
-        if (_projectedBoneTags.Count == projected.Count &&
-            _projectedBoneTags.Select((tag, index) =>
-                    tag == projected[index])
-                .All(equal => equal))
-        {
+        if (_projectedBoneTags.SequenceEqual(projected))
             return;
-        }
 
         _projectedBoneTags = projected;
         ProjectedBoneTagsChanged?.Invoke(this, EventArgs.Empty);
@@ -797,7 +545,7 @@ public sealed class XModelPreviewControl : OpenGlControlBase
                 _rendererFailure,
                 rendererFailure,
                 StringComparison.Ordinal) &&
-            UploadResultsEqual(_uploadResult, uploadResult))
+            XModelViewerUploadResult.StatusEquals(_uploadResult, uploadResult))
         {
             return;
         }
@@ -805,33 +553,22 @@ public sealed class XModelPreviewControl : OpenGlControlBase
         _reportedLodIndex = lodIndex;
         _uploadResult = uploadResult;
         _rendererFailure = rendererFailure;
-        _rendererStatusRevision = checked(_rendererStatusRevision + 1);
-        RendererStatusChanged?.Invoke(this, EventArgs.Empty);
+        long revision = Interlocked.Increment(ref _rendererStatusRevision);
+        if (Dispatcher.UIThread.CheckAccess())
+            RendererStatusChanged?.Invoke(this, EventArgs.Empty);
+        else
+            Dispatcher.UIThread.Post(() =>
+            {
+                // A newer upload or scene reset supersedes queued notifications.
+                if (revision == Volatile.Read(ref _rendererStatusRevision))
+                    RendererStatusChanged?.Invoke(this, EventArgs.Empty);
+            });
     }
-
-    private static bool UploadResultsEqual(
-        XModelViewerUploadResult? left,
-        XModelViewerUploadResult? right) =>
-        ReferenceEquals(left, right) ||
-        left is not null &&
-        right is not null &&
-        left.ExecutableGroupCount == right.ExecutableGroupCount &&
-        left.BlockedGroupCount == right.BlockedGroupCount &&
-        left.Diagnostics.SequenceEqual(
-            right.Diagnostics,
-            StringComparer.Ordinal);
 
     private static bool IsFinite(Vector3 value) =>
         float.IsFinite(value.X) &&
         float.IsFinite(value.Y) &&
         float.IsFinite(value.Z);
-
-    private enum CameraDragMode
-    {
-        None,
-        Orbit,
-        Pan
-    }
 
     internal sealed record ProjectedBoneTag(string Name, Point Position);
 }

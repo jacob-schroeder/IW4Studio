@@ -36,33 +36,28 @@ public sealed partial class AssetEditorSession
     }
 
     public bool TryResolveWorkspaceMaterial(string? name, out MaterialAsset? material)
-    {
-        material = null;
-        if (string.IsNullOrWhiteSpace(name)) return false;
-        var pool = Workspace.LoadedZone.Context.AssetPool;
-        var stamp = pool.Revision;
-        if (!pool.TryResolve(XAssetType.Material, name, out MaterialAsset? asset) || !IsActive(asset, stamp)) return false;
-        material = asset;
-        return true;
-    }
+        => TryResolveActiveWorkspaceAsset(XAssetType.Material, name, out material);
 
     public bool TryResolveWorkspaceTechniqueSet(string? name, out MaterialTechniqueSetAsset? techniqueSet)
-    {
-        techniqueSet = null;
-        if (string.IsNullOrWhiteSpace(name)) return false;
-        var pool = Workspace.LoadedZone.Context.AssetPool;
-        var stamp = pool.Revision;
-        if (!pool.TryResolve(XAssetType.Techset, name, out MaterialTechniqueSetAsset? asset) || !IsActive(asset, stamp)) return false;
-        techniqueSet = asset;
-        return true;
-    }
+        => TryResolveActiveWorkspaceAsset(XAssetType.Techset, name, out techniqueSet);
 
-    private bool IsActive(BaseAsset? asset, long revision)
+    private bool TryResolveActiveWorkspaceAsset<T>(XAssetType type, string? name, out T? asset)
+        where T : BaseAsset
     {
+        asset = null;
+        if (string.IsNullOrWhiteSpace(name))
+            return false;
+
         var pool = Workspace.LoadedZone.Context.AssetPool;
-        return asset?.RuntimeAddress?.AssetPoolAddress is { } address &&
-            pool.TryGetSlot(address, out var slot) && slot != null &&
-            !slot.ActiveProvider.IsReferencePlaceholder && revision == pool.Revision;
+        long revision = pool.Revision;
+        if (!pool.TryResolve(type, name, out T? resolved) ||
+            resolved?.RuntimeAddress?.AssetPoolAddress is not { } address ||
+            !pool.TryGetSlot(address, out var slot) || slot is null ||
+            slot.ActiveProvider.IsReferencePlaceholder || revision != pool.Revision)
+            return false;
+
+        asset = resolved;
+        return true;
     }
 
     // All loaded XModels using this material must agree on InvHighMipRadius.

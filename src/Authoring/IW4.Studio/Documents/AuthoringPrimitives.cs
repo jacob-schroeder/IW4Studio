@@ -26,6 +26,10 @@ public sealed record AssetValidationIssue
     public string FieldPath { get; }
     public string Message { get; }
     public AssetValidationSeverity Severity { get; }
+
+    public static IReadOnlyList<AssetValidationIssue> DistinctIssues(
+        IEnumerable<AssetValidationIssue> issues) =>
+        Array.AsReadOnly(issues.Distinct().ToArray());
 }
 
 /// <summary>

@@ -52,7 +52,6 @@ internal static partial class MenuDocumentCompiler
                         ? null
                         : BuildItemsForImageTrack(
                             source,
-                            identity,
                             replace.Value.ImageTrack);
                 definition = BuildMenu(
                     definition,
@@ -82,17 +81,8 @@ internal static partial class MenuDocumentCompiler
                 MenuDefinitionBehaviorBindings currentBaseline =
                     behaviorCodec.Import(definition);
                 expressionCodec.UseCurrentBaseline(currentBaseline);
-                MenuBehaviorValidationIssue[] errors = validator
-                    .Validate(replace.Value, MenuBehaviorValidationMode.Authored)
-                    .Where(issue =>
-                        issue.Severity == MenuBehaviorValidationSeverity.Error)
-                    .ToArray();
-                if (errors.Length != 0)
-                {
-                    throw new InvalidDataException(string.Join(
-                        Environment.NewLine,
-                        errors.Select(error => $"{error.Path}: {error.Message}")));
-                }
+                ThrowOnBehaviorErrors(
+                    validator.Validate(replace.Value, MenuBehaviorValidationMode.Authored));
 
                 definition = BuildMenu(
                     definition,
@@ -111,23 +101,7 @@ internal static partial class MenuDocumentCompiler
                     BuildItem(
                         existing,
                         replace.Value,
-                        rebuildPayload: false,
-                        imageTrack: definition.ImageTrack));
-                break;
-            }
-
-            case ReplaceItemPayloadEdit replace:
-            {
-                ArgumentNullException.ThrowIfNull(replace.Value);
-                int index = ItemIndex(identity, replace.ItemId);
-                ItemDefAsset existing = RequireItem(definition, index);
-                definition = ReplaceItem(
-                    definition,
-                    index,
-                    BuildItem(
-                        existing,
-                        replace.Value,
-                        rebuildPayload: true,
+                        rebuildPayload: replace.RebuildPayload,
                         imageTrack: definition.ImageTrack));
                 break;
             }
@@ -137,7 +111,7 @@ internal static partial class MenuDocumentCompiler
                 ArgumentNullException.ThrowIfNull(replace.Value);
                 int index = ItemIndex(identity, replace.ItemId);
                 ItemDefAsset existing = RequireItem(definition, index);
-                MenuItemValue current = SnapshotItem(source, identity, index);
+                MenuItemValue current = MenuSnapshotFactory.ItemValue(existing);
                 definition = ReplaceItem(
                     definition,
                     index,
@@ -174,21 +148,12 @@ internal static partial class MenuDocumentCompiler
                 MenuItemBehaviorBindings currentBaseline =
                     behaviorCodec.Import(existing);
                 expressionCodec.UseCurrentBaseline(currentBaseline);
-                MenuBehaviorValidationIssue[] errors = validator
-                    .Validate(replace.Value, MenuBehaviorValidationMode.Authored)
-                    .Where(issue =>
-                        issue.Severity == MenuBehaviorValidationSeverity.Error)
-                    .ToArray();
-                if (errors.Length != 0)
-                {
-                    throw new InvalidDataException(string.Join(
-                        Environment.NewLine,
-                        errors.Select(error => $"{error.Path}: {error.Message}")));
-                }
+                ThrowOnBehaviorErrors(
+                    validator.Validate(replace.Value, MenuBehaviorValidationMode.Authored));
 
                 MenuItemBehaviorAssetBindings behavior =
                     behaviorCodec.Export(replace.Value);
-                MenuItemValue current = SnapshotItem(source, identity, index);
+                MenuItemValue current = MenuSnapshotFactory.ItemValue(existing);
                 definition = ReplaceItem(
                     definition,
                     index,
@@ -275,10 +240,7 @@ internal static partial class MenuDocumentCompiler
                         preserveSourceProvenance: false)
                     .CloneItem(sourceItem, definition.ImageTrack)
                     ?? throw new InvalidDataException("A resolved Menu item could not be duplicated.");
-                MenuItemValue copiedValue = SnapshotItem(
-                    source,
-                    identity,
-                    sourceIndex);
+                MenuItemValue copiedValue = MenuSnapshotFactory.ItemValue(sourceItem);
                 MenuRectangleValue copiedRectangle =
                     copiedValue.Window.RectClient;
                 float copiedX = copiedRectangle.X + duplicate.OffsetX;
@@ -311,7 +273,7 @@ internal static partial class MenuDocumentCompiler
             {
                 int index = ItemIndex(identity, change.ItemId);
                 ItemDefAsset existing = RequireItem(definition, index);
-                MenuItemValue current = SnapshotItem(source, identity, index);
+                MenuItemValue current = MenuSnapshotFactory.ItemValue(existing);
                 MenuItemValue changed = MenuItemDefaults.ChangeType(current, change.Type);
                 definition = ReplaceItem(
                     definition,
@@ -332,6 +294,16 @@ internal static partial class MenuDocumentCompiler
         return new MenuEditResult(
             definition,
             nextIdentity);
+    }
+
+    private static void ThrowOnBehaviorErrors(IReadOnlyList<MenuBehaviorValidationIssue> issues)
+    {
+        string[] errors = issues
+            .Where(issue => issue.Severity == MenuBehaviorValidationSeverity.Error)
+            .Select(issue => $"{issue.Path}: {issue.Message}")
+            .ToArray();
+        if (errors.Length != 0)
+            throw new InvalidDataException(string.Join(Environment.NewLine, errors));
     }
 
     private static MenuEditResult InsertItems(

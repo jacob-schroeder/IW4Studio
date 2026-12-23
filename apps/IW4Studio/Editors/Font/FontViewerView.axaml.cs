@@ -27,45 +27,27 @@ public sealed partial class FontViewerView : UserControl
         _isImportInProgress = true;
         try
         {
-            if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
-            {
-                viewModel.ReportReplacementFailure(
-                    "The desktop file picker is unavailable.");
-                return;
-            }
-
-            IReadOnlyList<IStorageFile> files = await storage.OpenFilePickerAsync(
-                new FilePickerOpenOptions
-                {
-                    Title = "Replace IW4 Font from OpenType",
-                    AllowMultiple = false,
-                    FileTypeFilter =
-                    [
-                        new FilePickerFileType("OpenType fonts")
-                        {
-                            Patterns = ["*.ttf", "*.TTF", "*.otf", "*.OTF"]
-                        },
-                        new FilePickerFileType("TrueType fonts")
-                        {
-                            Patterns = ["*.ttf", "*.TTF"]
-                        },
-                        new FilePickerFileType("OpenType/CFF fonts")
-                        {
-                            Patterns = ["*.otf", "*.OTF"]
-                        }
-                    ]
-                });
-            IStorageFile? file = files.FirstOrDefault();
+            IStorageFile? file = await AssetImportFile.PickSingleAsync(
+                this,
+                "Replace IW4 Font from OpenType",
+                [
+                    new FilePickerFileType("OpenType fonts")
+                    {
+                        Patterns = ["*.ttf", "*.TTF", "*.otf", "*.OTF"]
+                    },
+                    new FilePickerFileType("TrueType fonts")
+                    {
+                        Patterns = ["*.ttf", "*.TTF"]
+                    },
+                    new FilePickerFileType("OpenType/CFF fonts")
+                    {
+                        Patterns = ["*.otf", "*.OTF"]
+                    }
+                ]);
             if (file is null)
                 return;
 
-            byte[] sourceBytes;
-            await using (Stream stream = await file.OpenReadAsync())
-            {
-                using var memory = new MemoryStream();
-                await stream.CopyToAsync(memory);
-                sourceBytes = memory.ToArray();
-            }
+            byte[] sourceBytes = await AssetImportFile.ReadBytesAsync(file);
 
             FontReplacementCandidate candidate = await Task.Run(() =>
                 viewModel.CompileReplacement(sourceBytes));

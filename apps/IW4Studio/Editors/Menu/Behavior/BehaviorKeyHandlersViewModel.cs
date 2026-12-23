@@ -32,7 +32,7 @@ public sealed class BehaviorKeyHandlersViewModel : ObservableObject
         DiscardImportedTailCommand = new ViewModelCommand(
             DiscardImportedTail,
             () => HasTruncatedImportedTail);
-        RefreshOrdering();
+        BehaviorOrderedRowViewModel.RefreshOrdering(Handlers);
         RefreshDuplicateKeys();
     }
 
@@ -75,9 +75,8 @@ public sealed class BehaviorKeyHandlersViewModel : ObservableObject
     {
         var handler = new BehaviorKeyHandlerDraftViewModel(_expressionSupport, OnHandlerChanged);
         AddDraft(handler);
-        RefreshOrdering();
-        RefreshDuplicateKeys();
-        NotifyChanged();
+        BehaviorOrderedRowViewModel.RefreshOrdering(Handlers);
+        OnHandlerChanged();
         return handler;
     }
 
@@ -93,33 +92,8 @@ public sealed class BehaviorKeyHandlersViewModel : ObservableObject
         NotifyChanged();
     }
 
-    private void AddDraft(BehaviorKeyHandlerDraftViewModel handler)
-    {
-        handler.AttachOwner(this);
-        Handlers.Add(handler);
-    }
-
-    internal void Remove(BehaviorKeyHandlerDraftViewModel handler)
-    {
-        if (!Handlers.Remove(handler))
-            return;
-
-        RefreshOrdering();
-        RefreshDuplicateKeys();
-        NotifyChanged();
-    }
-
-    internal void Move(BehaviorKeyHandlerDraftViewModel handler, int offset)
-    {
-        int oldIndex = Handlers.IndexOf(handler);
-        int newIndex = oldIndex + offset;
-        if (oldIndex < 0 || newIndex < 0 || newIndex >= Handlers.Count)
-            return;
-
-        Handlers.Move(oldIndex, newIndex);
-        RefreshOrdering();
-        NotifyChanged();
-    }
+    private void AddDraft(BehaviorKeyHandlerDraftViewModel handler) =>
+        BehaviorOrderedRowViewModel.Insert(Handlers, handler, NotifyChanged, OnHandlerChanged);
 
     private void NotifyChanged()
     {
@@ -147,27 +121,18 @@ public sealed class BehaviorKeyHandlersViewModel : ObservableObject
                 duplicateKeys.Contains(key);
     }
 
-    private void RefreshOrdering()
-    {
-        foreach (BehaviorKeyHandlerDraftViewModel handler in Handlers)
-            handler.RefreshOrdering();
-    }
-
     private static string Plural(int count) => count == 1 ? string.Empty : "s";
 }
 
-public sealed class BehaviorKeyHandlerDraftViewModel : ObservableObject
+public sealed class BehaviorKeyHandlerDraftViewModel : BehaviorOrderedRowViewModel
 {
     private static readonly MenuKeyGroup[] Groups = Enum.GetValues<MenuKeyGroup>();
     private readonly MenuBehaviorKeyHandlerBinding? _source;
     private readonly BehaviorExpressionSupportDraftViewModel _expressionSupport;
     private readonly Action _changed;
-    private BehaviorKeyHandlersViewModel? _owner;
     private MenuKeyGroup _keyGroup = MenuKeyGroup.Controller;
     private string _keyText;
     private int _position;
-    private bool _canMoveUp;
-    private bool _canMoveDown;
 
     internal BehaviorKeyHandlerDraftViewModel(
         BehaviorExpressionSupportDraftViewModel expressionSupport,
@@ -181,11 +146,6 @@ public sealed class BehaviorKeyHandlerDraftViewModel : ObservableObject
         Action = new BehaviorEventHandlerSetDraftViewModel(
             null, _expressionSupport, _changed);
         Action.EnsurePresent();
-        MoveUpCommand = new ViewModelCommand(
-            () => _owner?.Move(this, -1), () => CanMoveUp);
-        MoveDownCommand = new ViewModelCommand(
-            () => _owner?.Move(this, 1), () => CanMoveDown);
-        RemoveCommand = new ViewModelCommand(() => _owner?.Remove(this));
     }
 
     internal BehaviorKeyHandlerDraftViewModel(
@@ -201,11 +161,6 @@ public sealed class BehaviorKeyHandlerDraftViewModel : ObservableObject
         _keyGroup = MenuKeyChoice.Find(source.Key)?.Group ?? MenuKeyGroup.Custom;
         Action = new BehaviorEventHandlerSetDraftViewModel(
             source.Action, _expressionSupport, _changed);
-        MoveUpCommand = new ViewModelCommand(
-            () => _owner?.Move(this, -1), () => CanMoveUp);
-        MoveDownCommand = new ViewModelCommand(
-            () => _owner?.Move(this, 1), () => CanMoveDown);
-        RemoveCommand = new ViewModelCommand(() => _owner?.Remove(this));
     }
 
     public IReadOnlyList<MenuKeyGroup> KeyGroups => Groups;
@@ -316,32 +271,6 @@ public sealed class BehaviorKeyHandlerDraftViewModel : ObservableObject
         }
     }
 
-    public bool CanMoveUp
-    {
-        get => _canMoveUp;
-        private set
-        {
-            if (SetProperty(ref _canMoveUp, value))
-                MoveUpCommand.RaiseCanExecuteChanged();
-        }
-    }
-
-    public bool CanMoveDown
-    {
-        get => _canMoveDown;
-        private set
-        {
-            if (SetProperty(ref _canMoveDown, value))
-                MoveDownCommand.RaiseCanExecuteChanged();
-        }
-    }
-
-    public ViewModelCommand MoveUpCommand { get; }
-
-    public ViewModelCommand MoveDownCommand { get; }
-
-    public ViewModelCommand RemoveCommand { get; }
-
     internal MenuBehaviorKeyHandlerBinding ToDomain()
     {
         _ = TryGetKey(out int key);
@@ -365,16 +294,10 @@ public sealed class BehaviorKeyHandlerDraftViewModel : ObservableObject
         return messages;
     }
 
-    internal void AttachOwner(BehaviorKeyHandlersViewModel owner) =>
-        _owner = owner ?? throw new ArgumentNullException(nameof(owner));
-
-    internal void RefreshOrdering()
+    protected override void SetPosition(int index, int count)
     {
-        int index = _owner?.Handlers.IndexOf(this) ?? -1;
         SetProperty(ref _position, index + 1, nameof(Heading));
-        CanMoveUp = index > 0;
-        CanMoveDown = _owner is not null && index >= 0 &&
-            index < _owner.Handlers.Count - 1;
+        base.SetPosition(index, count);
     }
 
     internal bool TryGetKey(out int key) => int.TryParse(

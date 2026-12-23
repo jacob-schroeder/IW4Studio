@@ -12,6 +12,11 @@ namespace IW4.Studio.Desktop.Editors.Menu.Behavior;
 /// </summary>
 public sealed class BehaviorExpressionDraftViewModel : ObservableObject
 {
+    private static readonly IReadOnlyList<BehaviorExpressionOperationOption> Functions =
+        BuildOperationOptions(staticDvar: false);
+    private static readonly IReadOnlyList<BehaviorExpressionOperationOption> StaticDvarFunctions =
+        BuildOperationOptions(staticDvar: true);
+
     private readonly BehaviorExpressionSupportDraftViewModel _support;
     private readonly BehaviorExpressionSupport _bindingSupport;
     private readonly Action _changed;
@@ -42,36 +47,6 @@ public sealed class BehaviorExpressionDraftViewModel : ObservableObject
         _diagnostics = binding.ImportDiagnostics
             .Concat(formatDiagnostics)
             .ToArray();
-        OperationOptions = Array.AsReadOnly(
-            BehaviorExpressionCatalog.Default.Operations
-                .Where(operation =>
-                    operation.Category ==
-                    BehaviorExpressionOperationCategory.Function &&
-                    !BehaviorExpressionCatalog.IsStaticDvar(
-                        operation.Operation))
-                .OrderByDescending(operation => operation.IsGuided)
-                .ThenBy(
-                    operation => operation.FormulaName,
-                    StringComparer.Ordinal)
-                .Select(operation => new BehaviorExpressionOperationOption(
-                    operation,
-                    FormulaTemplate(operation)))
-                .ToArray());
-        StaticDvarOperationOptions = Array.AsReadOnly(
-            BehaviorExpressionCatalog.Default.Operations
-                .Where(operation =>
-                    operation.Category ==
-                    BehaviorExpressionOperationCategory.Function &&
-                    BehaviorExpressionCatalog.IsStaticDvar(
-                        operation.Operation))
-                .OrderByDescending(operation => operation.IsGuided)
-                .ThenBy(
-                    operation => operation.FormulaName,
-                    StringComparer.Ordinal)
-                .Select(operation => new BehaviorExpressionOperationOption(
-                    operation,
-                    FormulaTemplate(operation)))
-                .ToArray());
         StaticDvars = _support.AppliesTo(_bindingSupport)
             ? _support.StaticDvars
             : Array.AsReadOnly(_bindingSupport.StaticDvars
@@ -151,11 +126,8 @@ public sealed class BehaviorExpressionDraftViewModel : ObservableObject
             ? "Unverified"
             : ResultKind().ToString();
 
-    public IReadOnlyList<BehaviorExpressionOperationOption> OperationOptions
-        { get; }
-
-    public IReadOnlyList<BehaviorExpressionOperationOption>
-        StaticDvarOperationOptions { get; }
+    public IReadOnlyList<BehaviorExpressionOperationOption> OperationOptions => Functions;
+    public IReadOnlyList<BehaviorExpressionOperationOption> StaticDvarOperationOptions => StaticDvarFunctions;
 
     public IReadOnlyList<BehaviorStaticDvarOption> StaticDvars { get; }
 
@@ -239,33 +211,20 @@ public sealed class BehaviorExpressionDraftViewModel : ObservableObject
 
     public MenuBehaviorExpressionBinding ToBinding() => _binding;
 
-    public void BeginReplacement()
+    private void BeginReplacement()
     {
-        if (!IsOpaqueImported)
-            return;
-
-        _binding = _binding with { Value = null, ImportDiagnostics = [] };
-        _formula = string.Empty;
-        _diagnostics = [];
-        _hasFormulaEdit = true;
-        OnPropertyChanged(nameof(Formula));
-        NotifyExpressionStateChanged();
-        ClearCommand.RaiseCanExecuteChanged();
-        _changed();
+        if (IsOpaqueImported)
+            Clear();
     }
 
-    public void Clear()
+    private void Clear()
     {
-        if (_binding.Value is null && string.IsNullOrEmpty(Formula))
-            return;
-
         _binding = _binding with { Value = null, ImportDiagnostics = [] };
         _formula = string.Empty;
         _diagnostics = [];
         _hasFormulaEdit = true;
         OnPropertyChanged(nameof(Formula));
         NotifyExpressionStateChanged();
-        ClearCommand.RaiseCanExecuteChanged();
         _changed();
     }
 
@@ -449,6 +408,15 @@ public sealed class BehaviorExpressionDraftViewModel : ObservableObject
         OnPropertyChanged(nameof(TemplateActionText));
         OnPropertyChanged(nameof(TemplateActionToolTip));
     }
+
+    private static IReadOnlyList<BehaviorExpressionOperationOption> BuildOperationOptions(bool staticDvar) =>
+        Array.AsReadOnly(BehaviorExpressionCatalog.Default.Operations
+            .Where(operation => operation.Category == BehaviorExpressionOperationCategory.Function &&
+                BehaviorExpressionCatalog.IsStaticDvar(operation.Operation) == staticDvar)
+            .OrderByDescending(operation => operation.IsGuided)
+            .ThenBy(operation => operation.FormulaName, StringComparer.Ordinal)
+            .Select(operation => new BehaviorExpressionOperationOption(operation, FormulaTemplate(operation)))
+            .ToArray());
 
     private static string FormulaTemplate(
         BehaviorExpressionOperationMetadata operation)

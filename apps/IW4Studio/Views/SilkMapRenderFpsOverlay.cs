@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using IW4.Render.Diagnostics;
+using IW4.Render.OpenGl.Programs;
 using Silk.NET.OpenGL;
 using static IW4.Render.Diagnostics.MapRenderTelemetryOverlayText;
 
@@ -31,7 +32,8 @@ internal sealed unsafe class SilkMapRenderFpsOverlay : IDisposable
     public SilkMapRenderFpsOverlay(GL gl)
     {
         _gl = gl ?? throw new ArgumentNullException(nameof(gl));
-        _program = CreateProgram();
+        _program = OpenGlProgramLinker.Link(
+            _gl, VertexShaderSource, FragmentShaderSource, "OpenGL telemetry overlay");
         _framebufferSizeLocation = _gl.GetUniformLocation(
             _program,
             "uFramebufferSize");
@@ -183,72 +185,24 @@ internal sealed unsafe class SilkMapRenderFpsOverlay : IDisposable
 
         AppendCpuAndGpuTiming(text, telemetry);
 
-        text.Append("DRAW ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.DrawCalls));
-        text.Append("  LOGICAL ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.LogicalDrawCommands));
-        text.Append("  MDRAW ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.MultiDrawApiCalls));
-        text.Append(" / ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.MultiDrawCommands));
-        text.Append("  TRI ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.Triangles));
+        AppendCounter(text, telemetry, "DRAW ", MapRenderFrameCounter.DrawCalls);
+        AppendCounter(text, telemetry, "  LOGICAL ", MapRenderFrameCounter.LogicalDrawCommands);
+        AppendCounter(text, telemetry, "  MDRAW ", MapRenderFrameCounter.MultiDrawApiCalls);
+        AppendCounter(text, telemetry, " / ", MapRenderFrameCounter.MultiDrawCommands);
+        AppendCounter(text, telemetry, "  TRI ", MapRenderFrameCounter.Triangles);
         text.AppendLine();
 
-        text.Append("GL TRACKED ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.OpenGlCalls));
-        text.Append("  ELIDED ");
-        AppendCompactCount(
-            text,
-            Counter(
-                telemetry,
-                MapRenderFrameCounter.StateShadowElidedCalls));
-        text.Append("  PROG ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.ProgramChanges));
-        text.Append("  VAO ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.VertexArrayChanges));
-        text.Append("  TEX ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.TextureChanges));
-        text.Append("  STATE ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.RenderStateChanges));
-        text.Append("  UNIFORM ");
-        AppendCompactCount(
-            text,
-            Counter(telemetry, MapRenderFrameCounter.UniformUpdates));
+        AppendCounter(text, telemetry, "GL TRACKED ", MapRenderFrameCounter.OpenGlCalls);
+        AppendCounter(text, telemetry, "  ELIDED ", MapRenderFrameCounter.StateShadowElidedCalls);
+        AppendCounter(text, telemetry, "  PROG ", MapRenderFrameCounter.ProgramChanges);
+        AppendCounter(text, telemetry, "  VAO ", MapRenderFrameCounter.VertexArrayChanges);
+        AppendCounter(text, telemetry, "  TEX ", MapRenderFrameCounter.TextureChanges);
+        AppendCounter(text, telemetry, "  STATE ", MapRenderFrameCounter.RenderStateChanges);
+        AppendCounter(text, telemetry, "  UNIFORM ", MapRenderFrameCounter.UniformUpdates);
         text.AppendLine();
 
-        text.Append("STATIC BUNDLE  BIND ");
-        AppendCompactCount(
-            text,
-            Counter(
-                telemetry,
-                MapRenderFrameCounter.StaticExecutionBundleBinds));
-        text.Append("  REUSE ");
-        AppendCompactCount(
-            text,
-            Counter(
-                telemetry,
-                MapRenderFrameCounter.StaticExecutionBundleReuses));
+        AppendCounter(text, telemetry, "STATIC BUNDLE  BIND ", MapRenderFrameCounter.StaticExecutionBundleBinds);
+        AppendCounter(text, telemetry, "  REUSE ", MapRenderFrameCounter.StaticExecutionBundleReuses);
         text.AppendLine();
 
         AppendResourceTelemetry(text, telemetry);
@@ -282,62 +236,6 @@ internal sealed unsafe class SilkMapRenderFpsOverlay : IDisposable
 
         _glyphPixelSize = glyphPixelSize;
         _framebufferWidth = framebufferWidth;
-    }
-
-    private uint CreateProgram()
-    {
-        uint vertexShader = CompileShader(
-            ShaderType.VertexShader,
-            VertexShaderSource);
-        try
-        {
-            uint fragmentShader = CompileShader(
-                ShaderType.FragmentShader,
-                FragmentShaderSource);
-            try
-            {
-                uint program = _gl.CreateProgram();
-                _gl.AttachShader(program, vertexShader);
-                _gl.AttachShader(program, fragmentShader);
-                _gl.LinkProgram(program);
-                _gl.GetProgram(
-                    program,
-                    ProgramPropertyARB.LinkStatus,
-                    out int linked);
-                if (linked == 0)
-                {
-                    string info = _gl.GetProgramInfoLog(program);
-                    _gl.DeleteProgram(program);
-                    throw new InvalidOperationException(
-                        $"OpenGL telemetry overlay program link failed: {info}");
-                }
-
-                return program;
-            }
-            finally
-            {
-                _gl.DeleteShader(fragmentShader);
-            }
-        }
-        finally
-        {
-            _gl.DeleteShader(vertexShader);
-        }
-    }
-
-    private uint CompileShader(ShaderType type, string source)
-    {
-        uint shader = _gl.CreateShader(type);
-        _gl.ShaderSource(shader, source);
-        _gl.CompileShader(shader);
-        _gl.GetShader(shader, ShaderParameterName.CompileStatus, out int compiled);
-        if (compiled != 0)
-            return shader;
-
-        string info = _gl.GetShaderInfoLog(shader);
-        _gl.DeleteShader(shader);
-        throw new InvalidOperationException(
-            $"OpenGL telemetry overlay {type} compilation failed: {info}");
     }
 
     public void Dispose()

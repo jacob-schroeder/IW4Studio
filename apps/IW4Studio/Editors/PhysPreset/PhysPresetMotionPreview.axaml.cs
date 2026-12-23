@@ -1,7 +1,6 @@
-using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Threading;
+using IW4.Studio.Desktop.ViewModels;
 
 namespace IW4.Studio.Desktop.Editors.PhysPreset;
 
@@ -18,19 +17,15 @@ public sealed partial class PhysPresetMotionPreview : UserControl
 
     private const int DurationSeconds = 4;
     private const int SamplesPerSecond = 120;
-    private readonly DispatcherTimer _clock = new(DispatcherPriority.Render)
-    {
-        Interval = TimeSpan.FromMilliseconds(16)
-    };
+    private readonly PreviewPlaybackClock _clock;
     private bool _initialized;
     private bool _updatingPlayhead;
     private bool _slide;
     private double _time;
-    private double _playbackStartTime;
-    private long _playbackStartTimestamp;
 
     public PhysPresetMotionPreview()
     {
+        _clock = new PreviewPlaybackClock(AdvancePlayback);
         InitializeComponent();
         Playhead.Maximum = DurationSeconds;
         Playhead.ValueChanged += (_, args) =>
@@ -52,7 +47,6 @@ public sealed partial class PhysPresetMotionPreview : UserControl
             Stage.SetShowTrajectory(ShowTrajectory.IsChecked == true);
         PlaybackButton.Click += (_, _) => TogglePlayback();
         RewindButton.Click += (_, _) => StopAt(0);
-        _clock.Tick += (_, _) => AdvancePlayback();
         _initialized = true;
         ResetSimulation();
     }
@@ -142,21 +136,20 @@ public sealed partial class PhysPresetMotionPreview : UserControl
 
     private void TogglePlayback()
     {
-        if (_clock.IsEnabled)
+        if (_clock.IsPlaying)
         {
             StopAt(_time);
             return;
         }
 
-        _playbackStartTime = _time >= DurationSeconds ? 0 : _time;
-        _playbackStartTimestamp = Stopwatch.GetTimestamp();
-        _clock.Start();
-        SetTime(_playbackStartTime);
+        double start = _time >= DurationSeconds ? 0 : _time;
+        _clock.Start(start);
+        SetTime(start);
     }
 
     private void AdvancePlayback()
     {
-        double time = _playbackStartTime + Stopwatch.GetElapsedTime(_playbackStartTimestamp).TotalSeconds;
+        double time = _clock.Position();
         if (time >= DurationSeconds)
             StopAt(DurationSeconds);
         else
@@ -179,7 +172,7 @@ public sealed partial class PhysPresetMotionPreview : UserControl
         Stage.SetFrame(time * SamplesPerSecond);
 
         string scenario = _slide ? "slide" : "drop";
-        PlaybackButton.Content = _clock.IsEnabled ? "Pause" : time switch
+        PlaybackButton.Content = _clock.IsPlaying ? "Pause" : time switch
         {
             >= DurationSeconds => $"Replay {scenario}",
             > 0 => "Resume",

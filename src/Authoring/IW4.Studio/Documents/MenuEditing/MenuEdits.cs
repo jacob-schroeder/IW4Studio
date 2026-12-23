@@ -19,11 +19,8 @@ public sealed record ReplaceMenuBehaviorEdit(
 
 public sealed record ReplaceItemEdit(
     MenuNodeId ItemId,
-    MenuItemValue Value) : MenuEdit;
-
-public sealed record ReplaceItemPayloadEdit(
-    MenuNodeId ItemId,
-    MenuItemValue Value) : MenuEdit;
+    MenuItemValue Value,
+    bool RebuildPayload) : MenuEdit;
 
 public sealed record ReplaceItemWindowEdit(
     MenuNodeId ItemId,

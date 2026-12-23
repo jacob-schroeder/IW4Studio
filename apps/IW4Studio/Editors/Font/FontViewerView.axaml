@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:editors="using:IW4.Studio.Desktop.Editors"
              xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
              xmlns:menu="using:IW4.Studio.Desktop.Editors.Menu"
              xmlns:viewModels="using:IW4.Studio.Desktop.ViewModels"
@@ -11,99 +12,53 @@
              d:DesignWidth="1080"
              d:DesignHeight="720">
   <Grid RowDefinitions="Auto,10,Auto,10,*">
-    <Border Padding="14,10"
-            CornerRadius="8"
-            Background="{DynamicResource StudioSurfaceBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Classes="editorHeader">
       <Grid ColumnDefinitions="*,Auto"
             ColumnSpacing="16">
         <StackPanel Spacing="3">
-          <TextBlock Text="{Binding Name}"
-                     FontSize="17"
-                     FontWeight="SemiBold"
-                     Foreground="{DynamicResource StudioTextBrush}"
-                     TextTrimming="CharacterEllipsis" />
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <TextBlock Text="{Binding PixelHeightText, StringFormat='Pixel height: {0}'}"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextMutedBrush}" />
-            <TextBlock Text="-"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <TextBlock Text="{Binding GlyphCountText, StringFormat='Glyphs: {0}'}"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextMutedBrush}" />
+          <TextBlock Classes="editorTitle" Text="{Binding Name}" />
+          <StackPanel Classes="editorFacts">
+            <TextBlock Text="{Binding PixelHeightText, StringFormat='Pixel height: {0}'}" />
+            <TextBlock Classes="subtle" Text="-" />
+            <TextBlock Text="{Binding GlyphCountText, StringFormat='Glyphs: {0}'}" />
           </StackPanel>
-          <TextBlock Text="{Binding StatusMessage}"
+          <TextBlock Classes="editorStatus" Text="{Binding StatusMessage}"
                      IsVisible="{Binding HasStatusMessage}"
-                     HorizontalAlignment="Left"
-                     MaxWidth="660"
-                     FontSize="9"
-                     TextWrapping="Wrap"
-                     Foreground="{DynamicResource StudioTextMutedBrush}" />
+                     MaxWidth="660" />
         </StackPanel>
 
         <Grid Grid.Column="1"
               VerticalAlignment="Center">
-          <Border Padding="9,4"
-                  IsVisible="{Binding IsReadOnly}"
-                  CornerRadius="4"
-                  Background="{DynamicResource StudioSurfaceSunkenBrush}"
-                  BorderBrush="{DynamicResource StudioBorderBrush}"
-                  BorderThickness="1">
-            <TextBlock Classes="editorAccessBadge" Text="READ ONLY"
-                       LetterSpacing="0.5" />
+          <Border Classes="editorAccess" IsVisible="{Binding IsReadOnly}">
+            <TextBlock Classes="editorAccessBadge" Text="READ ONLY" />
           </Border>
 
-          <StackPanel IsVisible="{Binding IsEditable}"
-                      Orientation="Horizontal"
-                      HorizontalAlignment="Right"
-                      Spacing="7">
+          <StackPanel Classes="editorActions" IsVisible="{Binding IsEditable}">
             <Button Classes="ghost"
-                    MinHeight="30"
-                    Padding="10,4"
                     IsEnabled="{Binding CanRevert}"
                     ToolTip.Tip="Discard the staged replacement or restore the saved Font"
                     Click="RevertFontButton_Click">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <materialIcons:MaterialIcon Kind="Undo" Width="15" Height="15" />
-                <TextBlock Text="Revert" />
-              </StackPanel>
+              <editors:EditorActionLabel Icon="Undo" Text="Revert" />
             </Button>
             <Button Classes="ghost"
-                    MinHeight="30"
-                    Padding="10,4"
                     IsEnabled="{Binding CanReplace}"
                     ToolTip.Tip="Compile a TrueType or OpenType file into this IW4 Font"
                     Click="ReplaceFontButton_Click">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <materialIcons:MaterialIcon Kind="FileCode" Width="15" Height="15" />
-                <TextBlock Text="Replace…" />
-              </StackPanel>
+              <editors:EditorActionLabel Icon="FileCode" Text="Replace…" />
             </Button>
             <Button Classes="primary"
-                    MinHeight="30"
-                    Padding="12,5"
                     IsEnabled="{Binding CanApply}"
                     ToolTip.Tip="Publish the compiled Font and generated providers"
                     Click="ApplyFontButton_Click">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <materialIcons:MaterialIcon Kind="Check" Width="15" Height="15" />
-                <TextBlock Text="Apply" />
-              </StackPanel>
+              <editors:EditorActionLabel Icon="Check" Text="Apply" />
             </Button>
           </StackPanel>
         </Grid>
       </Grid>
     </Border>
 
-    <Border Grid.Row="2"
-            Padding="10,7"
-            CornerRadius="8"
-            Background="{DynamicResource StudioSurfaceBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Classes="editorPanel" Grid.Row="2"
+            Padding="10,7">
       <Grid RowDefinitions="Auto,4,56"
             ColumnDefinitions="*,12,230">
         <Grid Grid.ColumnSpan="3"
@@ -163,11 +118,7 @@
     </Border>
 
     <Grid Grid.Row="4">
-      <Border CornerRadius="8"
-              ClipToBounds="True"
-              Background="{DynamicResource StudioSurfaceSunkenBrush}"
-              BorderBrush="{DynamicResource StudioBorderBrush}"
-              BorderThickness="1">
+      <Border Classes="editorViewport">
         <Grid RowDefinitions="38,*">
           <Border Padding="11,0"
                   Background="{DynamicResource StudioSurfaceBrush}"

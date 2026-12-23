@@ -200,7 +200,31 @@ internal sealed record DebugBinaryExpressionNode(
 internal sealed record DebugCallExpressionNode(
     OperationEnum Operation,
     IReadOnlyList<DebugExpressionNode> Arguments,
-    string? StaticDvarName = null) : DebugExpressionNode;
+    string? StaticDvarName = null) : DebugExpressionNode
+{
+    internal (MenuDebugDependencyKind Source, MenuDebugValueKind Kind)? Variable =>
+        Operation switch
+        {
+            OperationEnum.OP_STATICDVARINT or OperationEnum.OP_DVARINT =>
+                (MenuDebugDependencyKind.Dvar, MenuDebugValueKind.Integer),
+            OperationEnum.OP_STATICDVARBOOL or OperationEnum.OP_DVARBOOL =>
+                (MenuDebugDependencyKind.Dvar, MenuDebugValueKind.Boolean),
+            OperationEnum.OP_STATICDVARFLOAT or OperationEnum.OP_DVARFLOAT =>
+                (MenuDebugDependencyKind.Dvar, MenuDebugValueKind.Float),
+            OperationEnum.OP_STATICDVARSTRING or OperationEnum.OP_DVARSTRING =>
+                (MenuDebugDependencyKind.Dvar, MenuDebugValueKind.String),
+            OperationEnum.OP_LOCALVARINT =>
+                (MenuDebugDependencyKind.LocalVariable, MenuDebugValueKind.Integer),
+            OperationEnum.OP_LOCALVARBOOL =>
+                (MenuDebugDependencyKind.LocalVariable, MenuDebugValueKind.Boolean),
+            OperationEnum.OP_LOCALVARFLOAT =>
+                (MenuDebugDependencyKind.LocalVariable, MenuDebugValueKind.Float),
+            OperationEnum.OP_LOCALVARSTRING =>
+                (MenuDebugDependencyKind.LocalVariable, MenuDebugValueKind.String),
+            _ => null
+        };
+}
+
 internal sealed record DebugInvalidExpressionNode(string Message) : DebugExpressionNode;
 
 internal static class MenuDebugProgramFactory
@@ -308,7 +332,7 @@ internal static class MenuDebugProgramFactory
             Color(item.Window.BackColor),
             Color(item.Window.BorderColor),
             item.TextString,
-            LogicalReferenceName(item.Window.BackgroundMaterialName),
+            MenuAssetProjector.LogicalReferenceName(item.Window.BackgroundMaterialName),
             visible,
             disabled,
             text,
@@ -557,7 +581,4 @@ internal static class MenuDebugProgramFactory
 
     private static DebugColorDefinition Color(IW4.Game.Math.Vec4 value) =>
         new(value.A, value.R, value.G, value.B);
-
-    private static string? LogicalReferenceName(string? value) =>
-        string.IsNullOrEmpty(value) ? value : value.TrimStart(',');
 }

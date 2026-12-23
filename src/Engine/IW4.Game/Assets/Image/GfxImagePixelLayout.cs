@@ -5,6 +5,33 @@ namespace IW4.Game.Assets.Image;
 /// </summary>
 public static class GfxImagePixelLayout
 {
+    public static bool IsTwoDimensional(GfxImageAsset image) =>
+        image.MapType == MapType.TwoDimensional &&
+        image.DimensionCount == GfxImageDimension.TwoDimensional &&
+        !image.IsCubemap && image.Depth == 1;
+
+    public static bool IsCube(GfxImageAsset image) =>
+        image.MapType == MapType.Cube &&
+        image.DimensionCount == GfxImageDimension.TwoDimensional &&
+        image.IsCubemap && image.Depth == 1;
+
+    public static bool IsVolume(GfxImageAsset image) =>
+        image.MapType == MapType.ThreeDimensional &&
+        image.DimensionCount == GfxImageDimension.ThreeDimensional &&
+        !image.IsCubemap;
+
+    public static int ComputeFullMipCount(int width, int height, int depth = 1)
+    {
+        int largest = System.Math.Max(width, System.Math.Max(height, depth));
+        int count = 1;
+        while (largest > 1)
+        {
+            largest /= 2;
+            count++;
+        }
+        return count;
+    }
+
     public static int ComputePayloadByteCount(
         GfxImageFormat format,
         byte levelCount,

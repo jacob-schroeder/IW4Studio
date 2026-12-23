@@ -1335,7 +1335,7 @@ public sealed class StructuredDataDefEditorViewModel : ObservableObject,
 
     private static string FormatFallbackDisplayName(string value)
     {
-        string words = MaterialTechsetViewerViewModel.FormatIdentifier(
+        string words = IdentifierDisplayText.Format(
             value.Replace('_', ' ').Replace('-', ' '));
         return words.Length == 0
             ? "Structured Data"

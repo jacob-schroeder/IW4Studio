@@ -233,7 +233,7 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
             for (int i = 0; i < results.Count; i++)
             {
                 active = results[i].Editor;
-                active._draft = active._session.ReadDraft<ShaderDraft>();
+                active._draft = active._session.OpenDraft<ShaderDraft>();
                 active._appliedSource = active.Source;
                 active.Parameters = parameters[i];
                 active.OnPropertyChanged(nameof(ProgramSummary));

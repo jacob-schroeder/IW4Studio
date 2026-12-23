@@ -48,12 +48,6 @@ public sealed class MenuExchange
         }
     }
 
-    /// <summary>Whether the two menus can share the same indexed expression definitions on export.</summary>
-    public static bool CanShareExpressionDefinitions(
-        ExpressionSupportingData source,
-        ExpressionSupportingData destination) =>
-        MenuSourceWriter.SupportingDataEquivalent(source, destination);
-
     public static BaseAsset ReadSource(TextReader source, XAssetType type, string assetName, string? sourcePath = null)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -128,7 +122,7 @@ public sealed class MenuExchange
         string assetKey = MenuAssetKey(menuIdentity);
 
         if (_menuStates.TryGetValue(menuIdentity, out MenuDumpingState? state) &&
-            !MenuSourceWriter.SupportingDataEquivalent(
+            !MenuExpressionComparison.CanShareDefinitions(
                 state.ExpressionData,
                 asset.ExpressionDataValue))
         {
@@ -204,7 +198,7 @@ public sealed class MenuExchange
                 materializingMenuFilePath is not null;
             if (existingMaterializes &&
                 candidateMaterializes &&
-                !MenuSourceWriter.SupportingDataEquivalent(
+                !MenuExpressionComparison.CanShareDefinitions(
                     existing.ExpressionData,
                     menu.ExpressionDataValue))
             {
@@ -407,7 +401,7 @@ public sealed class MenuExchange
             }
 
             if (reference.Pointer.ConsumesSource &&
-                !MenuSourceWriter.SupportingDataEquivalent(
+                !MenuExpressionComparison.CanShareDefinitions(
                     state.ExpressionData,
                     menu.ExpressionDataValue))
             {

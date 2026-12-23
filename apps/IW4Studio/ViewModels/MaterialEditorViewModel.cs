@@ -100,7 +100,7 @@ public sealed class MaterialEditorViewModel
         SelectedImage?.Name ?? "<unresolved>";
 
     public string SelectedTextureText => _previewPlan.SelectedTexture is { } selected
-        ? $"{FormatIdentifier(selected.Role.ToString())} - row {selected.TextureTableOrdinal:N0}"
+        ? $"{IdentifierDisplayText.Format(selected.Role.ToString())} - row {selected.TextureTableOrdinal:N0}"
         : "No preview texture";
 
     public string ImageDimensionsText => SelectedImage is { } image
@@ -726,10 +726,7 @@ public sealed class MaterialEditorViewModel
 
     private void SetDiagnostics(IEnumerable<AssetValidationIssue> issues)
     {
-        _diagnostics = Array.AsReadOnly(issues
-            .GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity))
-            .Select(group => group.First())
-            .ToArray());
+        _diagnostics = AssetValidationIssue.DistinctIssues(issues);
         OnPropertyChanged(nameof(Diagnostics));
     }
 
@@ -746,7 +743,7 @@ public sealed class MaterialEditorViewModel
     private static string BuildPreviewDetails(UiMaterialPreviewPlan plan)
     {
         bool supportsVolume = plan.SelectedImage is { } image &&
-            IsVolume(image);
+            IsPreviewableVolume(image);
         return string.Join(
             Environment.NewLine,
             plan.Diagnostics
@@ -778,9 +775,9 @@ public sealed class MaterialEditorViewModel
 
     private static string FormatImageDimensions(GfxImageAsset image)
     {
-        if (IsCube(image))
+        if (GfxImagePixelLayout.IsCube(image))
             return $"{image.Width:N0} × {image.Height:N0} × 6 faces";
-        if (IsVolume(image))
+        if (IsPreviewableVolume(image))
             return $"{image.Width:N0} × {image.Height:N0} × {image.Depth:N0}";
         return $"{image.Width:N0} × {image.Height:N0}";
     }
@@ -795,23 +792,8 @@ public sealed class MaterialEditorViewModel
         _ => $"{candidate.Width:N0} × {candidate.Height:N0}"
     };
 
-    private static bool IsTwoDimensional(GfxImageAsset image) =>
-        image.MapType == MapType.TwoDimensional &&
-        image.DimensionCount == GfxImageDimension.TwoDimensional &&
-        !image.IsCubemap &&
-        image.Depth == 1;
-
-    private static bool IsCube(GfxImageAsset image) =>
-        image.MapType == MapType.Cube &&
-        image.DimensionCount == GfxImageDimension.TwoDimensional &&
-        image.IsCubemap &&
-        image.Depth == 1;
-
-    private static bool IsVolume(GfxImageAsset image) =>
-        image.MapType == MapType.ThreeDimensional &&
-        image.DimensionCount == GfxImageDimension.ThreeDimensional &&
-        !image.IsCubemap &&
-        image.Depth > 0;
+    private static bool IsPreviewableVolume(GfxImageAsset image) =>
+        GfxImagePixelLayout.IsVolume(image) && image.Depth > 0;
 
     private static string SuggestedExportName(string materialName)
     {
@@ -822,24 +804,6 @@ public sealed class MaterialEditorViewModel
             .Select(character => invalid.Contains(character) ? '_' : character)
             .ToArray());
         return string.IsNullOrWhiteSpace(safe) ? "material" : safe;
-    }
-
-    private static string FormatIdentifier(string value)
-    {
-        var result = new System.Text.StringBuilder(value.Length + 8);
-        for (int index = 0; index < value.Length; index++)
-        {
-            char current = value[index];
-            if (index > 0 &&
-                char.IsUpper(current) &&
-                (char.IsLower(value[index - 1]) ||
-                 index + 1 < value.Length && char.IsLower(value[index + 1])))
-            {
-                result.Append(' ');
-            }
-            result.Append(current);
-        }
-        return result.ToString();
     }
 
     private void ShowSelectedPreviewMip()
@@ -893,9 +857,9 @@ public sealed class MaterialEditorViewModel
                     details);
             }
 
-            bool isTwoDimensional = IsTwoDimensional(image);
-            bool isCube = IsCube(image);
-            bool isVolume = IsVolume(image);
+            bool isTwoDimensional = GfxImagePixelLayout.IsTwoDimensional(image);
+            bool isCube = GfxImagePixelLayout.IsCube(image);
+            bool isVolume = IsPreviewableVolume(image);
             if (!isTwoDimensional && !isCube && !isVolume)
             {
                 return Failed(
@@ -924,7 +888,7 @@ public sealed class MaterialEditorViewModel
             }
 
             string role = plan.SelectedTexture is { } selected
-                ? FormatIdentifier(selected.Role.ToString())
+                ? IdentifierDisplayText.Format(selected.Role.ToString())
                 : "Selected texture";
             try
             {
@@ -937,7 +901,7 @@ public sealed class MaterialEditorViewModel
                         isCube,
                         isVolume))
                     .ToArray();
-                int completeMipCount = ComputeFullMipCount(
+                int completeMipCount = GfxImagePixelLayout.ComputeFullMipCount(
                     levels[0].Width,
                     levels[0].Height,
                     isVolume ? levels[0].Depth : 1);
@@ -1111,82 +1075,22 @@ public sealed class MaterialEditorViewModel
                     $"{level.Width}x{level.Height}x{level.Depth}");
             }
 
-            int sliceByteCount = checked(level.Width * level.Height * 4);
-            if (isCube)
+            int layerByteCount = checked(level.Width * level.Height * 4);
+            if (!isCube && !isVolume)
             {
-                const int faceCount = 6;
-                const int columnCount = 3;
-                const int rowCount = 2;
-                byte[] sheet = TileLayers(
-                    level,
-                    faceCount,
-                    columnCount,
-                    rowCount,
-                    sliceByteCount,
-                    mipLevel);
-                int sheetWidth = checked(level.Width * columnCount);
-                int sheetHeight = checked(level.Height * rowCount);
+                if (level.Depth != 1 || level.RgbaBytes.Length != layerByteCount)
+                    throw new InvalidDataException(
+                        $"mip {mipLevel} has an inconsistent 2D RGBA layout");
+
                 return new MaterialPreviewMipData(
                     mipLevel,
-                    sheetWidth,
-                    sheetHeight,
-                    $"Mip {mipLevel:N0} - {level.Width:N0} × " +
-                    $"{level.Height:N0} per face - 3 × 2 cube sheet " +
-                    "(faces 0–5)",
-                    PngWriter.WriteRgba(sheetWidth, sheetHeight, sheet));
-            }
-
-            if (isVolume)
-            {
-                int columnCount = checked((int)Math.Ceiling(
-                    Math.Sqrt(level.Depth)));
-                int rowCount = checked(
-                    (level.Depth + columnCount - 1) / columnCount);
-                byte[] sheet = TileLayers(
-                    level,
-                    level.Depth,
-                    columnCount,
-                    rowCount,
-                    sliceByteCount,
-                    mipLevel);
-                int sheetWidth = checked(level.Width * columnCount);
-                int sheetHeight = checked(level.Height * rowCount);
-                return new MaterialPreviewMipData(
-                    mipLevel,
-                    sheetWidth,
-                    sheetHeight,
-                    $"Mip {mipLevel:N0} - {level.Width:N0} × " +
-                    $"{level.Height:N0} × {level.Depth:N0} - " +
-                    $"{columnCount:N0} × {rowCount:N0} slice sheet",
-                    PngWriter.WriteRgba(sheetWidth, sheetHeight, sheet));
-            }
-
-            if (level.Depth != 1 ||
-                level.RgbaBytes.Length != sliceByteCount)
-            {
-                throw new InvalidDataException(
-                    $"mip {mipLevel} has an inconsistent 2D RGBA layout");
-            }
-
-            return new MaterialPreviewMipData(
-                mipLevel,
-                level.Width,
-                level.Height,
-                $"Mip {mipLevel:N0} - {level.Width:N0} × {level.Height:N0}",
-                PngWriter.WriteRgba(
                     level.Width,
                     level.Height,
-                    level.RgbaBytes.ToArray()));
-        }
+                    $"Mip {mipLevel:N0} - {level.Width:N0} × {level.Height:N0}",
+                    PngWriter.WriteRgba(level.Width, level.Height, level.RgbaBytes.Span));
+            }
 
-        private static byte[] TileLayers(
-            ImageSourceMipLevel level,
-            int layerCount,
-            int columnCount,
-            int rowCount,
-            int layerByteCount,
-            int mipLevel)
-        {
+            int layerCount = isCube ? 6 : level.Depth;
             int expectedByteCount = checked(layerByteCount * layerCount);
             if (level.RgbaBytes.Length != expectedByteCount)
             {
@@ -1196,6 +1100,8 @@ public sealed class MaterialEditorViewModel
                     $"{expectedByteCount:N0}");
             }
 
+            int columnCount = isCube ? 3 : checked((int)Math.Ceiling(Math.Sqrt(layerCount)));
+            int rowCount = checked((layerCount + columnCount - 1) / columnCount);
             int sheetWidth = checked(level.Width * columnCount);
             int sheetHeight = checked(level.Height * rowCount);
             byte[] sheet = new byte[checked(sheetWidth * sheetHeight * 4)];
@@ -1217,23 +1123,13 @@ public sealed class MaterialEditorViewModel
                 }
             }
 
-            return sheet;
-        }
-
-        private static int ComputeFullMipCount(
-            int width,
-            int height,
-            int depth)
-        {
-            int count = 1;
-            while (width > 1 || height > 1 || depth > 1)
-            {
-                width = Math.Max(1, width / 2);
-                height = Math.Max(1, height / 2);
-                depth = Math.Max(1, depth / 2);
-                count++;
-            }
-            return count;
+            string label = isCube
+                ? $"Mip {mipLevel:N0} - {level.Width:N0} × {level.Height:N0} per face - 3 × 2 cube sheet (faces 0–5)"
+                : $"Mip {mipLevel:N0} - {level.Width:N0} × {level.Height:N0} × {level.Depth:N0} - " +
+                  $"{columnCount:N0} × {rowCount:N0} slice sheet";
+            return new MaterialPreviewMipData(
+                mipLevel, sheetWidth, sheetHeight, label,
+                PngWriter.WriteRgba(sheetWidth, sheetHeight, sheet));
         }
     }
 

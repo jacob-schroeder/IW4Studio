@@ -84,15 +84,6 @@ public static class AssetPackageArchive
         }
     }
 
-    public static void Write(Stream destination, AssetPackageContents contents)
-    {
-        ArgumentNullException.ThrowIfNull(destination);
-        ArgumentNullException.ThrowIfNull(contents);
-        if (!destination.CanWrite) throw new ArgumentException("Destination must be writable.", nameof(destination));
-        Write(destination, contents.FastFile, contents.ImagePackage?.AsMemory(), contents.SoundPackage?.AsMemory(),
-            contents.SelectedRoots, contents.Members, CancellationToken.None);
-    }
-
     internal static void Write(Stream destination, ReadOnlyMemory<byte> fastFile,
         ReadOnlyMemory<byte>? images, ReadOnlyMemory<byte>? sounds, IReadOnlyList<AssetPackageRoot> selectedRoots,
         IReadOnlyList<AssetPackageMember> members, CancellationToken token)

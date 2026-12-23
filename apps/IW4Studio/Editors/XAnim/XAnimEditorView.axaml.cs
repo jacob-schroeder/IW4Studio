@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Interactivity;
-using Avalonia.Threading;
 using IW4.Render;
 using IW4.Studio.Desktop.Editors.XModel;
 using IW4.Studio.Desktop.ViewModels;
@@ -11,21 +9,16 @@ namespace IW4.Studio.Desktop.Editors.XAnim;
 
 public sealed partial class XAnimEditorView : UserControl
 {
-    private readonly XModelPreviewControl? _preview;
     private XAnimPreviewViewModel? _viewModel;
     private bool _startBonePlayback;
 
     public XAnimEditorView()
     {
         InitializeComponent();
-        _preview = this.FindControl<XModelPreviewControl>("Preview");
-        if (_preview is not null)
-        {
-            _preview.PropertyChanged += Preview_PropertyChanged;
-            _preview.RendererStatusChanged += Preview_RendererStatusChanged;
-            if (this.FindControl<Border>("PreviewInputSurface") is { } input)
-                _preview.AttachCameraInput(input);
-        }
+        FitButton.Preview = Preview;
+        Preview.AttachCameraInput(PreviewInputSurface);
+        Preview.PropertyChanged += Preview_PropertyChanged;
+        Preview.RendererStatusChanged += Preview_RendererStatusChanged;
 
         DataContextChanged += View_DataContextChanged;
         Loaded += (_, _) => StartBonePlaybackIfReady();
@@ -81,27 +74,8 @@ public sealed partial class XAnimEditorView : UserControl
         UpdateUnavailableOverlay();
     }
 
-    private void Preview_RendererStatusChanged(object? sender, EventArgs e)
-    {
-        if (sender is not XModelPreviewControl preview)
-            return;
-
-        XModelRenderScene? scene = preview.Scene;
-        long revision = preview.RendererStatusRevision;
-        void Apply()
-        {
-            if (ReferenceEquals(preview.Scene, scene) &&
-                preview.RendererStatusRevision == revision)
-            {
-                UpdateUnavailableOverlay();
-            }
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-            Apply();
-        else
-            Dispatcher.UIThread.Post(Apply);
-    }
+    private void Preview_RendererStatusChanged(object? sender, EventArgs e) =>
+        UpdateUnavailableOverlay();
 
     private void UpdateUnavailableOverlay()
     {
@@ -112,19 +86,14 @@ public sealed partial class XAnimEditorView : UserControl
             return;
         }
 
-        string? failure = vm.ShowModelView && _preview is { Scene: not null } preview
-            ? preview.RendererFailure
-            : null;
-        if (!string.IsNullOrWhiteSpace(failure))
+        if (vm.ShowModelView && Preview.Scene is not null)
         {
-            PreviewUnavailableTitleText.Text = "OpenGL preview unavailable";
-            PreviewUnavailableReasonText.Text = failure;
-            PreviewUnavailableOverlay.IsVisible = true;
+            PreviewUnavailableOverlay.ShowRendererFailure(Preview.RendererFailure);
             return;
         }
 
-        PreviewUnavailableTitleText.Text = vm.PreviewUnavailableTitle;
-        PreviewUnavailableReasonText.Text = vm.PreviewUnavailableReason;
+        PreviewUnavailableOverlay.Title = vm.PreviewUnavailableTitle;
+        PreviewUnavailableOverlay.Reason = vm.PreviewUnavailableReason;
         PreviewUnavailableOverlay.IsVisible = vm.ShowUnavailable;
     }
 
@@ -134,7 +103,4 @@ public sealed partial class XAnimEditorView : UserControl
         _viewModel?.PausePlayback();
         base.OnDetachedFromVisualTree(e);
     }
-
-    private void FitButton_Click(object? sender, RoutedEventArgs e) =>
-        _preview?.Fit();
 }

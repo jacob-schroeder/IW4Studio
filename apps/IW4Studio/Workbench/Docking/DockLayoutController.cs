@@ -19,7 +19,7 @@ public enum DockMoveResult
 }
 
 /// <summary>
-/// Owns all mutations of a constrained Studio workbench layout.
+/// Controls tool activation and placement in the Studio workbench.
 /// </summary>
 public sealed class DockLayoutController
 {
@@ -95,9 +95,6 @@ public sealed class DockLayoutController
         regionState.SetActiveTool(null);
         return true;
     }
-
-    public double ResizeRegion(DockRegion region, double requestedSize) =>
-        State.Region(region).Resize(requestedSize);
 
     public DockMoveResult MoveTool(string toolId, DockRegion targetRegion, int targetIndex)
     {

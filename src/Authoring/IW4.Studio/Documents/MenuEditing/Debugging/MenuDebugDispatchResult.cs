@@ -225,7 +225,6 @@ public sealed class MenuDebugDispatchResult
 {
     private readonly IReadOnlyList<MenuDebugDispatchTraceEntry> _trace;
     private readonly IReadOnlyList<MenuDebugQueuedScriptTraceEntry> _queuedScripts;
-    private readonly IReadOnlyList<MenuDebugLocalVariableTraceEntry> _localVariableEvaluations;
     private readonly IReadOnlyList<MenuDebugLocalVariableTraceEntry> _localVariableChanges;
     private readonly IReadOnlyList<MenuDebugItemColorTraceEntry> _itemColorChanges;
     private readonly IReadOnlyList<MenuDebugDiagnosticTraceEntry> _diagnostics;
@@ -243,11 +242,9 @@ public sealed class MenuDebugDispatchResult
         _trace = Array.AsReadOnly(entries);
         _queuedScripts = Array.AsReadOnly(
             entries.OfType<MenuDebugQueuedScriptTraceEntry>().ToArray());
-        MenuDebugLocalVariableTraceEntry[] localVariables =
-            entries.OfType<MenuDebugLocalVariableTraceEntry>().ToArray();
-        _localVariableEvaluations = Array.AsReadOnly(localVariables);
         _localVariableChanges = Array.AsReadOnly(
-            localVariables.Where(value => value.IsApplied).ToArray());
+            entries.OfType<MenuDebugLocalVariableTraceEntry>()
+                .Where(value => value.IsApplied).ToArray());
         _itemColorChanges = Array.AsReadOnly(
             entries.OfType<MenuDebugItemColorTraceEntry>().ToArray());
         _diagnostics = Array.AsReadOnly(
@@ -259,13 +256,9 @@ public sealed class MenuDebugDispatchResult
     public MenuDebugScenario NextScenario { get; }
     public IReadOnlyList<MenuDebugDispatchTraceEntry> Trace => _trace;
     public IReadOnlyList<MenuDebugQueuedScriptTraceEntry> QueuedScripts => _queuedScripts;
-    public IReadOnlyList<MenuDebugLocalVariableTraceEntry> LocalVariableEvaluations =>
-        _localVariableEvaluations;
     public IReadOnlyList<MenuDebugLocalVariableTraceEntry> LocalVariableChanges =>
         _localVariableChanges;
     public IReadOnlyList<MenuDebugItemColorTraceEntry> ItemColorChanges =>
         _itemColorChanges;
     public IReadOnlyList<MenuDebugDiagnosticTraceEntry> Diagnostics => _diagnostics;
-    public bool HasBlockers =>
-        _diagnostics.Any(value => value.Kind == MenuDebugDiagnosticKind.Blocker);
 }

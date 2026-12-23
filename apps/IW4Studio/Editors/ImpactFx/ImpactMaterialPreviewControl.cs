@@ -1,13 +1,12 @@
-using System.Diagnostics;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Styling;
-using Avalonia.Threading;
 using IW4.Game.Assets.Fx;
 using IW4.Game.Assets.Material;
+using IW4.Studio.Desktop.ViewModels;
 
 namespace IW4.Studio.Desktop.Editors.ImpactFx;
 
@@ -23,8 +22,8 @@ public sealed class ImpactMaterialPreviewControl : Control
     public static readonly StyledProperty<bool> IsSwatchProperty =
         AvaloniaProperty.Register<ImpactMaterialPreviewControl, bool>(nameof(IsSwatch));
 
-    private DispatcherTimer? _clock;
-    private readonly Stopwatch _elapsed = new();
+    private const double ImpactDurationMilliseconds = 680;
+    private PreviewPlaybackClock? _clock;
     private Point _impact;
     private ImpactKind _impactKind;
     private static readonly IBrush[,] TextureBackgrounds = CreateTextureBackgrounds();
@@ -72,7 +71,6 @@ public sealed class ImpactMaterialPreviewControl : Control
             return;
 
         _clock?.Stop();
-        _elapsed.Reset();
         Focusable = !IsSwatch;
         IsHitTestVisible = !IsSwatch;
         UpdateAccessibility();
@@ -81,7 +79,6 @@ public sealed class ImpactMaterialPreviewControl : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _clock?.Stop();
-        _elapsed.Reset();
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -116,28 +113,16 @@ public sealed class ImpactMaterialPreviewControl : Control
         _impact = new Point(
             Math.Clamp(at.X, 12, Math.Max(12, Bounds.Width - 12)),
             Math.Clamp(at.Y, 12, Math.Max(12, Bounds.Height - 12)));
-        _clock ??= CreateClock();
-        _elapsed.Restart();
-        _clock.Start();
+        _clock ??= new PreviewPlaybackClock(AdvanceImpact, PreviewPlaybackClock.ThirtyFps);
+        _clock.Start(0);
         InvalidateVisual();
     }
 
-    private DispatcherTimer CreateClock()
+    private void AdvanceImpact()
     {
-        var clock = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(1000d / 30)
-        };
-        clock.Tick += (_, _) =>
-        {
-            if (_elapsed.ElapsedMilliseconds >= 680)
-            {
-                clock.Stop();
-                _elapsed.Stop();
-            }
-            InvalidateVisual();
-        };
-        return clock;
+        if (_clock is { } clock && clock.Position(1000) >= ImpactDurationMilliseconds)
+            clock.Stop();
+        InvalidateVisual();
     }
 
     public override void Render(DrawingContext context)
@@ -162,15 +147,15 @@ public sealed class ImpactMaterialPreviewControl : Control
             context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(100, 255, 255, 255)), 1),
                 area.Deflate(11.5));
 
-        Point center = _clock?.IsEnabled == true
+        Point center = _clock?.IsPlaying == true
             ? _impact : new Point(area.Width / 2, area.Height / 2);
         var target = new Pen(new SolidColorBrush(guide), 1.3);
         context.DrawEllipse(null, target, center, 22, 22);
         context.DrawLine(target, new Point(center.X - 8, center.Y), new Point(center.X + 8, center.Y));
         context.DrawLine(target, new Point(center.X, center.Y - 8), new Point(center.X, center.Y + 8));
 
-        if (_clock?.IsEnabled == true)
-            DrawImpact(context, _impact, _impactKind, _elapsed.Elapsed.TotalMilliseconds / 680d);
+        if (_clock?.IsPlaying == true)
+            DrawImpact(context, _impact, _impactKind, _clock.Position(1000) / ImpactDurationMilliseconds);
         if (IsFocused)
             context.DrawRectangle(null, new Pen(Brush(dark ? 120 : 8, dark ? 220 : 118,
                 dark ? 188 : 102, 255), 2), area.Deflate(2));

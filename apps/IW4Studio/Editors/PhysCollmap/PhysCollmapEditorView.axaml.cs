@@ -34,7 +34,7 @@ public sealed partial class PhysCollmapEditorView : UserControl
         DataContextChanged += (_, _) => BindEditor();
         Viewport.EditRequested += edit => _editor?.HandleViewportEdit(edit);
         Viewport.SelectionRequested += index => _editor?.SelectShape(index);
-        Panes.SizeChanged += (_, args) => ArrangePanes(args.NewSize.Width);
+        EditorPaneLayout.StackWhenNarrow(Panes, InspectorPane, 620, rowSpacing: 6);
     }
 
     internal PhysCollmapEditorView(PhysCollmapEditorViewModel editor, AssetReferencePickerService? picker) : this()
@@ -50,17 +50,6 @@ public sealed partial class PhysCollmapEditorView : UserControl
         if (_editor is null) return;
         _editor.SceneChanged += Refresh;
         Refresh();
-    }
-
-    private void ArrangePanes(double width)
-    {
-        bool stacked = width < 620;
-        if (stacked == (Grid.GetRow(InspectorPane) == 1)) return;
-        Panes.ColumnDefinitions = new ColumnDefinitions(stacked ? "*" : "*,250");
-        Panes.RowDefinitions = new RowDefinitions(stacked ? "3*,2*" : "*");
-        Panes.RowSpacing = stacked ? 6 : 0;
-        Grid.SetColumn(InspectorPane, stacked ? 0 : 1);
-        Grid.SetRow(InspectorPane, stacked ? 1 : 0);
     }
 
     private void MakeFields(StackPanel container, string group, string[] labels)

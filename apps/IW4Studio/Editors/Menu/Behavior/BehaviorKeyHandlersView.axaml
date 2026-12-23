@@ -8,16 +8,13 @@
              mc:Ignorable="d"
              d:DesignWidth="680"
              d:DesignHeight="500">
+  <UserControl.Styles>
+    <StyleInclude Source="BehaviorSectionHeaderStyles.axaml" />
+  </UserControl.Styles>
   <Grid RowDefinitions="Auto,8,Auto,8,*,10,Auto">
     <StackPanel Spacing="3">
-      <TextBlock Text="KEY HANDLERS"
-                 FontSize="10"
-                 FontWeight="Bold"
-                 LetterSpacing="0.8"
-                 Foreground="{DynamicResource StudioTextSubtleBrush}" />
-      <TextBlock Text="{Binding Summary}"
-                 FontSize="10"
-                 Foreground="{DynamicResource StudioTextMutedBrush}" />
+      <TextBlock Classes="behaviorSectionTitle" Text="KEY HANDLERS" />
+      <TextBlock Classes="behaviorSectionSummary" Text="{Binding Summary}" />
     </StackPanel>
 
     <Border Grid.Row="2"

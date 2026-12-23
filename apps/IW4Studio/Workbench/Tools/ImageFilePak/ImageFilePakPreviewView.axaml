@@ -9,16 +9,10 @@
              mc:Ignorable="d"
              d:DesignWidth="920"
              d:DesignHeight="660">
-  <Border CornerRadius="8"
-          ClipToBounds="True"
-          Background="{DynamicResource StudioSurfaceSunkenBrush}"
-          BorderBrush="{DynamicResource StudioBorderBrush}"
-          BorderThickness="1">
+  <Border Classes="editorViewport">
     <Grid RowDefinitions="38,*,Auto">
-      <Border Padding="12,0"
-              Background="{DynamicResource StudioSidebarBrush}"
-              BorderBrush="{DynamicResource StudioBorderBrush}"
-              BorderThickness="0,0,0,1">
+      <Border Classes="previewToolbar" Padding="12,0"
+              Background="{DynamicResource StudioSidebarBrush}">
         <Grid ColumnDefinitions="Auto,8,*"
               VerticalAlignment="Center">
           <materialIcons:MaterialIcon Kind="ImageOutline"
@@ -50,19 +44,12 @@
                                       Height="42"
                                       HorizontalAlignment="Center"
                                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-          <TextBlock Text="{Binding PreviewMessage}"
-                     TextAlignment="Center"
-                     TextWrapping="Wrap"
-                     FontSize="10"
-                     Foreground="{DynamicResource StudioTextMutedBrush}" />
+          <TextBlock Classes="previewMessage" Text="{Binding PreviewMessage}" />
         </StackPanel>
       </Grid>
 
-      <Border Grid.Row="2"
-              Padding="11,8"
-              Background="{DynamicResource StudioSidebarBrush}"
-              BorderBrush="{DynamicResource StudioBorderBrush}"
-              BorderThickness="0,1,0,0">
+      <Border Classes="previewFooter" Grid.Row="2"
+              Background="{DynamicResource StudioSidebarBrush}">
         <Grid RowDefinitions="Auto,Auto">
           <TextBlock Text="{Binding PreviewMessage}"
                      TextAlignment="Center"

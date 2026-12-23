@@ -23,7 +23,7 @@ public sealed partial class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
-        NativeMenu.SetMenu(this, StudioMenu.CreateApplicationMenu(ExecuteApplicationMenuAction));
+        NativeMenu.SetMenu(this, StudioMenu.CreateApplicationMenu(ShowAbout));
         _settingsStore = new AppSettingsStore(
             Path.Combine(AppContext.BaseDirectory, "appsettings.json"));
         LivePreviewDebugDump.Configure(_settingsStore.LoadDebug());
@@ -50,7 +50,7 @@ public sealed partial class App : Application
             ?? throw new InvalidOperationException("Application settings have not been initialized.");
         var window = new WelcomeWindow(settingsStore);
         window.WorkspaceOpened += OpenEditor;
-        window.AboutRequested += WelcomeWindow_AboutRequested;
+        window.AboutRequested += ShowAbout;
         window.ThemeRequested += SelectTheme;
         window.SetThemeMode(GetCurrentThemeMode());
         return window;
@@ -69,7 +69,7 @@ public sealed partial class App : Application
                 workspace,
                 _navigationCoordinator);
             editorWindow.WelcomeRequested += ReturnToWelcome;
-            editorWindow.AboutRequested += EditorWindow_AboutRequested;
+            editorWindow.AboutRequested += ShowAbout;
             editorWindow.ThemeRequested += SelectTheme;
             editorWindow.ApprovedCloseRequested +=
                 EditorWindow_ApprovedCloseRequested;
@@ -140,16 +140,8 @@ public sealed partial class App : Application
         }
     }
 
-    private void EditorWindow_AboutRequested(EditorWindow editorWindow) =>
-        ExecuteApplicationMenuAction(StudioMenuAction.ShowAbout);
-
-    private void WelcomeWindow_AboutRequested(WelcomeWindow welcomeWindow) =>
-        ExecuteApplicationMenuAction(StudioMenuAction.ShowAbout);
-
-    private async void ExecuteApplicationMenuAction(StudioMenuAction action)
+    private async void ShowAbout()
     {
-        if (action is not StudioMenuAction.ShowAbout)
-            return;
         if (_desktop?.MainWindow is not Window owner)
             return;
 

@@ -1,3 +1,4 @@
+using IW4.Studio.Documents;
 using IW4.Studio.Documents.MenuEditing;
 using IW4.Studio.Documents.MenuEditing.Behavior.Expressions;
 using IW4.Studio.Desktop.Rendering;
@@ -5,11 +6,28 @@ using IW4.Studio.Desktop.Rendering;
 namespace IW4.Studio.Desktop.ViewModels.Menu;
 
 /// <summary>
-/// Keeps arbitrary authored strings out of presentation contracts that
-/// require non-whitespace labels. Source values remain unchanged.
+/// Formats menu labels, access states and provider errors without changing authored values.
 /// </summary>
 internal static class MenuPresentationText
 {
+    internal static string AuthorityText(
+        MenuAuthorityResolutionSnapshot? resolution,
+        bool canEditHere) => (resolution?.Kind, canEditHere) switch
+    {
+        (MenuAuthorityResolutionKind.Editable, true) => "Editable",
+        (MenuAuthorityResolutionKind.Editable, false) => "Read-only here",
+        (MenuAuthorityResolutionKind.ReadOnlyProvider, _) => "Read-only dependency",
+        (MenuAuthorityResolutionKind.Conflict, _) => "Conflict",
+        (MenuAuthorityResolutionKind.Unavailable, _) => "Unavailable",
+        _ => "—"
+    };
+
+    internal static IReadOnlyList<AssetValidationIssue> ProviderDiagnostic(
+        InvalidDataException exception) =>
+    [
+        new("provider", exception.Message, AssetValidationSeverity.Error)
+    ];
+
     public static string MenuTitle(string? name) =>
         !string.IsNullOrWhiteSpace(name) ? name : "Menu";
 

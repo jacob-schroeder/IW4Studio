@@ -25,19 +25,10 @@ internal sealed class SilkMapRenderOpenGlShareGroup : IDisposable
     private SilkMapRenderOpenGlShareGroup()
     {
         _ownerThreadId = Environment.CurrentManagedThreadId;
-        WindowOptions options = WindowOptions.Default;
+        WindowOptions options = CreateWindowOptions();
         options.Title = "IW4 Studio OpenGL Share Group";
         options.Size = new Vector2D<int>(1, 1);
         options.IsVisible = false;
-        options.ShouldSwapAutomatically = false;
-        options.API = new GraphicsAPI(
-            ContextAPI.OpenGL,
-            ContextProfile.Core,
-            ContextFlags.ForwardCompatible,
-            new APIVersion(3, 3));
-        options.PreferredDepthBufferBits = 24;
-        options.PreferredStencilBufferBits = 8;
-        options.VSync = false;
 
         IWindow rootWindow = Window.Create(options);
         try
@@ -60,6 +51,23 @@ internal sealed class SilkMapRenderOpenGlShareGroup : IDisposable
     }
 
     internal OpenGlSharedProgramCache ProgramCache { get; }
+
+    internal static WindowOptions CreateWindowOptions()
+    {
+        WindowOptions options = WindowOptions.Default;
+        options.API = new GraphicsAPI(
+            ContextAPI.OpenGL,
+            ContextProfile.Core,
+            ContextFlags.ForwardCompatible,
+            new APIVersion(3, 3));
+        options.PreferredDepthBufferBits = 24;
+        options.PreferredStencilBufferBits = 8;
+        // Avalonia pumps rendering on the UI thread. Waiting for a swap here
+        // would block the dispatcher and throttle viewport interaction.
+        options.VSync = false;
+        options.ShouldSwapAutomatically = false;
+        return options;
+    }
 
     internal static Lease Acquire()
     {

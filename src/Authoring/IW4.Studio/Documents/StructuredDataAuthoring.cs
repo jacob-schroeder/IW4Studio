@@ -48,7 +48,7 @@ public sealed class StructuredDataDraft
     {
         ArgumentNullException.ThrowIfNull(other);
         return StringEquals(Name, other.Name) &&
-            SequenceEquals(_definitions, other._definitions,
+            AssetSequenceComparison.SequenceEqual(_definitions, other._definitions,
                 static (left, right) => left.SemanticallyEquals(right));
     }
 
@@ -76,21 +76,6 @@ public sealed class StructuredDataDraft
     {
         ArgumentNullException.ThrowIfNull(values);
         return Array.AsReadOnly(values.Select(value => value.Copy()).ToArray());
-    }
-
-    internal static bool SequenceEquals<T>(
-        IReadOnlyList<T> left,
-        IReadOnlyList<T> right,
-        Func<T, T, bool> equals)
-    {
-        if (left.Count != right.Count)
-            return false;
-        for (int index = 0; index < left.Count; index++)
-        {
-            if (!equals(left[index], right[index]))
-                return false;
-        }
-        return true;
     }
 
     internal static bool StringEquals(string? left, string? right) =>
@@ -163,13 +148,13 @@ public sealed class StructuredDataDefinitionDraft
     internal bool SemanticallyEquals(StructuredDataDefinitionDraft other) =>
         Version == other.Version &&
         FormatChecksum == other.FormatChecksum &&
-        StructuredDataDraft.SequenceEquals(_enums, other._enums,
+        AssetSequenceComparison.SequenceEqual(_enums, other._enums,
             static (left, right) => left.SemanticallyEquals(right)) &&
-        StructuredDataDraft.SequenceEquals(_structs, other._structs,
+        AssetSequenceComparison.SequenceEqual(_structs, other._structs,
             static (left, right) => left.SemanticallyEquals(right)) &&
-        StructuredDataDraft.SequenceEquals(_indexedArrays, other._indexedArrays,
+        AssetSequenceComparison.SequenceEqual(_indexedArrays, other._indexedArrays,
             static (left, right) => left.SemanticallyEquals(right)) &&
-        StructuredDataDraft.SequenceEquals(_enumedArrays, other._enumedArrays,
+        AssetSequenceComparison.SequenceEqual(_enumedArrays, other._enumedArrays,
             static (left, right) => left.SemanticallyEquals(right)) &&
         RootType.SemanticallyEquals(other.RootType) &&
         Size == other.Size;
@@ -263,7 +248,7 @@ public sealed class StructuredDataEnumDraft
 
     internal bool SemanticallyEquals(StructuredDataEnumDraft other) =>
         ReservedEntryCount == other.ReservedEntryCount &&
-        StructuredDataDraft.SequenceEquals(_entries, other._entries,
+        AssetSequenceComparison.SequenceEqual(_entries, other._entries,
             static (left, right) => left.SemanticallyEquals(right));
 }
 
@@ -358,7 +343,7 @@ public sealed class StructuredDataStructDraft
     internal bool SemanticallyEquals(StructuredDataStructDraft other) =>
         Size == other.Size &&
         BitOffset == other.BitOffset &&
-        StructuredDataDraft.SequenceEquals(_properties, other._properties,
+        AssetSequenceComparison.SequenceEqual(_properties, other._properties,
             static (left, right) => left.SemanticallyEquals(right));
 }
 

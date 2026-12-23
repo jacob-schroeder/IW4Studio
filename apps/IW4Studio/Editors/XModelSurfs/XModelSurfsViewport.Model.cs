@@ -46,11 +46,6 @@ public sealed partial class XModelSurfsViewport
 
     private void RasterizeMesh(double scale)
     {
-        float yaw = (float)(_orbitDegrees * Math.PI / 180);
-        var (sin, cos) = MathF.SinCos(yaw);
-        Vector3 eye = Vector3.Normalize(new Vector3(cos + sin, cos - sin, 1 / .92f));
-        Vector3 right = Vector3.Normalize(new Vector3(cos - sin, -sin - cos, 0));
-        Vector3 light = Vector3.Normalize(eye * .45f + Vector3.UnitZ - right * .6f);
         using var target = _meshImage!.Lock();
         int width = target.Size.Width, height = target.Size.Height;
         Array.Fill(_meshDepth, float.NegativeInfinity);
@@ -68,9 +63,7 @@ public sealed partial class XModelSurfsViewport
             {
                 Vector3 world = Transform(surface.Positions[vertex], surface, surfaceIndex);
                 worldPositions[vertex] = world;
-                Point point = Project(world);
-                projected[vertex] = new Vector3((float)(point.X * scale), (float)(point.Y * scale),
-                    Vector3.Dot(world - _viewCenter, eye));
+                projected[vertex] = _projection.ProjectVertex(world, Bounds.Size, scale);
                 if (vertex < surface.Normals.Count)
                 {
                     Vector3 n = surface.Normals[vertex];
@@ -102,7 +95,7 @@ public sealed partial class XModelSurfsViewport
                 Vector3 na = normals[ia] == Vector3.Zero ? fallback : normals[ia];
                 Vector3 nb = normals[ib] == Vector3.Zero ? fallback : normals[ib];
                 Vector3 nc = normals[ic] == Vector3.Zero ? fallback : normals[ic];
-                ViewportMeshRasterizer.Triangle(a, b, c, na, nb, nc, light, color, surfaceIndex,
+                ViewportMeshRasterizer.Triangle(a, b, c, na, nb, nc, _projection.Light, color, surfaceIndex,
                     width, height, _meshDepth, _meshPixels, _meshOwners, _wireframe);
             }
         }

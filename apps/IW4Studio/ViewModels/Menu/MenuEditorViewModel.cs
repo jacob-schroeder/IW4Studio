@@ -1,13 +1,9 @@
 using System.ComponentModel;
-using Avalonia.Threading;
-using IW4.Game.Assets.Menu;
 using IW4.Game.Zone;
-using IW4.Runtime.Assets;
 using IW4.Studio.Desktop.Editors;
-using IW4.Studio.Desktop.Editors.Inspector;
+using IW4.Studio.Desktop.Rendering;
 using IW4.Studio.Documents;
 using IW4.Studio.Documents.MenuEditing;
-using IW4.Studio.Desktop.Rendering;
 
 namespace IW4.Studio.Desktop.ViewModels.Menu;
 
@@ -16,179 +12,74 @@ namespace IW4.Studio.Desktop.ViewModels.Menu;
 /// through the document coordinator so duplicate top-level and inline
 /// definitions always share one logical authority.
 /// </summary>
-public sealed class MenuEditorViewModel
-    : ObservableObject,
-      IAssetEditorProperties,
-      IAssetEditorPropertiesRevealSource,
-      IAssetEditorInspectorSource,
-      IAssetEditorDiagnostics,
-      IAssetEditorStagingState,
-      IDisposable
+internal sealed class MenuEditorViewModel : MenuEditorHostViewModel
 {
-    private readonly AssetEditorSession _session;
-    private readonly MenuEditingCoordinator _coordinator;
-    private readonly TargetZoneRowIdentity? _rowIdentity;
-    private MenuAuthorityResolutionSnapshot? _resolution;
-    private IReadOnlyList<AssetValidationIssue> _diagnostics = [];
-    private string _statusMessage = string.Empty;
-    private bool _pendingCoordinatorRefresh;
-    private int _coordinatorMutationDepth;
-    private bool _disposed;
-
     public MenuEditorViewModel(
         AssetEditorSession session,
         MenuEditingCoordinator coordinator,
         IMenuPreviewMaterialResolver materialResolver,
         IMenuTextResourceResolver textResourceResolver,
         Func<XAssetType, string?, bool>? isAssetReferenceResolved = null)
+        : base(XAssetType.Menu, session, coordinator, materialResolver, textResourceResolver, isAssetReferenceResolved)
     {
-        _session = session ?? throw new ArgumentNullException(nameof(session));
-        _coordinator = coordinator ??
-            throw new ArgumentNullException(nameof(coordinator));
-        ArgumentNullException.ThrowIfNull(materialResolver);
-        ArgumentNullException.ThrowIfNull(textResourceResolver);
-        if (session.Entry.AssetType != XAssetType.Menu)
-        {
-            throw new InvalidDataException(
-                "The Menu view model can host only Menu editor sessions.");
-        }
-        if (coordinator.DocumentId != session.Workspace.Document.DocumentId)
-        {
-            throw new InvalidOperationException(
-                "The Menu coordinator belongs to another editing document.");
-        }
-
-        _rowIdentity = session.RowIdentity;
-        MenuEditorSnapshot? snapshot = InitializeSnapshot();
-        Designer = new MenuDesignerViewModel(
-            snapshot,
-            Mode == WorkspaceAssetAccess.Editable ? ApplyEdit : null,
-            Mode == WorkspaceAssetAccess.Editable
-                ? Dialogs.SelectAsset
-                : null,
-            materialResolver,
-            textResourceResolver,
-            () => IsEditable,
-            isAssetReferenceResolved,
-            Dialogs.EditItemBehavior,
-            Dialogs.EditMenuBehavior,
-            _coordinator);
-        Designer.PropertyChanged += Designer_PropertyChanged;
-        Designer.PropertiesRevealRequested += Designer_PropertiesRevealRequested;
-        _coordinator.Changed += Coordinator_Changed;
-
-        RevertCommand = new ViewModelCommand(RevertDraft, CanRevert);
+        AttachDesigner(InitializeSnapshot(), Session.CanEdit ? ApplyEdit : null);
     }
 
-    public WorkspaceAssetAccess Mode => _session.Mode;
+    private bool IsEditable =>
+        Session.CanEdit && Resolution?.CanEdit == true;
 
-    public bool IsEditable =>
-        Mode == WorkspaceAssetAccess.Editable && _resolution?.CanEdit == true;
+    public override string RevertDescription => "Revert this top-level Menu row";
 
-    public string Name =>
+    public override string Name =>
         Designer.Snapshot?.Name
-        ?? _session.Entry.OriginalName
+        ?? Session.Entry.OriginalName
         ?? string.Empty;
 
-    public int ItemCount => Designer.ItemCount;
-
-    public string StatusMessage
-    {
-        get => _statusMessage;
-        private set => SetProperty(ref _statusMessage, value);
-    }
-
-    public MenuDesignerViewModel Designer { get; }
-
-    public ViewModelCommand RevertCommand { get; }
-
-    public IReadOnlyList<AssetValidationIssue> Diagnostics
-    {
-        get => _diagnostics;
-        private set
-        {
-            _diagnostics = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(HasDiagnostics));
-        }
-    }
-
-    public bool HasDiagnostics => Diagnostics.Count != 0;
-
-    public string PropertySectionName => "Menu";
-
-    public IReadOnlyList<AssetEditorProperty> EditorProperties =>
+    public override IReadOnlyList<AssetEditorProperty> EditorProperties =>
     [
-        new("Items", ItemCount.ToString("N0")),
-        new("Access", AuthorityText(_resolution, IsEditable)),
+        new("Items", Designer.ItemCount.ToString("N0")),
+        new("Access", MenuPresentationText.AuthorityText(Resolution, IsEditable)),
         new("Selection", Designer.SelectedNode?.KindText ?? "None")
     ];
 
-    public InspectorSelectionViewModel? InspectorSelection =>
-        Designer.InspectorSelection;
-
-    public bool HasUnappliedChanges => Designer.HasStagedInput;
-
-    internal MenuEditorDialogRequests Dialogs { get; } = new();
-
-    public event EventHandler? PropertiesRevealRequested;
-
-    public void RevertDraft()
+    protected override void RevertDraft()
     {
-        if (!CanRevert() || _rowIdentity is not { } rowIdentity)
+        if (RowIdentity is not { } rowIdentity)
             return;
 
-        MenuAuthorityResolutionSnapshot expectedResolution = _resolution
+        MenuAuthorityResolutionSnapshot expectedResolution = Resolution
             ?? throw new InvalidOperationException(
                 "This Menu has no authority resolution to revert.");
         MenuAuthorityEditResult result = RunCoordinator(() =>
-            _coordinator.RevertTopLevelMenu(
+            Coordinator.RevertTopLevelMenu(
                 rowIdentity,
                 expectedResolution));
-        if (_disposed)
+        if (IsDisposed)
             return;
-        _resolution = result.Resolution;
+        Resolution = result.Resolution;
         Designer.ReplaceDocument(result.Resolution.Menu);
         RefreshValidation();
         StatusMessage = result.Changed
             ? "Menu changes reverted."
             : "No changes to revert.";
-        NotifyEditorStateChanged();
-    }
-
-    public void ChangeSelectedItemType(ItemDefType type) =>
-        Designer.ChangeSelectedItemType(type);
-
-    public void Dispose()
-    {
-        if (_disposed)
-            return;
-
-        _disposed = true;
-        _coordinator.Changed -= Coordinator_Changed;
-        Designer.PropertyChanged -= Designer_PropertyChanged;
-        Designer.PropertiesRevealRequested -= Designer_PropertiesRevealRequested;
-        Designer.Dispose();
     }
 
     private MenuEditorSnapshot? InitializeSnapshot()
     {
-        if (_rowIdentity is { } rowIdentity)
+        if (RowIdentity is { } rowIdentity)
         {
-            if (Mode == WorkspaceAssetAccess.Editable)
-                _ = _session.OpenDraft<MenuDraft>();
-            _resolution = _coordinator.ResolveTopLevelMenu(rowIdentity);
+            Resolution = Coordinator.ResolveTopLevelMenu(rowIdentity);
             RefreshValidation();
-            StatusMessage = ResolutionStatus(_resolution, IsEditable);
-            return _resolution.Menu;
+            StatusMessage = ResolutionStatus(Resolution, IsEditable);
+            return Resolution.Menu;
         }
 
-        if (Mode == WorkspaceAssetAccess.ReadOnly)
+        if (Session.Mode == WorkspaceAssetAccess.ReadOnly)
         {
             try
             {
                 MenuEditorSnapshot snapshot = MenuReadOnlySnapshot
-                    .CaptureResolvedProvider(_session)
+                    .CaptureResolvedProvider(Session)
                     .Menu;
                 StatusMessage = "This menu is read-only.";
                 return snapshot;
@@ -196,7 +87,7 @@ public sealed class MenuEditorViewModel
             catch (InvalidDataException exception)
             {
                 StatusMessage = exception.Message;
-                Diagnostics = ProviderDiagnostic(exception);
+                Diagnostics = MenuPresentationText.ProviderDiagnostic(exception);
                 return null;
             }
         }
@@ -207,39 +98,33 @@ public sealed class MenuEditorViewModel
 
     private MenuEditorSnapshot ApplyEdit(MenuEdit edit)
     {
-        if (_rowIdentity is not { } rowIdentity || !IsEditable)
+        if (RowIdentity is not { } rowIdentity || !IsEditable)
             throw new InvalidOperationException("This menu is read-only.");
 
-        MenuAuthorityResolutionSnapshot expectedResolution = _resolution
+        MenuAuthorityResolutionSnapshot expectedResolution = Resolution
             ?? throw new InvalidOperationException(
                 "This Menu has no editable authority resolution.");
         MenuAuthorityEditResult result = RunCoordinator(() =>
-            _coordinator.ApplyTopLevelMenuEdit(
+            Coordinator.ApplyTopLevelMenuEdit(
                 rowIdentity,
                 expectedResolution,
                 edit));
-        _resolution = result.Resolution;
+        Resolution = result.Resolution;
         RefreshValidation();
         StatusMessage = result.Changed
             ? "Menu change applied."
             : "This value is already set.";
-        NotifyEditorStateChanged();
         return result.Resolution.Menu
             ?? throw new InvalidDataException(
                 "The edited Menu authority returned no snapshot.");
     }
 
-    private void Designer_PropertiesRevealRequested(
-        object? sender,
-        EventArgs e) =>
-        PropertiesRevealRequested?.Invoke(this, EventArgs.Empty);
-
-    private bool CanRevert() =>
-        Mode == WorkspaceAssetAccess.Editable &&
-        _session.HasUnsavedChanges &&
-        !Designer.HasStagedInput &&
-        _rowIdentity is { } rowIdentity &&
-        _resolution is { } resolution &&
+    protected override bool CanRevert() =>
+        Session.CanEdit &&
+        !HasUnappliedChanges &&
+        Session.HasUnsavedChanges &&
+        RowIdentity is { } rowIdentity &&
+        Resolution is { } resolution &&
         resolution.Occurrences.Count(occurrence =>
             occurrence.MaterializesDefinition) == 1 &&
         resolution.Owner is
@@ -248,123 +133,26 @@ public sealed class MenuEditorViewModel
         } owner &&
         owner.RowIdentity == rowIdentity;
 
-    private void Coordinator_Changed(
-        object? sender,
-        MenuEditingCoordinatorChangedEventArgs args)
+    protected override void RefreshFromCoordinator(TargetZoneRowIdentity rowIdentity)
     {
-        if (!Dispatcher.UIThread.CheckAccess())
-        {
-            Dispatcher.UIThread.Post(() => Coordinator_Changed(sender, args));
-            return;
-        }
-        // Authority resolutions carry the document-wide editing revision, so
-        // even an edit to another logical Menu invalidates this snapshot.
-        if (
-            _disposed ||
-            _rowIdentity is null ||
-            _coordinatorMutationDepth != 0)
-            return;
-        if (Designer.HasStagedInput)
-        {
-            _pendingCoordinatorRefresh = true;
-            StatusMessage =
-                "This document changed in another editor. Reset the value in Properties before applying it again.";
-            return;
-        }
-
-        RefreshFromCoordinator();
+        Resolution = Coordinator.ResolveTopLevelMenu(rowIdentity);
+        Designer.ReplaceDocument(Resolution.Menu);
+        RefreshValidation();
+        StatusMessage = ResolutionStatus(Resolution, IsEditable);
     }
 
-    private void RefreshFromCoordinator()
-    {
-        if (_rowIdentity is not { } rowIdentity)
-            return;
-        try
-        {
-            _resolution = _coordinator.ResolveTopLevelMenu(rowIdentity);
-            Designer.ReplaceDocument(_resolution.Menu);
-            RefreshValidation();
-            StatusMessage = ResolutionStatus(_resolution, IsEditable);
-            _pendingCoordinatorRefresh = false;
-            NotifyEditorStateChanged();
-        }
-        catch (Exception exception) when (exception is
-                   KeyNotFoundException or
-                   InvalidOperationException or
-                   InvalidDataException)
-        {
-            Designer.ReplaceDocument(null);
-            StatusMessage = exception.Message;
-        }
-    }
+    protected override void ClearDocument() => Designer.ReplaceDocument(null);
 
-    private void Designer_PropertyChanged(
-        object? sender,
-        PropertyChangedEventArgs args)
+    protected override void Designer_PropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(MenuDesignerViewModel.InspectorSelection))
-            OnPropertyChanged(nameof(InspectorSelection));
-        if (args.PropertyName == nameof(MenuDesignerViewModel.HasStagedInput))
-        {
-            OnPropertyChanged(nameof(HasUnappliedChanges));
-            NotifyCommandsChanged();
-            if (!Designer.HasStagedInput && _pendingCoordinatorRefresh)
-                RefreshFromCoordinator();
-        }
-        if (args.PropertyName is nameof(MenuDesignerViewModel.SelectedNode) or
-            nameof(MenuDesignerViewModel.Snapshot))
-        {
-            NotifyCommandsChanged();
-            if (args.PropertyName == nameof(MenuDesignerViewModel.Snapshot))
-            {
-                OnPropertyChanged(nameof(Name));
-                OnPropertyChanged(nameof(ItemCount));
-            }
+        base.Designer_PropertyChanged(sender, args);
+        if (args.PropertyName == nameof(MenuDesignerViewModel.SelectedNode))
             OnPropertyChanged(nameof(EditorProperties));
-        }
-    }
-
-    private void RefreshValidation()
-    {
-        var issues = new List<AssetValidationIssue>();
-        if (_resolution is { } resolution)
+        if (args.PropertyName == nameof(MenuDesignerViewModel.Snapshot))
         {
-            issues.AddRange(resolution.OwnerValidationIssues);
-            issues.AddRange(resolution.Issues.Select(issue =>
-                new AssetValidationIssue(
-                    "menu.authority",
-                    issue.Message,
-                    AssetValidationSeverity.Error)));
+            OnPropertyChanged(nameof(Name));
+            NotifyCommandsChanged();
         }
-        Diagnostics = DistinctIssues(issues);
-    }
-
-    private T RunCoordinator<T>(Func<T> action)
-    {
-        _coordinatorMutationDepth++;
-        try
-        {
-            return action();
-        }
-        finally
-        {
-            _coordinatorMutationDepth--;
-        }
-    }
-
-    private void NotifyEditorStateChanged()
-    {
-        OnPropertyChanged(nameof(IsEditable));
-        OnPropertyChanged(nameof(Name));
-        OnPropertyChanged(nameof(ItemCount));
-        OnPropertyChanged(nameof(EditorProperties));
-        OnPropertyChanged(nameof(InspectorSelection));
-        NotifyCommandsChanged();
-    }
-
-    private void NotifyCommandsChanged()
-    {
-        RevertCommand.RaiseCanExecuteChanged();
     }
 
     private static string ResolutionStatus(
@@ -385,30 +173,4 @@ public sealed class MenuEditorViewModel
             "Resolve the conflicting definitions for this menu before editing or saving.",
         _ => "No complete Menu definition is available."
     };
-
-    private static string AuthorityText(
-        MenuAuthorityResolutionSnapshot? resolution,
-        bool canEditHere) => (resolution?.Kind, canEditHere) switch
-    {
-        (MenuAuthorityResolutionKind.Editable, true) => "Editable",
-        (MenuAuthorityResolutionKind.Editable, false) => "Read-only here",
-        (MenuAuthorityResolutionKind.ReadOnlyProvider, _) => "Read-only dependency",
-        (MenuAuthorityResolutionKind.Conflict, _) => "Conflict",
-        (MenuAuthorityResolutionKind.Unavailable, _) => "Unavailable",
-        _ => "—"
-    };
-
-    private static IReadOnlyList<AssetValidationIssue> ProviderDiagnostic(
-        InvalidDataException exception) =>
-    [
-        new("provider", exception.Message, AssetValidationSeverity.Error)
-    ];
-
-    private static IReadOnlyList<AssetValidationIssue> DistinctIssues(
-        IEnumerable<AssetValidationIssue> issues) =>
-        Array.AsReadOnly(issues
-            .GroupBy(
-                issue => (issue.FieldPath, issue.Message, issue.Severity))
-            .Select(group => group.First())
-            .ToArray());
 }

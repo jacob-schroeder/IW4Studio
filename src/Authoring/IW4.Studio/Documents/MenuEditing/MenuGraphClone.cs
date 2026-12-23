@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using IW4.Formats.SourceFormat.Menu;
 using IW4.Game.Assets.Menu;
-using IW4.Game.Math;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
 using IW4.Studio.Documents.MenuEditing.Behavior.Expressions;
@@ -71,6 +70,8 @@ internal sealed class MenuGraphClone
     {
         ProvenanceToken provenance = CloneProvenanceOf(value);
         if (_menuDefinitions.TryGetValue(provenance, out MenuDefAsset? existing)) return existing;
+        // Inline rectangles, transitions and columns are immutable. Only
+        // their arrays need detaching. Pointer targets retain graph identity.
         var clone = new MenuDefAsset
         {
             Window = CloneWindow(value.Window, authoredIdentityName), FontPointer = Ptr(value.FontPointer), Font = value.Font,
@@ -80,10 +81,10 @@ internal sealed class MenuGraphClone
             OnOpen = Ptr(value.OnOpen), OnCloseRequest = Ptr(value.OnCloseRequest), OnClose = Ptr(value.OnClose), OnEsc = Ptr(value.OnEsc),
             ExecKeys = Ptr(value.ExecKeys), VisibleExpression = Ptr(value.VisibleExpression), AllowedBinding = Ptr(value.AllowedBinding),
             AllowedBindingString = value.AllowedBindingString, SoundName = Ptr(value.SoundName), SoundNameString = value.SoundNameString,
-            ImageTrack = value.ImageTrack, FocusColor = Vec(value.FocusColor), RectXExpression = Ptr(value.RectXExpression),
+            ImageTrack = value.ImageTrack, FocusColor = value.FocusColor, RectXExpression = Ptr(value.RectXExpression),
             RectYExpression = Ptr(value.RectYExpression), RectWExpression = Ptr(value.RectWExpression), RectHExpression = Ptr(value.RectHExpression),
-            ItemsPointer = Ptr(value.ItemsPointer), ScaleTransitions = Transitions(value.ScaleTransitions), AlphaTransitions = Transitions(value.AlphaTransitions),
-            XTransitions = Transitions(value.XTransitions), YTransitions = Transitions(value.YTransitions), ExpressionData = Ptr(value.ExpressionData)
+            ItemsPointer = Ptr(value.ItemsPointer), ScaleTransitions = value.ScaleTransitions.ToArray(), AlphaTransitions = value.AlphaTransitions.ToArray(),
+            XTransitions = value.XTransitions.ToArray(), YTransitions = value.YTransitions.ToArray(), ExpressionData = Ptr(value.ExpressionData)
         };
         PropagateProvenance(clone, provenance);
         _menuDefinitions.Add(provenance, clone);
@@ -111,7 +112,7 @@ internal sealed class MenuGraphClone
         if (_items.TryGetValue(provenance, out ItemDefAsset? existing)) return existing;
         var clone = new ItemDefAsset
         {
-            Window = CloneWindow(value.Window), TextRect = value.TextRect.Select(Rect).ToArray(), Type = value.Type, DataType = value.DataType,
+            Window = CloneWindow(value.Window), TextRect = value.TextRect.ToArray(), Type = value.Type, DataType = value.DataType,
             Align = value.Align, FontEnum = value.FontEnum, TextAlignMode = value.TextAlignMode, TextAlignX = value.TextAlignX,
             TextAlignY = value.TextAlignY, TextScale = value.TextScale, TextStyle = value.TextStyle, GameMsgWindowIndex = value.GameMsgWindowIndex,
             GameMsgWindowMode = value.GameMsgWindowMode, Text = Ptr(value.Text), TextString = value.TextString, ItemFlags = value.ItemFlags,
@@ -126,7 +127,7 @@ internal sealed class MenuGraphClone
             CursorPos = value.CursorPos.ToArray(), TypeData = CloneItemData(value.TypeData), ImageTrack = imageTrack ?? value.ImageTrack,
             FloatExpressionCount = value.FloatExpressionCount, FloatExpressions = Ptr(value.FloatExpressions), VisibleExpression = Ptr(value.VisibleExpression),
             DisabledExpression = Ptr(value.DisabledExpression), TextExpression = Ptr(value.TextExpression), MaterialExpression = Ptr(value.MaterialExpression),
-            GlowColor = Vec(value.GlowColor), DecayActive = value.DecayActive, DecayActivePad0 = value.DecayActivePad0,
+            GlowColor = value.GlowColor, DecayActive = value.DecayActive, DecayActivePad0 = value.DecayActivePad0,
             DecayActivePad1 = value.DecayActivePad1, DecayActivePad2 = value.DecayActivePad2,
             // Birth time and last sound are runtime caches. Letter and decay
             // timings are serialized text-FX configuration.
@@ -275,7 +276,7 @@ internal sealed class MenuGraphClone
         ProvenanceToken key = CloneProvenanceOf(source);
         if (!_supportingData.TryGetValue(key, out var bound))
         {
-            if (destination is not null && MenuExchange.CanShareExpressionDefinitions(source, destination))
+            if (destination is not null && MenuExpressionComparison.CanShareDefinitions(source, destination))
             {
                 bound = destination;
                 var functions = destination.UiFunctions.LoadedFunctions.ToDictionary(row => row.Index);
@@ -374,10 +375,10 @@ internal sealed class MenuGraphClone
         NamePointer = authoredIdentityName is null
             ? Ptr(value.NamePointer)
             : new XPointer<string>(-1),
-        Name = authoredIdentityName ?? value.Name, Rect = Rect(value.Rect), RectClient = Rect(value.RectClient), GroupPointer = Ptr(value.GroupPointer), Group = value.Group,
+        Name = authoredIdentityName ?? value.Name, Rect = value.Rect, RectClient = value.RectClient, GroupPointer = Ptr(value.GroupPointer), Group = value.Group,
         Style = value.Style, Border = value.Border, OwnerDraw = value.OwnerDraw, OwnerDrawFlags = value.OwnerDrawFlags, BorderSize = value.BorderSize,
-        StaticFlags = value.StaticFlags, DynamicFlags = value.DynamicFlags.ToArray(), NextTime = 0, ForeColor = Vec(value.ForeColor),
-        BackColor = Vec(value.BackColor), BorderColor = Vec(value.BorderColor), OutlineColor = Vec(value.OutlineColor), DisableColor = Vec(value.DisableColor),
+        StaticFlags = value.StaticFlags, DynamicFlags = value.DynamicFlags.ToArray(), NextTime = 0, ForeColor = value.ForeColor,
+        BackColor = value.BackColor, BorderColor = value.BorderColor, OutlineColor = value.OutlineColor, DisableColor = value.DisableColor,
         Background = Ptr(value.Background), BackgroundMaterialName = value.BackgroundMaterialName ?? value.BackgroundMaterial?.Info.Name
     };
 
@@ -413,9 +414,9 @@ internal sealed class MenuGraphClone
         {
             StartPos = Enumerable.Repeat(0, value.StartPos.Count).ToArray(), EndPos = Enumerable.Repeat(0, value.EndPos.Count).ToArray(), DrawPadding = value.DrawPadding,
             ElementWidth = value.ElementWidth, ElementHeight = value.ElementHeight, ElementStyle = value.ElementStyle, NumColumns = value.NumColumns,
-            ColumnInfo = value.ColumnInfo.Select(column => new ColumnInfo { Pos = column.Pos, Width = column.Width, MaxChars = column.MaxChars, Alignment = column.Alignment }).ToArray(),
+            ColumnInfo = value.ColumnInfo.ToArray(),
             DoubleClick = Ptr(value.DoubleClick), NotSelectable = value.NotSelectable, NoScrollbars = value.NoScrollbars, UsePaging = value.UsePaging,
-            SelectBorder = Vec(value.SelectBorder), SelectIcon = Ptr(value.SelectIcon), SelectIconMaterialName = value.SelectIconMaterialName ?? value.SelectIconMaterial?.Info.Name,
+            SelectBorder = value.SelectBorder, SelectIcon = Ptr(value.SelectIcon), SelectIconMaterialName = value.SelectIconMaterialName ?? value.SelectIconMaterial?.Info.Name,
         };
         PropagateProvenance(clone, provenance);
         _listBoxes.Add(provenance, clone);
@@ -497,8 +498,5 @@ internal sealed class MenuGraphClone
 
     private ItemFloatExpression CloneFloatExpression(ItemFloatExpression value) => new() { Target = value.Target, Expression = Ptr(value.Expression), Statement = CloneStatement(value.Statement) };
 
-    private static RectangleDef Rect(RectangleDef value) => new() { X = value.X, Y = value.Y, W = value.W, H = value.H, HorzAlign = value.HorzAlign, VertAlign = value.VertAlign, Pad12 = value.Pad12 };
-    private static Vec4 Vec(Vec4 value) => value;
-    private static IReadOnlyList<MenuTransition> Transitions(IReadOnlyList<MenuTransition> values) => values.Select(value => new MenuTransition { TransitionType = value.TransitionType, TargetField = value.TargetField, StartTime = value.StartTime, StartValue = value.StartValue, EndValue = value.EndValue, Time = value.Time, EndTriggerType = value.EndTriggerType }).ToArray();
     private static XPointer<T> Ptr<T>(XPointer<T> value) => new(value.Raw, value.ResolutionMode);
 }

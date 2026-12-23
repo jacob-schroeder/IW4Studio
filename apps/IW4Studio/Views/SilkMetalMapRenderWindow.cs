@@ -1,10 +1,8 @@
 using System.Runtime.Versioning;
-using Avalonia.Threading;
 using IW4.Render;
 using IW4.Render.Metal;
 using IW4.Render.Metal.Native;
 using IW4.Render.Resources;
-using IW4.Studio.Desktop.Rendering;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 
@@ -16,148 +14,42 @@ namespace IW4.Studio.Desktop.Views;
 /// Cocoa window, event pump, and input devices.
 /// </summary>
 [SupportedOSPlatform("macos")]
-internal sealed class SilkMetalMapRenderWindow : INativeMapRenderWindow
+internal sealed class SilkMetalMapRenderWindow : NativeMapRenderWindow
 {
-    private readonly MapRenderScene _scene;
-    private readonly RenderSceneSnapshot _sceneSnapshot;
-    private readonly NativeMapRenderInteraction _interaction;
-    private readonly DispatcherTimer _timer = new(DispatcherPriority.Render)
-    {
-        Interval = TimeSpan.Zero
-    };
-    private IWindow? _window;
     private MetalLayerHost? _layerHost;
     private MetalMapRenderer? _renderer;
-    private int _startupRenderedFrameCount;
-    private int _startupSettledFrameCount;
-    private bool _startupWorkingSetReclaimed;
-    private bool _disposed;
-    private bool _closeRequested;
 
     internal SilkMetalMapRenderWindow(
         MapRenderScene scene,
         RenderSceneSnapshot sceneSnapshot,
-        string? mapEntityString = null,
-        Func<string, Task>? copyTextAsync = null)
+        string? mapEntityString,
+        Func<string, Task>? copyTextAsync)
+        : base(scene, sceneSnapshot, mapEntityString, copyTextAsync)
     {
-        _scene = scene ?? throw new ArgumentNullException(nameof(scene));
-        _sceneSnapshot = sceneSnapshot ??
-            throw new ArgumentNullException(nameof(sceneSnapshot));
-        _interaction = new NativeMapRenderInteraction(
-            scene,
-            NativeMapRenderCamera.CreateInitial(
-                scene.CameraBounds,
-                mapEntityString),
-            copyTextAsync);
-        _timer.Tick += Timer_Tick;
     }
 
-    public event EventHandler<Exception>? Failed;
-
-    public event EventHandler? Stopped;
-
-    public void Show()
+    protected override IWindow CreateWindow()
     {
-        ThrowIfDisposed();
-        if (_window is not null)
-            return;
-
         WindowOptions options = WindowOptions.Default;
-        options.Title = $"Live Preview - {_scene.Name} - IW4 Studio";
+        options.Title = $"Live Preview - {Scene.Name} - IW4 Studio";
         options.Size = new Vector2D<int>(1280, 720);
         options.API = GraphicsAPI.None;
         options.VSync = false;
         options.ShouldSwapAutomatically = false;
 
-        IWindow window = Window.Create(options);
-        window.Load += Window_Load;
-        window.Resize += Window_Resize;
-        window.FramebufferResize += Window_FramebufferResize;
-        window.Update += Window_Update;
-        window.Render += Window_Render;
-        window.Closing += Window_Closing;
-        _window = window;
-        try
-        {
-            window.Initialize();
-            _timer.Start();
-        }
-        catch
-        {
-            Dispose();
-            throw;
-        }
+        return Window.Create(options);
     }
 
-    private void Timer_Tick(object? sender, EventArgs e)
+    protected override void PresentFrame(IWindow window)
     {
-        IWindow? window = _window;
-        if (window is null || _disposed)
-            return;
-
-        try
-        {
-            window.DoEvents();
-            if (ShouldStop(window))
-            {
-                Dispose();
-                return;
-            }
-
-            window.DoUpdate();
-            if (ShouldStop(window))
-            {
-                Dispose();
-                return;
-            }
-
-            window.DoRender();
-            _renderer?.RecordPresentedFrame();
-            ReclaimSettledStartupWorkingSet();
-        }
-        catch (Exception exception)
-        {
-            Failed?.Invoke(this, exception);
-            Dispose();
-        }
+        window.DoRender();
+        _renderer?.RecordPresentedFrame();
+        if (Startup.IsPending && _renderer is { } renderer)
+            ReclaimAfterFrame(renderer.IsStartupWorkingSetSettled(Interaction.Camera));
     }
 
-    private bool ShouldStop(IWindow window) =>
-        _closeRequested || window.IsClosing;
-
-    private void ReclaimSettledStartupWorkingSet()
+    protected override void Load(IWindow window)
     {
-        if (_startupWorkingSetReclaimed || _renderer is not { } renderer)
-            return;
-
-        _startupRenderedFrameCount = checked(
-            _startupRenderedFrameCount + 1);
-        if (renderer.IsStartupWorkingSetSettled(_interaction.Camera))
-        {
-            _startupSettledFrameCount = checked(
-                _startupSettledFrameCount + 1);
-        }
-        else
-        {
-            _startupSettledFrameCount = 0;
-        }
-
-        const int requiredSettledFrameCount = 2;
-        const int maximumStartupFrameCount = 120;
-        if (_startupSettledFrameCount < requiredSettledFrameCount &&
-            _startupRenderedFrameCount < maximumStartupFrameCount)
-        {
-            return;
-        }
-
-        RenderBuildMemoryReclaimer.TryReclaimSettledBuildWorkspace();
-        _startupWorkingSetReclaimed = true;
-    }
-
-    private void Window_Load()
-    {
-        IWindow window = _window ?? throw new InvalidOperationException(
-            "The Silk Metal map window was not created.");
         nint cocoaWindow = window.Native?.Cocoa ?? 0;
         if (cocoaWindow == 0)
         {
@@ -180,76 +72,31 @@ internal sealed class SilkMetalMapRenderWindow : INativeMapRenderWindow
         // scene resources are created. Retina hosts otherwise build a full
         // physical-size scene target only to replace it immediately after
         // Load.
-        ResizeRendererSurfaces();
+        ResizeRendererSurfaces(window);
         Vector2D<int> initialSize = window.Size;
         _renderer.Load(
-            _scene,
-            _sceneSnapshot,
-            _interaction.Camera,
+            Scene,
+            SceneSnapshot,
+            Interaction.Camera,
             Math.Max(1, initialSize.X) /
             (float)Math.Max(1, initialSize.Y));
-        _interaction.Initialize(window);
+        Interaction.Initialize(window);
     }
 
-    private void Window_Resize(Vector2D<int> size) =>
-        ResizeRendererSurfaces();
-
-    private void Window_FramebufferResize(Vector2D<int> size) =>
-        ResizeRendererSurfaces();
-
-    private void ResizeRendererSurfaces()
+    protected override void Resize(MapRenderSurfaceExtents extents)
     {
-        if (_window is not { } window || _layerHost is not { } layerHost)
+        if (_layerHost is not { } layerHost)
             return;
 
-        Vector2D<int> logicalSize = window.Size;
-        Vector2D<int> framebufferSize = window.FramebufferSize;
-        int framebufferWidth = Math.Max(1, framebufferSize.X);
-        int framebufferHeight = Math.Max(1, framebufferSize.Y);
-        layerHost.Resize(framebufferWidth, framebufferHeight);
-        _renderer?.Resize(new MapRenderSurfaceExtents(
-            new MapRenderPixelExtent(
-                Math.Max(1, logicalSize.X),
-                Math.Max(1, logicalSize.Y)),
-            new MapRenderPixelExtent(
-                framebufferWidth,
-                framebufferHeight)));
+        layerHost.Resize(extents.HostFramebuffer.Width, extents.HostFramebuffer.Height);
+        _renderer?.Resize(extents);
     }
 
-    private void Window_Update(double elapsedSeconds)
+    protected override void Render(IWindow window) =>
+        _renderer?.Render(Interaction.Camera);
+
+    protected override void DisposeWindow(IWindow? window)
     {
-        if (_window is { } window &&
-            _interaction.Update(window, elapsedSeconds))
-        {
-            _closeRequested = true;
-        }
-    }
-
-    private void Window_Render(double elapsedSeconds) =>
-        _renderer?.Render(_interaction.Camera);
-
-    private void Window_Closing() => _closeRequested = true;
-
-    public void Dispose()
-    {
-        if (_disposed)
-            return;
-
-        _disposed = true;
-        _timer.Stop();
-        _timer.Tick -= Timer_Tick;
-        IWindow? window = _window;
-        _window = null;
-        if (window is not null)
-        {
-            window.Load -= Window_Load;
-            window.Resize -= Window_Resize;
-            window.FramebufferResize -= Window_FramebufferResize;
-            window.Update -= Window_Update;
-            window.Render -= Window_Render;
-            window.Closing -= Window_Closing;
-        }
-
         try
         {
             try
@@ -266,23 +113,13 @@ internal sealed class SilkMetalMapRenderWindow : INativeMapRenderWindow
                 finally
                 {
                     _layerHost = null;
-                    _interaction.Dispose();
+                    Interaction.Dispose();
                 }
             }
         }
         finally
         {
             window?.Reset();
-            Stopped?.Invoke(this, EventArgs.Empty);
-        }
-    }
-
-    private void ThrowIfDisposed()
-    {
-        if (_disposed)
-        {
-            throw new ObjectDisposedException(
-                nameof(SilkMetalMapRenderWindow));
         }
     }
 }

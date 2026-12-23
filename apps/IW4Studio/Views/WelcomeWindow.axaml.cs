@@ -32,9 +32,7 @@ public sealed partial class WelcomeWindow : Window
         ArgumentNullException.ThrowIfNull(settingsStore);
         _settingsStore = settingsStore;
         InitializeComponent();
-        NativeMenu.SetMenu(this, StudioMenu.CreateWelcomeNativeMenu(this, ExecuteMenuAction));
-        StudioMenu.PopulateWelcomeWindowMenu(WindowMenu, this, ExecuteMenuAction);
-        WindowMenu.IsVisible = !OperatingSystem.IsMacOS();
+        StudioMenu.Install(this, WindowMenu, ExecuteMenuAction);
         Icon = AppIcon.Create();
         DataContext = _viewModel;
         _viewModel.SetRecentFiles(_settingsStore.LoadRecentFastFiles());
@@ -49,7 +47,7 @@ public sealed partial class WelcomeWindow : Window
 
     public event Action<WelcomeWindow, FastFileWorkspace>? WorkspaceOpened;
 
-    public event Action<WelcomeWindow>? AboutRequested;
+    public event Action? AboutRequested;
 
     public event Action<ThemeMode>? ThemeRequested;
 
@@ -141,32 +139,12 @@ public sealed partial class WelcomeWindow : Window
         base.OnKeyDown(e);
     }
 
-    private void ExecuteMenuAction(StudioMenuAction action)
+    private void ExecuteMenuAction(StudioMenu.MenuEntry entry)
     {
         if (_isClosing || !_viewModel.CanInteract)
             return;
 
-        switch (action)
-        {
-            case StudioMenuAction.ShowAbout:
-                AboutRequested?.Invoke(this);
-                break;
-            case StudioMenuAction.ShowMapConverter:
-                _ = new MapConverterWindow().ShowDialog(this);
-                break;
-            case StudioMenuAction.SelectDarkTheme:
-                ThemeRequested?.Invoke(ThemeMode.Dark);
-                break;
-            case StudioMenuAction.SelectLightTheme:
-                ThemeRequested?.Invoke(ThemeMode.Light);
-                break;
-            case StudioMenuAction.SelectDarkYellowTheme:
-                ThemeRequested?.Invoke(ThemeMode.DarkYellow);
-                break;
-            case StudioMenuAction.SelectLightYellowTheme:
-                ThemeRequested?.Invoke(ThemeMode.LightYellow);
-                break;
-        }
+        entry.ExecuteShared(this, AboutRequested, ThemeRequested);
     }
 
     private async Task<string?> SelectFastFileAsync()

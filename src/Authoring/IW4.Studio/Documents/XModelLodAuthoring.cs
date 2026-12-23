@@ -139,17 +139,24 @@ internal static class XModelLodAssemblyValidator
             if (!doc.Triangles.Any(triangle => triangle.ObjectIndex == objectIndex)) Error(issues, $"xmodel.lods[{lodIndex}].objects[{objectIndex}]", "Imported objects must contain at least one triangle.");
         if (doc.Triangles.GroupBy(triangle => (triangle.ObjectIndex, triangle.MaterialIndex)).Count() > byte.MaxValue) Error(issues, $"xmodel.lods[{lodIndex}].objects", "Imported object/material surface count exceeds the XModel byte limit.");
     }
-    private static bool SameBindPose(XModelExportBone left, XModelExportBone right)
+
+    internal static bool SameBindPose(XModelExportBone left, XModelExportBone right)
     {
         const float tolerance = 0.0005f;
         if (Vector3.Distance(left.GlobalOffset, right.GlobalOffset) > tolerance ||
-            !float.IsFinite(left.GlobalRotation.LengthSquared()) ||
-            !float.IsFinite(right.GlobalRotation.LengthSquared()) ||
-            left.GlobalRotation.LengthSquared() <= 0f || right.GlobalRotation.LengthSquared() <= 0f)
+            !IsValidRotation(left.GlobalRotation) || !IsValidRotation(right.GlobalRotation))
             return false;
-        float dot = MathF.Abs(Quaternion.Dot(Quaternion.Normalize(left.GlobalRotation), Quaternion.Normalize(right.GlobalRotation)));
-        return 1f - dot <= tolerance;
+
+        float dot = Quaternion.Dot(Quaternion.Normalize(left.GlobalRotation), Quaternion.Normalize(right.GlobalRotation));
+        return 1f - MathF.Abs(dot) <= tolerance;
+
+        static bool IsValidRotation(Quaternion rotation)
+        {
+            float lengthSquared = rotation.LengthSquared();
+            return float.IsFinite(lengthSquared) && lengthSquared > 0f;
+        }
     }
+
     private static void Error(List<AssetValidationIssue> issues, string path, string message) => issues.Add(new(path, message, AssetValidationSeverity.Error));
 }
 

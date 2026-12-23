@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:editors="using:IW4.Studio.Desktop.Editors"
+             xmlns:sound="using:IW4.Studio.Desktop.Editors.Sound"
              xmlns:fx="using:IW4.Studio.Desktop.Editors.Fx"
              xmlns:xmodelEditor="using:IW4.Studio.Desktop.Editors.XModel"
              xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
@@ -39,36 +40,17 @@
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,10,*">
-    <Border Padding="14,10"
-            CornerRadius="8"
-            Background="{DynamicResource StudioSurfaceBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Classes="editorHeader">
       <Grid ColumnDefinitions="*,Auto"
             ColumnSpacing="16">
         <StackPanel Spacing="3">
-          <TextBlock Text="{Binding Name}"
-                     FontSize="17"
-                     FontWeight="SemiBold"
-                     Foreground="{DynamicResource StudioTextBrush}"
-                     TextTrimming="CharacterEllipsis" />
-          <StackPanel Orientation="Horizontal"
-                      Spacing="8">
-            <TextBlock Text="{Binding ElementCountText}"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextMutedBrush}" />
-            <TextBlock Text="-"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <TextBlock Text="{Binding GroupCountText}"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <TextBlock Text="-"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <TextBlock Text="{Binding LoopingLifeText, StringFormat='looping life {0}'}"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
+          <TextBlock Classes="editorTitle" Text="{Binding Name}" />
+          <StackPanel Classes="editorFacts">
+            <TextBlock Text="{Binding ElementCountText}" />
+            <TextBlock Classes="subtle" Text="-" />
+            <TextBlock Classes="subtle" Text="{Binding GroupCountText}" />
+            <TextBlock Classes="subtle" Text="-" />
+            <TextBlock Classes="subtle" Text="{Binding LoopingLifeText, StringFormat='looping life {0}'}" />
           </StackPanel>
         </StackPanel>
 
@@ -77,12 +59,7 @@
       </Grid>
     </Border>
 
-    <Border Grid.Row="2"
-            CornerRadius="8"
-            ClipToBounds="True"
-            Background="{DynamicResource StudioSurfaceSunkenBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Classes="editorViewport" Grid.Row="2">
       <Grid ColumnDefinitions="220,1,*">
         <Grid Margin="10"
               RowDefinitions="Auto,8,*,Auto">
@@ -340,132 +317,10 @@
                     <DataTemplate x:DataType="viewModels:SoundPreviewViewModel">
                       <ScrollViewer HorizontalScrollBarVisibility="Disabled"
                                     VerticalScrollBarVisibility="Auto">
-                        <Grid Margin="24,18"
-                              RowDefinitions="Auto,14,Auto,14,Auto"
-                              MaxWidth="760"
-                              HorizontalAlignment="Stretch"
-                              VerticalAlignment="Center">
-                        <Grid ColumnDefinitions="Auto,12,*">
-                          <Border Width="42"
-                                  Height="42"
-                                  CornerRadius="9"
-                                  Background="{DynamicResource StudioAccentSurfaceBrush}"
-                                  BorderBrush="{DynamicResource StudioAccentSecondaryBrush}"
-                                  BorderThickness="1">
-                            <materialIcons:MaterialIcon Kind="Waveform"
-                                                        Width="22"
-                                                        Height="22"
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        Foreground="{DynamicResource StudioAccentBrush}" />
-                          </Border>
-                          <StackPanel Grid.Column="2"
-                                      Spacing="3">
-                            <TextBlock Text="MANUAL SOUND ALIAS PREVIEW"
-                                       FontSize="8"
-                                       FontWeight="Bold"
-                                       LetterSpacing="0.7"
-                                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-                            <ComboBox MinHeight="29"
-                                      MaxWidth="540"
-                                      HorizontalAlignment="Left"
-                                      IsVisible="{Binding HasVariantSelector}"
-                                      IsEnabled="{Binding CanSelectVariant}"
-                                      ItemsSource="{Binding Variants}"
-                                      SelectedItem="{Binding SelectedVariant, Mode=TwoWay}">
-                              <ComboBox.ItemTemplate>
-                                <DataTemplate x:DataType="viewModels:SoundPreviewVariantViewModel">
-                                  <TextBlock Text="{Binding DisplayName}"
-                                             TextTrimming="CharacterEllipsis" />
-                                </DataTemplate>
-                              </ComboBox.ItemTemplate>
-                            </ComboBox>
-                            <TextBlock Text="{Binding SelectedVariant.DisplayName}"
-                                       IsVisible="{Binding !HasVariantSelector}"
-                                       FontSize="13"
-                                       FontWeight="SemiBold"
-                                       TextTrimming="CharacterEllipsis" />
-                          </StackPanel>
-                        </Grid>
-
-                        <Grid Grid.Row="2"
-                              ColumnDefinitions="*,1,*,1,*,1,*">
-                          <StackPanel Margin="2,0,12,0" Spacing="2">
-                            <TextBlock Text="CODEC" FontSize="8" FontWeight="Bold"
-                                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-                            <TextBlock Text="{Binding FormatText}" FontSize="10"
-                                       TextTrimming="CharacterEllipsis" />
-                          </StackPanel>
-                          <Border Grid.Column="1" Background="{DynamicResource StudioBorderBrush}" />
-                          <StackPanel Grid.Column="2" Margin="12,0" Spacing="2">
-                            <TextBlock Text="SAMPLE RATE" FontSize="8" FontWeight="Bold"
-                                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-                            <TextBlock Text="{Binding SampleRateText}" FontSize="10" />
-                          </StackPanel>
-                          <Border Grid.Column="3" Background="{DynamicResource StudioBorderBrush}" />
-                          <StackPanel Grid.Column="4" Margin="12,0" Spacing="2">
-                            <TextBlock Text="CHANNELS" FontSize="8" FontWeight="Bold"
-                                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-                            <TextBlock Text="{Binding ChannelsText}" FontSize="10" />
-                          </StackPanel>
-                          <Border Grid.Column="5" Background="{DynamicResource StudioBorderBrush}" />
-                          <StackPanel Grid.Column="6" Margin="12,0,2,0" Spacing="2">
-                            <TextBlock Text="SOURCE" FontSize="8" FontWeight="Bold"
-                                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-                            <TextBlock Text="{Binding SelectedSourceText}" FontSize="10"
-                                       TextTrimming="CharacterEllipsis" />
-                          </StackPanel>
-                        </Grid>
-
-                        <Grid Grid.Row="4"
-                              ColumnDefinitions="Auto,14,*,14,Auto"
-                              VerticalAlignment="Center">
-                          <Button Width="44"
-                                  Height="44"
-                                  MinWidth="44"
-                                  MinHeight="44"
-                                  Padding="0"
-                                  CornerRadius="22"
-                                  Classes="primary"
-                                  IsEnabled="{Binding CanPlay}"
-                                  ToolTip.Tip="{Binding PlayPauseToolTip}"
-                                  Click="SoundPlayPauseButton_Click">
-                            <Grid>
-                              <materialIcons:MaterialIcon Kind="PlayCircleOutline"
-                                                          Width="23"
-                                                          Height="23"
-                                                          IsVisible="{Binding ShowPlayIcon}" />
-                              <materialIcons:MaterialIcon Kind="PauseCircleOutline"
-                                                          Width="23"
-                                                          Height="23"
-                                                          IsVisible="{Binding ShowPauseIcon}" />
-                            </Grid>
-                          </Button>
-                          <StackPanel Grid.Column="2" Spacing="5">
-                            <TextBlock Text="{Binding PlaybackStatus}"
-                                       TextWrapping="Wrap"
-                                       FontSize="9"
-                                       Foreground="{DynamicResource StudioTextMutedBrush}" />
-                            <ProgressBar Minimum="0"
-                                         Maximum="1"
-                                         Value="{Binding Progress}"
-                                         Height="4" />
-                          </StackPanel>
-                          <StackPanel Grid.Column="4"
-                                      Orientation="Horizontal"
-                                      VerticalAlignment="Center"
-                                      Spacing="5">
-                            <TextBlock Text="{Binding PositionText}"
-                                       FontFamily="Consolas"
-                                       FontSize="9" />
-                            <TextBlock Text="/" FontSize="9"
-                                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-                            <TextBlock Text="{Binding DurationText}"
-                                       FontFamily="Consolas"
-                                       FontSize="9"
-                                       Foreground="{DynamicResource StudioTextMutedBrush}" />
-                          </StackPanel>
-                        </Grid>
+                        <Grid Margin="24,18" RowDefinitions="Auto,14,Auto" MaxWidth="760"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                          <sound:SoundPreviewDetails Classes="alias" />
+                          <sound:SoundPreviewTransport Grid.Row="2" Classes="alias" />
                         </Grid>
                       </ScrollViewer>
                     </DataTemplate>

@@ -14,6 +14,21 @@
              d:DesignHeight="820">
   <UserControl.Resources>
     <composition:MaterialIconKindConverter x:Key="ToolIconConverter" />
+    <DataTemplate x:Key="ToolRailButton" x:DataType="docking:DockToolState">
+      <ToggleButton Classes="studioToolRailButton"
+                    Tag="{Binding Id}"
+                    IsChecked="{Binding IsActive, Mode=OneWay}"
+                    Click="ToolButton_Click"
+                    PointerPressed="ToolDrag_PointerPressed"
+                    PointerMoved="ToolDrag_PointerMoved"
+                    PointerReleased="ToolDrag_PointerReleased"
+                    AutomationProperties.Name="{Binding Title}"
+                    ToolTip.Tip="{Binding Title}">
+        <materialIcons:MaterialIcon Kind="{Binding IconToken, Converter={StaticResource ToolIconConverter}}"
+                                    Width="19"
+                                    Height="19" />
+      </ToggleButton>
+    </DataTemplate>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -25,13 +40,13 @@
         ClipToBounds="True">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="48" />
-      <ColumnDefinition Width="{Binding LeftPaneWidth, Mode=TwoWay}"
+      <ColumnDefinition Width="{Binding DockLayout.State.Left.LayoutSize, Mode=TwoWay}"
                         MinWidth="{Binding DockLayout.State.Left.MinimumLayoutSize}"
                         MaxWidth="{Binding DockLayout.State.Left.SizeLimits.Maximum}" />
       <ColumnDefinition Width="Auto" MaxWidth="5" />
       <ColumnDefinition Width="*" MinWidth="420" />
       <ColumnDefinition Width="Auto" MaxWidth="5" />
-      <ColumnDefinition Width="{Binding RightPaneWidth, Mode=TwoWay}"
+      <ColumnDefinition Width="{Binding DockLayout.State.Right.LayoutSize, Mode=TwoWay}"
                         MinWidth="{Binding DockLayout.State.Right.MinimumLayoutSize}"
                         MaxWidth="{Binding DockLayout.State.Right.SizeLimits.Maximum}" />
       <ColumnDefinition Width="48" />
@@ -39,7 +54,7 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="*" MinHeight="300" />
       <RowDefinition Height="Auto" MaxHeight="5" />
-      <RowDefinition Height="{Binding BottomPaneHeight, Mode=TwoWay}"
+      <RowDefinition Height="{Binding DockLayout.State.Bottom.LayoutSize, Mode=TwoWay}"
                      MinHeight="{Binding DockLayout.State.Bottom.MinimumLayoutSize}"
                      MaxHeight="{Binding DockLayout.State.Bottom.SizeLimits.Maximum}" />
     </Grid.RowDefinitions>
@@ -53,48 +68,14 @@
         <ItemsControl x:Name="LeftTopToolItems"
                       Grid.Row="0"
                       Margin="0,5"
-                      ItemsSource="{Binding LeftTools}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="docking:DockToolState">
-              <ToggleButton Classes="studioToolRailButton"
-                            Tag="{Binding Id}"
-                            IsChecked="{Binding IsActive, Mode=OneWay}"
-                            Click="ToolButton_Click"
-                            PointerPressed="ToolDrag_PointerPressed"
-                            PointerMoved="ToolDrag_PointerMoved"
-                            PointerReleased="ToolDrag_PointerReleased"
-                            AutomationProperties.Name="{Binding Title}"
-                            ToolTip.Tip="{Binding Title}">
-                <materialIcons:MaterialIcon Kind="{Binding IconToken, Converter={StaticResource ToolIconConverter}}"
-                                            Width="19"
-                                            Height="19" />
-              </ToggleButton>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+                      ItemsSource="{Binding DockLayout.State.Left.Tools}"
+                      ItemTemplate="{StaticResource ToolRailButton}" />
 
         <ItemsControl x:Name="LeftBottomToolItems"
                       Grid.Row="2"
                       Margin="0,5"
-                      ItemsSource="{Binding BottomTools}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="docking:DockToolState">
-              <ToggleButton Classes="studioToolRailButton studioBottomToolRailButton"
-                            Tag="{Binding Id}"
-                            IsChecked="{Binding IsActive, Mode=OneWay}"
-                            Click="ToolButton_Click"
-                            PointerPressed="ToolDrag_PointerPressed"
-                            PointerMoved="ToolDrag_PointerMoved"
-                            PointerReleased="ToolDrag_PointerReleased"
-                            AutomationProperties.Name="{Binding Title}"
-                            ToolTip.Tip="{Binding Title}">
-                <materialIcons:MaterialIcon Kind="{Binding IconToken, Converter={StaticResource ToolIconConverter}}"
-                                            Width="19"
-                                            Height="19" />
-              </ToggleButton>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+                      ItemsSource="{Binding BottomTools}"
+                      ItemTemplate="{StaticResource ToolRailButton}" />
         <Border x:Name="BottomRailDropCue"
                 Grid.Row="2"
                 Margin="4"
@@ -116,17 +97,17 @@
             Background="{DynamicResource StudioSidebarBrush}"
             BorderBrush="{DynamicResource StudioBorderBrush}"
             BorderThickness="1"
-            IsVisible="{Binding IsLeftOpen}">
+            IsVisible="{Binding DockLayout.State.Left.IsOpen}">
       <Grid RowDefinitions="32,*">
         <Border Padding="12,0"
                 CornerRadius="5,5,0,0"
                 Background="{DynamicResource StudioSurfaceSunkenBrush}"
                 BorderBrush="{DynamicResource StudioBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Tag="{Binding LeftActiveToolId}">
+                Tag="{Binding DockLayout.State.Left.ActiveToolId}">
           <Grid ColumnDefinitions="Auto,8,*,Auto" VerticalAlignment="Center">
             <materialIcons:MaterialIcon Kind="DragVertical"
-                                        Tag="{Binding LeftActiveToolId}"
+                                        Tag="{Binding DockLayout.State.Left.ActiveToolId}"
                                         Width="14"
                                         Height="14"
                                         Foreground="{DynamicResource StudioTextSubtleBrush}"
@@ -134,7 +115,7 @@
                                         PointerMoved="ToolDrag_PointerMoved"
                                         PointerReleased="ToolDrag_PointerReleased" />
             <TextBlock Grid.Column="2"
-                       Text="{Binding LeftTitle}"
+                       Text="{Binding DockLayout.State.Left.ActiveToolTitle}"
                        VerticalAlignment="Center"
                        FontSize="12"
                        FontWeight="SemiBold"
@@ -162,7 +143,7 @@
                   Background="Transparent"
                   Cursor="SizeWestEast"
                   ToolTip.Tip="Drag to resize the left navigator"
-                  IsVisible="{Binding IsLeftOpen}" />
+                  IsVisible="{Binding DockLayout.State.Left.IsOpen}" />
     <materialIcons:MaterialIcon Grid.Column="2"
                                 Grid.Row="0"
                                 Kind="DragVertical"
@@ -171,7 +152,7 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 IsHitTestVisible="False"
-                                IsVisible="{Binding IsLeftOpen}"
+                                IsVisible="{Binding DockLayout.State.Left.IsOpen}"
                                 Opacity="0.62"
                                 Foreground="{DynamicResource StudioTextSubtleBrush}" />
 
@@ -367,7 +348,7 @@
                   Background="Transparent"
                   Cursor="SizeWestEast"
                   ToolTip.Tip="Drag to resize the right inspector"
-                  IsVisible="{Binding IsRightOpen}" />
+                  IsVisible="{Binding DockLayout.State.Right.IsOpen}" />
     <materialIcons:MaterialIcon Grid.Column="4"
                                 Grid.Row="0"
                                 Kind="DragVertical"
@@ -376,7 +357,7 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 IsHitTestVisible="False"
-                                IsVisible="{Binding IsRightOpen}"
+                                IsVisible="{Binding DockLayout.State.Right.IsOpen}"
                                 Opacity="0.62"
                                 Foreground="{DynamicResource StudioTextSubtleBrush}" />
 
@@ -390,17 +371,17 @@
             Background="{DynamicResource StudioSidebarBrush}"
             BorderBrush="{DynamicResource StudioBorderBrush}"
             BorderThickness="1"
-            IsVisible="{Binding IsRightOpen}">
+            IsVisible="{Binding DockLayout.State.Right.IsOpen}">
       <Grid RowDefinitions="32,*">
         <Border Padding="12,0"
                 CornerRadius="5,5,0,0"
                 Background="{DynamicResource StudioSurfaceSunkenBrush}"
                 BorderBrush="{DynamicResource StudioBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Tag="{Binding RightActiveToolId}">
+                Tag="{Binding DockLayout.State.Right.ActiveToolId}">
           <Grid ColumnDefinitions="Auto,8,*,Auto" VerticalAlignment="Center">
             <materialIcons:MaterialIcon Kind="DragVertical"
-                                        Tag="{Binding RightActiveToolId}"
+                                        Tag="{Binding DockLayout.State.Right.ActiveToolId}"
                                         Width="14"
                                         Height="14"
                                         Foreground="{DynamicResource StudioTextSubtleBrush}"
@@ -408,7 +389,7 @@
                                         PointerMoved="ToolDrag_PointerMoved"
                                         PointerReleased="ToolDrag_PointerReleased" />
             <TextBlock Grid.Column="2"
-                       Text="{Binding RightTitle}"
+                       Text="{Binding DockLayout.State.Right.ActiveToolTitle}"
                        VerticalAlignment="Center"
                        FontSize="12"
                        FontWeight="SemiBold"
@@ -435,25 +416,8 @@
             Background="Transparent">
       <ItemsControl x:Name="RightToolItems"
                     Margin="0,5"
-                    ItemsSource="{Binding RightTools}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="docking:DockToolState">
-            <ToggleButton Classes="studioToolRailButton"
-                          Tag="{Binding Id}"
-                          IsChecked="{Binding IsActive, Mode=OneWay}"
-                          Click="ToolButton_Click"
-                          PointerPressed="ToolDrag_PointerPressed"
-                          PointerMoved="ToolDrag_PointerMoved"
-                          PointerReleased="ToolDrag_PointerReleased"
-                          AutomationProperties.Name="{Binding Title}"
-                          ToolTip.Tip="{Binding Title}">
-              <materialIcons:MaterialIcon Kind="{Binding IconToken, Converter={StaticResource ToolIconConverter}}"
-                                          Width="19"
-                                          Height="19" />
-            </ToggleButton>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
+                    ItemsSource="{Binding DockLayout.State.Right.Tools}"
+                    ItemTemplate="{StaticResource ToolRailButton}" />
     </Border>
 
     <GridSplitter x:Name="BottomSplitter"
@@ -465,7 +429,7 @@
                   Background="Transparent"
                   Cursor="SizeNorthSouth"
                   ToolTip.Tip="Drag to resize the bottom tools"
-                  IsVisible="{Binding IsBottomOpen}" />
+                  IsVisible="{Binding DockLayout.State.Bottom.IsOpen}" />
     <materialIcons:MaterialIcon Grid.Column="1"
                                 Grid.ColumnSpan="5"
                                 Grid.Row="1"
@@ -475,7 +439,7 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 IsHitTestVisible="False"
-                                IsVisible="{Binding IsBottomOpen}"
+                                IsVisible="{Binding DockLayout.State.Bottom.IsOpen}"
                                 Opacity="0.62"
                                 Foreground="{DynamicResource StudioTextSubtleBrush}" />
 
@@ -490,17 +454,17 @@
             Background="{DynamicResource StudioSidebarBrush}"
             BorderBrush="{DynamicResource StudioBorderBrush}"
             BorderThickness="1"
-            IsVisible="{Binding IsBottomOpen}">
+            IsVisible="{Binding DockLayout.State.Bottom.IsOpen}">
       <Grid RowDefinitions="32,*">
         <Border Padding="12,0"
                 CornerRadius="5,5,0,0"
                 Background="{DynamicResource StudioSurfaceSunkenBrush}"
                 BorderBrush="{DynamicResource StudioBorderBrush}"
                 BorderThickness="0,0,0,1"
-                Tag="{Binding BottomActiveToolId}">
+                Tag="{Binding DockLayout.State.Bottom.ActiveToolId}">
           <Grid ColumnDefinitions="Auto,8,*,Auto">
             <materialIcons:MaterialIcon Kind="DragHorizontal"
-                                        Tag="{Binding BottomActiveToolId}"
+                                        Tag="{Binding DockLayout.State.Bottom.ActiveToolId}"
                                         Width="14"
                                         Height="14"
                                         VerticalAlignment="Center"
@@ -591,7 +555,7 @@
             Margin="10"
             CornerRadius="10"
             IsHitTestVisible="False"
-            IsVisible="{Binding IsBottomOpen}"
+            IsVisible="{Binding DockLayout.State.Bottom.IsOpen}"
             Opacity="0"
             Background="{DynamicResource StudioAccentSurfaceBrush}"
             BorderBrush="{DynamicResource StudioAccentStrongBrush}"

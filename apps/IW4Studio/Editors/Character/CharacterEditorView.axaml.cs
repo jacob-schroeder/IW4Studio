@@ -492,12 +492,6 @@ public sealed partial class CharacterEditorView : UserControl, IEditorTextNaviga
 
     private void OnRendererStatusChanged(object? sender, EventArgs e)
     {
-        if (!Dispatcher.UIThread.CheckAccess())
-        {
-            Dispatcher.UIThread.Post(() => OnRendererStatusChanged(sender, e));
-            return;
-        }
-
         if (ReferenceEquals(sender, AssemblyPreview))
             UpdatePreviewAppearance(AssemblyPreview, AssemblyPreviewMessage);
         else if (ReferenceEquals(sender, SourcePreview))

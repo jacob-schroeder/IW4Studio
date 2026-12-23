@@ -1,0 +1,112 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:edit="using:AvaloniaEdit"
+        xmlns:editing="using:AvaloniaEdit.Editing">
+  <Style Selector="Border.editorPanel, Border.editorHeader, Border.editorViewport, Border.editorInput">
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Background" Value="{DynamicResource StudioSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.editorHeader">
+    <Setter Property="Padding" Value="14,10" />
+  </Style>
+  <Style Selector="TextBlock.editorTitle">
+    <Setter Property="FontSize" Value="17" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style Selector="StackPanel.editorFacts">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="Spacing" Value="8" />
+  </Style>
+  <Style Selector="StackPanel.editorFacts > TextBlock, TextBlock.editorSubtitle, TextBlock.previewMessage">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
+  </Style>
+  <Style Selector="StackPanel.editorFacts > TextBlock.subtle">
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextSubtleBrush}" />
+  </Style>
+  <Style Selector="TextBlock.editorStatus">
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="MaxWidth" Value="620" />
+    <Setter Property="FontSize" Value="9" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
+  </Style>
+  <Style Selector="Border.editorAccess">
+    <Setter Property="Padding" Value="9,4" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Background" Value="{DynamicResource StudioSurfaceSunkenBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.editorAccess > TextBlock.editorAccessBadge">
+    <Setter Property="LetterSpacing" Value="0.5" />
+  </Style>
+  <Style Selector="StackPanel.editorActions">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Spacing" Value="7" />
+  </Style>
+  <Style Selector="StackPanel.editorActions > Button.ghost">
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Padding" Value="10,4" />
+  </Style>
+  <Style Selector="StackPanel.editorActions > Button.primary">
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Padding" Value="12,5" />
+  </Style>
+
+  <Style Selector="Border.editorInput">
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="Background" Value="{DynamicResource StudioInputBrush}" />
+  </Style>
+  <Style Selector="Border.editorViewport">
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="Background" Value="{DynamicResource StudioSurfaceSunkenBrush}" />
+  </Style>
+  <Style Selector="Border.previewToolbar, Border.previewFooter">
+    <Setter Property="Background" Value="{DynamicResource StudioSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+  </Style>
+  <Style Selector="Border.previewToolbar">
+    <Setter Property="Padding" Value="11,0" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="Border.previewFooter">
+    <Setter Property="Padding" Value="11,8" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+  </Style>
+  <Style Selector="TextBlock.previewMessage">
+    <Setter Property="TextAlignment" Value="Center" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style Selector="TextBlock.editorNote">
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <Style Selector="edit|TextEditor.studioCode">
+    <Setter Property="Padding" Value="14,12" />
+    <Setter Property="ShowLineNumbers" Value="True" />
+    <Setter Property="LineNumbersMargin" Value="8,0,20,0" />
+    <Setter Property="WordWrap" Value="False" />
+    <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
+    <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+    <Setter Property="FontFamily" Value="JetBrains Mono, Menlo, Consolas" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+    <Setter Property="LineNumbersForeground" Value="{DynamicResource StudioTextSubtleBrush}" />
+  </Style>
+  <Style Selector="edit|TextEditor.studioCode editing|TextArea">
+    <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource StudioSelectionBrush}" />
+    <Setter Property="SelectionForeground" Value="{DynamicResource StudioSelectionTextBrush}" />
+    <Setter Property="RightClickMovesCaret" Value="True" />
+  </Style>
+</Styles>

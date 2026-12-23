@@ -53,7 +53,8 @@ public sealed class SilkMapRenderOpenGlProgramCompiler :
                 nameof(key));
         }
 
-        uint handle = CreateProgram(vertexGlsl, pixelGlsl);
+        uint handle = OpenGlProgramLinker.Link(
+            _gl, vertexGlsl, pixelGlsl, "OpenGL", _requestRetrievableBinary);
         try
         {
             return DescribeLinkedProgram(
@@ -107,58 +108,6 @@ public sealed class SilkMapRenderOpenGlProgramCompiler :
             throw new ArgumentOutOfRangeException(nameof(programHandle));
 
         _gl.DeleteProgram(programHandle);
-    }
-
-    private uint CreateProgram(string vertexSource, string fragmentSource)
-    {
-        uint vertexShader = CompileShader(ShaderType.VertexShader, vertexSource);
-        try
-        {
-            uint fragmentShader = CompileShader(ShaderType.FragmentShader, fragmentSource);
-            try
-            {
-                uint program = _gl.CreateProgram();
-                _gl.AttachShader(program, vertexShader);
-                _gl.AttachShader(program, fragmentShader);
-                if (_requestRetrievableBinary)
-                {
-                    _gl.ProgramParameter(
-                        program,
-                        ProgramParameterPName.BinaryRetrievableHint,
-                        1);
-                }
-                _gl.LinkProgram(program);
-                _gl.GetProgram(program, ProgramPropertyARB.LinkStatus, out int status);
-                if (status != 0)
-                    return program;
-
-                string info = _gl.GetProgramInfoLog(program);
-                _gl.DeleteProgram(program);
-                throw new InvalidOperationException($"OpenGL program link failed: {info}");
-            }
-            finally
-            {
-                _gl.DeleteShader(fragmentShader);
-            }
-        }
-        finally
-        {
-            _gl.DeleteShader(vertexShader);
-        }
-    }
-
-    private uint CompileShader(ShaderType type, string source)
-    {
-        uint shader = _gl.CreateShader(type);
-        _gl.ShaderSource(shader, source);
-        _gl.CompileShader(shader);
-        _gl.GetShader(shader, ShaderParameterName.CompileStatus, out int status);
-        if (status != 0)
-            return shader;
-
-        string info = _gl.GetShaderInfoLog(shader);
-        _gl.DeleteShader(shader);
-        throw new InvalidOperationException($"OpenGL {type} compile failed: {info}");
     }
 
     private ProgramUniformLocations QueryActiveUniformLocations(uint handle)

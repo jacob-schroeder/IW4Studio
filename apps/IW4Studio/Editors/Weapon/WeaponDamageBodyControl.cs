@@ -5,6 +5,7 @@ using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Media;
 using IW4.Game.Assets.Weapon;
+using IW4.Studio.Desktop.Editors;
 
 namespace IW4.Studio.Desktop.Editors.Weapon;
 
@@ -173,7 +174,7 @@ public sealed class WeaponDamageBodyControl : Control
         if (bounds.Height < 18)
             return;
 
-        DrawText(
+        EditorDrawing.DrawClippedText(
             context,
             "HIT LOCATION",
             new Rect(bounds.X, bounds.Y + 2, bounds.Width * 0.38, 16),
@@ -185,7 +186,7 @@ public sealed class WeaponDamageBodyControl : Control
             return;
 
         string value = FormatMultiplier(GetMultiplier(SelectedIndex));
-        DrawText(
+        EditorDrawing.DrawClippedText(
             context,
             $"{FormatLocation(SelectedIndex)}  {value}",
             new Rect(
@@ -351,7 +352,7 @@ public sealed class WeaponDamageBodyControl : Control
 
         if (scale >= 0.55)
         {
-            DrawText(
+            EditorDrawing.DrawClippedText(
                 context,
                 "R",
                 new Rect(
@@ -362,7 +363,7 @@ public sealed class WeaponDamageBodyControl : Control
                 Math.Clamp(8 * scale, 7, 10),
                 DetailBrush,
                 FontWeight.SemiBold);
-            DrawText(
+            EditorDrawing.DrawClippedText(
                 context,
                 "L",
                 new Rect(
@@ -451,7 +452,7 @@ public sealed class WeaponDamageBodyControl : Control
             15,
             14);
         DrawAffordanceIcon(context, icon, iconBounds);
-        DrawText(
+        EditorDrawing.DrawClippedText(
             context,
             label,
             new Rect(
@@ -462,7 +463,7 @@ public sealed class WeaponDamageBodyControl : Control
             9,
             TitleBrush,
             FontWeight.SemiBold);
-        DrawText(
+        EditorDrawing.DrawClippedText(
             context,
             FormatMultiplier(GetMultiplier(index)),
             new Rect(
@@ -517,7 +518,7 @@ public sealed class WeaponDamageBodyControl : Control
                     new(bounds.Center.X, bounds.Bottom - 1),
                     new(bounds.X + 3, bounds.Y + 9)
                 ];
-                context.DrawGeometry(null, pen, CreatePolygon(points));
+                context.DrawGeometry(null, pen, EditorDrawing.CreatePolygon(points));
                 break;
         }
     }
@@ -715,20 +716,6 @@ public sealed class WeaponDamageBodyControl : Control
             start.Y + (end.Y - start.Y) * amount);
     }
 
-    private static StreamGeometry CreatePolygon(IReadOnlyList<Point> points)
-    {
-        var geometry = new StreamGeometry();
-        if (points.Count == 0)
-            return geometry;
-
-        using StreamGeometryContext path = geometry.Open();
-        path.BeginFigure(points[0], isFilled: true);
-        for (int index = 1; index < points.Count; index++)
-            path.LineTo(points[index]);
-        path.EndFigure(isClosed: true);
-        return geometry;
-    }
-
     private static Color Blend(Color from, Color to, double amount)
     {
         amount = Math.Clamp(amount, 0, 1);
@@ -766,34 +753,6 @@ public sealed class WeaponDamageBodyControl : Control
                     : character);
         }
         return formatted.ToString();
-    }
-
-    private static void DrawText(
-        DrawingContext context,
-        string text,
-        Rect bounds,
-        double fontSize,
-        IBrush brush,
-        FontWeight fontWeight = default)
-    {
-        var formatted = new FormattedText(
-            text,
-            CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            new Typeface(
-                Typeface.Default.FontFamily,
-                FontStyle.Normal,
-                fontWeight == default ? FontWeight.Normal : fontWeight),
-            fontSize,
-            brush)
-        {
-            MaxTextWidth = Math.Max(1, bounds.Width),
-            MaxTextHeight = Math.Max(1, bounds.Height),
-            MaxLineCount = 1,
-            Trimming = TextTrimming.CharacterEllipsis
-        };
-        using (context.PushClip(bounds))
-            context.DrawText(formatted, bounds.Position);
     }
 
     private enum AffordanceIcon

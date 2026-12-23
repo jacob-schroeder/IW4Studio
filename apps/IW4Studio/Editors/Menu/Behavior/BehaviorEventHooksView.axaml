@@ -8,16 +8,13 @@
              mc:Ignorable="d"
              d:DesignWidth="680"
              d:DesignHeight="500">
+  <UserControl.Styles>
+    <StyleInclude Source="BehaviorSectionHeaderStyles.axaml" />
+  </UserControl.Styles>
   <Grid RowDefinitions="Auto,12,*">
     <StackPanel Spacing="3">
-      <TextBlock Text="EVENT HOOKS"
-                 FontSize="10"
-                 FontWeight="Bold"
-                 LetterSpacing="0.8"
-                 Foreground="{DynamicResource StudioTextSubtleBrush}" />
-      <TextBlock Text="{Binding Summary}"
-                 FontSize="10"
-                 Foreground="{DynamicResource StudioTextMutedBrush}" />
+      <TextBlock Classes="behaviorSectionTitle" Text="EVENT HOOKS" />
+      <TextBlock Classes="behaviorSectionSummary" Text="{Binding Summary}" />
     </StackPanel>
 
     <ScrollViewer Grid.Row="2"

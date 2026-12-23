@@ -5,6 +5,7 @@
              xmlns:documents="clr-namespace:IW4.Studio.Documents;assembly=IW4.Studio"
              xmlns:xmodel="using:IW4.Studio.Desktop.Editors.XModel"
              xmlns:viewModels="using:IW4.Studio.Desktop.ViewModels"
+             xmlns:editors="using:IW4.Studio.Desktop.Editors"
              xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
              x:Class="IW4.Studio.Desktop.Editors.XModel.XModelEditorView"
              x:DataType="viewModels:XModelEditorViewModel"
@@ -110,37 +111,23 @@
                    TextTrimming="CharacterEllipsis"
                    Foreground="{DynamicResource StudioTextBrush}" />
 
-        <StackPanel Grid.Column="1"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Center"
-                    Spacing="7">
+        <StackPanel Classes="editorActions" Grid.Column="1">
           <Button Classes="ghost" Content="Import new GLB…"
-                  IsVisible="{Binding CanImportNewModel}" MinHeight="30" Padding="10,4"
+                  IsVisible="{Binding CanImportNewModel}"
                   ToolTip.Tip="Create a separate XModel from a Blender GLB in this fastfile"
                   Click="ImportBlenderModel_Click" />
           <Button Classes="ghost"
-                  MinHeight="30"
-                  Padding="10,4"
                   IsEnabled="{Binding CanRevert}"
                   ToolTip.Tip="Revert the editable XModel draft"
                   AutomationProperties.Name="Revert XModel draft"
                   Click="RevertButton_Click">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <materialIcons:MaterialIcon Kind="Undo" Width="15" Height="15" />
-              <TextBlock Text="Revert" />
-            </StackPanel>
+            <editors:EditorActionLabel Icon="Undo" Text="Revert" />
           </Button>
           <Button Classes="primary"
-                  MinHeight="30"
-                  Padding="12,5"
                   IsEnabled="{Binding CanApply}"
                   ToolTip.Tip="Apply the compiled XSurface candidate and generated providers"
                   Click="ApplyButton_Click">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <materialIcons:MaterialIcon Kind="Check" Width="15" Height="15" />
-              <TextBlock Text="Apply" />
-            </StackPanel>
+            <editors:EditorActionLabel Icon="Check" Text="Apply" />
           </Button>
         </StackPanel>
       </Grid>
@@ -202,13 +189,8 @@
       </Grid>
     </Border>
 
-    <Border Grid.Row="4"
-            MinHeight="400"
-            CornerRadius="8"
-            ClipToBounds="True"
-            Background="{DynamicResource StudioSurfaceSunkenBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Classes="editorViewport" Grid.Row="4"
+            MinHeight="400">
       <Grid>
         <xmodel:XModelPreviewControl x:Name="Preview"
                                     Scene="{Binding Scene}"

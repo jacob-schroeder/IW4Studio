@@ -1,7 +1,5 @@
 using IW4.Studio.Desktop.Editors;
-using System.Diagnostics;
 using System.Globalization;
-using Avalonia.Threading;
 using IW4.Formats.SourceFormat.XAnim;
 using IW4.Render;
 using IW4.Render.EditorPreview;
@@ -12,19 +10,13 @@ namespace IW4.Studio.Desktop.ViewModels;
 
 public sealed class XAnimPreviewViewModel : ObservableObject, IPreviewPlayback, IDisposable
 {
-    private static readonly TimeSpan PlaybackTickInterval =
-        TimeSpan.FromMilliseconds(16);
-
     private readonly XAnimPlaybackClip? _clip;
-    private readonly DispatcherTimer _playbackTimer;
+    private readonly PreviewPlaybackClock _playbackClock;
     private readonly bool _standalone;
     private XAnimPreviewReference? _selectedReference;
     private bool _showSkeleton;
     private XAnimPreviewPose? _pose;
     private double _currentFrame;
-    private double _playbackStartFrame;
-    private long _playbackStartTimestamp;
-    private bool _isPlaying;
     private bool _disposed;
 
     public XAnimPreviewViewModel(
@@ -45,11 +37,7 @@ public sealed class XAnimPreviewViewModel : ObservableObject, IPreviewPlayback, 
         ModelScene = modelScene;
         PreviewUnavailableReason = previewUnavailableReason ?? (clip is { BoneCount: 0 }
             ? "This animation contains no bone tracks." : string.Empty);
-        _playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = PlaybackTickInterval
-        };
-        _playbackTimer.Tick += PlaybackTimer_Tick;
+        _playbackClock = new PreviewPlaybackClock(UpdatePlaybackPosition);
         _selectedReference = References.FirstOrDefault();
         if (_selectedReference is not null && clip is not null)
         {
@@ -200,7 +188,7 @@ public sealed class XAnimPreviewViewModel : ObservableObject, IPreviewPlayback, 
 
     public bool CanRestart => !_disposed && _clip is not null;
 
-    public bool IsPlaying => _isPlaying;
+    public bool IsPlaying => _playbackClock.IsPlaying;
 
     public string PlayPauseToolTip => IsPlaying
         ? "Pause animation preview"
@@ -244,22 +232,14 @@ public sealed class XAnimPreviewViewModel : ObservableObject, IPreviewPlayback, 
         if (!IsLooped && CurrentFrame >= NumFrames)
             SetCurrentFrame(0.0);
 
-        _playbackStartFrame = CurrentFrame;
-        _playbackStartTimestamp = Stopwatch.GetTimestamp();
-        _isPlaying = true;
-        _playbackTimer.Start();
+        _playbackClock.Start(CurrentFrame);
         NotifyPlaybackStateChanged();
     }
 
     public void PausePlayback()
     {
-        if (!IsPlaying)
-            return;
-
-        UpdatePlaybackPosition();
-        _playbackTimer.Stop();
-        _isPlaying = false;
-        NotifyPlaybackStateChanged();
+        if (_playbackClock.Pause())
+            NotifyPlaybackStateChanged();
     }
 
     public void RestartPlayback()
@@ -269,10 +249,7 @@ public sealed class XAnimPreviewViewModel : ObservableObject, IPreviewPlayback, 
 
         SetCurrentFrame(0.0);
         if (IsPlaying)
-        {
-            _playbackStartFrame = 0.0;
-            _playbackStartTimestamp = Stopwatch.GetTimestamp();
-        }
+            _playbackClock.Rebase(0.0);
         OnPropertyChanged(nameof(PlaybackStatus));
     }
 
@@ -282,30 +259,22 @@ public sealed class XAnimPreviewViewModel : ObservableObject, IPreviewPlayback, 
             return;
 
         _disposed = true;
-        _playbackTimer.Stop();
-        _playbackTimer.Tick -= PlaybackTimer_Tick;
-        if (_isPlaying)
-        {
-            _isPlaying = false;
+        bool wasPlaying = IsPlaying;
+        _playbackClock.Dispose();
+        if (wasPlaying)
             NotifyPlaybackStateChanged();
-        }
     }
 
     private double CurrentTimeSeconds => Framerate > 0.0f
         ? CurrentFrame / Framerate
         : 0.0;
 
-    private void PlaybackTimer_Tick(object? sender, EventArgs e) =>
-        UpdatePlaybackPosition();
-
     private void UpdatePlaybackPosition()
     {
         if (!IsPlaying || !CanPlay)
             return;
 
-        double elapsedSeconds = Stopwatch.GetElapsedTime(
-            _playbackStartTimestamp).TotalSeconds;
-        double frame = _playbackStartFrame + elapsedSeconds * Framerate;
+        double frame = _playbackClock.Position(Framerate);
         if (IsLooped)
         {
             frame %= NumFrames;
@@ -320,8 +289,7 @@ public sealed class XAnimPreviewViewModel : ObservableObject, IPreviewPlayback, 
         }
 
         SetCurrentFrame(NumFrames);
-        _playbackTimer.Stop();
-        _isPlaying = false;
+        _playbackClock.Stop();
         NotifyPlaybackStateChanged();
     }
 

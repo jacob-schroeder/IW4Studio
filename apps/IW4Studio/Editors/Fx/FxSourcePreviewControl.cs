@@ -9,7 +9,6 @@ using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
 using Avalonia.Platform;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using IW4.Formats.SourceFormat.Material;
 using IW4.Game.Assets.Fx;
 using IW4.Game.Assets.Material;
@@ -250,8 +249,7 @@ public sealed class FxSourcePreviewControl : UserControl, IDisposable
         private XModelRenderScene? _scene;
         private bool _uploadRequired;
         private bool _startPlaybackAfterUpload;
-        private Visual[] _ancestors = [];
-        private bool _attached;
+        private readonly PreviewVisibility _visibility;
         private const float VerticalFieldOfView = .85f;
         private const float FrameFill = .82f;
         private string _assetName = "";
@@ -274,34 +272,12 @@ public sealed class FxSourcePreviewControl : UserControl, IDisposable
         internal FxSourceViewport()
         {
             Focusable = true;
+            _visibility = new PreviewVisibility(this, Refresh);
             SizeChanged += (_, _) =>
             {
                 if (_autoFrame) Frame();
                 else Refresh();
             };
-        }
-
-        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
-        {
-            base.OnAttachedToVisualTree(e);
-            _attached = true;
-            _ancestors = this.GetVisualAncestors().Prepend(this).ToArray();
-            foreach (Visual visual in _ancestors) visual.PropertyChanged += VisibilityChanged;
-            Refresh();
-        }
-
-        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
-        {
-            _attached = false;
-            foreach (Visual visual in _ancestors) visual.PropertyChanged -= VisibilityChanged;
-            _ancestors = [];
-            base.OnDetachedFromVisualTree(e);
-        }
-
-        private void VisibilityChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-        {
-            if (e.Property == IsVisibleProperty && _ancestors.All(visual => visual.IsVisible))
-                RequestNextFrameRendering();
         }
 
         internal void BindInput(Control surface)
@@ -355,7 +331,7 @@ public sealed class FxSourcePreviewControl : UserControl, IDisposable
         }
         internal void Refresh()
         {
-            if (_attached && IsEffectivelyVisible)
+            if (_visibility.IsVisible)
                 RequestNextFrameRendering();
         }
         private Vector3 EyeDirection => new(
@@ -463,7 +439,7 @@ public sealed class FxSourcePreviewControl : UserControl, IDisposable
                 }
                 if (MaterialCount > 0 && Preview is { } preview)
                 {
-                    if (preview.IsPlaying && _attached && IsEffectivelyVisible)
+                    if (preview.IsPlaying && _visibility.IsVisible)
                         RequestNextFrameRendering();
                     else if (preview.IsFinished)
                         StateChanged?.Invoke();

@@ -318,7 +318,7 @@ internal sealed class SoundDraft
         SoundAliasListAsset right) =>
         string.Equals(left.AliasName, right.AliasName, StringComparison.Ordinal) &&
         left.Count == right.Count &&
-        SequenceEqual(left.Aliases, right.Aliases, AliasEquals);
+        AssetSequenceComparison.SequenceEqual(left.Aliases, right.Aliases, AliasEquals);
 
     private static bool AliasEquals(SndAlias left, SndAlias right) =>
         string.Equals(left.AliasName, right.AliasName, StringComparison.Ordinal) &&
@@ -327,7 +327,7 @@ internal sealed class SoundDraft
         string.Equals(left.ChainAliasName, right.ChainAliasName, StringComparison.Ordinal) &&
         string.Equals(left.MixerGroup, right.MixerGroup, StringComparison.Ordinal) &&
         left.SoundFileCount == right.SoundFileCount &&
-        SequenceEqual(left.SoundFiles, right.SoundFiles, SoundFileEquals) &&
+        AssetSequenceComparison.SequenceEqual(left.SoundFiles, right.SoundFiles, SoundFileEquals) &&
         left.Sequence == right.Sequence &&
         left.VolumeMin.Equals(right.VolumeMin) &&
         left.VolumeMax.Equals(right.VolumeMax) &&
@@ -412,18 +412,18 @@ internal sealed class SoundDraft
         left.IsDefault == right.IsDefault &&
         left.Padding.SequenceEqual(right.Padding) &&
         string.Equals(left.Name, right.Name, StringComparison.Ordinal) &&
-        SequenceEqual(left.Channels, right.Channels, ChannelEquals);
+        AssetSequenceComparison.SequenceEqual(left.Channels, right.Channels, ChannelEquals);
 
     private static bool ChannelEquals(
         SpeakerMapChannel left,
         SpeakerMapChannel right) =>
-        SequenceEqual(left.Outputs, right.Outputs, OutputEquals);
+        AssetSequenceComparison.SequenceEqual(left.Outputs, right.Outputs, OutputEquals);
 
     private static bool OutputEquals(
         XAudioChannelMap left,
         XAudioChannelMap right) =>
         left.EntryCount == right.EntryCount &&
-        SequenceEqual(left.Speakers, right.Speakers, SpeakerEquals);
+        AssetSequenceComparison.SequenceEqual(left.Speakers, right.Speakers, SpeakerEquals);
 
     private static bool SpeakerEquals(SpeakerLevels left, SpeakerLevels right) =>
         left.Speaker == right.Speaker &&
@@ -435,20 +435,6 @@ internal sealed class SoundDraft
         ReferenceEquals(left, right) ||
         left is not null && right is not null && left.AsSpan().SequenceEqual(right);
 
-    private static bool SequenceEqual<T>(
-        IReadOnlyList<T> left,
-        IReadOnlyList<T> right,
-        Func<T, T, bool> equals)
-    {
-        if (left.Count != right.Count)
-            return false;
-        for (int index = 0; index < left.Count; index++)
-        {
-            if (!equals(left[index], right[index]))
-                return false;
-        }
-        return true;
-    }
 }
 
 internal sealed class SoundAdapter :

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
@@ -32,18 +31,6 @@ public sealed partial class PhysCollmapViewport : Control
     private static readonly Pen SelectedBackPen = new(new SolidColorBrush(Color.FromArgb(110, 144, 239, 207)), 1, DashStyle.Dash);
     private static readonly IBrush BalanceBrush = new SolidColorBrush(Color.FromRgb(244, 206, 111));
     private static readonly Pen BalancePen = new(BalanceBrush, 1.4);
-    private static readonly IBrush[] AxisBrushes =
-    [
-        new SolidColorBrush(Color.FromRgb(250, 141, 124)),
-        new SolidColorBrush(Color.FromRgb(130, 214, 142)),
-        new SolidColorBrush(Color.FromRgb(138, 182, 255))
-    ];
-    private static readonly FormattedText[] AxisLabels =
-    [
-        new("X", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 11, AxisBrushes[0]),
-        new("Y", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 11, AxisBrushes[1]),
-        new("Z", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 11, AxisBrushes[2])
-    ];
     private static readonly PhysCollmapViewportGeometry.Outline Box = PhysCollmapViewportGeometry.Box;
     private static readonly PhysCollmapViewportGeometry.Outline Cylinder = PhysCollmapViewportGeometry.Cylinder;
 
@@ -54,16 +41,13 @@ public sealed partial class PhysCollmapViewport : Control
     private int _selectedIndex = -1;
     private Vector3 _balancePoint;
     private bool _fitted;
-    private Vector3 _viewCenter;
-    private double _unitsPerPixel = 1;
-    private double _orbitDegrees = 349;
+    private readonly ViewportProjection _projection = new();
     private PhysCollmapViewportTool _tool;
     private PhysCollmapViewportLayer _layer;
     private bool _editBalancePoint;
     private bool _canEdit = true;
     private Drag? _drag;
     private int _hotAxis = -1;
-
 
     public PhysCollmapViewport()
     {
@@ -100,8 +84,8 @@ public sealed partial class PhysCollmapViewport : Control
 
     public double OrbitDegrees
     {
-        get => _orbitDegrees;
-        set { _orbitDegrees = value % 360; _redrawModel = true; InvalidateVisual(); }
+        get => _projection.OrbitDegrees;
+        set { _projection.OrbitDegrees = value; _redrawModel = true; InvalidateVisual(); }
     }
 
     public void RotateView(double deltaDegrees) => OrbitDegrees += deltaDegrees;
@@ -149,7 +133,7 @@ public sealed partial class PhysCollmapViewport : Control
         context.DrawRectangle(Stage, null, new Rect(Bounds.Size));
         if (!_fitted)
             FitScene();
-        DrawGrid(context);
+        EditorViewportDrawing.DrawGrid(context, Grid, _projection, Bounds.Size);
         if (_layer != PhysCollmapViewportLayer.Shape)
             DrawModel(context);
         if (_layer != PhysCollmapViewportLayer.Model)
@@ -165,16 +149,7 @@ public sealed partial class PhysCollmapViewport : Control
         }
     }
 
-    private Point Project(Vector3 point)
-    {
-        double yaw = _orbitDegrees * Math.PI / 180;
-        double cy = Math.Cos(yaw), sy = Math.Sin(yaw);
-        Vector3 p = point - _viewCenter;
-        double rx = p.X * cy - p.Y * sy;
-        double ry = p.X * sy + p.Y * cy;
-        return new Point(Bounds.Width * 0.5 + (rx - ry) * 0.866 / _unitsPerPixel,
-            Bounds.Height * 0.52 + ((rx + ry) * 0.5 - p.Z * 0.92) / _unitsPerPixel);
-    }
+    private Point Project(Vector3 point) => _projection.Project(point, Bounds.Size);
 
     private void FitScene()
     {
@@ -196,38 +171,10 @@ public sealed partial class PhysCollmapViewport : Control
         {
             min = new Vector3(-1); max = new Vector3(1);
         }
-        _viewCenter = min * 0.5f + max * 0.5f;
-        var corners = new List<Point>(8);
-        double yaw = _orbitDegrees * Math.PI / 180;
-        double cy = Math.Cos(yaw), sy = Math.Sin(yaw);
-        for (int x = 0; x < 2; x++) for (int y = 0; y < 2; y++) for (int z = 0; z < 2; z++)
-        {
-            Vector3 p = new(x == 0 ? min.X : max.X, y == 0 ? min.Y : max.Y, z == 0 ? min.Z : max.Z);
-            p -= _viewCenter;
-            double rx = p.X * cy - p.Y * sy, ry = p.X * sy + p.Y * cy;
-            corners.Add(new Point((rx - ry) * 0.866, (rx + ry) * 0.5 - p.Z * 0.92));
-        }
-        double spanX = corners.Max(p => p.X) - corners.Min(p => p.X);
-        double spanY = corners.Max(p => p.Y) - corners.Min(p => p.Y);
-        _unitsPerPixel = Math.Max(0.001, Math.Max(spanX / Math.Max(1, Bounds.Width * 0.82),
-            spanY / Math.Max(1, Bounds.Height * 0.76)));
+        _projection.Center = min * 0.5f + max * 0.5f;
+        _projection.FitScale(min, max, Bounds.Size, symmetric: false);
         _redrawModel = true;
         _fitted = true;
-    }
-
-    private void DrawGrid(DrawingContext context)
-    {
-        double extent = Math.Max(8, _unitsPerPixel * Math.Max(Bounds.Width, Bounds.Height));
-        double spacing = Math.Pow(2, Math.Ceiling(Math.Log2(extent / 12)));
-        float originX = (float)(Math.Floor(_viewCenter.X / spacing) * spacing);
-        float originY = (float)(Math.Floor(_viewCenter.Y / spacing) * spacing);
-        float reach = (float)(spacing * 14);
-        for (int i = -14; i <= 14; i++)
-        {
-            float x = originX + (float)(i * spacing), y = originY + (float)(i * spacing);
-            context.DrawLine(Grid, Project(new Vector3(x, originY - reach, 0)), Project(new Vector3(x, originY + reach, 0)));
-            context.DrawLine(Grid, Project(new Vector3(originX - reach, y, 0)), Project(new Vector3(originX + reach, y, 0)));
-        }
     }
 
     private PhysCollmapViewportGeometry.Outline OutlineFor(PhysCollmapViewportShape shape)
@@ -332,7 +279,8 @@ public sealed partial class PhysCollmapViewport : Control
     {
         foreach (Grip grip in GetGrips())
         {
-            var pen = new Pen(AxisBrushes[grip.Axis], grip.Axis == _hotAxis ? 3.5 : 2.5);
+            IBrush brush = EditorViewportDrawing.AxisBrushes[grip.Axis];
+            var pen = new Pen(brush, grip.Axis == _hotAxis ? 3.5 : 2.5);
             if (_tool == PhysCollmapViewportTool.Rotate && !_editBalancePoint)
             {
                 for (int i = 1; i < grip.Points.Length; i++)
@@ -343,7 +291,7 @@ public sealed partial class PhysCollmapViewport : Control
                 context.DrawLine(pen, grip.Points[0], grip.Points[1]);
                 Point tip = grip.Points[1];
                 if (_tool == PhysCollmapViewportTool.Resize && !_editBalancePoint)
-                    context.DrawRectangle(AxisBrushes[grip.Axis], new Pen(Stage, 2), new Rect(tip.X - 6, tip.Y - 6, 12, 12));
+                    context.DrawRectangle(brush, new Pen(Stage, 2), new Rect(tip.X - 6, tip.Y - 6, 12, 12));
                 else
                 {
                     Vector direction = tip - grip.Points[0];
@@ -357,12 +305,12 @@ public sealed partial class PhysCollmapViewport : Control
                         path.LineTo(tip - direction * 12 - side * 6);
                         path.EndFigure(true);
                     }
-                    context.DrawGeometry(AxisBrushes[grip.Axis], new Pen(Stage, 1.5), arrow);
+                    context.DrawGeometry(brush, new Pen(Stage, 1.5), arrow);
                 }
             }
             Point labelAt = _tool == PhysCollmapViewportTool.Rotate && !_editBalancePoint
                 ? grip.Points[(8 + grip.Axis * 13) % 64] : grip.Points[^1];
-            context.DrawText(AxisLabels[grip.Axis], labelAt + new Vector(8, -9));
+            context.DrawText(EditorViewportDrawing.AxisLabels[grip.Axis], labelAt + new Vector(8, -9));
         }
     }
 

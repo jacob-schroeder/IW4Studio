@@ -21,7 +21,7 @@ public sealed partial class InspectorColorPickerWindow : Window
 
         Title = $"Select {propertyName} color";
         ColorTitle.Text = $"{propertyName} color";
-        ColorView.Color = ToAvaloniaColor(initialValue);
+        ColorView.Color = initialValue.ToColor(includeAlpha: true);
     }
 
     internal InspectorColorValue SelectedColor => ToInspectorColor(ColorView.Color);
@@ -42,18 +42,4 @@ public sealed partial class InspectorColorPickerWindow : Window
             color.G / (float)byte.MaxValue,
             color.B / (float)byte.MaxValue,
             color.A / (float)byte.MaxValue);
-
-    private static Color ToAvaloniaColor(InspectorColorValue value) =>
-        Color.FromArgb(
-            ToColorComponent(value.Alpha),
-            ToColorComponent(value.Red),
-            ToColorComponent(value.Green),
-            ToColorComponent(value.Blue));
-
-    private static byte ToColorComponent(float value) =>
-        !float.IsFinite(value)
-            ? (byte)0
-            : (byte)Math.Round(
-                Math.Clamp(value, 0f, 1f) * byte.MaxValue,
-                MidpointRounding.AwayFromZero);
 }

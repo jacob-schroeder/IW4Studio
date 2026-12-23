@@ -29,15 +29,8 @@ public sealed class MenuPreviewTextLayoutContext
         ValidatePositiveFinite(
             targetViewportHeight,
             nameof(targetViewportHeight));
-        ValidateNonNegativeFinite(
-            smallFontThreshold,
-            nameof(smallFontThreshold));
-        ValidateNonNegativeFinite(
-            bigFontThreshold,
-            nameof(bigFontThreshold));
-        ValidateNonNegativeFinite(
-            extraBigFontThreshold,
-            nameof(extraBigFontThreshold));
+        MenuFontSelectionContext.ValidateThresholds(
+            smallFontThreshold, bigFontThreshold, extraBigFontThreshold);
         float virtualToPhysicalScaleY =
             targetViewportHeight / virtualCanvasHeight;
         if (!float.IsFinite(virtualToPhysicalScaleY) ||
@@ -99,12 +92,6 @@ public sealed class MenuPreviewTextLayoutContext
     private static void ValidatePositiveFinite(float value, string name)
     {
         if (!float.IsFinite(value) || value <= 0f)
-            throw new ArgumentOutOfRangeException(name);
-    }
-
-    private static void ValidateNonNegativeFinite(float value, string name)
-    {
-        if (!float.IsFinite(value) || value < 0f)
             throw new ArgumentOutOfRangeException(name);
     }
 }

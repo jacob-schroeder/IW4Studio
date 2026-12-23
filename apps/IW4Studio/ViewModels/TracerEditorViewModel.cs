@@ -83,7 +83,7 @@ public sealed class TracerEditorViewModel : ObservableObject, IAssetEditorStagin
 
     public void Revert()
     {
-        if (IsEditable) Load(_session.ReadDraft<TracerDraft>());
+        if (IsEditable) Load(_session.OpenDraft<TracerDraft>());
     }
 
     private void Load(TracerDraft current)

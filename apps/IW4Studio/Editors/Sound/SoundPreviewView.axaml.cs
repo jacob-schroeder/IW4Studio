@@ -26,11 +26,6 @@ public sealed partial class SoundPreviewView : UserControl
         base.OnDetachedFromVisualTree(e);
     }
 
-    private void PlayPauseButton_Click(
-        object? sender,
-        RoutedEventArgs e) =>
-        (DataContext as SoundPreviewViewModel)?.TogglePlayback();
-
     private async void ImportButton_Click(object? sender, RoutedEventArgs e)
     {
         if (_isImportInProgress ||
@@ -44,28 +39,16 @@ public sealed partial class SoundPreviewView : UserControl
         _isImportInProgress = true;
         try
         {
-            if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
-            {
-                viewModel.ReportImportFailure(
-                    "The desktop file picker is unavailable.");
-                return;
-            }
-
-            IReadOnlyList<IStorageFile> files = await storage.OpenFilePickerAsync(
-                new FilePickerOpenOptions
-                {
-                    Title = "Import MPEG Layer III audio",
-                    AllowMultiple = false,
-                    FileTypeFilter =
-                    [
-                        new FilePickerFileType("MP3 audio")
-                        {
-                            Patterns = ["*.mp3", "*.MP3"]
-                        },
-                        FilePickerFileTypes.All
-                    ]
-                });
-            IStorageFile? file = files.FirstOrDefault();
+            IStorageFile? file = await AssetImportFile.PickSingleAsync(
+                this,
+                "Import MPEG Layer III audio",
+                [
+                    new FilePickerFileType("MP3 audio")
+                    {
+                        Patterns = ["*.mp3", "*.MP3"]
+                    },
+                    FilePickerFileTypes.All
+                ]);
             if (file is null)
                 return;
 

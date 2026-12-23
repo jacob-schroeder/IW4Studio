@@ -121,46 +121,28 @@ public sealed partial class MaterialEditorView : UserControl
         _isImportInProgress = true;
         try
         {
-            if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
-            {
-                viewModel.ReportImportFailure(
-                    "The desktop file picker is unavailable.");
-                return;
-            }
-
-            IReadOnlyList<IStorageFile> files = await storage.OpenFilePickerAsync(
-                new FilePickerOpenOptions
-                {
-                    Title = "Import Material texture",
-                    AllowMultiple = false,
-                    FileTypeFilter =
-                    [
-                        new FilePickerFileType("IW4 IWI or DDS images")
-                        {
-                            Patterns = ["*.iwi", "*.IWI", "*.dds", "*.DDS"]
-                        },
-                        new FilePickerFileType("IW4 IWI images")
-                        {
-                            Patterns = ["*.iwi", "*.IWI"]
-                        },
-                        new FilePickerFileType("DirectDraw Surface images")
-                        {
-                            Patterns = ["*.dds", "*.DDS"]
-                        }
-                    ]
-                });
-            IStorageFile? file = files.FirstOrDefault();
+            IStorageFile? file = await AssetImportFile.PickSingleAsync(
+                this,
+                "Import Material texture",
+                [
+                    new FilePickerFileType("IW4 IWI or DDS images")
+                    {
+                        Patterns = ["*.iwi", "*.IWI", "*.dds", "*.DDS"]
+                    },
+                    new FilePickerFileType("IW4 IWI images")
+                    {
+                        Patterns = ["*.iwi", "*.IWI"]
+                    },
+                    new FilePickerFileType("DirectDraw Surface images")
+                    {
+                        Patterns = ["*.dds", "*.DDS"]
+                    }
+                ]);
             if (file is null)
                 return;
 
             ImageFileFormat format = RequireFormat(file.Name);
-            byte[] sourceBytes;
-            await using (Stream stream = await file.OpenReadAsync())
-            {
-                using var memory = new MemoryStream();
-                await stream.CopyToAsync(memory);
-                sourceBytes = memory.ToArray();
-            }
+            byte[] sourceBytes = await AssetImportFile.ReadBytesAsync(file);
 
             MaterialImageImportCandidate candidate = await Task.Run(() =>
             {

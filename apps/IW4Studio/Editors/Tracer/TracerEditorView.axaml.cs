@@ -9,21 +9,10 @@ namespace IW4.Studio.Desktop.Editors.Tracer;
 
 public sealed partial class TracerEditorView : UserControl
 {
-    private bool _stacked;
-
     public TracerEditorView()
     {
         InitializeComponent();
-        Panes.SizeChanged += (_, args) =>
-        {
-            bool stacked = args.NewSize.Width < 695;
-            if (stacked == _stacked) return;
-            _stacked = stacked;
-            Panes.ColumnDefinitions = new ColumnDefinitions(stacked ? "*" : "*,275");
-            Panes.RowDefinitions = new RowDefinitions(stacked ? "Auto,Auto" : "Auto");
-            Grid.SetColumn(PropertiesPane, stacked ? 0 : 1);
-            Grid.SetRow(PropertiesPane, stacked ? 1 : 0);
-        };
+        EditorPaneLayout.StackWhenNarrow(Panes, PropertiesPane, 695, stackedRows: "Auto,Auto");
     }
 
     internal AssetReferencePickerService? MaterialPicker

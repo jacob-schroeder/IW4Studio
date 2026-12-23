@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using IW4.Game.Assets.TechniqueSet;
+using IW4.Studio.Desktop.Editors;
 using IW4.Studio.Desktop.ViewModels;
 
 namespace IW4.Studio.Desktop.Editors.MaterialTechset;
@@ -86,7 +87,7 @@ public sealed class MaterialTechniqueGraphControl : Control
                 context,
                 Slot is null
                     ? "Select a technique slot"
-                    : $"{FormatIdentifier(Slot.Type.ToString())} is not populated");
+                    : $"{IdentifierDisplayText.Format(Slot.Type.ToString())} is not populated");
             return;
         }
 
@@ -295,7 +296,7 @@ public sealed class MaterialTechniqueGraphControl : Control
         IReadOnlyList<string> techniqueRows =
         [
             technique.Name ?? "<unnamed technique>",
-            $"Slot: {FormatIdentifier(type.ToString())}",
+            $"Slot: {IdentifierDisplayText.Format(type.ToString())}",
             $"Flags: {(technique.Flags == MaterialTechniqueFlags.None ? "None" : technique.Flags)}",
             $"Passes: {technique.PassCount}"
         ];
@@ -354,7 +355,7 @@ public sealed class MaterialTechniqueGraphControl : Control
         rows.AddRange(declaration.Routing
             .Take(Math.Min(declaration.StreamCount, declaration.Routing.Count))
             .Select(route =>
-            $"{FormatIdentifier(route.Source.ToString())} → {FormatIdentifier(route.Dest.ToString())}"));
+            $"{IdentifierDisplayText.Format(route.Source.ToString())} → {IdentifierDisplayText.Format(route.Dest.ToString())}"));
         return rows;
     }
 
@@ -407,7 +408,7 @@ public sealed class MaterialTechniqueGraphControl : Control
                 $"({literal.X:G4}, {literal.Y:G4}, {literal.Z:G4}, {literal.W:G4})",
             _ => $"0x{unchecked((uint)argument.ArgumentRaw):X8}"
         };
-        return $"r{argument.Dest} - {FormatIdentifier(argument.TypeName)} - {value}";
+        return $"r{argument.Dest} - {IdentifierDisplayText.Format(argument.TypeName)} - {value}";
     }
 
     private static IReadOnlyList<string> PassRows(MaterialPassAsset pass) =>
@@ -454,7 +455,7 @@ public sealed class MaterialTechniqueGraphControl : Control
             new Pen(new SolidColorBrush(Color.FromArgb(120, 0, 0, 0)), 1),
             new Point(header.Left, header.Bottom),
             new Point(header.Right, header.Bottom));
-        DrawText(
+        EditorDrawing.DrawClippedText(
             context,
             node.Title,
             new Rect(header.X + 11, header.Y + 6, header.Width - 22, 19),
@@ -465,7 +466,7 @@ public sealed class MaterialTechniqueGraphControl : Control
         double rowY = header.Bottom + NodeBodyPadding;
         foreach (string row in node.Rows)
         {
-            DrawText(
+            EditorDrawing.DrawClippedText(
                 context,
                 row,
                 new Rect(node.Bounds.X + 12, rowY, node.Bounds.Width - 24, NodeRowHeight),
@@ -487,34 +488,6 @@ public sealed class MaterialTechniqueGraphControl : Control
             new Pen(new SolidColorBrush(Color.FromRgb(24, 27, 33)), 1.2),
             new Rect(center.X - 5, center.Y - 5, 10, 10));
 
-    private static void DrawText(
-        DrawingContext context,
-        string text,
-        Rect bounds,
-        double fontSize,
-        IBrush brush,
-        FontWeight fontWeight = default)
-    {
-        var formatted = new FormattedText(
-            text,
-            CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            new Typeface(
-                Typeface.Default.FontFamily,
-                FontStyle.Normal,
-                fontWeight == default ? FontWeight.Normal : fontWeight),
-            fontSize,
-            brush)
-        {
-            MaxTextWidth = Math.Max(1, bounds.Width),
-            MaxTextHeight = Math.Max(1, bounds.Height),
-            MaxLineCount = 1,
-            Trimming = TextTrimming.CharacterEllipsis
-        };
-        using (context.PushClip(bounds))
-            context.DrawText(formatted, bounds.Position);
-    }
-
     private void DrawCenteredLabel(DrawingContext context, string text)
     {
         var formatted = new FormattedText(
@@ -535,9 +508,6 @@ public sealed class MaterialTechniqueGraphControl : Control
             formatted,
             new Point(24, Math.Max(0, (Bounds.Height - formatted.Height) * 0.5)));
     }
-
-    private static string FormatIdentifier(string value) =>
-        MaterialTechsetViewerViewModel.FormatIdentifier(value);
 
     private sealed record GraphVisual(
         IReadOnlyList<NodeVisual> Nodes,

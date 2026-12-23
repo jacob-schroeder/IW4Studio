@@ -329,7 +329,7 @@ public sealed class XModelEditorViewModel
                 _rendererFailure,
                 rendererFailure,
                 StringComparison.Ordinal) &&
-            UploadResultsEqual(_rendererUploadResult, uploadResult))
+            XModelViewerUploadResult.StatusEquals(_rendererUploadResult, uploadResult))
         {
             return;
         }
@@ -863,10 +863,8 @@ public sealed class XModelEditorViewModel
     private void RefreshCompilation(XModelDraft draft, bool rebuildMaterialProjection = true, XModelAssemblyCompileResult? preparedCompile = null)
     {
         _compiledCandidate = preparedCompile ?? XModelAssemblyCompiler.Compile(draft);
-        _candidateDiagnostics = _session.ValidateCandidate(draft).Issues
-            .Concat(_compiledCandidate.Issues)
-            .GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity))
-            .Select(group => group.First()).ToArray();
+        _candidateDiagnostics = AssetValidationIssue.DistinctIssues(
+            _session.ValidateCandidate(draft).Issues.Concat(_compiledCandidate.Issues));
         if (rebuildMaterialProjection)
             BuildMaterialMappingProjection(draft);
     }
@@ -1221,18 +1219,6 @@ public sealed class XModelEditorViewModel
 
         return null;
     }
-
-    private static bool UploadResultsEqual(
-        XModelViewerUploadResult? left,
-        XModelViewerUploadResult? right) =>
-        ReferenceEquals(left, right) ||
-        left is not null &&
-        right is not null &&
-        left.ExecutableGroupCount == right.ExecutableGroupCount &&
-        left.BlockedGroupCount == right.BlockedGroupCount &&
-        left.Diagnostics.SequenceEqual(
-            right.Diagnostics,
-            StringComparer.Ordinal);
 
     private InspectorSelectionViewModel CreateInspectorSelection(
         XModelAsset model,

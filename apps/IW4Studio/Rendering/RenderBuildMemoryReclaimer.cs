@@ -9,12 +9,29 @@ namespace IW4.Studio.Desktop.Rendering;
 /// rendering may then allocate too little to make the runtime compact those
 /// regions promptly.
 /// </summary>
-internal static class RenderBuildMemoryReclaimer
+internal sealed class RenderBuildMemoryReclaimer
 {
     private const long MinimumFragmentedBytes = 64L * 1024 * 1024;
     private const int MinimumFragmentedHeapPercent = 12;
     private const int HighMemoryLoadPercent = 80;
     private static readonly Lock ReclamationLock = new();
+
+    private const int RequiredSettledFrames = 2;
+    private const int MaximumStartupFrames = 120;
+    private int _renderedFrames;
+    private int _settledFrames;
+
+    internal bool IsFirstFrame => _renderedFrames == 0;
+    internal bool IsPending => _settledFrames < RequiredSettledFrames &&
+        _renderedFrames < MaximumStartupFrames;
+
+    // Each render window gets one attempt, even when the heap needs no compaction.
+    internal bool ShouldReclaimAfterFrame(bool settled)
+    {
+        _renderedFrames++;
+        _settledFrames = settled ? _settledFrames + 1 : 0;
+        return !IsPending;
+    }
 
     /// <summary>
     /// Compacts only after the renderer has presented and released its startup

@@ -24,19 +24,14 @@ internal static class MenuSnapshotFactory
         {
             ItemDefAsset? item = definition.Items[index].Item;
             MenuItemIdentity itemIdentity = identity.Items[index];
-            items[index] = item is null
-                ? new MenuItemSnapshot(
-                    itemIdentity.Id,
-                    itemIdentity.WindowId,
-                    false,
-                    CreateMissingItem(definition.ImageTrack),
-                    MenuItemBehaviorBindings.Empty)
-                : new MenuItemSnapshot(
-                    itemIdentity.Id,
-                    itemIdentity.WindowId,
-                    true,
-                    Item(item),
-                    behaviorCodec.Import(item));
+            items[index] = new MenuItemSnapshot(
+                itemIdentity.Id,
+                itemIdentity.WindowId,
+                item is not null,
+                item is null
+                    ? MenuItemDefaults.CreateValue(ItemDefType.Text, definition.ImageTrack)
+                    : ItemValue(item),
+                item is null ? MenuItemBehaviorBindings.Empty : behaviorCodec.Import(item));
         }
 
         return new MenuEditorSnapshot(
@@ -65,57 +60,7 @@ internal static class MenuSnapshotFactory
         };
     }
 
-    public static MenuWindowValue Copy(MenuWindowValue value) => value with
-    {
-        DynamicFlags = ReadOnly(value.DynamicFlags)
-    };
-
-    public static MenuSettingsValue Copy(MenuSettingsValue value) => value with
-    {
-        CursorItems = ReadOnly(value.CursorItems),
-        ScaleTransitions = ReadOnly(value.ScaleTransitions),
-        AlphaTransitions = ReadOnly(value.AlphaTransitions),
-        XTransitions = ReadOnly(value.XTransitions),
-        YTransitions = ReadOnly(value.YTransitions)
-    };
-
-    public static MenuItemSnapshot Copy(MenuItemSnapshot value) => value with
-    {
-        Value = Copy(value.Value),
-        // Menu behavior values are deeply immutable; preserving this identity
-        // also retains imported Statement sharing for copy-on-write edits.
-        Behavior = value.Behavior
-    };
-
-    public static MenuItemValue Copy(MenuItemValue value) => value with
-    {
-        Window = Copy(value.Window),
-        TextRectangles = ReadOnly(value.TextRectangles),
-        CursorPositions = ReadOnly(value.CursorPositions),
-        Payload = Copy(value.Payload)
-    };
-
-    public static MenuItemPayloadValue Copy(MenuItemPayloadValue value) =>
-        value switch
-        {
-            MenuNoItemPayloadValue => MenuNoItemPayloadValue.Instance,
-            MenuEditFieldPayloadValue edit => edit,
-            MenuListBoxPayloadValue list => list with
-            {
-                Columns = ReadOnly(list.Columns)
-            },
-            MenuMultiPayloadValue multi => multi with
-            {
-                Entries = ReadOnly(multi.Entries)
-            },
-            MenuDvarEnumPayloadValue dvar => dvar,
-            MenuNewsTickerPayloadValue ticker => ticker,
-            MenuTextScrollPayloadValue => MenuTextScrollPayloadValue.Instance,
-            _ => throw new InvalidDataException(
-                $"Unsupported Menu editor payload '{value.GetType().Name}'.")
-        };
-
-    private static MenuSettingsValue Settings(MenuDefAsset value) => new(
+    internal static MenuSettingsValue Settings(MenuDefAsset value) => new(
         value.Font,
         value.Fullscreen,
         value.FontIndex,
@@ -134,7 +79,7 @@ internal static class MenuSnapshotFactory
         ReadOnly(value.XTransitions.Select(Transition)),
         ReadOnly(value.YTransitions.Select(Transition)));
 
-    private static MenuWindowValue Window(WindowDef value) => new(
+    internal static MenuWindowValue Window(WindowDef value) => new(
         value.Name,
         Rectangle(value.Rect),
         Rectangle(value.RectClient),
@@ -151,9 +96,9 @@ internal static class MenuSnapshotFactory
         Color(value.BorderColor),
         Color(value.OutlineColor),
         Color(value.DisableColor),
-        LogicalReferenceName(value.BackgroundMaterialName));
+        MenuAssetProjector.LogicalReferenceName(value.BackgroundMaterialName));
 
-    private static MenuItemValue Item(ItemDefAsset value) => new(
+    internal static MenuItemValue ItemValue(ItemDefAsset value) => new(
         Window(value.Window),
         ReadOnly(value.TextRect.Select(Rectangle)),
         value.Type,
@@ -173,7 +118,7 @@ internal static class MenuSnapshotFactory
         value.DvarTestString,
         value.EnableDvarString,
         value.DvarFlags,
-        LogicalReferenceName(value.FocusSoundName),
+        MenuAssetProjector.LogicalReferenceName(value.FocusSoundName),
         value.Special,
         ReadOnly(value.CursorPos),
         value.ImageTrack,
@@ -227,7 +172,7 @@ internal static class MenuSnapshotFactory
                     list.NoScrollbars != 0,
                     list.UsePaging,
                     Color(list.SelectBorder),
-                    LogicalReferenceName(list.SelectIconMaterialName),
+                    MenuAssetProjector.LogicalReferenceName(list.SelectIconMaterialName),
                     list.DoubleClickSet is not null)
                 : MenuNoItemPayloadValue.Instance,
             MultiItemDefData => value.Multi is { } multi
@@ -257,12 +202,6 @@ internal static class MenuSnapshotFactory
             null => throw new InvalidDataException("Menu item data has no union arm.")
         };
 
-    private static MenuItemValue CreateMissingItem(int imageTrack) =>
-        MenuItemDefaults.CreateValue(
-            ItemDefType.Text,
-            imageTrack,
-            null);
-
     private static MenuRectangleValue Rectangle(RectangleDef value) => new(
         value.X,
         value.Y,
@@ -283,12 +222,9 @@ internal static class MenuSnapshotFactory
         value.Time,
         value.EndTriggerType);
 
-    private static string? LogicalReferenceName(string? value) =>
-        string.IsNullOrEmpty(value) ? value : value.TrimStart(',');
-
     private static T? ValueAt<T>(IReadOnlyList<T> values, int index) =>
         index < values.Count ? values[index] : default;
 
-    private static IReadOnlyList<T> ReadOnly<T>(IEnumerable<T> values) =>
-        Array.AsReadOnly(values.ToArray());
+    internal static IReadOnlyList<T> ReadOnly<T>(IEnumerable<T> values) =>
+        values as MenuValueList<T> ?? new MenuValueList<T>(values);
 }

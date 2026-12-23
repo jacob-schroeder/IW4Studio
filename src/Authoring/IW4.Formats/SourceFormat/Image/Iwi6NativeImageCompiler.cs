@@ -112,7 +112,7 @@ public static class Iwi6NativeImageCompiler
 
         int mipCount = (flags & Iwi6Flags.NoMipMaps) != 0
             ? 1
-            : ComputeFullMipCount(width, height);
+            : GfxImagePixelLayout.ComputeFullMipCount(width, height);
         byte format = (byte)baseFormat;
         int[] mipByteCounts = ComputeMipByteCounts(
             format,
@@ -262,7 +262,7 @@ public static class Iwi6NativeImageCompiler
             throw new ArgumentOutOfRangeException(nameof(width));
         if (height == 0)
             throw new ArgumentOutOfRangeException(nameof(height));
-        if (mipCount == 0 || mipCount > ComputeFullMipCount(width, height))
+        if (mipCount == 0 || mipCount > GfxImagePixelLayout.ComputeFullMipCount(width, height))
         {
             throw new InvalidDataException(
                 $"PS3 image mip count {mipCount} is invalid for {width}x{height}.");
@@ -455,18 +455,6 @@ public static class Iwi6NativeImageCompiler
                 "A streamed GfxImage name must be representable as Latin-1.",
                 nameof(imageName));
         }
-    }
-
-    private static int ComputeFullMipCount(int width, int height)
-    {
-        int count = 1;
-        while (width > 1 || height > 1)
-        {
-            width = Math.Max(1, width / 2);
-            height = Math.Max(1, height / 2);
-            count++;
-        }
-        return count;
     }
 
     private static int[] ComputeDestinationOffsets(

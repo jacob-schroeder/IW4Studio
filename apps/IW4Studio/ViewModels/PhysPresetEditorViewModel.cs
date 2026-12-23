@@ -165,7 +165,7 @@ public sealed class PhysPresetEditorViewModel : ObservableObject, IAssetEditorSt
 
     public void Revert()
     {
-        if (IsEditable) Load(_session.ReadDraft<PhysPresetDraft>());
+        if (IsEditable) Load(_session.OpenDraft<PhysPresetDraft>());
     }
 
     public void Dispose()

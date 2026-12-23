@@ -74,17 +74,14 @@ internal static class StructuredDataDefInspectorProjection
                 "Indexed arrays",
                 $"StructuredDataDefSet.Defs[{selection.DefinitionIndex}].IndexedArrayCount",
                 definition.IndexedArrays.Count),
-            StructuredDataSelectionKind.IndexedArray => IndexedArray(
-                viewModel,
-                selection,
-                definition),
             StructuredDataSelectionKind.EnumedArrays => Group(
                 $"Enumed arrays - Definition {selection.DefinitionIndex}",
                 "ARRAY TABLE",
                 "Enumed arrays",
                 $"StructuredDataDefSet.Defs[{selection.DefinitionIndex}].EnumedArrayCount",
                 definition.EnumedArrays.Count),
-            StructuredDataSelectionKind.EnumedArray => EnumedArray(
+            StructuredDataSelectionKind.IndexedArray or
+            StructuredDataSelectionKind.EnumedArray => ArrayDefinition(
                 viewModel,
                 selection,
                 definition),
@@ -357,129 +354,85 @@ internal static class StructuredDataDefInspectorProjection
             $"Struct {selection.Index} - serialized property {selection.ChildIndex}");
     }
 
-    private static InspectorSelectionViewModel IndexedArray(
+    private static InspectorSelectionViewModel ArrayDefinition(
         StructuredDataDefEditorViewModel viewModel,
         StructuredDataSelection selection,
         StructuredDataDefinitionDraft definition)
     {
-        if (selection.Index < 0 ||
-            selection.Index >= definition.IndexedArrays.Count)
+        int index = selection.Index;
+        bool indexed = selection.Kind == StructuredDataSelectionKind.IndexedArray;
+        string definitionPath = $"StructuredDataDefSet.Defs[{selection.DefinitionIndex}]";
+        if (indexed)
         {
-            return Unavailable("The selected indexed array is no longer available.");
-        }
-        StructuredDataIndexedArrayDraft value =
-            definition.IndexedArrays[selection.Index];
-        string path =
-            $"StructuredDataDefSet.Defs[{selection.DefinitionIndex}].IndexedArrays[{selection.Index}]";
-        return new InspectorSelectionViewModel(
-            StructuredDataDefEditorViewModel.ReferenceDisplayName(
-                definition,
-                StructuredDataTypeCategory.DataIndexedArray,
-                selection.Index),
-            "INDEXED ARRAY",
-            [
-                new InspectorSectionViewModel(
-                    "Layout",
-                    [
-                        ReadOnly("Index", path, selection.Index),
-                        Integer(
-                            viewModel,
-                            "Array size",
-                            $"{path}.ArraySize",
-                            value.ArraySize,
-                            value.SetArraySize,
-                            "Number of elements; negative values are invalid."),
-                        HexUInt32(
-                            viewModel,
-                            "Raw element size",
-                            $"{path}.ElementSize",
-                            value.ElementSize,
-                            value.SetElementSize,
-                            StructuredDataDefEditorViewModel.IsBitPackedBoolean(
-                                value.ElementType,
-                                value.ElementSize)
-                                ? "Stored one-bit width for this bit-packed boolean array."
-                                : "Raw serialized element-size field; interpretation depends on the element type.")
-                    ]),
-                new InspectorSectionViewModel(
-                    "Element type",
-                    TypeRows(
-                        viewModel,
-                        definition,
-                        value.ElementType,
-                        $"{path}.ElementType"))
-            ],
-            StructuredDataDefEditorViewModel.FormatReferenceDescription(
-                definition,
-                StructuredDataTypeCategory.DataIndexedArray,
-                selection.Index,
-                $"Indexed array #{selection.Index}"));
-    }
+            if (index < 0 || index >= definition.IndexedArrays.Count)
+                return Unavailable("The selected indexed array is no longer available.");
 
-    private static InspectorSelectionViewModel EnumedArray(
-        StructuredDataDefEditorViewModel viewModel,
-        StructuredDataSelection selection,
-        StructuredDataDefinitionDraft definition)
-    {
-        if (selection.Index < 0 ||
-            selection.Index >= definition.EnumedArrays.Count)
-        {
-            return Unavailable("The selected enumed array is no longer available.");
+            StructuredDataIndexedArrayDraft array = definition.IndexedArrays[index];
+            string path = $"{definitionPath}.IndexedArrays[{index}]";
+            return Build(path, array.ElementType, array.ElementSize, array.SetElementSize,
+                Integer(
+                    viewModel,
+                    "Array size",
+                    $"{path}.ArraySize",
+                    array.ArraySize,
+                    array.SetArraySize,
+                    "Number of elements; negative values are invalid."));
         }
-        StructuredDataEnumedArrayDraft value =
-            definition.EnumedArrays[selection.Index];
-        string path =
-            $"StructuredDataDefSet.Defs[{selection.DefinitionIndex}].EnumedArrays[{selection.Index}]";
-        return new InspectorSelectionViewModel(
-            StructuredDataDefEditorViewModel.ReferenceDisplayName(
-                definition,
-                StructuredDataTypeCategory.DataEnumArray,
-                selection.Index),
-            "ENUMED ARRAY",
-            [
-                new InspectorSectionViewModel(
-                    "Layout",
-                    [
-                        ReadOnly("Index", path, selection.Index),
-                        ReferenceChoice(
-                            viewModel,
-                            "Enum",
-                            $"{path}.EnumIndex",
-                            value.EnumIndex,
-                            definition.Enums.Count,
-                            index =>
-                                StructuredDataDefEditorViewModel.FormatReferenceLabel(
-                                    definition,
-                                    StructuredDataTypeCategory.DataEnum,
-                                    index,
-                                    "Enum"),
-                            value.SetEnumIndex,
-                            "Enum table that supplies the array keys."),
-                        HexUInt32(
-                            viewModel,
-                            "Raw element size",
-                            $"{path}.ElementSize",
-                            value.ElementSize,
-                            value.SetElementSize,
-                            StructuredDataDefEditorViewModel.IsBitPackedBoolean(
-                                value.ElementType,
-                                value.ElementSize)
-                                ? "Stored one-bit width for this bit-packed boolean array."
-                                : "Raw serialized element-size field; interpretation depends on the element type.")
-                    ]),
-                new InspectorSectionViewModel(
-                    "Element type",
-                    TypeRows(
-                        viewModel,
-                        definition,
-                        value.ElementType,
-                        $"{path}.ElementType"))
-            ],
-            StructuredDataDefEditorViewModel.FormatReferenceDescription(
-                definition,
-                StructuredDataTypeCategory.DataEnumArray,
-                selection.Index,
-                $"Enumed array #{selection.Index}"));
+
+        if (index < 0 || index >= definition.EnumedArrays.Count)
+            return Unavailable("The selected enumed array is no longer available.");
+
+        StructuredDataEnumedArrayDraft enumArray = definition.EnumedArrays[index];
+        string enumPath = $"{definitionPath}.EnumedArrays[{index}]";
+        return Build(enumPath, enumArray.ElementType, enumArray.ElementSize, enumArray.SetElementSize,
+            ReferenceChoice(
+                viewModel,
+                "Enum",
+                $"{enumPath}.EnumIndex",
+                enumArray.EnumIndex,
+                definition.Enums.Count,
+                key => StructuredDataDefEditorViewModel.FormatReferenceLabel(
+                    definition, StructuredDataTypeCategory.DataEnum, key, "Enum"),
+                enumArray.SetEnumIndex,
+                "Enum table that supplies the array keys."));
+
+        InspectorSelectionViewModel Build(
+            string path,
+            StructuredDataTypeDraft elementType,
+            uint elementSize,
+            Action<uint> setElementSize,
+            InspectorPropertyRowViewModel keyRow)
+        {
+            StructuredDataTypeCategory category = indexed
+                ? StructuredDataTypeCategory.DataIndexedArray
+                : StructuredDataTypeCategory.DataEnumArray;
+            return new InspectorSelectionViewModel(
+                StructuredDataDefEditorViewModel.ReferenceDisplayName(definition, category, index),
+                indexed ? "INDEXED ARRAY" : "ENUMED ARRAY",
+                [
+                    new InspectorSectionViewModel(
+                        "Layout",
+                        [
+                            ReadOnly("Index", path, index),
+                            keyRow,
+                            HexUInt32(
+                                viewModel,
+                                "Raw element size",
+                                $"{path}.ElementSize",
+                                elementSize,
+                                setElementSize,
+                                StructuredDataDefEditorViewModel.IsBitPackedBoolean(elementType, elementSize)
+                                    ? "Stored one-bit width for this bit-packed boolean array."
+                                    : "Raw serialized element-size field; interpretation depends on the element type.")
+                        ]),
+                    new InspectorSectionViewModel(
+                        "Element type",
+                        TypeRows(viewModel, definition, elementType, $"{path}.ElementType"))
+                ],
+                StructuredDataDefEditorViewModel.FormatReferenceDescription(
+                    definition, category, index,
+                    indexed ? $"Indexed array #{index}" : $"Enumed array #{index}"));
+        }
     }
 
     private static IReadOnlyList<InspectorPropertyRowViewModel> TypeRows(

@@ -1,8 +1,8 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using Avalonia.Media;
 using IW4.Game.Zone;
 using IW4.Studio.Desktop.ViewModels;
+using static IW4.Studio.Desktop.Editors.Inspector.InspectorNumericText;
 
 namespace IW4.Studio.Desktop.Editors.Inspector;
 
@@ -122,7 +122,7 @@ public abstract class InspectorPropertyRowViewModel : ObservableObject
 /// </summary>
 public abstract class InspectorStagedPropertyRowViewModel<TValue>
     : InspectorPropertyRowViewModel,
-      IInspectorStagedPropertyRow
+      IInspectorSingleInputRow
 {
     private readonly Action<TValue>? _apply;
     private string _appliedInput;
@@ -422,7 +422,7 @@ public sealed class InspectorFloatPropertyRowViewModel
         : base(
             label,
             fieldPath,
-            value.ToString(valueFormat, CultureInfo.InvariantCulture),
+            FormatFloat(value, valueFormat),
             apply,
             description,
             isReadOnly)
@@ -480,18 +480,14 @@ public sealed class InspectorFloatPropertyRowViewModel
     }
 
     protected override string Format(float value) =>
-        value.ToString(_valueFormat, CultureInfo.InvariantCulture);
+        FormatFloat(value, _valueFormat);
 
     protected override bool TryParse(
         string input,
         out float value,
         out string? error)
     {
-        bool parsed = float.TryParse(
-            input,
-            NumberStyles.Float,
-            CultureInfo.InvariantCulture,
-            out value) && float.IsFinite(value);
+        bool parsed = TryParseFiniteFloat(input, out value);
         error = parsed ? null : "Enter a finite number.";
         return parsed;
     }
@@ -499,12 +495,7 @@ public sealed class InspectorFloatPropertyRowViewModel
     private void SynchronizeSliderFromInput()
     {
         if (!HasSlider ||
-            !float.TryParse(
-                Input,
-                NumberStyles.Float,
-                CultureInfo.InvariantCulture,
-                out float value) ||
-            !float.IsFinite(value))
+            !TryParseFiniteFloat(Input, out float value))
         {
             return;
         }
@@ -740,18 +731,10 @@ public sealed class InspectorFlagsPropertyRowViewModel
     }
 }
 
-public readonly record struct InspectorColorValue(
-    float Red,
-    float Green,
-    float Blue,
-    float Alpha);
-
 public sealed class InspectorColorPropertyRowViewModel
-    : InspectorPropertyRowViewModel,
-      IInspectorStagedPropertyRow
+    : InspectorStagedComponentsPropertyRowViewModel<InspectorColorValue>
 {
     private readonly Action<InspectorColorValue>? _apply;
-    private InspectorColorValue _appliedValue;
     private string _redInput;
     private string _greenInput;
     private string _blueInput;
@@ -764,13 +747,12 @@ public sealed class InspectorColorPropertyRowViewModel
         Action<InspectorColorValue>? apply = null,
         string? description = null,
         bool isReadOnly = false)
-        : base(label, fieldPath, description, isReadOnly || apply is null)
+        : base(label, fieldPath, value, description, isReadOnly || apply is null)
     {
-        _appliedValue = value;
-        _redInput = Format(value.Red);
-        _greenInput = Format(value.Green);
-        _blueInput = Format(value.Blue);
-        _alphaInput = Format(value.Alpha);
+        _redInput = FormatFloat(value.Red);
+        _greenInput = FormatFloat(value.Green);
+        _blueInput = FormatFloat(value.Blue);
+        _alphaInput = FormatFloat(value.Alpha);
         _apply = apply;
         ValidateInput();
     }
@@ -778,42 +760,36 @@ public sealed class InspectorColorPropertyRowViewModel
     public string RedInput
     {
         get => _redInput;
-        set => SetInput(ref _redInput, value);
+        set => SetComponentInput(ref _redInput, value);
     }
 
     public string GreenInput
     {
         get => _greenInput;
-        set => SetInput(ref _greenInput, value);
+        set => SetComponentInput(ref _greenInput, value);
     }
 
     public string BlueInput
     {
         get => _blueInput;
-        set => SetInput(ref _blueInput, value);
+        set => SetComponentInput(ref _blueInput, value);
     }
 
     public string AlphaInput
     {
         get => _alphaInput;
-        set => SetInput(ref _alphaInput, value);
+        set => SetComponentInput(ref _alphaInput, value);
     }
 
-    public bool HasStagedValue =>
-        !EqualsInput(_appliedValue);
-
-    public bool CanCommit =>
-        IsEditable && HasStagedValue && !HasValidationError;
-
     public InspectorColorValue CurrentValue =>
-        TryReadValue(out InspectorColorValue value) ? value : _appliedValue;
+        TryReadValue(out InspectorColorValue value) ? value : AppliedValue;
 
     public IBrush PreviewBrush =>
-        new SolidColorBrush(ToAvaloniaColor(CurrentValue));
+        new SolidColorBrush(CurrentValue.ToColor(includeAlpha: false));
 
-    public double PreviewOpacity => ToColorComponent(CurrentValue.Alpha) / (double)byte.MaxValue;
+    public double PreviewOpacity => CurrentValue.AlphaByte / (double)byte.MaxValue;
 
-    public bool CommitInput()
+    public override bool CommitInput()
     {
         if (!CanCommit || !TryReadValue(out InspectorColorValue value))
             return false;
@@ -826,7 +802,7 @@ public sealed class InspectorColorPropertyRowViewModel
         if (!IsEditable || _apply is null)
             return false;
 
-        if (!IsFinite(value))
+        if (!value.IsFinite)
         {
             SetValidationMessage("Color components must be finite numbers.");
             return false;
@@ -835,61 +811,42 @@ public sealed class InspectorColorPropertyRowViewModel
         if (!TryApply(() => _apply(value)))
             return false;
 
-        _appliedValue = value;
+        AppliedValue = value;
         SetInputs(value);
+        ValidateInput();
         NotifyInputStateChanged();
         return true;
     }
 
-    public void ResetInput()
-    {
-        SetInputs(_appliedValue);
-        NotifyInputStateChanged();
-    }
-
-    private void SetInput(
-        ref string field,
-        string? value,
-        [CallerMemberName] string? propertyName = null)
-    {
-        value ??= string.Empty;
-        if (!SetProperty(ref field, value, propertyName))
-            return;
-
-        ValidateInput();
-        NotifyInputStateChanged();
-    }
-
     private bool TryReadValue(out InspectorColorValue value)
     {
-        bool valid = TryParseFloat(RedInput, out float red) &
-            TryParseFloat(GreenInput, out float green) &
-            TryParseFloat(BlueInput, out float blue) &
-            TryParseFloat(AlphaInput, out float alpha);
+        bool valid = TryParseFiniteFloat(RedInput, out float red) &
+            TryParseFiniteFloat(GreenInput, out float green) &
+            TryParseFiniteFloat(BlueInput, out float blue) &
+            TryParseFiniteFloat(AlphaInput, out float alpha);
         value = new InspectorColorValue(red, green, blue, alpha);
         return valid;
     }
 
-    private bool EqualsInput(InspectorColorValue value) =>
-        string.Equals(RedInput, Format(value.Red), StringComparison.Ordinal) &&
-        string.Equals(GreenInput, Format(value.Green), StringComparison.Ordinal) &&
-        string.Equals(BlueInput, Format(value.Blue), StringComparison.Ordinal) &&
-        string.Equals(AlphaInput, Format(value.Alpha), StringComparison.Ordinal);
+    protected override bool EqualsInput(InspectorColorValue value) =>
+        string.Equals(RedInput, FormatFloat(value.Red), StringComparison.Ordinal) &&
+        string.Equals(GreenInput, FormatFloat(value.Green), StringComparison.Ordinal) &&
+        string.Equals(BlueInput, FormatFloat(value.Blue), StringComparison.Ordinal) &&
+        string.Equals(AlphaInput, FormatFloat(value.Alpha), StringComparison.Ordinal);
 
-    private void SetInputs(InspectorColorValue value)
+    protected override void SetInputs(InspectorColorValue value)
     {
-        _redInput = Format(value.Red);
-        _greenInput = Format(value.Green);
-        _blueInput = Format(value.Blue);
-        _alphaInput = Format(value.Alpha);
+        _redInput = FormatFloat(value.Red);
+        _greenInput = FormatFloat(value.Green);
+        _blueInput = FormatFloat(value.Blue);
+        _alphaInput = FormatFloat(value.Alpha);
         OnPropertyChanged(nameof(RedInput));
         OnPropertyChanged(nameof(GreenInput));
         OnPropertyChanged(nameof(BlueInput));
         OnPropertyChanged(nameof(AlphaInput));
-        ValidateInput();
     }
 
-    private void ValidateInput()
+    protected override void ValidateInput()
     {
         SetValidationMessage(
             TryReadValue(out _)
@@ -897,43 +854,12 @@ public sealed class InspectorColorPropertyRowViewModel
                 : "Color components must be finite numbers.");
     }
 
-    private void NotifyInputStateChanged()
+    protected override void OnComponentInputStateChanged()
     {
-        OnPropertyChanged(nameof(HasStagedValue));
-        OnPropertyChanged(nameof(CanCommit));
         OnPropertyChanged(nameof(CurrentValue));
         OnPropertyChanged(nameof(PreviewBrush));
         OnPropertyChanged(nameof(PreviewOpacity));
     }
-
-    private static bool IsFinite(InspectorColorValue value) =>
-        float.IsFinite(value.Red) &&
-        float.IsFinite(value.Green) &&
-        float.IsFinite(value.Blue) &&
-        float.IsFinite(value.Alpha);
-
-    private static Color ToAvaloniaColor(InspectorColorValue value) =>
-        Color.FromRgb(
-            ToColorComponent(value.Red),
-            ToColorComponent(value.Green),
-            ToColorComponent(value.Blue));
-
-    private static byte ToColorComponent(float value) =>
-        !float.IsFinite(value)
-            ? (byte)0
-            : (byte)Math.Round(
-                Math.Clamp(value, 0f, 1f) * byte.MaxValue,
-                MidpointRounding.AwayFromZero);
-
-    private static bool TryParseFloat(string input, out float value) =>
-        float.TryParse(
-            input,
-            NumberStyles.Float,
-            CultureInfo.InvariantCulture,
-            out value) && float.IsFinite(value);
-
-    private static string Format(float value) =>
-        value.ToString("G9", CultureInfo.InvariantCulture);
 }
 
 public readonly record struct InspectorRectValue(
@@ -943,11 +869,9 @@ public readonly record struct InspectorRectValue(
     float Height);
 
 public sealed class InspectorRectPropertyRowViewModel
-    : InspectorPropertyRowViewModel,
-      IInspectorStagedPropertyRow
+    : InspectorStagedComponentsPropertyRowViewModel<InspectorRectValue>
 {
     private readonly Action<InspectorRectValue>? _apply;
-    private InspectorRectValue _appliedValue;
     private string _xInput;
     private string _yInput;
     private string _widthInput;
@@ -960,13 +884,12 @@ public sealed class InspectorRectPropertyRowViewModel
         Action<InspectorRectValue>? apply = null,
         string? description = null,
         bool isReadOnly = false)
-        : base(label, fieldPath, description, isReadOnly || apply is null)
+        : base(label, fieldPath, value, description, isReadOnly || apply is null)
     {
-        _appliedValue = value;
-        _xInput = Format(value.X);
-        _yInput = Format(value.Y);
-        _widthInput = Format(value.Width);
-        _heightInput = Format(value.Height);
+        _xInput = FormatFloat(value.X);
+        _yInput = FormatFloat(value.Y);
+        _widthInput = FormatFloat(value.Width);
+        _heightInput = FormatFloat(value.Height);
         _apply = apply;
         ValidateInput();
     }
@@ -974,108 +897,72 @@ public sealed class InspectorRectPropertyRowViewModel
     public string XInput
     {
         get => _xInput;
-        set => SetInput(ref _xInput, value);
+        set => SetComponentInput(ref _xInput, value);
     }
 
     public string YInput
     {
         get => _yInput;
-        set => SetInput(ref _yInput, value);
+        set => SetComponentInput(ref _yInput, value);
     }
 
     public string WidthInput
     {
         get => _widthInput;
-        set => SetInput(ref _widthInput, value);
+        set => SetComponentInput(ref _widthInput, value);
     }
 
     public string HeightInput
     {
         get => _heightInput;
-        set => SetInput(ref _heightInput, value);
+        set => SetComponentInput(ref _heightInput, value);
     }
 
-    public bool HasStagedValue => !EqualsInput(_appliedValue);
-
-    public bool CanCommit =>
-        IsEditable && HasStagedValue && !HasValidationError;
-
-    public bool CommitInput()
+    public override bool CommitInput()
     {
         if (!CanCommit || _apply is null || !TryReadValue(out InspectorRectValue value))
             return false;
         if (!TryApply(() => _apply(value)))
             return false;
 
-        _appliedValue = value;
+        AppliedValue = value;
         NotifyInputStateChanged();
         return true;
     }
 
-    public void ResetInput()
+    protected override void SetInputs(InspectorRectValue value)
     {
-        _xInput = Format(_appliedValue.X);
-        _yInput = Format(_appliedValue.Y);
-        _widthInput = Format(_appliedValue.Width);
-        _heightInput = Format(_appliedValue.Height);
+        _xInput = FormatFloat(value.X);
+        _yInput = FormatFloat(value.Y);
+        _widthInput = FormatFloat(value.Width);
+        _heightInput = FormatFloat(value.Height);
         OnPropertyChanged(nameof(XInput));
         OnPropertyChanged(nameof(YInput));
         OnPropertyChanged(nameof(WidthInput));
         OnPropertyChanged(nameof(HeightInput));
-        ValidateInput();
-        NotifyInputStateChanged();
-    }
-
-    private void SetInput(
-        ref string field,
-        string? value,
-        [CallerMemberName] string? propertyName = null)
-    {
-        value ??= string.Empty;
-        if (!SetProperty(ref field, value, propertyName))
-            return;
-
-        ValidateInput();
-        NotifyInputStateChanged();
     }
 
     private bool TryReadValue(out InspectorRectValue value)
     {
-        bool valid = TryParseFloat(XInput, out float x) &
-            TryParseFloat(YInput, out float y) &
-            TryParseFloat(WidthInput, out float width) &
-            TryParseFloat(HeightInput, out float height);
+        bool valid = TryParseFiniteFloat(XInput, out float x) &
+            TryParseFiniteFloat(YInput, out float y) &
+            TryParseFiniteFloat(WidthInput, out float width) &
+            TryParseFiniteFloat(HeightInput, out float height);
         value = new InspectorRectValue(x, y, width, height);
         return valid;
     }
 
-    private bool EqualsInput(InspectorRectValue value) =>
-        string.Equals(XInput, Format(value.X), StringComparison.Ordinal) &&
-        string.Equals(YInput, Format(value.Y), StringComparison.Ordinal) &&
-        string.Equals(WidthInput, Format(value.Width), StringComparison.Ordinal) &&
-        string.Equals(HeightInput, Format(value.Height), StringComparison.Ordinal);
+    protected override bool EqualsInput(InspectorRectValue value) =>
+        string.Equals(XInput, FormatFloat(value.X), StringComparison.Ordinal) &&
+        string.Equals(YInput, FormatFloat(value.Y), StringComparison.Ordinal) &&
+        string.Equals(WidthInput, FormatFloat(value.Width), StringComparison.Ordinal) &&
+        string.Equals(HeightInput, FormatFloat(value.Height), StringComparison.Ordinal);
 
-    private void ValidateInput() =>
+    protected override void ValidateInput() =>
         SetValidationMessage(
             TryReadValue(out _)
                 ? null
                 : "Rectangle components must be finite numbers.");
-
-    private void NotifyInputStateChanged()
-    {
-        OnPropertyChanged(nameof(HasStagedValue));
-        OnPropertyChanged(nameof(CanCommit));
-    }
-
-    private static bool TryParseFloat(string input, out float value) =>
-        float.TryParse(
-            input,
-            NumberStyles.Float,
-            CultureInfo.InvariantCulture,
-            out value) && float.IsFinite(value);
-
-    private static string Format(float value) =>
-        value.ToString("G9", CultureInfo.InvariantCulture);
 }
 
 public sealed class InspectorAssetReferencePropertyRowViewModel

@@ -478,10 +478,7 @@ public sealed class FontViewerViewModel
 
     private void SetDiagnostics(IEnumerable<AssetValidationIssue> issues)
     {
-        _diagnostics = Array.AsReadOnly(issues
-            .GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity))
-            .Select(group => group.First())
-            .ToArray());
+        _diagnostics = AssetValidationIssue.DistinctIssues(issues);
         OnPropertyChanged(nameof(Diagnostics));
     }
 

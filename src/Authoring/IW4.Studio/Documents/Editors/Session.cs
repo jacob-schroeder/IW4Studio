@@ -85,7 +85,6 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
         _ => _adapter.CloneDraft(_readOnlyDraft ?? throw new InvalidOperationException("This editor has no draft."))
     };
 
-    public T ReadDraft<T>() where T : notnull => OpenDraft<T>();
     public T OpenDraft<T>() where T : notnull => ReadVersion<T>(false);
     public T ReadSavedDraft<T>() where T : notnull => ReadVersion<T>(true);
     private T ReadVersion<T>(bool saved)
@@ -133,11 +132,10 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
     public T ApplyAndRead<T>(Action<T> mutation, out bool changed) where T : notnull
     {
         changed = Apply(mutation);
-        return ReadDraft<T>();
+        return OpenDraft<T>();
     }
 
-    public bool Revert() => RevertDraft();
-    public bool RevertDraft()
+    public bool Revert()
     {
         if (!IsDraftOpen) return false;
         var result = _adapter.AssetType == XAssetType.LoadedSound ? _session.RevertLoadedSound(Entry) :
@@ -230,8 +228,7 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
         ArgumentNullException.ThrowIfNull(providers);
         var id = WritableTarget(type);
         var draft = candidate is FontAsset font ? new FontDraft(font) : candidate;
-        issues = Array.AsReadOnly(_adapter.Validate(draft)
-            .DistinctBy(issue => (issue.FieldPath, issue.Message, issue.Severity)).ToArray());
+        issues = AssetValidationIssue.DistinctIssues(_adapter.Validate(draft));
         if (issues.Any(issue => issue.Severity == AssetValidationSeverity.Error)) return false;
         BaseAsset model = candidate switch
         {

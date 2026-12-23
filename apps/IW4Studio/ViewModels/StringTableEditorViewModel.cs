@@ -319,7 +319,7 @@ public sealed class StringTableEditorViewModel
     : ObservableObject,
       IAssetEditorProperties,
       IAssetEditorDiagnostics,
-      IAssetEditorStagingState
+      ITextDraftEditor
 {
     private readonly AssetEditorSession _editorSession;
     private readonly Func<int, int, string?, int?> _stageCellValue;
@@ -390,17 +390,15 @@ public sealed class StringTableEditorViewModel
         RefreshTable();
     }
 
-    public WorkspaceAssetAccess Mode => _editorSession.Mode;
-    public bool IsGeneratedConfigStringBaseline =>
+    private WorkspaceAssetAccess Mode => _editorSession.Mode;
+    private bool IsGeneratedConfigStringBaseline =>
         _editorSession.Entry.IsGeneratedConfigStringBaseline;
     public bool IsEditable =>
         Mode == WorkspaceAssetAccess.Editable &&
         !IsGeneratedConfigStringBaseline;
-    public bool CanApply =>
+    public bool HasUnappliedChanges =>
         IsEditable && _draft is not null &&
         (_hasStructuralChanges || _pendingOriginalCells.Count != 0);
-    public bool HasUnappliedChanges => CanApply;
-    public bool CanRevert => IsEditable;
     public bool HasTable => _draft is not null || _readOnlySnapshot is not null;
     public bool HasCells => HasTable && CellCount != 0;
     public bool IsEmpty => HasTable && CellCount == 0;
@@ -450,21 +448,8 @@ public sealed class StringTableEditorViewModel
     public IReadOnlyList<AssetValidationIssue> Diagnostics
     {
         get => _diagnostics;
-        private set
-        {
-            _diagnostics = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(HasDiagnostics));
-            OnPropertyChanged(nameof(DiagnosticsSummary));
-        }
+        private set => SetProperty(ref _diagnostics, value);
     }
-
-    public bool HasDiagnostics => Diagnostics.Count != 0;
-
-    public string DiagnosticsSummary => string.Join(
-        Environment.NewLine,
-        Diagnostics.Select(issue =>
-            $"{issue.Severity}: {issue.FieldPath} — {issue.Message}"));
 
     public string PropertySectionName => "StringTable";
 
@@ -521,7 +506,7 @@ public sealed class StringTableEditorViewModel
 
     public void ApplyChanges()
     {
-        if (!CanApply || _draft is null)
+        if (!HasUnappliedChanges || _draft is null)
         {
             StatusMessage = IsGeneratedConfigStringBaseline
                 ? "Generated configstring baselines cannot be edited directly; edit the owning map, scripts, or assets instead."
@@ -560,8 +545,7 @@ public sealed class StringTableEditorViewModel
                             change.Column,
                             change.Value);
                     }
-                },
-                out _);
+                });
 
             _pendingOriginalCells.Clear();
             _hasStructuralChanges = false;
@@ -584,7 +568,7 @@ public sealed class StringTableEditorViewModel
 
     public void RevertDraft()
     {
-        if (!CanRevert)
+        if (!IsEditable)
         {
             StatusMessage = IsGeneratedConfigStringBaseline
                 ? "Generated configstring baselines cannot be reverted directly."
@@ -593,7 +577,7 @@ public sealed class StringTableEditorViewModel
         }
 
         _ = _editorSession.Revert();
-        _draft = _editorSession.ReadDraft<StringTableDraft>();
+        _draft = _editorSession.OpenDraft<StringTableDraft>();
         _pendingOriginalCells.Clear();
         _hasStructuralChanges = false;
         Diagnostics = _editorSession.Validation.Issues;
@@ -642,7 +626,7 @@ public sealed class StringTableEditorViewModel
                 ? $"Staged row {row}, column {column}."
                 : $"Restored row {row}, column {column} to its applied value.";
             if (hadPendingChanges != (_pendingOriginalCells.Count != 0))
-                NotifyStagingStateChanged();
+                OnPropertyChanged(nameof(HasUnappliedChanges));
             if ((previousValue is null) != (value is null))
                 OnPropertyChanged(nameof(EditorProperties));
             return updatedCell.Hash;
@@ -717,7 +701,7 @@ public sealed class StringTableEditorViewModel
         OnPropertyChanged(nameof(HasTable));
         OnPropertyChanged(nameof(HasCells));
         OnPropertyChanged(nameof(IsEmpty));
-        NotifyStagingStateChanged();
+        OnPropertyChanged(nameof(HasUnappliedChanges));
         OnPropertyChanged(nameof(EditorProperties));
     }
 
@@ -743,12 +727,6 @@ public sealed class StringTableEditorViewModel
         }
 
         return values;
-    }
-
-    private void NotifyStagingStateChanged()
-    {
-        OnPropertyChanged(nameof(CanApply));
-        OnPropertyChanged(nameof(HasUnappliedChanges));
     }
 
     private static int CheckedCellIndex(

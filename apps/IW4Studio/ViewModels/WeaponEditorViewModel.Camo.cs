@@ -443,10 +443,7 @@ public sealed partial class WeaponEditorViewModel
         IEnumerable<AssetValidationIssue> issues)
     {
         ArgumentNullException.ThrowIfNull(issues);
-        _camoDiagnostics = Array.AsReadOnly(issues
-            .GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity))
-            .Select(group => group.First())
-            .ToArray());
+        _camoDiagnostics = AssetValidationIssue.DistinctIssues(issues);
         RebuildDiagnostics();
         NotifyCamoAppearanceState();
         NotifyState();

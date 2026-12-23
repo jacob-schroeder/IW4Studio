@@ -790,7 +790,7 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         if (_disposed || (lodIndex >= 0 && lodIndex != SelectedLodIndex)) return;
         if (_rendererLodIndex == lodIndex &&
             string.Equals(_rendererFailure, failure, StringComparison.Ordinal) &&
-            UploadResultsEqual(_rendererUploadResult, uploadResult)) return;
+            XModelViewerUploadResult.StatusEquals(_rendererUploadResult, uploadResult)) return;
         _rendererLodIndex = lodIndex;
         _rendererUploadResult = uploadResult;
         _rendererFailure = failure;
@@ -1241,7 +1241,11 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
             _selectedLod = _lods.FirstOrDefault(lod => lod.LodIndex == preferredLodIndex) ?? _lods.FirstOrDefault();
             _previewMessage = string.Empty;
             _previewStatus = $"{model.Name} - LOD {_selectedLod?.LodIndex ?? -1} - {(IsCamoAnimationPreviewEnabled ? "animated camo" : "static selected-model")} preview";
-            _previewDiagnostics = Array.AsReadOnly(scene.Diagnostics.Select(message => new AssetValidationIssue("weapon.preview.scene", $"{slot.RoleLabel} '{model.Name}': {message}", AssetValidationSeverity.Warning)).GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity)).Select(group => group.First()).ToArray());
+            _previewDiagnostics = AssetValidationIssue.DistinctIssues(
+                scene.Diagnostics.Select(message => new AssetValidationIssue(
+                    "weapon.preview.scene",
+                    $"{slot.RoleLabel} '{model.Name}': {message}",
+                    AssetValidationSeverity.Warning)));
         }
         catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or ArgumentException or OverflowException)
         {
@@ -1820,11 +1824,6 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         }
         OnPropertyChanged(nameof(CanShowCollision));
     }
-    private static bool UploadResultsEqual(XModelViewerUploadResult? left, XModelViewerUploadResult? right) =>
-        ReferenceEquals(left, right) || left is not null && right is not null &&
-        left.ExecutableGroupCount == right.ExecutableGroupCount &&
-        left.BlockedGroupCount == right.BlockedGroupCount &&
-        left.Diagnostics.SequenceEqual(right.Diagnostics, StringComparer.Ordinal);
     private static IReadOnlyDictionary<int, string> CaptureModelVariantLabels(AssetEditorSession session)
     {
         var labels = new Dictionary<int, string>();
@@ -1875,7 +1874,11 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
     private static string Bounded(string message) => message.Length <= 180 ? message : message[..177] + "...";
     private void RebuildDiagnostics()
     {
-        Diagnostics = Array.AsReadOnly(_candidateDiagnostics.Concat(_camoDiagnostics).Concat(_previewDiagnostics).Concat(_animationDiagnostics).Concat(_rendererDiagnostics).GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity)).Select(group => group.First()).ToArray());
+        Diagnostics = AssetValidationIssue.DistinctIssues(_candidateDiagnostics
+            .Concat(_camoDiagnostics)
+            .Concat(_previewDiagnostics)
+            .Concat(_animationDiagnostics)
+            .Concat(_rendererDiagnostics));
     }
     public void Dispose()
     {

@@ -90,27 +90,18 @@ internal sealed class DebugExpressionCompiler
     private static MenuDebugDependency? Dependency(DebugCallExpressionNode call)
     {
         string? argument = call.StaticDvarName ?? LiteralString(call.Arguments.FirstOrDefault());
-        string? qualifier = call.Arguments.Count == 0
-            ? null
-            : LiteralQualifier(call.Arguments) ?? "<dynamic>";
-        MenuDebugValueKind? kind = RequestedKind(call.Operation);
-        if (IsDvar(call.Operation))
+        if (call.Variable is { } variable)
         {
             return new MenuDebugDependency(
-                MenuDebugDependencyKind.Dvar,
+                variable.Source,
                 argument ?? "<dynamic>",
-                kind,
-                call.Operation);
-        }
-        if (IsLocalVariable(call.Operation))
-        {
-            return new MenuDebugDependency(
-                MenuDebugDependencyKind.LocalVariable,
-                argument ?? "<dynamic>",
-                kind,
+                variable.Kind,
                 call.Operation);
         }
 
+        string? qualifier = call.Arguments.Count == 0
+            ? null
+            : LiteralQualifier(call.Arguments) ?? "<dynamic>";
         return call.Operation switch
         {
             OperationEnum.OP_MILLISECONDS => new MenuDebugDependency(
@@ -175,39 +166,6 @@ internal sealed class DebugExpressionCompiler
     private static string? LiteralString(DebugExpressionNode? node) => node switch
     {
         DebugLiteralExpressionNode literal => literal.Value.AsString(),
-        _ => null
-    };
-
-    private static bool IsDvar(OperationEnum operation) => operation is
-        OperationEnum.OP_STATICDVARINT or
-        OperationEnum.OP_STATICDVARBOOL or
-        OperationEnum.OP_STATICDVARFLOAT or
-        OperationEnum.OP_STATICDVARSTRING or
-        OperationEnum.OP_DVARINT or
-        OperationEnum.OP_DVARBOOL or
-        OperationEnum.OP_DVARFLOAT or
-        OperationEnum.OP_DVARSTRING;
-
-    private static bool IsLocalVariable(OperationEnum operation) => operation is
-        OperationEnum.OP_LOCALVARINT or
-        OperationEnum.OP_LOCALVARBOOL or
-        OperationEnum.OP_LOCALVARFLOAT or
-        OperationEnum.OP_LOCALVARSTRING;
-
-    private static MenuDebugValueKind? RequestedKind(OperationEnum operation) => operation switch
-    {
-        OperationEnum.OP_STATICDVARINT or
-        OperationEnum.OP_DVARINT or
-        OperationEnum.OP_LOCALVARINT => MenuDebugValueKind.Integer,
-        OperationEnum.OP_STATICDVARBOOL or
-        OperationEnum.OP_DVARBOOL or
-        OperationEnum.OP_LOCALVARBOOL => MenuDebugValueKind.Boolean,
-        OperationEnum.OP_STATICDVARFLOAT or
-        OperationEnum.OP_DVARFLOAT or
-        OperationEnum.OP_LOCALVARFLOAT => MenuDebugValueKind.Float,
-        OperationEnum.OP_STATICDVARSTRING or
-        OperationEnum.OP_DVARSTRING or
-        OperationEnum.OP_LOCALVARSTRING => MenuDebugValueKind.String,
         _ => null
     };
 }

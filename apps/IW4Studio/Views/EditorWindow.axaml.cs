@@ -43,9 +43,7 @@ public sealed partial class EditorWindow : Window
         _navigationCoordinator = navigationCoordinator ?? throw new ArgumentNullException(nameof(navigationCoordinator));
         InitializeComponent();
         ClipboardCommands = new EditorClipboardCommands(this);
-        NativeMenu.SetMenu(this, StudioMenu.CreateNativeMenu(this, ExecuteMenuAction));
-        StudioMenu.PopulateWindowMenu(WindowMenu, this, ExecuteMenuAction);
-        WindowMenu.IsVisible = !OperatingSystem.IsMacOS();
+        StudioMenu.Install(this, WindowMenu, ExecuteMenuAction);
         Icon = AppIcon.Create();
         _unsavedChangesDialog = new AvaloniaUnsavedChangesDialog(this);
     }
@@ -64,11 +62,6 @@ public sealed partial class EditorWindow : Window
             workbench.LivePreviewRequested += Workbench_LivePreviewRequested;
             constructionRollback.Add(() =>
                 workbench.LivePreviewRequested -= Workbench_LivePreviewRequested);
-            workbench.EditorTabCloseRequested +=
-                Workbench_EditorTabCloseRequested;
-            constructionRollback.Add(() =>
-                workbench.EditorTabCloseRequested -=
-                    Workbench_EditorTabCloseRequested);
             workbench.EditorTabsCloseRequested +=
                 Workbench_EditorTabsCloseRequested;
             constructionRollback.Add(() =>
@@ -112,7 +105,7 @@ public sealed partial class EditorWindow : Window
 
     public event Action<EditorWindow>? WelcomeRequested;
 
-    public event Action<EditorWindow>? AboutRequested;
+    public event Action? AboutRequested;
 
     public event Action<ThemeMode>? ThemeRequested;
 
@@ -248,30 +241,6 @@ public sealed partial class EditorWindow : Window
         _renderViewServiceDisposal = Task.Run(renderViewService.Dispose);
     }
 
-    private async void Workbench_EditorTabCloseRequested(
-        object? sender,
-        WorkbenchEditorTabCloseRequestedEventArgs args)
-    {
-        if (_disposed ||
-            _workbench is not { } workbench ||
-            !ReferenceEquals(sender, workbench) ||
-            Volatile.Read(ref _saveAsInProgress) != 0)
-        {
-            return;
-        }
-
-        await _navigationCoordinator.CloseEditorTabAsync(
-            workbench.Editor.EditingSession,
-            args.Tab.IsDirty,
-            _unsavedChangesDialog,
-            () =>
-            {
-                if (!_disposed && ReferenceEquals(_workbench, workbench))
-                    workbench.CloseEditorTab(args.Tab);
-                return Task.CompletedTask;
-            });
-    }
-
     private async void Workbench_EditorTabsCloseRequested(
         object? sender,
         WorkbenchEditorTabsCloseRequestedEventArgs args)
@@ -284,16 +253,12 @@ public sealed partial class EditorWindow : Window
             return;
         }
 
-        WorkbenchEditorTabViewModel[] tabs = args.Tabs
-            .Where(workbench.OpenEditorTabs.Contains)
-            .Distinct()
-            .ToArray();
-        if (tabs.Length == 0)
-            return;
-
-        await _navigationCoordinator.CloseEditorTabsAsync(
+        var tabs = args.Tabs;
+        await _navigationCoordinator.NavigateAsync(
             workbench.Editor.EditingSession,
-            tabs.Count(tab => tab.IsDirty),
+            tabs.Count == 1
+                ? DestructiveNavigationAction.CloseEditorTab
+                : DestructiveNavigationAction.CloseEditorTabs,
             _unsavedChangesDialog,
             () =>
             {
@@ -308,7 +273,8 @@ public sealed partial class EditorWindow : Window
                     }
                 }
                 return Task.CompletedTask;
-            });
+            },
+            countStagedInputs: () => tabs.Count(tab => tab.IsDirty));
     }
 
     private void Workbench_EngineBuiltInReferenceRequested(
@@ -332,16 +298,10 @@ public sealed partial class EditorWindow : Window
         _gscEngineReferenceWindow.Activate();
     }
 
-    private async void ExecuteMenuAction(StudioMenuAction action)
+    private async void ExecuteMenuAction(StudioMenu.MenuEntry entry)
     {
-        switch (action)
+        switch (entry.Action)
         {
-            case StudioMenuAction.ShowAbout:
-                AboutRequested?.Invoke(this);
-                break;
-            case StudioMenuAction.ShowMapConverter:
-                _ = new MapConverterWindow().ShowDialog(this);
-                break;
             case StudioMenuAction.SaveAs:
                 if (Volatile.Read(ref _navigationInProgress) == 0)
                     await RequestSaveAsAsync(fromNavigation: false);
@@ -361,17 +321,8 @@ public sealed partial class EditorWindow : Window
             case StudioMenuAction.LivePreview:
                 ActivateLivePreview();
                 break;
-            case StudioMenuAction.SelectDarkTheme:
-                ThemeRequested?.Invoke(ThemeMode.Dark);
-                break;
-            case StudioMenuAction.SelectLightTheme:
-                ThemeRequested?.Invoke(ThemeMode.Light);
-                break;
-            case StudioMenuAction.SelectDarkYellowTheme:
-                ThemeRequested?.Invoke(ThemeMode.DarkYellow);
-                break;
-            case StudioMenuAction.SelectLightYellowTheme:
-                ThemeRequested?.Invoke(ThemeMode.LightYellow);
+            default:
+                entry.ExecuteShared(this, AboutRequested, ThemeRequested);
                 break;
         }
     }
@@ -443,9 +394,10 @@ public sealed partial class EditorWindow : Window
                 action,
                 _unsavedChangesDialog,
                 proceedAsync,
-                () => RequestSaveAsAsync(fromNavigation: true),
-                supplementalChanges: CaptureShaderSourceChanges,
-                stagedEditorChanges: CaptureStagedEditorChanges);
+                countStagedInputs: () => workbench.PendingInputCount,
+                saveAsync: () => RequestSaveAsAsync(fromNavigation: true),
+                countAdditionalChanges: () => workbench.OpenEditorTabs.Count(tab =>
+                    tab.IsDirty && tab.CatalogEditor?.HostedViewModel is ShaderEditorViewModel));
         }
         finally
         {
@@ -455,22 +407,22 @@ public sealed partial class EditorWindow : Window
         }
     }
 
-    private Task<WorkspaceSaveOutcome> RequestSaveAsAsync(bool fromNavigation)
+    private Task<WorkspaceSaveStatus> RequestSaveAsAsync(bool fromNavigation)
     {
         if (_disposed || _workbench is not { } workbench)
-            return Task.FromResult(WorkspaceSaveOutcome.Cancellation);
+            return Task.FromResult(WorkspaceSaveStatus.Cancelled);
         if (Interlocked.CompareExchange(
                 ref _saveAsInProgress,
                 1,
                 comparand: 0) != 0)
         {
-            return Task.FromResult(WorkspaceSaveOutcome.Cancellation);
+            return Task.FromResult(WorkspaceSaveStatus.Cancelled);
         }
 
         return RequestSaveAsCoreAsync(workbench, fromNavigation);
     }
 
-    private async Task<WorkspaceSaveOutcome> RequestSaveAsCoreAsync(
+    private async Task<WorkspaceSaveStatus> RequestSaveAsCoreAsync(
         StudioWorkbenchViewModel workbench, bool fromNavigation)
     {
         string originalTitle = Title ?? "IW4 Studio";
@@ -486,13 +438,13 @@ public sealed partial class EditorWindow : Window
         {
             // Destructive navigation has already obtained a discard decision for staged input.
             if (!fromNavigation && workbench.RevealPendingInput())
-                return WorkspaceSaveOutcome.Failure;
+                return WorkspaceSaveStatus.Failed;
 
             if (editorContent is not null) editorContent.IsEnabled = false;
             string? destination =
                 await SelectSaveDestinationAsync(workbench.TargetFileName);
             if (destination is null || _disposed)
-                return WorkspaceSaveOutcome.Cancellation;
+                return WorkspaceSaveStatus.Cancelled;
 
             ShaderEditorViewModel[] shaders = workbench.OpenEditorTabs
                 .Select(tab => tab.CatalogEditor?.HostedViewModel)
@@ -502,19 +454,19 @@ public sealed partial class EditorWindow : Window
                 ShowProgress("Compiling shaders");
                 var failure = await ShaderEditorViewModel.CompilePendingAsync(
                     shaders, workbench.Editor.EditingSession.CancellationToken);
-                if (_disposed) return WorkspaceSaveOutcome.Cancellation;
+                if (_disposed) return WorkspaceSaveStatus.Cancelled;
                 if (failure is { } error)
                 {
                     workbench.SelectedEditorTab = workbench.OpenEditorTabs.FirstOrDefault(tab =>
                         ReferenceEquals(tab.CatalogEditor?.HostedViewModel, error.Editor));
                     await ShowSaveResultAsync(false, [error.Message]);
-                    return WorkspaceSaveOutcome.Failure;
+                    return WorkspaceSaveStatus.Failed;
                 }
             }
 
             // An outstanding import can finish while the picker or compiler is open.
             if (!fromNavigation && workbench.RevealPendingInput())
-                return WorkspaceSaveOutcome.Failure;
+                return WorkspaceSaveStatus.Failed;
 
             var progress = new Progress<SaveAsProgress>(value => ShowProgress(value.Message));
             SaveAsResult result = await Task.Run(() => _saveAsService.SaveAs(
@@ -532,20 +484,20 @@ public sealed partial class EditorWindow : Window
             }
 
             return result.Succeeded
-                ? WorkspaceSaveOutcome.Success
+                ? WorkspaceSaveStatus.Succeeded
                 : result.Cancelled
-                    ? WorkspaceSaveOutcome.Cancellation
-                    : WorkspaceSaveOutcome.Failure;
+                    ? WorkspaceSaveStatus.Cancelled
+                    : WorkspaceSaveStatus.Failed;
         }
         catch (OperationCanceledException)
         {
-            return WorkspaceSaveOutcome.Cancellation;
+            return WorkspaceSaveStatus.Cancelled;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or
             InvalidOperationException or NotSupportedException or ArgumentException)
         {
             if (!_disposed) await ShowSaveResultAsync(false, [error.Message]);
-            return WorkspaceSaveOutcome.Failure;
+            return WorkspaceSaveStatus.Failed;
         }
         finally
         {
@@ -727,26 +679,6 @@ public sealed partial class EditorWindow : Window
         await window.ShowDialog(this);
     }
 
-    private SupplementalUnsavedChanges CaptureShaderSourceChanges()
-    {
-        int count = _workbench?.OpenEditorTabs.Count(tab =>
-            tab.IsDirty && tab.CatalogEditor?.HostedViewModel is ShaderEditorViewModel) ?? 0;
-        return new SupplementalUnsavedChanges(count != 0, count);
-    }
-
-    private SupplementalUnsavedChanges CaptureStagedEditorChanges()
-    {
-        if (_disposed || _workbench is not { } workbench)
-            return SupplementalUnsavedChanges.Clean;
-
-        int changedItemCount = workbench.PendingInputCount;
-        return changedItemCount == 0
-            ? SupplementalUnsavedChanges.Clean
-            : new SupplementalUnsavedChanges(
-                IsDirty: true,
-                ChangedItemCount: changedItemCount);
-    }
-
     private void DisposeEditor()
     {
         if (_disposed)
@@ -776,8 +708,6 @@ public sealed partial class EditorWindow : Window
         {
             _workbench.LivePreviewRequested -=
                 Workbench_LivePreviewRequested;
-            _workbench.EditorTabCloseRequested -=
-                Workbench_EditorTabCloseRequested;
             _workbench.EditorTabsCloseRequested -=
                 Workbench_EditorTabsCloseRequested;
             _workbench.EngineBuiltInReferenceRequested -=

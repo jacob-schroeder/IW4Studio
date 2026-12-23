@@ -1,0 +1,22 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:editors="using:IW4.Studio.Desktop.Editors"
+             xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             x:Class="IW4.Studio.Desktop.Editors.TextDraftButtons"
+             x:DataType="editors:ITextDraftEditor">
+  <StackPanel Orientation="Horizontal" Spacing="7">
+    <Button Classes="ghost" MinHeight="31" Padding="8,5"
+            IsEnabled="{Binding IsEditable}" Command="{Binding RevertDraft}"
+            ToolTip.Tip="Revert changes" AutomationProperties.Name="Revert changes">
+      <icons:MaterialIcon Kind="Undo" Width="16" Height="16" />
+    </Button>
+    <Button Classes="primary" MinHeight="31" Padding="12,5"
+            IsEnabled="{Binding HasUnappliedChanges}" Command="{Binding ApplyChanges}"
+            ToolTip.Tip="Apply changes">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <icons:MaterialIcon Kind="Check" Width="16" Height="16" />
+        <TextBlock Text="Apply" />
+      </StackPanel>
+    </Button>
+  </StackPanel>
+</UserControl>

@@ -72,25 +72,25 @@ internal sealed class MenuDebugRuntimeController
         {
             return command.Tokens.Count == 1
                 ? _focus.FocusFirst(path)
-                : Reject(path, name, "focusFirst accepts no arguments.");
+                : _trace.RejectCommand(path, name, "focusFirst accepts no arguments.");
         }
         if (name.Equals("setFocus", StringComparison.OrdinalIgnoreCase))
         {
             return command.Tokens.Count == 2
                 ? _focus.FocusNamed(command.Tokens[1], path)
-                : Reject(path, name, "setFocus requires one Item name.");
+                : _trace.RejectCommand(path, name, "setFocus requires one Item name.");
         }
         if (name.Equals("setFocusByDvar", StringComparison.OrdinalIgnoreCase))
         {
             return command.Tokens.Count == 2
                 ? _focus.FocusByDvar(command.Tokens[1], path)
-                : Reject(path, name, "setFocusByDvar requires one dvar name.");
+                : _trace.RejectCommand(path, name, "setFocusByDvar requires one dvar name.");
         }
         if (name.Equals("setItemColor", StringComparison.OrdinalIgnoreCase))
         {
             return command.Tokens.Count == 7
                 ? _colors.Apply(command.Tokens, path, contextItemId)
-                : Reject(
+                : _trace.RejectCommand(
                     path,
                     name,
                     "setItemColor requires a target, color channel, and four components.");
@@ -99,7 +99,7 @@ internal sealed class MenuDebugRuntimeController
         if (show || name.Equals("hide", StringComparison.OrdinalIgnoreCase))
         {
             if (command.Tokens.Count != 2 || string.IsNullOrEmpty(command.Tokens[1]))
-                return Reject(path, name, "The command requires one Item or group selector.");
+                return _trace.RejectCommand(path, name, "The command requires one Item or group selector.");
 
             foreach (MenuDebugItemProgram item in ResolveTargets(_program, command.Tokens[1], null))
             {
@@ -113,7 +113,7 @@ internal sealed class MenuDebugRuntimeController
             // PS3 authored setdvar takes a name and one value token (stock
             // menu_xboxlive). The debugger stores the literal scenario value.
             if (command.Tokens.Count != 3 || string.IsNullOrWhiteSpace(command.Tokens[1]))
-                return Reject(path, name, "setDvar requires a game variable name and a literal value.");
+                return _trace.RejectCommand(path, name, "setDvar requires a game variable name and a literal value.");
 
             string dvarName = command.Tokens[1];
             var value = MenuDebugValue.FromString(command.Tokens[2]);
@@ -175,16 +175,5 @@ internal sealed class MenuDebugRuntimeController
                     yield break;
             }
         }
-    }
-
-    private bool Reject(string path, string command, string message)
-    {
-        _trace.AddDiagnostic(
-            path,
-            MenuDebugDiagnosticKind.Blocker,
-            MenuEvaluationStatus.Error,
-            "runtime-command-invalid",
-            $"{command}: {message}");
-        return false;
     }
 }

@@ -64,7 +64,7 @@ public sealed partial class StudioWorkbenchViewModel
     {
         if (_disposed)
             return;
-        if (RightActiveToolId != StudioToolIds.AssetDependencies)
+        if (DockLayout.State.Right.ActiveToolId != StudioToolIds.AssetDependencies)
         {
             CancelDependencyBuild();
             if (_dependencyIndex is not null && _dependencyRevision != Editor.EditingSession.Revision)

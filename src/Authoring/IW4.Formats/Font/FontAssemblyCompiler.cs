@@ -174,7 +174,7 @@ public static class FontAssemblyCompiler
         if (errors.Count != 0)
         {
             return new FontAssemblyCompileResult(
-                CopyFont(template),
+                template.CopyWithDetachedGlyphs(),
                 [],
                 Array.AsReadOnly(errors.ToArray()));
         }
@@ -459,22 +459,6 @@ public static class FontAssemblyCompiler
             row.Index,
             default,
             row.Value)).ToArray()
-    };
-
-    private static FontAsset CopyFont(FontAsset value) => new()
-    {
-        Offset = value.Offset,
-        RuntimeAddress = value.RuntimeAddress,
-        NamePointer = value.NamePointer,
-        Name = value.Name,
-        PixelHeight = value.PixelHeight,
-        GlyphCount = value.GlyphCount,
-        MaterialPointer = value.MaterialPointer,
-        Material = value.Material,
-        GlowMaterialPointer = value.GlowMaterialPointer,
-        GlowMaterial = value.GlowMaterial,
-        GlyphsPointer = value.GlyphsPointer,
-        Glyphs = value.Glyphs.ToArray()
     };
 
     private static string ContentDigest(

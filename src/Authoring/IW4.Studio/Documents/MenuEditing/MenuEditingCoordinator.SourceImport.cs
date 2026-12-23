@@ -37,8 +37,7 @@ public sealed partial class MenuEditingCoordinator
                          .GroupBy(AssetKey.FromDefinition))
             {
                 MenuDefAsset first = group.First();
-                if (group.Skip(1).Any(menu => !ReferenceEquals(menu, first) &&
-                        !MenuAssetProjector.SemanticallyEquals(menu, first)))
+                if (group.Skip(1).Any(menu => !MenuAssetProjector.SemanticallyEquals(menu, first)))
                 {
                     throw new InvalidDataException(
                         $"MenuFile source has conflicting definitions for '{first.Window.Name}'.");
@@ -127,16 +126,11 @@ public sealed partial class MenuEditingCoordinator
     {
         string name = candidate.Window.Name ??
             throw new InvalidDataException("An imported Menu has no name.");
-        foreach (Occurrence occurrence in Occurrences(Normalize(name))
-                     .Where(occurrence => occurrence.RowIdentity != replacingRow &&
-                         occurrence.Menu is not null))
+        if (FindExternalConflict(name, candidate, replacingRow) is { } conflict)
         {
-            if (!MenuAssetProjector.SemanticallyEquals(candidate, occurrence.Menu!))
-            {
-                throw new InvalidOperationException(
-                    $"Imported Menu '{name}' conflicts with the complete definition " +
-                    $"in target row {occurrence.RowIdentity.SerializedIndex}.");
-            }
+            throw new InvalidOperationException(
+                $"Imported Menu '{name}' conflicts with the complete definition " +
+                $"in target row {conflict.RowIdentity.SerializedIndex}.");
         }
     }
 }

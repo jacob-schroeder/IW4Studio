@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
 using IW4.Render.OpenGl.MaterialPreview;
@@ -33,11 +32,7 @@ public sealed class MaterialTexturePreviewControl : OpenGlControlBase
     private RenderTextureDescriptor? _uploadedTexture;
     private bool _uploadedUseSrgbReads;
     private bool _uploadRequired = true;
-    private IPointer? _dragPointer;
-    private Point _lastPointerPosition;
-    private float _yaw = MathF.PI * 0.75f;
-    private float _pitch = MathF.PI * 0.12f;
-    private float _zoom = 1f;
+    private readonly PreviewOrbitCamera _camera;
     private string? _rendererFailure;
     private bool _hasSuccessfulUpload;
 
@@ -45,12 +40,8 @@ public sealed class MaterialTexturePreviewControl : OpenGlControlBase
     {
         ClipToBounds = true;
         Focusable = true;
-        PointerPressed += Preview_PointerPressed;
-        PointerMoved += Preview_PointerMoved;
-        PointerReleased += Preview_PointerReleased;
-        PointerCaptureLost += Preview_PointerCaptureLost;
-        PointerWheelChanged += Preview_PointerWheelChanged;
-        SizeChanged += (_, _) => RequestNextFrameRendering();
+        _camera = new PreviewOrbitCamera(
+            this, (MathF.PI * 0.75f, MathF.PI * 0.12f, 1f), RequestNextFrameRendering);
     }
 
     internal event EventHandler? RendererStatusChanged;
@@ -75,13 +66,7 @@ public sealed class MaterialTexturePreviewControl : OpenGlControlBase
         set => SetValue(UseSrgbReadsProperty, value);
     }
 
-    public void Fit()
-    {
-        _yaw = MathF.PI * 0.75f;
-        _pitch = MathF.PI * 0.12f;
-        _zoom = 1f;
-        RequestNextFrameRendering();
-    }
+    public void Fit() => _camera.Reset();
 
     protected override void OnOpenGlInit(GlInterface gl)
     {
@@ -172,9 +157,9 @@ public sealed class MaterialTexturePreviewControl : OpenGlControlBase
                 pixelSize.Width,
                 pixelSize.Height,
                 selectedMip,
-                _yaw,
-                _pitch,
-                _zoom);
+                _camera.Yaw,
+                _camera.Pitch,
+                _camera.Zoom);
             if (_rendererFailure is not null)
                 PublishStatus(successfulUpload: true, failure: null);
         }
@@ -206,72 +191,6 @@ public sealed class MaterialTexturePreviewControl : OpenGlControlBase
         {
             RequestNextFrameRendering();
         }
-    }
-
-    private void Preview_PointerPressed(
-        object? sender,
-        PointerPressedEventArgs e)
-    {
-        if (_dragPointer is not null ||
-            !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-        {
-            return;
-        }
-
-        Focus(NavigationMethod.Pointer, e.KeyModifiers);
-        _dragPointer = e.Pointer;
-        _lastPointerPosition = e.GetPosition(this);
-        e.Pointer.Capture(this);
-        e.Handled = true;
-    }
-
-    private void Preview_PointerMoved(object? sender, PointerEventArgs e)
-    {
-        if (!ReferenceEquals(e.Pointer, _dragPointer))
-            return;
-
-        Point position = e.GetPosition(this);
-        Vector delta = position - _lastPointerPosition;
-        _lastPointerPosition = position;
-        _yaw += (float)delta.X * 0.01f;
-        _pitch = Math.Clamp(
-            _pitch + (float)delta.Y * 0.01f,
-            -MathF.PI * 0.48f,
-            MathF.PI * 0.48f);
-        RequestNextFrameRendering();
-        e.Handled = true;
-    }
-
-    private void Preview_PointerReleased(
-        object? sender,
-        PointerReleasedEventArgs e)
-    {
-        if (!ReferenceEquals(e.Pointer, _dragPointer))
-            return;
-
-        _dragPointer = null;
-        e.Pointer.Capture(null);
-        e.Handled = true;
-    }
-
-    private void Preview_PointerCaptureLost(
-        object? sender,
-        PointerCaptureLostEventArgs e) => _dragPointer = null;
-
-    private void Preview_PointerWheelChanged(
-        object? sender,
-        PointerWheelEventArgs e)
-    {
-        double wheel = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
-        if (!double.IsFinite(wheel) || wheel == 0)
-            return;
-
-        _zoom = Math.Clamp(
-            _zoom * MathF.Exp((float)wheel * 0.14f),
-            0.35f,
-            12f);
-        RequestNextFrameRendering();
-        e.Handled = true;
     }
 
     private void ClearTransparent(int framebuffer, PixelSize pixelSize)

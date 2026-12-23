@@ -1,5 +1,4 @@
 using IW4.Game.Assets.Menu;
-using IW4.Game.Math;
 using IW4.Game.Pointers;
 using IW4.Studio.Documents;
 
@@ -56,7 +55,7 @@ internal static partial class MenuDocumentCompiler
             MenuDvarEnumPayloadValue dvar => new ItemPayloadBuildResult(
                 new DvarEnumItemDefData
                 {
-                    DvarEnumNamePointer = StringPointer(
+                    DvarEnumNamePointer = ReferencePointer(
                         source is { TypeData: DvarEnumItemDefData existing }
                             ? existing.DvarEnumNamePointer
                             : default,
@@ -98,17 +97,7 @@ internal static partial class MenuDocumentCompiler
     {
         ItemDefData value = type switch
         {
-            ItemDefType.Text
-                or ItemDefType.EditField
-                or ItemDefType.NumericField
-                or ItemDefType.Slider
-                or ItemDefType.YesNo
-                or ItemDefType.Bind
-                or ItemDefType.Validation
-                or ItemDefType.DecimalField
-                or ItemDefType.UpDown
-                or ItemDefType.EmailField
-                or ItemDefType.PassWordField => new EditFieldItemDefData(),
+            _ when ItemDefTypeData.UsesEditField(type) => new EditFieldItemDefData(),
             ItemDefType.ListBox => new ListBoxItemDefData(),
             ItemDefType.Multi => new MultiItemDefData(),
             ItemDefType.DvarEnum => new DvarEnumItemDefData(),
@@ -164,7 +153,7 @@ internal static partial class MenuDocumentCompiler
                 SelectIcon = ReferencePointer(
                     existing?.SelectIcon ?? default,
                     value.SelectIconMaterialName),
-                SelectIconMaterialName = LogicalReferenceName(value.SelectIconMaterialName)
+                SelectIconMaterialName = MenuAssetProjector.LogicalReferenceName(value.SelectIconMaterialName)
             });
     }
 
@@ -183,13 +172,13 @@ internal static partial class MenuDocumentCompiler
             Multi: new MultiDef
             {
                 DvarList = value.Entries.Select((entry, index) =>
-                        StringPointer(
+                        ReferencePointer(
                             PointerAt(existing?.DvarList, index),
                             entry.DvarListValue))
                     .ToArray(),
                 DvarListStrings = value.Entries.Select(entry => entry.DvarListValue).ToArray(),
                 DvarStr = value.Entries.Select((entry, index) =>
-                        StringPointer(
+                        ReferencePointer(
                             PointerAt(existing?.DvarStr, index),
                             entry.DvarStringValue))
                     .ToArray(),

@@ -8,15 +8,9 @@ internal static class TextureSamplerShapeClassifier
     {
         if (image is null)
             return TextureSamplerShape.Unknown;
-        if (image.MapType == MapType.TwoDimensional &&
-            image.DimensionCount == GfxImageDimension.TwoDimensional &&
-            !image.IsCubemap && image.Depth == 1)
-        {
+        if (GfxImagePixelLayout.IsTwoDimensional(image))
             return TextureSamplerShape.TwoDimensional;
-        }
-        return image.MapType == MapType.Cube &&
-            image.DimensionCount == GfxImageDimension.TwoDimensional &&
-            image.IsCubemap && image.Depth == 1 &&
+        return GfxImagePixelLayout.IsCube(image) &&
             image.Width != 0 && image.Width == image.Height
                 ? TextureSamplerShape.Cube
                 : TextureSamplerShape.Unknown;

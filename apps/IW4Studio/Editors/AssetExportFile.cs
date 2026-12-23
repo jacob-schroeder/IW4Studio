@@ -1,12 +1,23 @@
+using System.Text;
 using Avalonia.Platform.Storage;
 
 namespace IW4.Studio.Desktop.Editors;
 
 internal static class AssetExportFile
 {
-    internal static async Task WriteAsync(
+    internal static Task WriteAsync(
         IStorageFile destination,
-        ReadOnlyMemory<byte> bytes)
+        ReadOnlyMemory<byte> bytes) =>
+        WriteAsync(destination, stream => stream.WriteAsync(bytes));
+
+    internal static Task WriteTextAsync(IStorageFile destination, string text) =>
+        WriteAsync(destination, async stream =>
+        {
+            await using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true);
+            await writer.WriteAsync(text);
+        });
+
+    private static async Task WriteAsync(IStorageFile destination, Func<Stream, ValueTask> write)
     {
         string? localPath = destination.TryGetLocalPath();
         if (localPath is not null)
@@ -17,15 +28,19 @@ internal static class AssetExportFile
             string temporaryPath = Path.Combine(
                 directory,
                 $".{Path.GetFileName(localPath)}.{Guid.NewGuid():N}.tmp");
+            var temporary = new FileStream(
+                temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 4096, useAsync: true);
             try
             {
-                await File.WriteAllBytesAsync(temporaryPath, bytes);
+                await using (temporary)
+                    await write(temporary);
                 File.Move(temporaryPath, localPath, overwrite: true);
             }
-            finally
+            catch
             {
-                if (File.Exists(temporaryPath))
-                    File.Delete(temporaryPath);
+                File.Delete(temporaryPath);
+                throw;
             }
             return;
         }
@@ -38,7 +53,7 @@ internal static class AssetExportFile
         }
         stream.SetLength(0);
         stream.Position = 0;
-        await stream.WriteAsync(bytes);
+        await write(stream);
         await stream.FlushAsync();
     }
 }

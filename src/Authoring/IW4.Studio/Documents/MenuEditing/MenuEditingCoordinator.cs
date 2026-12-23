@@ -166,6 +166,14 @@ public sealed partial class MenuEditingCoordinator : IDisposable
         MenuDefAsset? Menu,
         MenuDocumentIdentity? Identity)
     {
+        public (MenuDefAsset Definition, MenuDocumentIdentity Identity) RequireDefinition() =>
+            Menu is not null && Identity is not null
+                ? (Menu, Identity)
+                : throw new InvalidDataException("The Menu owner has no definition or node identities.");
+
+        public bool ConflictsWith(MenuDefAsset candidate) =>
+            Menu is not null && !MenuAssetProjector.SemanticallyEquals(candidate, Menu);
+
         public bool IsSame(Occurrence other) =>
             RowIdentity == other.RowIdentity &&
             RegistrationIndex == other.RegistrationIndex &&

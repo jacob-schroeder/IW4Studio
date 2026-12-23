@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             xmlns:editors="using:IW4.Studio.Desktop.Editors"
              xmlns:viewModels="using:IW4.Studio.Desktop.ViewModels"
              x:Class="IW4.Studio.Desktop.Editors.StringTable.StringTableEditorView"
              x:DataType="viewModels:StringTableEditorViewModel"
@@ -10,23 +11,12 @@
              d:DesignWidth="900"
              d:DesignHeight="640">
   <Grid RowDefinitions="Auto,10,*">
-    <Border Grid.Row="0"
-            Padding="14,10"
-            CornerRadius="8"
-            Background="{DynamicResource StudioSurfaceBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Classes="editorHeader">
       <Grid ColumnDefinitions="*,Auto"
             ColumnSpacing="16">
         <StackPanel Spacing="3">
-          <TextBlock Text="{Binding OriginalName}"
-                     FontSize="17"
-                     FontWeight="SemiBold"
-                     Foreground="{DynamicResource StudioTextBrush}"
-                     TextTrimming="CharacterEllipsis" />
-          <TextBlock Text="{Binding DimensionText}"
-                     FontSize="10"
-                     Foreground="{DynamicResource StudioTextMutedBrush}" />
+          <TextBlock Classes="editorTitle" Text="{Binding OriginalName}" />
+          <TextBlock Classes="editorSubtitle" Text="{Binding DimensionText}" />
           <TextBlock Text="{Binding StatusMessage}"
                      TextTrimming="CharacterEllipsis"
                      FontSize="10"
@@ -41,11 +31,7 @@
           </TextBlock>
         </StackPanel>
 
-        <StackPanel Grid.Column="1"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Center"
-                    Spacing="7">
+        <StackPanel Grid.Column="1" Classes="editorActions">
           <Border Padding="8,4"
                   CornerRadius="4"
                   Background="{DynamicResource StudioSurfaceSunkenBrush}"
@@ -53,36 +39,12 @@
                   BorderThickness="1">
             <TextBlock Classes="editorAccessBadge" Text="{Binding ModeText}" />
           </Border>
-          <Button Classes="ghost"
-                  MinHeight="31"
-                  Padding="8,5"
-                  IsEnabled="{Binding CanRevert}"
-                  ToolTip.Tip="Revert changes"
-                  AutomationProperties.Name="Revert changes"
-                  Click="RevertDraftButton_Click">
-            <materialIcons:MaterialIcon Kind="Undo" Width="16" Height="16" />
-          </Button>
-          <Button Classes="primary"
-                  MinHeight="31"
-                  Padding="12,5"
-                  IsEnabled="{Binding CanApply}"
-                  ToolTip.Tip="Apply changes"
-                  Click="ApplyChangesButton_Click">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <materialIcons:MaterialIcon Kind="Check" Width="16" Height="16" />
-              <TextBlock Text="Apply" />
-            </StackPanel>
-          </Button>
+          <editors:TextDraftButtons />
         </StackPanel>
       </Grid>
     </Border>
 
-    <Border Grid.Row="2"
-            CornerRadius="8"
-            ClipToBounds="True"
-            Background="{DynamicResource StudioInputBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Grid.Row="2" Classes="editorInput">
       <Grid RowDefinitions="Auto,*">
         <Border IsVisible="{Binding IsEditable}"
                 Padding="10,8"

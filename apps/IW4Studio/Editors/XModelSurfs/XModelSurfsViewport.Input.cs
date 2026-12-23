@@ -45,7 +45,7 @@ public sealed partial class XModelSurfsViewport
         XModelSurfsViewportSurface? surface = !orbit && hit >= 0 && hit < _surfaces.Count ? _surfaces[hit] : null;
         _drag = new Drag
         {
-            Pointer = e.Pointer, Start = point, StartOrbit = _orbitDegrees,
+            Pointer = e.Pointer, Start = point, StartOrbit = OrbitDegrees,
             Index = hit, Axis = axis, Orbit = orbit,
             StartPosition = surface?.Position ?? Vector3.Zero,
             StartSize = surface?.Size ?? Vector3.Zero,
@@ -110,8 +110,8 @@ public sealed partial class XModelSurfsViewport
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (_drag?.Pointer != e.Pointer) return;
-        MoveDrag(_drag, e.GetPosition(this));
+        if (_drag is not { } drag || drag.Pointer != e.Pointer) return;
+        MoveDrag(drag, e.GetPosition(this));
         EndDrag(false);
         e.Handled = true;
     }
@@ -132,7 +132,7 @@ public sealed partial class XModelSurfsViewport
 
     private void EndDrag(bool cancel)
     {
-        Drag drag = _drag!;
+        if (_drag is not { } drag) return;
         _drag = null;
         _hotAxis = -1;
         if (drag.Orbit)

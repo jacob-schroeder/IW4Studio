@@ -13,24 +13,12 @@
                 VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="12" Spacing="8">
       <StackPanel Spacing="4">
-        <TextBlock Text="{Binding FileName}"
-                   FontSize="14"
-                   FontWeight="SemiBold"
-                   TextWrapping="Wrap"
-                   Foreground="{DynamicResource StudioTextBrush}" />
-        <TextBlock Text="AUTHORED FASTFILE HEADER"
-                   TextWrapping="Wrap"
-                   FontSize="11"
-                   FontWeight="Bold"
-                   LetterSpacing="0.7"
-                   Foreground="{DynamicResource StudioTextSubtleBrush}" />
+        <TextBlock Classes="studioDetailTitle" Text="{Binding FileName}" />
+        <TextBlock Classes="studioDetailSubtitle" Text="AUTHORED FASTFILE HEADER"
+                   TextWrapping="Wrap" />
       </StackPanel>
 
-      <Border Padding="12"
-              CornerRadius="6"
-              Background="{DynamicResource StudioSurfaceSunkenBrush}"
-              BorderBrush="{DynamicResource StudioBorderBrush}"
-              BorderThickness="1">
+      <Border Classes="studioDetailSummary">
         <StackPanel Spacing="8">
           <Grid ColumnDefinitions="96,*" ColumnSpacing="8">
             <TextBlock Text="Magic" Classes="propertyLabel" />

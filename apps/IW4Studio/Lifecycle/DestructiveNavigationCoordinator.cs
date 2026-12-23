@@ -59,69 +59,6 @@ public enum WorkspaceSaveStatus
     Failed
 }
 
-public readonly record struct WorkspaceSaveOutcome(
-    WorkspaceSaveStatus Status)
-{
-    public bool Succeeded => Status == WorkspaceSaveStatus.Succeeded;
-    public bool Cancelled => Status == WorkspaceSaveStatus.Cancelled;
-
-    public static WorkspaceSaveOutcome Success { get; } =
-        new(WorkspaceSaveStatus.Succeeded);
-
-    public static WorkspaceSaveOutcome Cancellation { get; } =
-        new(WorkspaceSaveStatus.Cancelled);
-
-    public static WorkspaceSaveOutcome Failure { get; } =
-        new(WorkspaceSaveStatus.Failed);
-
-    public WorkspaceSaveOutcome Validate()
-    {
-        if (!Enum.IsDefined(Status))
-        {
-            throw new InvalidOperationException(
-                $"A workspace save returned unknown status value {(int)Status}.");
-        }
-
-        return this;
-    }
-}
-
-/// <summary>
-/// Immutable contribution from an editor document whose changes are not held
-/// by <see cref="FastFileEditingSession"/>.
-/// </summary>
-public readonly record struct SupplementalUnsavedChanges(
-    bool IsDirty,
-    int ChangedItemCount)
-{
-    public static SupplementalUnsavedChanges Clean { get; } = new(
-        IsDirty: false,
-        ChangedItemCount: 0);
-
-    public SupplementalUnsavedChanges Validate()
-    {
-        if (ChangedItemCount < 0)
-        {
-            throw new InvalidOperationException(
-                "An unsaved-change source reported a negative item count.");
-        }
-
-        if (!IsDirty && ChangedItemCount != 0)
-        {
-            throw new InvalidOperationException(
-                "A clean unsaved-change source reported changed items.");
-        }
-
-        if (IsDirty && ChangedItemCount == 0)
-        {
-            throw new InvalidOperationException(
-                "A dirty unsaved-change source reported no changed items.");
-        }
-
-        return this;
-    }
-}
-
 /// <summary>
 /// Immutable prompt data for either workspace changes or transient editor
 /// input. It deliberately contains no runtime asset or mutable draft data.
@@ -151,162 +88,61 @@ public interface IUnsavedChangesDialog
 /// </summary>
 public sealed class DestructiveNavigationCoordinator
 {
-    private readonly object _gate = new();
-    private object? _activeNavigation;
+    private int _navigationInProgress;
 
-    /// <summary>
-    /// Requests permission and, only after a clean session or an explicit
-    /// discard decision, invokes <paramref name="proceedAsync"/> exactly once.
-    /// Cancel, an unsupported future decision, a prompt failure, or a
-    /// transition failure never authorize another caller to continue.
-    /// </summary>
-    public Task<DestructiveNavigationResult> NavigateAsync(
+    public async Task<DestructiveNavigationResult> NavigateAsync(
         FastFileEditingSession session,
         DestructiveNavigationAction action,
         IUnsavedChangesDialog dialog,
         Func<Task> proceedAsync,
-        Func<Task<WorkspaceSaveOutcome>>? saveAsync = null,
-        Func<SupplementalUnsavedChanges>? supplementalChanges = null,
-        Func<SupplementalUnsavedChanges>? stagedEditorChanges = null)
+        Func<int> countStagedInputs,
+        Func<Task<WorkspaceSaveStatus>>? saveAsync = null,
+        Func<int>? countAdditionalChanges = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(dialog);
         ArgumentNullException.ThrowIfNull(proceedAsync);
+        ArgumentNullException.ThrowIfNull(countStagedInputs);
         if (!Enum.IsDefined(action))
             throw new ArgumentOutOfRangeException(nameof(action));
 
-        if (!TryBeginNavigation(out object navigation))
-            return Task.FromResult(DestructiveNavigationResult.Coalesced);
+        if (Interlocked.CompareExchange(ref _navigationInProgress, 1, 0) != 0)
+            return DestructiveNavigationResult.Coalesced;
 
-        return NavigateCoreAsync(
-            session,
-            action,
-            dialog,
-            proceedAsync,
-            saveAsync,
-            supplementalChanges,
-            stagedEditorChanges,
-            navigation);
-    }
-
-    /// <summary>
-    /// Requests permission to close one editor tab. Only input that has not
-    /// been applied to its session draft is destructive at tab scope; applied
-    /// document changes remain pending in the workspace after the view closes.
-    /// </summary>
-    public Task<DestructiveNavigationResult> CloseEditorTabAsync(
-        FastFileEditingSession session,
-        bool hasUnappliedChanges,
-        IUnsavedChangesDialog dialog,
-        Func<Task> proceedAsync)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        ArgumentNullException.ThrowIfNull(dialog);
-        ArgumentNullException.ThrowIfNull(proceedAsync);
-
-        if (!TryBeginNavigation(out object navigation))
-            return Task.FromResult(DestructiveNavigationResult.Coalesced);
-
-        return CloseEditorTabsCoreAsync(
-            session,
-            hasUnappliedChanges ? 1 : 0,
-            DestructiveNavigationAction.CloseEditorTab,
-            dialog,
-            proceedAsync,
-            navigation);
-    }
-
-    /// <summary>
-    /// Requests permission to close several editor tabs as one operation.
-    /// Discarding drops only unapplied view input and never reverts a
-    /// session-owned asset draft.
-    /// </summary>
-    public Task<DestructiveNavigationResult> CloseEditorTabsAsync(
-        FastFileEditingSession session,
-        int unappliedTabCount,
-        IUnsavedChangesDialog dialog,
-        Func<Task> proceedAsync)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        ArgumentOutOfRangeException.ThrowIfNegative(unappliedTabCount);
-        ArgumentNullException.ThrowIfNull(dialog);
-        ArgumentNullException.ThrowIfNull(proceedAsync);
-
-        if (!TryBeginNavigation(out object navigation))
-            return Task.FromResult(DestructiveNavigationResult.Coalesced);
-
-        return CloseEditorTabsCoreAsync(
-            session,
-            unappliedTabCount,
-            DestructiveNavigationAction.CloseEditorTabs,
-            dialog,
-            proceedAsync,
-            navigation);
-    }
-
-    private async Task<DestructiveNavigationResult> NavigateCoreAsync(
-        FastFileEditingSession session,
-        DestructiveNavigationAction action,
-        IUnsavedChangesDialog dialog,
-        Func<Task> proceedAsync,
-        Func<Task<WorkspaceSaveOutcome>>? saveAsync,
-        Func<SupplementalUnsavedChanges>? supplementalChanges,
-        Func<SupplementalUnsavedChanges>? stagedEditorChanges,
-        object navigation)
-    {
         try
         {
-            SupplementalUnsavedChanges stagedChanges =
-                CaptureSupplementalChanges(stagedEditorChanges);
-            if (stagedChanges.IsDirty)
+            int stagedCount = countStagedInputs();
+            ArgumentOutOfRangeException.ThrowIfNegative(stagedCount);
+            if (stagedCount > 0)
             {
                 var prompt = new UnsavedChangesPrompt(
-                    action,
-                    session.Workspace.Document.Request.Path,
-                    stagedChanges.ChangedItemCount,
-                    CanSave: false,
-                    UnsavedChangesScope.EditorInput);
-                UnsavedChangesDecision decision = await dialog.ShowAsync(prompt);
-                if (decision != UnsavedChangesDecision.DiscardChanges)
+                    action, session.Workspace.Document.Request.Path, stagedCount,
+                    CanSave: false, UnsavedChangesScope.EditorInput);
+                if (await dialog.ShowAsync(prompt) != UnsavedChangesDecision.DiscardChanges)
                     return DestructiveNavigationResult.Cancelled;
             }
 
-            WorkspaceUnsavedChanges beforeDecision =
-                CaptureWorkspaceChanges(
-                    session,
-                    supplementalChanges);
-            if (beforeDecision.IsDirty)
+            // Closing tabs leaves applied drafts in the workspace.
+            bool closingTabs = action is DestructiveNavigationAction.CloseEditorTab
+                or DestructiveNavigationAction.CloseEditorTabs;
+            int changedCount = closingTabs ? 0 : CountWorkspaceChanges(session, countAdditionalChanges);
+            if (changedCount > 0)
             {
                 var prompt = new UnsavedChangesPrompt(
-                    action,
-                    session.Workspace.Document.Request.Path,
-                    beforeDecision.ChangedItemCount,
-                    CanSave: saveAsync is not null,
-                    UnsavedChangesScope.Workspace);
-                UnsavedChangesDecision decision = await dialog.ShowAsync(prompt);
-                switch (decision)
+                    action, session.Workspace.Document.Request.Path, changedCount,
+                    CanSave: saveAsync is not null, UnsavedChangesScope.Workspace);
+                switch (await dialog.ShowAsync(prompt))
                 {
                     case UnsavedChangesDecision.DiscardChanges:
                         break;
                     case UnsavedChangesDecision.Save when saveAsync is not null:
-                    {
-                        WorkspaceSaveOutcome save =
-                            (await saveAsync()).Validate();
-                        if (save.Cancelled)
+                        WorkspaceSaveStatus save = await saveAsync();
+                        if (save == WorkspaceSaveStatus.Cancelled)
                             return DestructiveNavigationResult.Cancelled;
-                        if (!save.Succeeded)
+                        if (save != WorkspaceSaveStatus.Succeeded ||
+                            CountWorkspaceChanges(session, countAdditionalChanges) != 0)
                             return DestructiveNavigationResult.Failed;
-
-                        WorkspaceUnsavedChanges afterSave =
-                            CaptureWorkspaceChanges(
-                                session,
-                                supplementalChanges);
-                        if (afterSave.IsDirty)
-                        {
-                            return DestructiveNavigationResult.Failed;
-                        }
                         break;
-                    }
                     default:
                         return DestructiveNavigationResult.Cancelled;
                 }
@@ -321,113 +157,24 @@ public sealed class DestructiveNavigationCoordinator
         }
         catch
         {
-            // The only safe result when confirmation or transition state is
-            // unavailable is to leave the current workspace in place.
+            // If the prompt or transition fails, keep the workspace open.
             return DestructiveNavigationResult.Failed;
         }
         finally
         {
-            EndNavigation(navigation);
+            Volatile.Write(ref _navigationInProgress, 0);
         }
     }
 
-    private async Task<DestructiveNavigationResult> CloseEditorTabsCoreAsync(
+    private static int CountWorkspaceChanges(
         FastFileEditingSession session,
-        int unappliedTabCount,
-        DestructiveNavigationAction action,
-        IUnsavedChangesDialog dialog,
-        Func<Task> proceedAsync,
-        object navigation)
+        Func<int>? countAdditionalChanges)
     {
-        try
-        {
-            if (unappliedTabCount != 0)
-            {
-                var prompt = new UnsavedChangesPrompt(
-                    action,
-                    session.Workspace.Document.Request.Path,
-                    ChangedItemCount: unappliedTabCount,
-                    CanSave: false,
-                    UnsavedChangesScope.EditorInput);
-                UnsavedChangesDecision decision = await dialog.ShowAsync(prompt);
-                if (decision != UnsavedChangesDecision.DiscardChanges)
-                {
-                    return DestructiveNavigationResult.Cancelled;
-                }
-            }
-
-            await proceedAsync();
-            return DestructiveNavigationResult.Proceeded;
-        }
-        catch (OperationCanceledException)
-        {
-            return DestructiveNavigationResult.Cancelled;
-        }
-        catch
-        {
-            return DestructiveNavigationResult.Failed;
-        }
-        finally
-        {
-            EndNavigation(navigation);
-        }
+        AssetChangeSet changes = session.ChangeSet;
+        int pending = session.PendingDocumentChangeCount;
+        int additional = countAdditionalChanges?.Invoke() ?? 0;
+        ArgumentOutOfRangeException.ThrowIfNegative(pending);
+        ArgumentOutOfRangeException.ThrowIfNegative(additional);
+        return checked(changes.ChangedRowCount + changes.ChangedProviderCount + pending + additional);
     }
-
-    private bool TryBeginNavigation(out object navigation)
-    {
-        navigation = new object();
-        lock (_gate)
-        {
-            if (_activeNavigation is not null)
-                return false;
-
-            _activeNavigation = navigation;
-            return true;
-        }
-    }
-
-    private void EndNavigation(object navigation)
-    {
-        lock (_gate)
-        {
-            if (ReferenceEquals(_activeNavigation, navigation))
-                _activeNavigation = null;
-        }
-    }
-
-    private static SupplementalUnsavedChanges CaptureSupplementalChanges(
-        Func<SupplementalUnsavedChanges>? source) =>
-        (source?.Invoke() ?? SupplementalUnsavedChanges.Clean).Validate();
-
-    private static WorkspaceUnsavedChanges CaptureWorkspaceChanges(
-        FastFileEditingSession session,
-        Func<SupplementalUnsavedChanges>? supplementalChanges)
-    {
-        AssetChangeSet sessionChanges = session.ChangeSet;
-        int pendingDocumentChangeCount = session.PendingDocumentChangeCount;
-        SupplementalUnsavedChanges supplemental =
-            CaptureSupplementalChanges(supplementalChanges);
-        int changedItemCount = checked(
-            sessionChanges.ChangedRowCount +
-            sessionChanges.ChangedProviderCount +
-            pendingDocumentChangeCount +
-            supplemental.ChangedItemCount);
-        bool isDirty =
-            !sessionChanges.IsEmpty ||
-            pendingDocumentChangeCount != 0 ||
-            supplemental.IsDirty;
-        if (isDirty != (changedItemCount != 0))
-        {
-            throw new InvalidOperationException(
-                "Workspace dirty state and changed-item count are inconsistent.");
-        }
-
-        return new WorkspaceUnsavedChanges(
-            isDirty,
-            changedItemCount);
-    }
-
-    private readonly record struct WorkspaceUnsavedChanges(
-        bool IsDirty,
-        int ChangedItemCount);
 }

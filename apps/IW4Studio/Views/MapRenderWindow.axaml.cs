@@ -16,7 +16,7 @@ public sealed partial class MapRenderWindow : Window
     private FastFileRenderViewService? _renderViewService;
     private readonly CancellationTokenSource _buildWaitCancellation = new();
     private bool _ownsRenderViewService;
-    private INativeMapRenderWindow? _nativeRenderWindow;
+    private NativeMapRenderWindow? _nativeRenderWindow;
     private bool _closed;
     private bool _buildStarted;
     private bool _nativeRendererFailed;
@@ -163,7 +163,7 @@ public sealed partial class MapRenderWindow : Window
         {
             Func<string, Task> copyTextAsync = text =>
                 Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
-            INativeMapRenderWindow nativeRenderWindow =
+            NativeMapRenderWindow nativeRenderWindow =
                 OperatingSystem.IsMacOS()
                     ? new SilkMetalMapRenderWindow(
                         scene,

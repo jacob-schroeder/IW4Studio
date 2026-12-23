@@ -2321,19 +2321,8 @@ public sealed partial class FastFileEditingSession : IDisposable
         object candidate,
         IReadOnlyDictionary<AssetKey, IW4.Game.Assets.BaseAsset> owned)
     {
-        object detachedCandidate = state.Adapter.CloneDraft(candidate);
-        if (detachedCandidate is XModelSurfsDraft surfaceDraft)
-            surfaceDraft.ValidateDependentBounds(this);
-        XModelDraft? unexpandedModel = null;
-        if (detachedCandidate is XModelDraft modelDraft)
-        {
-            XModelAsset expanded = PreserveActiveSurfaceBounds(
-                state, modelDraft.ToAsset(), out unexpandedModel);
-            if (unexpandedModel is not null)
-                detachedCandidate = new XModelDraft(expanded);
-        }
-        IW4.Game.Assets.BaseAsset definition = state.Adapter.CreateDefinition(
-            detachedCandidate);
+        var (detachedCandidate, definition, unexpandedModel) =
+            PrepareDetachedDefinition(state, candidate);
         AssetKey[] retainedKeys = ReferencedAuxiliaryKeys(definition, owned)
             .Concat(ReferencedAuxiliaryKeys(state.CreateSavedDefinition(), owned))
             .Distinct()
@@ -2350,12 +2339,7 @@ public sealed partial class FastFileEditingSession : IDisposable
             withdrawnKeys,
             raiseAppliedAssetsChanged: false,
             restoreTargetProvidersOnWithdrawal: true);
-        if (unexpandedModel is not null ||
-            detachedCandidate is XModelDraft && _surfaceRootOwnerBases.ContainsKey(identity))
-        {
-            _surfaceRootOwnerBases[identity] = unexpandedModel ?? (XModelDraft)detachedCandidate;
-            _surfaceRootOwnerCurrent[identity] = (XModelDraft)detachedCandidate;
-        }
+        UpdateSurfaceRootOwnerDraft(identity, detachedCandidate, unexpandedModel);
         _compiledAuxiliaryProviders[identity] = retainedKeys
             .ToDictionary(key => key, key => owned[key]);
     }
@@ -2772,19 +2756,8 @@ public sealed partial class FastFileEditingSession : IDisposable
 
     private void PublishDefinitionCore(DraftState state, object candidate)
     {
-        object detachedCandidate = state.Adapter.CloneDraft(candidate);
-        if (detachedCandidate is XModelSurfsDraft surfaceDraft)
-            surfaceDraft.ValidateDependentBounds(this);
-        XModelDraft? unexpandedModel = null;
-        if (detachedCandidate is XModelDraft modelDraft)
-        {
-            XModelAsset expanded = PreserveActiveSurfaceBounds(
-                state, modelDraft.ToAsset(), out unexpandedModel);
-            if (unexpandedModel is not null)
-                detachedCandidate = new XModelDraft(expanded);
-        }
-        IW4.Game.Assets.BaseAsset definition = state.Adapter.CreateDefinition(
-            detachedCandidate);
+        var (detachedCandidate, definition, unexpandedModel) =
+            PrepareDetachedDefinition(state, candidate);
         AssetKey currentKey = GetEditedDefinitionKey(state.CreateCurrentDefinition());
         AssetKey candidateKey = GetEditedDefinitionKey(definition);
         if (candidateKey != currentKey)
@@ -2812,13 +2785,38 @@ public sealed partial class FastFileEditingSession : IDisposable
             PublishEditedProviders([candidateKey], [provider]);
         }
         state.SetCurrent(detachedCandidate, _revision.Revision);
-        if (unexpandedModel is not null ||
-            detachedCandidate is XModelDraft && _surfaceRootOwnerBases.ContainsKey(state.Identity))
-        {
-            _surfaceRootOwnerBases[state.Identity] = unexpandedModel ?? (XModelDraft)detachedCandidate;
-            _surfaceRootOwnerCurrent[state.Identity] = (XModelDraft)detachedCandidate;
-        }
+        UpdateSurfaceRootOwnerDraft(state.Identity, detachedCandidate, unexpandedModel);
         RebuildChangeSet();
+    }
+
+    private (object Draft, IW4.Game.Assets.BaseAsset Definition, XModelDraft? UnexpandedModel)
+        PrepareDetachedDefinition(DraftState state, object candidate)
+    {
+        object detachedCandidate = state.Adapter.CloneDraft(candidate);
+        if (detachedCandidate is XModelSurfsDraft surfaceDraft)
+            surfaceDraft.ValidateDependentBounds(this);
+        XModelDraft? unexpandedModel = null;
+        if (detachedCandidate is XModelDraft modelDraft)
+        {
+            XModelAsset expanded = PreserveActiveSurfaceBounds(
+                state, modelDraft.ToAsset(), out unexpandedModel);
+            if (unexpandedModel is not null)
+                detachedCandidate = new XModelDraft(expanded);
+        }
+        IW4.Game.Assets.BaseAsset definition = state.Adapter.CreateDefinition(
+            detachedCandidate);
+        return (detachedCandidate, definition, unexpandedModel);
+    }
+
+    private void UpdateSurfaceRootOwnerDraft(
+        TargetZoneRowIdentity identity, object detachedCandidate, XModelDraft? unexpandedModel)
+    {
+        if (detachedCandidate is not XModelDraft model ||
+            (unexpandedModel is null && !_surfaceRootOwnerBases.ContainsKey(identity)))
+            return;
+
+        _surfaceRootOwnerBases[identity] = unexpandedModel ?? model;
+        _surfaceRootOwnerCurrent[identity] = model;
     }
 
     private LinkAssetProviderSource CreateEditedProviderSource(DraftState state, object detachedCandidate,

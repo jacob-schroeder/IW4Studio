@@ -13,23 +13,11 @@
     <StackPanel Margin="12"
                 Spacing="8">
       <StackPanel Spacing="4">
-        <TextBlock Text="{Binding ZoneName}"
-                   FontSize="14"
-                   FontWeight="SemiBold"
-                   TextWrapping="Wrap"
-                   Foreground="{DynamicResource StudioTextBrush}" />
-        <TextBlock Text="Target zone"
-                   FontSize="11"
-                   FontWeight="Bold"
-                   LetterSpacing="0.7"
-                   Foreground="{DynamicResource StudioTextSubtleBrush}" />
+        <TextBlock Classes="studioDetailTitle" Text="{Binding ZoneName}" />
+        <TextBlock Classes="studioDetailSubtitle" Text="Target zone" />
       </StackPanel>
 
-      <Border Padding="12"
-              CornerRadius="6"
-              Background="{DynamicResource StudioSurfaceSunkenBrush}"
-              BorderBrush="{DynamicResource StudioBorderBrush}"
-              BorderThickness="1">
+      <Border Classes="studioDetailSummary">
         <Grid RowDefinitions="Auto,8,Auto"
               ColumnDefinitions="116,*">
           <TextBlock Text="Current strings" Classes="propertyLabel" />

@@ -10,43 +10,23 @@
              d:DesignWidth="1080"
              d:DesignHeight="720">
   <Grid RowDefinitions="Auto,10,Auto,10,*">
-    <Border Padding="14,10"
-            CornerRadius="8"
-            Background="{DynamicResource StudioSurfaceBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Classes="editorHeader">
       <Grid ColumnDefinitions="*,Auto"
             ColumnSpacing="16">
         <StackPanel Spacing="3">
-          <TextBlock Text="{Binding Name}"
-                     FontSize="17"
-                     FontWeight="SemiBold"
-                     Foreground="{DynamicResource StudioTextBrush}"
-                     TextTrimming="CharacterEllipsis" />
-          <TextBlock Text="Reusable attenuation profile for dynamic point and spot lights"
-                     FontSize="10"
-                     Foreground="{DynamicResource StudioTextMutedBrush}" />
+          <TextBlock Classes="editorTitle" Text="{Binding Name}" />
+          <TextBlock Classes="editorSubtitle" Text="Reusable attenuation profile for dynamic point and spot lights" />
         </StackPanel>
 
-        <Border Grid.Column="1"
-                Padding="9,4"
-                CornerRadius="4"
-                VerticalAlignment="Center"
-                Background="{DynamicResource StudioSurfaceSunkenBrush}"
-                BorderBrush="{DynamicResource StudioBorderBrush}"
-                BorderThickness="1">
-          <TextBlock Classes="editorAccessBadge" Text="READ ONLY"
-                     LetterSpacing="0.5" />
+        <Border Classes="editorAccess" Grid.Column="1"
+                VerticalAlignment="Center">
+          <TextBlock Classes="editorAccessBadge" Text="READ ONLY" />
         </Border>
       </Grid>
     </Border>
 
-    <Border Grid.Row="2"
-            Padding="12,9"
-            CornerRadius="8"
-            Background="{DynamicResource StudioSurfaceBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Classes="editorPanel" Grid.Row="2"
+            Padding="12,9">
       <Grid ColumnDefinitions="Auto,12,*">
         <TextBlock Text="ENGINE PURPOSE"
                    FontSize="9"
@@ -63,16 +43,9 @@
 
     <Grid Grid.Row="4"
           ColumnDefinitions="*,12,340">
-      <Border CornerRadius="8"
-              ClipToBounds="True"
-              Background="{DynamicResource StudioSurfaceSunkenBrush}"
-              BorderBrush="{DynamicResource StudioBorderBrush}"
-              BorderThickness="1">
+      <Border Classes="editorViewport">
         <Grid RowDefinitions="38,*,Auto">
-          <Border Padding="11,0"
-                  Background="{DynamicResource StudioSurfaceBrush}"
-                  BorderBrush="{DynamicResource StudioBorderBrush}"
-                  BorderThickness="0,0,0,1">
+          <Border Classes="previewToolbar">
             <Grid ColumnDefinitions="Auto,*,Auto"
                   ColumnSpacing="8">
               <TextBlock Text="MAGNIFIED ATTENUATION LOOKUP"
@@ -128,19 +101,11 @@
                          FontSize="13"
                          FontWeight="SemiBold"
                          Foreground="{DynamicResource StudioTextBrush}" />
-              <TextBlock Text="{Binding PreviewDetails}"
-                         TextAlignment="Center"
-                         TextWrapping="Wrap"
-                         FontSize="10"
-                         Foreground="{DynamicResource StudioTextMutedBrush}" />
+              <TextBlock Classes="previewMessage" Text="{Binding PreviewDetails}" />
             </StackPanel>
           </Grid>
 
-          <Border Grid.Row="2"
-                  Padding="11,8"
-                  Background="{DynamicResource StudioSurfaceBrush}"
-                  BorderBrush="{DynamicResource StudioBorderBrush}"
-                  BorderThickness="0,1,0,0">
+          <Border Classes="previewFooter" Grid.Row="2">
             <TextBlock Text="{Binding PreviewDetails}"
                        TextWrapping="Wrap"
                        FontSize="9"
@@ -153,11 +118,7 @@
                     HorizontalScrollBarVisibility="Disabled"
                     VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="10">
-          <Border Padding="12,10"
-                  CornerRadius="8"
-                  Background="{DynamicResource StudioSurfaceBrush}"
-                  BorderBrush="{DynamicResource StudioBorderBrush}"
-                  BorderThickness="1">
+          <Border Classes="editorPanel" Padding="12,10">
             <StackPanel Spacing="9">
               <TextBlock Text="LIGHTDEF DATA"
                          FontSize="9"
@@ -186,11 +147,7 @@
             </StackPanel>
           </Border>
 
-          <Border Padding="12,10"
-                  CornerRadius="8"
-                  Background="{DynamicResource StudioSurfaceBrush}"
-                  BorderBrush="{DynamicResource StudioBorderBrush}"
-                  BorderThickness="1">
+          <Border Classes="editorPanel" Padding="12,10">
             <StackPanel Spacing="7">
               <TextBlock Text="SHADER LOOKUP PLACEMENT"
                          FontSize="9"

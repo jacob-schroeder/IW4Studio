@@ -68,7 +68,7 @@ internal sealed partial class MenuSourceWriter
                 continue;
             }
 
-            if (!SupportingDataEquivalent(shared, candidate))
+            if (!MenuExpressionComparison.CanShareDefinitions(shared, candidate))
             {
                 throw new InvalidDataException(
                     "A MenuFile references multiple non-equivalent expression-supporting-data roots.");

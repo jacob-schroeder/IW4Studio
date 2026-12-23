@@ -7,6 +7,8 @@ internal static class BehaviorExpressionNativeGrammar
 {
     internal const int MaximumFunctionArguments = 10;
     internal const int MaximumStackDepth = 60;
+    internal const string OperatorStackOverflow = "Expression operators are nested beyond the engine stack limit.";
+    private const int DefaultPrecedence = 5;
 
     internal static bool IsKnownOperation(OperationEnum operation) =>
         (int)operation >= (int)OperationEnum.OP_NOOP &&
@@ -19,15 +21,47 @@ internal static class BehaviorExpressionNativeGrammar
     internal static bool PairsWithRightParenthesis(OperationEnum operation) =>
         operation == OperationEnum.OP_LEFTPAREN || IsFunction(operation);
 
-    internal static bool IsAssociative(OperationEnum operation) =>
+    private static bool IsAssociative(OperationEnum operation) =>
         (int)operation < (int)OperationEnum.OP_DIVIDE ||
         (int)operation > (int)OperationEnum.OP_MODULUS &&
         operation != OperationEnum.OP_SUBTRACT;
 
-    internal static bool HasDefaultPrecedence(OperationEnum operation) =>
-        Precedence(operation) == 5;
+    internal static bool ShouldReduce(Stack<BehaviorOperatorFrame> operators, OperationEnum incoming)
+    {
+        if (incoming == OperationEnum.OP_LEFTPAREN || !operators.TryPeek(out var top))
+            return false;
+        if (top.Operation == incoming && !IsAssociative(incoming))
+            return true;
 
-    internal static int Precedence(OperationEnum operation) => operation switch
+        int precedence = Precedence(top.Operation);
+        return precedence < Precedence(incoming) &&
+            (precedence != DefaultPrecedence || incoming == OperationEnum.OP_RIGHTPAREN);
+    }
+
+    internal static bool TryPushOperator(
+        Stack<BehaviorOperatorFrame> operators,
+        OperationEnum operation,
+        int operandDepth)
+    {
+        if (operators.Count == MaximumStackDepth)
+            return false;
+
+        operators.Push(new BehaviorOperatorFrame(operation, IsFunction(operation) ? operandDepth : -1));
+        return true;
+    }
+
+    internal static bool IsUnaryOperator(OperationEnum operation) => operation is
+        OperationEnum.OP_NOT or OperationEnum.OP_BITWISENOT;
+
+    internal static bool IsBinaryOperator(OperationEnum operation) => operation is
+        OperationEnum.OP_MULTIPLY or OperationEnum.OP_DIVIDE or OperationEnum.OP_MODULUS or
+        OperationEnum.OP_ADD or OperationEnum.OP_LESSTHAN or OperationEnum.OP_LESSTHANEQUALTO or
+        OperationEnum.OP_GREATERTHAN or OperationEnum.OP_GREATERTHANEQUALTO or
+        OperationEnum.OP_EQUALS or OperationEnum.OP_NOTEQUAL or OperationEnum.OP_AND or
+        OperationEnum.OP_OR or OperationEnum.OP_BITWISEAND or OperationEnum.OP_BITWISEOR or
+        OperationEnum.OP_BITSHIFTLEFT or OperationEnum.OP_BITSHIFTRIGHT;
+
+    private static int Precedence(OperationEnum operation) => operation switch
     {
         OperationEnum.OP_NOOP => int.MaxValue,
         OperationEnum.OP_RIGHTPAREN => 0,
@@ -52,6 +86,6 @@ internal static class BehaviorExpressionNativeGrammar
         OperationEnum.OP_BITWISENOT => 9,
         OperationEnum.OP_BITSHIFTLEFT or
         OperationEnum.OP_BITSHIFTRIGHT => 14,
-        _ => 5
+        _ => DefaultPrecedence
     };
 }

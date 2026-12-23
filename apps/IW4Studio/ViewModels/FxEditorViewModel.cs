@@ -1,8 +1,5 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using IW4.Game.Assets;
 using IW4.Game.Assets.Fx;
 using Vec3 = IW4.Game.Math.Vec3;
@@ -28,15 +25,12 @@ public sealed class FxEditorViewModel
       IPreviewPlayback,
       IDisposable
 {
-    private static readonly TimeSpan PlaybackTickInterval =
-        TimeSpan.FromMilliseconds(16);
-
     private FxEffectDefAsset _effect;
     private readonly FastFileWorkspace? _workspace;
     private readonly WorkspaceGfxImagePayloadResolver? _imagePayloads;
     private readonly XModelSceneBuilder _visualSceneBuilder = new();
     private FxPreviewScene? _previewScene;
-    private readonly DispatcherTimer _playbackTimer;
+    private readonly PreviewPlaybackClock _playbackClock;
     private string _previewUnavailableReason = string.Empty;
     private IReadOnlyList<FxVisualDependencyViewModel>
         _selectedVisualDependencies = [];
@@ -58,10 +52,7 @@ public sealed class FxEditorViewModel
     private string? _textureLoadFailure;
     private long _visualSceneCacheRevision = -1;
     private double _currentMilliseconds;
-    private double _playbackStartMilliseconds;
-    private long _playbackStartTimestamp;
     private bool _showSelectedOnly;
-    private bool _isPlaying;
     private bool _disposed;
 
     public FxEditorViewModel(
@@ -75,11 +66,7 @@ public sealed class FxEditorViewModel
             ? null
             : new WorkspaceGfxImagePayloadResolver(workspace);
 
-        _playbackTimer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = PlaybackTickInterval
-        };
-        _playbackTimer.Tick += PlaybackTimer_Tick;
+        _playbackClock = new PreviewPlaybackClock(UpdatePlaybackPosition);
         Reload(effect);
     }
 
@@ -481,7 +468,7 @@ public sealed class FxEditorViewModel
 
     public bool CanRestart => !_disposed && HasPreview;
 
-    public bool IsPlaying => _isPlaying;
+    public bool IsPlaying => _playbackClock.IsPlaying;
 
     public string PlayPauseToolTip => IsPlaying
         ? "Pause FX preview"
@@ -499,22 +486,14 @@ public sealed class FxEditorViewModel
 
         if (CurrentMilliseconds >= PreviewDurationMilliseconds)
             SetCurrentMilliseconds(0d);
-        _playbackStartMilliseconds = CurrentMilliseconds;
-        _playbackStartTimestamp = Stopwatch.GetTimestamp();
-        _isPlaying = true;
-        _playbackTimer.Start();
+        _playbackClock.Start(CurrentMilliseconds);
         NotifyPlaybackStateChanged();
     }
 
     public void PausePlayback()
     {
-        if (!IsPlaying)
-            return;
-
-        UpdatePlaybackPosition();
-        _playbackTimer.Stop();
-        _isPlaying = false;
-        NotifyPlaybackStateChanged();
+        if (_playbackClock.Pause())
+            NotifyPlaybackStateChanged();
     }
 
     public void RestartPlayback()
@@ -524,10 +503,7 @@ public sealed class FxEditorViewModel
 
         SetCurrentMilliseconds(0d);
         if (IsPlaying)
-        {
-            _playbackStartMilliseconds = 0d;
-            _playbackStartTimestamp = Stopwatch.GetTimestamp();
-        }
+            _playbackClock.Rebase(0d);
     }
 
     public void Dispose()
@@ -537,15 +513,12 @@ public sealed class FxEditorViewModel
 
         _disposed = true;
         ResetMaterialTexture();
-        _playbackTimer.Stop();
-        _playbackTimer.Tick -= PlaybackTimer_Tick;
+        bool wasPlaying = IsPlaying;
+        _playbackClock.Dispose();
         ReplaceSelectedSoundPreview(null);
         ClearVisualSceneCache();
-        if (_isPlaying)
-        {
-            _isPlaying = false;
+        if (wasPlaying)
             NotifyPlaybackStateChanged();
-        }
     }
 
     private void RefreshSelectedVisualDependencies()
@@ -918,22 +891,16 @@ public sealed class FxEditorViewModel
             _ => "This element has no loaded Material, XModel, or Sound dependency to inspect."
         };
 
-    private void PlaybackTimer_Tick(object? sender, EventArgs e) =>
-        UpdatePlaybackPosition();
-
     private void UpdatePlaybackPosition()
     {
         if (!IsPlaying || !CanPlay)
             return;
 
-        double elapsedMilliseconds = Stopwatch.GetElapsedTime(
-            _playbackStartTimestamp).TotalMilliseconds;
-        double time = _playbackStartMilliseconds + elapsedMilliseconds;
+        double time = _playbackClock.Position(1000d);
         if (time >= PreviewDurationMilliseconds)
         {
             time %= PreviewDurationMilliseconds;
-            _playbackStartMilliseconds = time;
-            _playbackStartTimestamp = Stopwatch.GetTimestamp();
+            _playbackClock.Rebase(time);
         }
         SetCurrentMilliseconds(time);
     }
@@ -1002,7 +969,7 @@ public sealed class FxElementViewModel
             FxElementGroup.OneShot => "ONE-SHOT",
             _ => "EMISSION"
         };
-        TypeText = FormatIdentifier(element.ElemType.ToString());
+        TypeText = IdentifierDisplayText.Format(element.ElemType.ToString());
         DisplayName = $"{TypeText} - {GroupLabel} {groupIndex:N0}";
         TimingSummary = FormatTiming(element, group);
         VisualSummary = FormatVisualSummary(element);
@@ -1045,7 +1012,7 @@ public sealed class FxElementViewModel
         {
             new("Table index", globalIndex.ToString("N0", CultureInfo.CurrentCulture)),
             new("Element band", $"{GroupName(group)} row {groupIndex:N0}"),
-            new("Type", $"{FormatIdentifier(element.ElemType.ToString())} ({(byte)element.ElemType:N0})"),
+            new("Type", $"{IdentifierDisplayText.Format(element.ElemType.ToString())} ({(byte)element.ElemType:N0})"),
             new("Flags", $"0x{unchecked((uint)element.Flags.RawValue):X8}"),
             new("Spawn offset mode", element.Flags.SpawnOffsetMode.ToString()),
             new("Run relative to", element.Flags.RunRelativeTo.ToString()),
@@ -1084,7 +1051,7 @@ public sealed class FxElementViewModel
         if (element.ElemType == FxElemType.Decal)
             properties.Add(new("Mark fade-in", $"{element.MarkFadeInMilliseconds:N0} ms"));
         if (element.ElemType is FxElemType.Cloud or FxElemType.SparkCloud)
-            properties.Add(new("Cloud shape", FormatIdentifier(element.Flags.CloudShape.ToString())));
+            properties.Add(new("Cloud shape", IdentifierDisplayText.Format(element.Flags.CloudShape.ToString())));
         if (element.Flags.UnmappedBits != 0)
             properties.Add(new("Unmapped flag bits", $"0x{element.Flags.UnmappedBits:X8}"));
         return Array.AsReadOnly(properties.ToArray());
@@ -1265,26 +1232,6 @@ public sealed class FxElementViewModel
         float.IsFinite(value)
             ? value.ToString("0.######", CultureInfo.InvariantCulture)
             : value.ToString(CultureInfo.InvariantCulture);
-
-    private static string FormatIdentifier(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return value;
-        var result = new StringBuilder(value.Length + 8);
-        for (int index = 0; index < value.Length; index++)
-        {
-            char current = value[index];
-            if (index > 0 &&
-                char.IsUpper(current) &&
-                (char.IsLower(value[index - 1]) ||
-                 index + 1 < value.Length && char.IsLower(value[index + 1])))
-            {
-                result.Append(' ');
-            }
-            result.Append(current);
-        }
-        return result.ToString();
-    }
 
     private static string FormatPreviewRepresentation(
         FxElemType type,

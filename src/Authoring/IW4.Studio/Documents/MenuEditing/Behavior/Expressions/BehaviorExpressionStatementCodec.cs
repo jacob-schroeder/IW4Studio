@@ -135,7 +135,7 @@ public static class BehaviorExpressionStatementCodec
         private readonly BehaviorExpressionCatalog _catalog;
         private readonly List<BehaviorExpressionDiagnostic> _diagnostics;
         private readonly List<List<BehaviorExpression>> _operandLists = [];
-        private readonly List<OperatorFrame> _operators = [];
+        private readonly Stack<BehaviorOperatorFrame> _operators = new();
         private string? _failure;
 
         public StatementImporter(
@@ -171,17 +171,11 @@ public static class BehaviorExpressionStatementCodec
                     !_catalog.TryGet(entry.Operation, out _))
                     return Fail($"Expression entry {index} has an unknown representation or opcode {entry.OperationCode}.");
 
-                if (entry.Operation != OperationEnum.OP_LEFTPAREN)
-                    RunHigherPriorityOperators(entry.Operation);
+                while (_failure is null && BehaviorExpressionNativeGrammar.ShouldReduce(_operators, entry.Operation))
+                    RunOperator();
                 if (_failure is null &&
-                    _operators.Count == BehaviorExpressionNativeGrammar.MaximumStackDepth)
-                    Fail("Expression operators are nested beyond the engine stack limit.");
-                else if (_failure is null)
-                    _operators.Add(new OperatorFrame(
-                        entry.Operation,
-                        BehaviorExpressionNativeGrammar.IsFunction(entry.Operation)
-                            ? _operandLists.Count
-                            : -1));
+                    !BehaviorExpressionNativeGrammar.TryPushOperator(_operators, entry.Operation, _operandLists.Count))
+                    Fail(BehaviorExpressionNativeGrammar.OperatorStackOverflow);
             }
 
             while (_operators.Count > 0 && _failure is null)
@@ -204,27 +198,9 @@ public static class BehaviorExpressionStatementCodec
             _ => Fail($"Unsupported operand discriminator '{entry.Operand.DataType}'.")
         };
 
-        private void RunHigherPriorityOperators(OperationEnum incoming)
-        {
-            while (_operators.Count > 0 && _failure is null)
-            {
-                OperationEnum top = _operators[^1].Operation;
-                bool stop =
-                    (BehaviorExpressionNativeGrammar.Precedence(top) >=
-                     BehaviorExpressionNativeGrammar.Precedence(incoming) ||
-                     BehaviorExpressionNativeGrammar.HasDefaultPrecedence(top) &&
-                     incoming != OperationEnum.OP_RIGHTPAREN) &&
-                    (BehaviorExpressionNativeGrammar.IsAssociative(incoming) || top != incoming);
-                if (stop)
-                    return;
-                RunOperator();
-            }
-        }
-
         private void RunOperator()
         {
-            OperatorFrame frame = _operators[^1];
-            _operators.RemoveAt(_operators.Count - 1);
+            BehaviorOperatorFrame frame = _operators.Pop();
             switch (frame.Operation)
             {
                 case OperationEnum.OP_NOOP:
@@ -241,27 +217,11 @@ public static class BehaviorExpressionStatementCodec
                 case OperationEnum.OP_SUBTRACT:
                     CompileSubtract();
                     return;
-                case OperationEnum.OP_NOT:
-                case OperationEnum.OP_BITWISENOT:
-                    CompileUnary(frame.Operation);
+                case var operation when BehaviorExpressionNativeGrammar.IsUnaryOperator(operation):
+                    CompileUnary(operation);
                     return;
-                case OperationEnum.OP_MULTIPLY:
-                case OperationEnum.OP_DIVIDE:
-                case OperationEnum.OP_MODULUS:
-                case OperationEnum.OP_ADD:
-                case OperationEnum.OP_LESSTHAN:
-                case OperationEnum.OP_LESSTHANEQUALTO:
-                case OperationEnum.OP_GREATERTHAN:
-                case OperationEnum.OP_GREATERTHANEQUALTO:
-                case OperationEnum.OP_EQUALS:
-                case OperationEnum.OP_NOTEQUAL:
-                case OperationEnum.OP_AND:
-                case OperationEnum.OP_OR:
-                case OperationEnum.OP_BITWISEAND:
-                case OperationEnum.OP_BITWISEOR:
-                case OperationEnum.OP_BITSHIFTLEFT:
-                case OperationEnum.OP_BITSHIFTRIGHT:
-                    CompileBinary(frame.Operation);
+                case var operation when BehaviorExpressionNativeGrammar.IsBinaryOperator(operation):
+                    CompileBinary(operation);
                     return;
                 default:
                     if (BehaviorExpressionNativeGrammar.IsFunction(frame.Operation))
@@ -276,7 +236,7 @@ public static class BehaviorExpressionStatementCodec
         {
             while (_operators.Count > 0 && _failure is null)
             {
-                OperationEnum paired = _operators[^1].Operation;
+                OperationEnum paired = _operators.Peek().Operation;
                 RunOperator();
                 if (BehaviorExpressionNativeGrammar.PairsWithRightParenthesis(paired))
                     return;
@@ -340,7 +300,7 @@ public static class BehaviorExpressionStatementCodec
             _operandLists.Add(left);
         }
 
-        private void CompileFunction(OperatorFrame frame)
+        private void CompileFunction(BehaviorOperatorFrame frame)
         {
             int availableLists = _operandLists.Count - frame.OperandDepth;
             if (availableLists is < 0 or > 1)
@@ -417,8 +377,6 @@ public static class BehaviorExpressionStatementCodec
 
             return new BehaviorOpaqueExpression(_failure);
         }
-
-        private readonly record struct OperatorFrame(OperationEnum Operation, int OperandDepth);
     }
 
     private sealed class StatementLowerer(

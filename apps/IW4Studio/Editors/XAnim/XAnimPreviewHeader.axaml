@@ -1,0 +1,16 @@
+<StackPanel xmlns="https://github.com/avaloniaui"
+            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+            xmlns:viewModels="using:IW4.Studio.Desktop.ViewModels"
+            x:Class="IW4.Studio.Desktop.Editors.XAnim.XAnimPreviewHeader"
+            x:DataType="viewModels:XAnimPreviewViewModel">
+  <TextBlock Classes="editorTitle" Text="{Binding Name}" />
+  <StackPanel Classes="editorFacts">
+    <TextBlock Text="{Binding BoneCountText}" />
+    <TextBlock Classes="subtle" Text="-" />
+    <TextBlock Text="{Binding FrameCountText}" />
+    <TextBlock Classes="subtle" Text="-" />
+    <TextBlock Text="{Binding FramerateText}" />
+    <TextBlock Classes="subtle" Text="-" />
+    <TextBlock Text="{Binding LoopText}" />
+  </StackPanel>
+</StackPanel>

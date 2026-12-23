@@ -1,10 +1,8 @@
-using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
 using IW4.Game.Assets.Tracer;
+using IW4.Studio.Desktop.ViewModels;
 
 namespace IW4.Studio.Desktop.Editors.Tracer;
 
@@ -23,23 +21,19 @@ public sealed class TracerPreviewControl : Control
     private static readonly IBrush StageBrush = new SolidColorBrush(Color.FromRgb(17, 20, 25));
     private static readonly Pen GuidePen = new(new SolidColorBrush(Color.FromArgb(48, 151, 175, 196)), 1);
 
-    private readonly DispatcherTimer _timer = new(DispatcherPriority.Render)
-    {
-        Interval = TimeSpan.FromMilliseconds(1000d / 30)
-    };
-    private readonly Stopwatch _playback = new();
+    private readonly PreviewPlaybackClock _playback;
     private readonly Color[] _colors = new Color[TracerDefAsset.ColorCount];
-    private Visual[] _ancestors = [];
     private LinearGradientBrush? _ribbonBrush;
     private double _inspectionSample;
-    private bool _attached;
+    private readonly PreviewVisibility _visibility;
 
     static TracerPreviewControl() => AffectsRender<TracerPreviewControl>(TracerProperty, EndOnProperty);
 
     public TracerPreviewControl()
     {
         ClipToBounds = true;
-        _timer.Tick += (_, _) => InvalidateVisual();
+        _playback = new PreviewPlaybackClock(InvalidateVisual, PreviewPlaybackClock.ThirtyFps);
+        _visibility = new PreviewVisibility(this, UpdateClock);
     }
 
     public TracerDefAsset? Tracer
@@ -60,26 +54,6 @@ public sealed class TracerPreviewControl : Control
         set => SetValue(EndOnProperty, value);
     }
 
-    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        base.OnAttachedToVisualTree(e);
-        _ancestors = this.GetVisualAncestors().ToArray();
-        foreach (Visual ancestor in _ancestors)
-            ancestor.PropertyChanged += OnAncestorPropertyChanged;
-        _attached = true;
-        UpdateClock();
-    }
-
-    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        _attached = false;
-        UpdateClock();
-        foreach (Visual ancestor in _ancestors)
-            ancestor.PropertyChanged -= OnAncestorPropertyChanged;
-        _ancestors = [];
-        base.OnDetachedFromVisualTree(e);
-    }
-
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -89,10 +63,6 @@ public sealed class TracerPreviewControl : Control
         {
             UpdateClock();
             InvalidateVisual();
-        }
-        else if (change.Property == IsVisibleProperty && _attached)
-        {
-            UpdateClock();
         }
     }
 
@@ -171,27 +141,10 @@ public sealed class TracerPreviewControl : Control
         }
     }
 
-    private void OnAncestorPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs change)
-    {
-        if (change.Property == IsVisibleProperty)
-            UpdateClock();
-    }
-
-    private void UpdateClock()
-    {
-        if (_attached && IsPlaying && _ribbonBrush is not null && IsVisible &&
-            _ancestors.All(ancestor => ancestor.IsVisible) && Tracer is { } tracer &&
-            HasBeam(tracer) && Positive(tracer.Speed) > 0)
-        {
-            _playback.Start();
-            _timer.Start();
-        }
-        else
-        {
-            _timer.Stop();
-            _playback.Stop();
-        }
-    }
+    private void UpdateClock() =>
+        _playback.SetRunning(_visibility.IsVisible && IsPlaying &&
+            _ribbonBrush is not null && Tracer is { } tracer &&
+            HasBeam(tracer) && Positive(tracer.Speed) > 0);
 
     private double GetProgress(TracerDefAsset tracer)
     {
@@ -202,7 +155,7 @@ public sealed class TracerPreviewControl : Control
         // Compress movement and draw cadence into readable preview times.
         double flight = Math.Max(0.36, 2.8 / (1 + Math.Log10(1 + speed / 200)));
         double gap = Math.Min(1.5, 0.12 + 0.16 * Math.Log2(1d + tracer.DrawInterval));
-        return ((_playback.Elapsed.TotalSeconds + flight / 2) % (flight + gap)) / flight;
+        return ((_playback.Position() + flight / 2) % (flight + gap)) / flight;
     }
 
     private void UpdateColors()

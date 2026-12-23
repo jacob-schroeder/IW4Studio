@@ -2,7 +2,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
              xmlns:viewModels="using:IW4.Studio.Desktop.ViewModels"
              xmlns:xanim="using:IW4.Studio.Desktop.Editors.XAnim"
              xmlns:xmodel="using:IW4.Studio.Desktop.Editors.XModel"
@@ -12,52 +11,11 @@
              d:DesignWidth="1080"
              d:DesignHeight="720">
   <Grid RowDefinitions="Auto,12,*">
-    <Border Padding="14,10"
-            CornerRadius="8"
-            Background="{DynamicResource StudioSurfaceBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
-      <Grid>
-        <StackPanel Spacing="3">
-          <TextBlock Text="{Binding Name}"
-                     FontSize="17"
-                     FontWeight="SemiBold"
-                     Foreground="{DynamicResource StudioTextBrush}"
-                     TextTrimming="CharacterEllipsis" />
-          <StackPanel Orientation="Horizontal"
-                      Spacing="8">
-            <TextBlock Text="{Binding BoneCountText}"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextMutedBrush}" />
-            <TextBlock Text="-"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <TextBlock Text="{Binding FrameCountText}"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextMutedBrush}" />
-            <TextBlock Text="-"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <TextBlock Text="{Binding FramerateText}"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextMutedBrush}" />
-            <TextBlock Text="-"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextSubtleBrush}" />
-            <TextBlock Text="{Binding LoopText}"
-                       FontSize="10"
-                       Foreground="{DynamicResource StudioTextMutedBrush}" />
-          </StackPanel>
-        </StackPanel>
-      </Grid>
+    <Border Classes="editorHeader">
+      <xanim:XAnimPreviewHeader Spacing="3" />
     </Border>
 
-    <Border Grid.Row="2"
-            CornerRadius="8"
-            ClipToBounds="True"
-            Background="{DynamicResource StudioSurfaceSunkenBrush}"
-            BorderBrush="{DynamicResource StudioBorderBrush}"
-            BorderThickness="1">
+    <Border Classes="editorViewport" Grid.Row="2">
       <Grid RowDefinitions="50,1,*,1,78">
         <Grid Margin="14,0"
               ColumnDefinitions="*,12,Auto"
@@ -131,54 +89,11 @@
                                           Frame="{Binding CurrentFrame}" />
           </ScrollViewer>
 
-          <Border x:Name="PreviewUnavailableOverlay"
-                  MaxWidth="560"
-                  Margin="24"
-                  Padding="18,14"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Center"
-                  IsHitTestVisible="False"
-                  CornerRadius="7"
-                  Background="{DynamicResource StudioSurfaceOverlayBrush}"
-                  BorderBrush="{DynamicResource StudioBorderBrush}"
-                  BorderThickness="1">
-            <StackPanel Spacing="7">
-              <materialIcons:MaterialIcon Kind="AnimationPlayOutline"
-                                          Width="28"
-                                          Height="28"
-                                          HorizontalAlignment="Center"
-                                          Foreground="{DynamicResource StudioTextSubtleBrush}" />
-              <TextBlock x:Name="PreviewUnavailableTitleText"
-                         HorizontalAlignment="Center"
-                         FontSize="11"
-                         FontWeight="SemiBold"
-                         Foreground="{DynamicResource StudioTextBrush}" />
-              <TextBlock x:Name="PreviewUnavailableReasonText"
-                         HorizontalAlignment="Center"
-                         TextAlignment="Center"
-                         TextWrapping="Wrap"
-                         FontSize="9"
-                         Foreground="{DynamicResource StudioTextMutedBrush}" />
-            </StackPanel>
-          </Border>
+          <xanim:XAnimPreviewUnavailableOverlay x:Name="PreviewUnavailableOverlay" />
 
-          <Button Margin="12"
-                  Padding="8,5"
-                  HorizontalAlignment="Left"
-                  VerticalAlignment="Top"
-                  Classes="ghost"
-                  IsVisible="{Binding ShowModelView}"
-                  Click="FitButton_Click"
-                  ToolTip.Tip="Fit the complete model in view">
-            <Grid ColumnDefinitions="Auto,5,Auto">
-              <materialIcons:MaterialIcon Kind="FitToPageOutline"
-                                          Width="15"
-                                          Height="15" />
-              <TextBlock Grid.Column="2"
-                         Text="Fit"
-                         FontSize="9" />
-            </Grid>
-          </Button>
+          <xanim:XAnimPreviewFitButton x:Name="FitButton"
+                                       IsVisible="{Binding ShowModelView}"
+                                       ToolTip.Tip="Fit the complete model in view" />
 
           <Border Margin="12"
                   Padding="8,4"

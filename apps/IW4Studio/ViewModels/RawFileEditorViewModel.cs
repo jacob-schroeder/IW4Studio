@@ -241,20 +241,8 @@ public class RawFileEditorViewModel
     public IReadOnlyList<AssetValidationIssue> Diagnostics
     {
         get => _diagnostics;
-        private set
-        {
-            _diagnostics = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(HasDiagnostics));
-            OnPropertyChanged(nameof(DiagnosticsSummary));
-        }
+        private set => SetProperty(ref _diagnostics, value);
     }
-
-    public bool HasDiagnostics => Diagnostics.Count != 0;
-
-    public string DiagnosticsSummary => string.Join(
-        Environment.NewLine,
-        Diagnostics.Select(issue => $"{issue.Severity}: {issue.FieldPath} — {issue.Message}"));
 
     public IReadOnlyList<EditorSourceDiagnostic> SourceDiagnostics
     {
@@ -590,7 +578,7 @@ public class RawFileEditorViewModel
                     draft => draft.ReplaceCanonicalContent(bytes));
             }
 
-            _draft = _editorSession.ReadDraft<RawFileDraft>();
+            _draft = _editorSession.OpenDraft<RawFileDraft>();
             Diagnostics = _editorSession.Validation.Issues;
             StatusMessage = CreateApplyStatusMessage(changed, gscOutcome);
             RefreshPresentation();
@@ -628,7 +616,7 @@ public class RawFileEditorViewModel
             byte[] replacement = content.ToArray();
             _editorSession.Apply<RawFileDraft>(
                 draft => draft.ReplaceBinaryContent(replacement));
-            _draft = _editorSession.ReadDraft<RawFileDraft>();
+            _draft = _editorSession.OpenDraft<RawFileDraft>();
             Diagnostics = _editorSession.Validation.Issues;
             StatusMessage = $"Replaced the file content from '{fileName}'.";
             RefreshPresentation();
@@ -654,7 +642,7 @@ public class RawFileEditorViewModel
         }
 
         _ = _editorSession.Revert();
-        _draft = _editorSession.ReadDraft<RawFileDraft>();
+        _draft = _editorSession.OpenDraft<RawFileDraft>();
         Diagnostics = _editorSession.Validation.Issues;
         StatusMessage = "Reverted the RawFile to its saved version.";
         RefreshPresentation();
