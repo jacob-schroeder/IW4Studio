@@ -11,9 +11,11 @@ public sealed class SoundFilePackager
     private const int PayloadAlignment = 2048;
 
     private readonly MemoryStream _stream = new();
-    private readonly Dictionary<string, List<(byte[] Bytes, int Offset)>> _payloads = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<(int Offset, int Length)>> _payloads = new(StringComparer.Ordinal);
 
     public int PayloadCount { get; private set; }
+
+    public ReadOnlyMemory<byte> Bytes => _stream.GetBuffer().AsMemory(0, checked((int)_stream.Length));
 
     public StreamedSound AddPayload(byte[] payload)
     {
@@ -22,12 +24,12 @@ public sealed class SoundFilePackager
             throw new ArgumentOutOfRangeException(nameof(payload), "A streamed sound payload must be nonempty and within the supported payload limit.");
 
         string hash = Convert.ToHexString(SHA256.HashData(payload));
-        if (_payloads.TryGetValue(hash, out List<(byte[] Bytes, int Offset)>? matches))
+        if (_payloads.TryGetValue(hash, out List<(int Offset, int Length)>? matches))
         {
-            foreach ((byte[] bytes, int existingOffset) in matches)
+            foreach ((int existingOffset, int length) in matches)
             {
-                if (payload.AsSpan().SequenceEqual(bytes))
-                    return CreateReference(existingOffset, bytes.Length);
+                if (payload.AsSpan().SequenceEqual(_stream.GetBuffer().AsSpan(existingOffset, length)))
+                    return CreateReference(existingOffset, length);
             }
         }
 
@@ -40,11 +42,10 @@ public sealed class SoundFilePackager
         _stream.SetLength(offset);
         _stream.Position = offset;
         _stream.Write(payload);
-        byte[] copy = payload.ToArray();
         if (matches is null)
-            _payloads.Add(hash, new List<(byte[] Bytes, int Offset)> { (copy, checked((int)offset)) });
+            _payloads.Add(hash, new List<(int Offset, int Length)> { (checked((int)offset), payload.Length) });
         else
-            matches.Add((copy, checked((int)offset)));
+            matches.Add((checked((int)offset), payload.Length));
         PayloadCount++;
         return CreateReference(checked((int)offset), payload.Length);
     }

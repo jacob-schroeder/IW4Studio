@@ -2,7 +2,6 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using IW4.Studio.Desktop.Editors.AssetReferences;
-using IW4.Studio.Desktop.Editors.Menu.Behavior;
 using IW4.Studio.Desktop.ViewModels.Menu;
 
 namespace IW4.Studio.Desktop.Editors.Menu;
@@ -24,31 +23,6 @@ public sealed partial class MenuEditorView : UserControl
         ArgumentNullException.ThrowIfNull(viewModel);
         ArgumentNullException.ThrowIfNull(assetReferencePicker);
         DataContext = viewModel;
-        viewModel.AssetReferenceSelectionRequested +=
-            async (_, args) =>
-            {
-                if (TopLevel.GetTopLevel(this) is Window owner)
-                    await assetReferencePicker.ShowAsync(owner, args.Row);
-            };
-        viewModel.ItemBehaviorEditRequested +=
-            async (_, args) =>
-            {
-                if (TopLevel.GetTopLevel(this) is Window owner)
-                {
-                    await MenuItemBehaviorBuilderService.ShowAsync(
-                        owner,
-                        args);
-                }
-            };
-        viewModel.MenuBehaviorEditRequested +=
-            async (_, args) =>
-            {
-                if (TopLevel.GetTopLevel(this) is Window owner)
-                {
-                    await MenuItemBehaviorBuilderService.ShowAsync(
-                        owner,
-                        args);
-                }
-            };
+        MenuEditorDialogs.Attach(this, viewModel.Dialogs, assetReferencePicker);
     }
 }

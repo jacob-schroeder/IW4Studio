@@ -27,8 +27,7 @@ public sealed class LightYellowTheme : ITheme
             OnAccent = Color.FromUInt32(0xFF2B210E),
             Secondary = Color.FromUInt32(0xFFAD7522),
             SecondarySubtle = Color.FromUInt32(0xFFF9E9C8),
-            SecondaryForeground = Color.FromUInt32(0xFF805114),
-            OnSecondary = Color.FromUInt32(0xFF2B210E)
+            SecondaryForeground = Color.FromUInt32(0xFF805114)
         },
         Controls = GreenPalette.Controls with
         {

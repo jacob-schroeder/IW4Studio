@@ -144,7 +144,7 @@ public sealed class ImageFilePackager
                     nameof(payloads));
             }
 
-            logicalByteCount = Align(logicalByteCount, StreamPartAlignment);
+            // Every nonempty part has an aligned length, so parts are contiguous.
             logicalOffsets[index] = logicalByteCount;
             logicalByteCount = checked(logicalByteCount + byteCount);
         }
@@ -158,16 +158,8 @@ public sealed class ImageFilePackager
         int encodedLogicalByteCount = Align(
             logicalByteCount,
             PackedStreamEncoder.LogicalPageSize);
-        var logicalBytes = new byte[encodedLogicalByteCount];
-        for (int index = 0; index < payloads.Count; index++)
-        {
-            if (logicalOffsets[index] is not { } logicalOffset)
-                continue;
-            payloads[index].Span.CopyTo(logicalBytes.AsSpan(logicalOffset));
-        }
-
         PackedStream packed = PackedStreamEncoder.Encode(
-            logicalBytes,
+            payloads, encodedLogicalByteCount,
             terminatorCount: 1,
             CompressionLevel.SmallestSize);
         if (packed.Pages.Count !=
@@ -183,7 +175,7 @@ public sealed class ImageFilePackager
             packageBytes,
             DbHeader.UnsignedMagic,
             XFileVersion.ModernWarfare2);
-        packed.Bytes.CopyTo(packageBytes, prefixByteCount);
+        packed.Bytes.CopyTo(packageBytes.AsMemory(prefixByteCount));
 
         var references = new ImageFileStreamReference[payloads.Count];
         for (int index = 0; index < payloads.Count; index++)

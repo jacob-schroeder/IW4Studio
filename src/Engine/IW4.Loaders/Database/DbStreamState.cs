@@ -279,9 +279,6 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
             : throw new InvalidDataException($"Cannot read CString at {address}; no null terminator exists before materialized block data ends at 0x{address.Offset + tail.Length:X}.");
     }
 
-    public string DescribePositions() => blocks.Length == 0 ? "<uninitialized>" :
-        string.Join(", ", blocks.Take((int)XFileBlockType.COUNT).Select((block, i) => $"{(XFileBlockType)i}=0x{block.Position:X}/0x{sizes[i]:X}"));
-
     public void ValidateMaterializedRange(XBlockAddress address, int byteCount, string targetName, int rawPointer)
     {
         if (byteCount < 1) throw new ArgumentOutOfRangeException(nameof(byteCount));

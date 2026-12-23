@@ -33,8 +33,7 @@ public sealed record ThemeAccentPalette(
     Color OnAccent,
     Color Secondary,
     Color SecondarySubtle,
-    Color SecondaryForeground,
-    Color OnSecondary);
+    Color SecondaryForeground);
 
 /// <summary>
 /// Background elevation levels, ordered by their semantic role rather than a

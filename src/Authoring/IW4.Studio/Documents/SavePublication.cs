@@ -18,7 +18,7 @@ public interface ITransactionalSaveCandidateValidator
 }
 
 public sealed record SaveAsRequest(string DestinationPath, bool AllowOverwrite,
-    FastFilePackagingPolicy? PackagingPolicy = null, ITransactionalSaveCandidateValidator? CandidateValidator = null);
+    ITransactionalSaveCandidateValidator? CandidateValidator = null);
 
 public sealed class SaveAsResult
 {
@@ -38,7 +38,6 @@ public sealed class SaveAsResult
 // through a staged, rollback-capable filesystem transaction.
 public sealed class TransactionalSaveAsService
 {
-    private static readonly object[] locks = Enumerable.Range(0, 64).Select(i => new object()).ToArray();
     private readonly ITransactionalSaveFileSystem storage;
     private readonly ZoneLinker linker;
     private readonly FastFilePackager pack;
@@ -53,29 +52,36 @@ public sealed class TransactionalSaveAsService
 
     internal static bool IsProtectedImageFilePackagePath(string path) => TransactionalSaveFileSystem.Protected(path);
 
+    public bool TargetsOpenFastFile(FastFileWorkspace workspace, string destinationPath)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        if (workspace.IsBlank) return false;
+        string source = storage.GetFullPath(workspace.SourcePath);
+        string target = storage.GetFullPath(destinationPath);
+        // Extraction must protect the input even on case-insensitive volumes.
+        StringComparison comparison = OperatingSystem.IsLinux()
+            ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        return SameFile(storage, source, target, comparison);
+    }
+
+    private static bool SameFile(ITransactionalSaveFileSystem fs, string source, string target,
+        StringComparison comparison)
+    {
+        if (string.Equals(source, target, comparison)) return true;
+        if (!fs.FileExists(source)) return false;
+        string physical = fs.ResolveExistingFilePath(source);
+        return string.Equals(physical, target, comparison) ||
+            fs.FileExists(target) && string.Equals(fs.ResolveExistingFilePath(target), physical, comparison);
+    }
+
     public SaveAsResult SaveAs(FastFileEditingSession session, SaveAsRequest request,
         IProgress<SaveAsProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.DestinationPath);
-        try
-        {
-            var path = storage.GetFullPath(request.DestinationPath);
-            var folder = TransactionalSaveFileSystem.Parent(path);
-            var image = NativeStreamPackageBuilder.ImageName(path);
-            var key = Path.Combine(storage.ResolveExistingDirectoryPath(folder), image);
-            // The map and its _load file can overwrite the same image package.
-            lock (locks[StringComparer.OrdinalIgnoreCase.GetHashCode(key) & (locks.Length - 1)])
-            {
-                ArgumentNullException.ThrowIfNull(session);
-                session.ThrowIfDisposed();
-                return new Publication(storage, request, session, progress, cancellationToken).Run(linker, pack);
-            }
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return new(false, false, null, [Explain(error)]);
-        }
+        ArgumentNullException.ThrowIfNull(session);
+        session.ThrowIfDisposed();
+        return new Publication(storage, request, session, progress, cancellationToken).Run(linker, pack);
     }
 
     private static string Explain(Exception error) => $"{error.GetType().Name}: {error.Message}";
@@ -83,9 +89,8 @@ public sealed class TransactionalSaveAsService
     private sealed class Sidecar(string kind, string path, TransactionalSaveFile file)
     {
         public readonly string Kind = kind, Path = path;
-        public TransactionalSaveFile? Pending = file;
+        public readonly TransactionalSaveFile Pending = file;
         public TransactionalSaveFile? Previous;
-        public bool Installed;
     }
 
     private sealed class Publication(ITransactionalSaveFileSystem fs, SaveAsRequest request,
@@ -95,6 +100,8 @@ public sealed class TransactionalSaveAsService
         private readonly List<Sidecar> sidecars = [];
         private TransactionalSaveDirectory? staging;
         private TransactionalSaveFile? candidate;
+        private SaveRecovery? recovery;
+        private bool committed;
 
         public SaveAsResult Run(ZoneLinker linker, FastFilePackager packager)
         {
@@ -102,9 +109,8 @@ public sealed class TransactionalSaveAsService
             string? path = null;
             try
             {
-                var destination = Save(linker, packager);
-                CleanUpStaging();
-                path = destination;
+                token.ThrowIfCancellationRequested();
+                path = Save(linker, packager, Destination());
             }
             catch (OperationCanceledException)
             {
@@ -116,17 +122,37 @@ public sealed class TransactionalSaveAsService
             {
                 messages.Add(Explain(error));
             }
-            finally { CleanUpStaging(); }
+            finally
+            {
+                using (recovery) CleanUpStaging();
+            }
             return new(path != null, cancelled, path, messages);
         }
 
         private void CleanUpStaging()
         {
-            foreach (var item in sidecars) Undo(item);
-            Discard(ref candidate, "fastfile");
-            if (Take(ref staging) is { } folder)
-                Cleanup(() => fs.DeleteTemporaryDirectory(folder),
-                    $"Could not remove Save As staging directory '{folder.Path}'");
+            // Once recorded, only recovery may roll back the set. A failed move
+            // may already have changed the destination even if the caller saw an error.
+            bool recover = recovery is { HasRecord: true } && !committed;
+            bool discardCandidates = !committed && !recover;
+            if (candidate != null) Finish(candidate, "fastfile", discardCandidates);
+            foreach (var item in sidecars)
+            {
+                Finish(item.Pending, item.Kind + " package", discardCandidates);
+                if (item.Previous != null) Finish(item.Previous, item.Kind + " package backup", discard: !recover);
+            }
+            if (recovery is { HasRecord: true })
+            {
+                if (recover)
+                {
+                    Cleanup(recovery.Recover, "Could not finish Save As rollback");
+                    return;
+                }
+                if (!Cleanup(recovery.Retire, "Could not remove the Save As recovery record")) return;
+            }
+            if (staging != null)
+                Cleanup(() => fs.DeleteTemporaryDirectory(staging),
+                    $"Could not remove Save As staging directory '{staging.Path}'");
         }
 
         private string Destination()
@@ -139,19 +165,28 @@ public sealed class TransactionalSaveAsService
                 throw new DirectoryNotFoundException($"Save destination directory '{parent}' does not exist.");
             path = Path.Combine(fs.ResolveExistingDirectoryPath(parent), Path.GetFileName(path));
             if (!session.Workspace.IsBlank && session.Workspace.SourcePath is { } source &&
-                fs.FileExists(source) && SameFile(fs.GetFullPath(source), path))
+                fs.FileExists(source) && SameFile(fs, fs.GetFullPath(source), path, StringComparison.Ordinal))
                 path = fs.ResolveExistingFilePath(source);
-            if (fs.FileExists(path) && !request.AllowOverwrite)
-                throw new IOException(TransactionalSaveFileSystem.Conflict);
+            // Repair an interrupted destination before even the candidate validator
+            // can read its packages. Reacquire after linking to protect installation.
+            using var access = OpenDestination(path);
             return path;
         }
 
-        private bool SameFile(string source, string target)
+        private SaveRecovery OpenDestination(string path)
         {
-            if (source == target) return true;
-            if (!fs.FileExists(source)) return false;
-            var physical = fs.ResolveExistingFilePath(source);
-            return physical == target || fs.FileExists(target) && fs.ResolveExistingFilePath(target) == physical;
+            var access = new SaveRecovery(TransactionalSaveFileSystem.Parent(path), fs, token);
+            try
+            {
+                if (fs.FileExists(path) && !request.AllowOverwrite)
+                    throw new IOException(TransactionalSaveFileSystem.Conflict);
+                return access;
+            }
+            catch
+            {
+                access.Dispose();
+                throw;
+            }
         }
 
         private void Report(SaveAsStage stage, string message)
@@ -160,10 +195,10 @@ public sealed class TransactionalSaveAsService
             progress?.Report(new(stage, message));
         }
 
-        private string? Save(ZoneLinker linker, FastFilePackager packager)
+        private string? Save(ZoneLinker linker, FastFilePackager packager, string path)
         {
-            var revision = session.CaptureRevision();
-            var path = Destination();
+            token.ThrowIfCancellationRequested();
+            var (revision, streams) = session.CaptureSaveInputs();
             Report(SaveAsStage.Linking, $"Canonically linking semantic revision {revision.Revision}.");
             var link = linker.Link(revision.LinkRequest);
             messages.AddRange(link.Errors);
@@ -172,17 +207,16 @@ public sealed class TransactionalSaveAsService
             Report(SaveAsStage.Packaging, "Packaging the linked zone.");
             var header = revision.HeaderMetadata with { FileCreationTimeRaw = checked((ulong)DateTime.UtcNow.ToFileTimeUtc()) };
             var packed = packager.PackageGreenfield(zone, link.LanguageMask, link.SelectedLanguageMask,
-                link.ImageStreamLanguageTables, request.PackagingPolicy, header);
+                link.ImageStreamLanguageTables, headerMetadata: header);
             foreach (var error in packed.Errors) messages.Add($"{error.Code}: {error.Message}");
             if (!packed.Succeeded || packed.Bytes is not { } data) return null;
 
             Report(SaveAsStage.WritingTemporary, "Writing and flushing the staged fastfile candidate.");
             staging = fs.CreateTemporarySiblingDirectory(path);
             candidate = fs.WriteTemporaryFile(staging, Path.GetFileName(path), data.Span);
-            var streams = session.GetNativeStreamPackageBase();
             string image = NativeStreamPackageBuilder.ImageName(path), sound = NativeStreamPackageBuilder.SoundName(path);
-            Stage(path, "image", image, streams.ImagePackage);
-            Stage(path, "sound", sound, streams.SoundPackage);
+            Stage(staging, path, "image", image, streams.ImagePath);
+            Stage(staging, path, "sound", sound, streams.SoundPath);
 
             Report(SaveAsStage.VerifyingCandidate, "Fresh-loading the flushed canonical candidate.");
             Reload(session.Workspace, path, candidate.Path);
@@ -196,35 +230,59 @@ public sealed class TransactionalSaveAsService
                 if (messages.Count > previous) return null;
             }
 
-            Report(SaveAsStage.Committing, "Atomically publishing the fastfile.");
-            if (session.CommitSaveIfCurrentRevision(revision.Revision, header, () => Publish(path))) return path;
+            Report(SaveAsStage.Committing, "Preparing to publish the validated fastfile and its packages.");
+            recovery = OpenDestination(path);
+            PrepareBackups(staging);
+            SaveJournal? journal = null;
+            if (sidecars.Count > 0)
+            {
+                using var previous = TransactionalSaveFileSystem.OpenForRecovery(path);
+                var changes = sidecars.Select(item => SaveFileChange.Capture(item.Pending, item.Previous)).ToArray();
+                journal = new(staging.Id, SaveFileChange.Capture(candidate, previous), changes);
+            }
+            if (session.CommitSaveIfCurrentRevision(revision.Revision, header,
+                () => Publish(path, candidate, recovery, journal))) return path;
             messages.Add($"Semantic revision {revision.Revision} became stale before publication.");
             return null;
         }
 
-        private void Stage(string destination, string kind, string name, byte[]? bytes)
+        private void Stage(TransactionalSaveDirectory directory, string destination, string kind, string name, string? source)
         {
-            if (bytes == null) return;
+            if (source == null) return;
+            token.ThrowIfCancellationRequested();
             var path = Path.Combine(Path.GetDirectoryName(destination)!, name);
-            if (fs.FileExists(path) && !request.AllowOverwrite)
-                throw new IOException($"Save destination sidecar '{name}' already exists and overwrite was not approved.");
-            sidecars.Add(new(kind, path, fs.WriteTemporaryFile(staging!, name, bytes)));
+            sidecars.Add(new(kind, path, fs.WriteTemporaryCopy(directory, name, source)));
         }
 
-        private void Publish(string path)
+        // Finish all fallible backup I/O before the first destination move. An unchanged
+        // package can stay in place even when the fastfile itself is being replaced.
+        private void PrepareBackups(TransactionalSaveDirectory directory)
         {
-            foreach (var item in sidecars)
+            for (int i = sidecars.Count - 1; i >= 0; --i)
             {
-                if (fs.FileExists(item.Path))
-                    item.Previous = fs.WriteTemporaryCopy(staging!, $".{Guid.NewGuid():N}.{item.Kind}.bak", item.Path);
-                fs.CommitTemporaryFile(item.Pending!, item.Path, request.AllowOverwrite);
-                item.Installed = true;
+                token.ThrowIfCancellationRequested();
+                var item = sidecars[i];
+                if (!TransactionalSaveFileSystem.ExistsForRecovery(item.Path)) continue;
+                if (!request.AllowOverwrite)
+                    throw new IOException($"Save destination sidecar '{Path.GetFileName(item.Path)}' already exists and overwrite was not approved.");
+                string backup = SaveFileChange.BackupName(Path.GetFileName(item.Path));
+                item.Previous = fs.WriteTemporaryCopy(directory, backup, item.Path);
+                if (item.Pending.Length != item.Previous.Length ||
+                    !item.Pending.ContentSha256.Span.SequenceEqual(item.Previous.ContentSha256.Span)) continue;
+                Finish(item.Pending, item.Kind + " package", discard: true);
+                Finish(item.Previous, item.Kind + " package backup", discard: true);
+                sidecars.RemoveAt(i);
             }
-            fs.CommitTemporaryFile(candidate!, path, request.AllowOverwrite);
-            Release(Take(ref candidate)!);
-            foreach (var item in sidecars) Release(Take(ref item.Pending)!);
-            foreach (var item in sidecars) Discard(ref item.Previous, $"{item.Kind} package backup");
-            sidecars.Clear();
+        }
+
+        private void Publish(string path, TransactionalSaveFile fastFile, SaveRecovery recovery, SaveJournal? journal)
+        {
+            token.ThrowIfCancellationRequested();
+            if (journal != null) recovery.Record(journal);
+            foreach (var item in sidecars)
+                fs.CommitTemporaryFile(item.Pending, item.Path, overwrite: item.Previous is not null);
+            fs.CommitTemporaryFile(fastFile, path, request.AllowOverwrite);
+            committed = true;
         }
 
         private void Reload(FastFileWorkspace workspace, string destinationPath, string candidatePath)
@@ -235,17 +293,19 @@ public sealed class TransactionalSaveAsService
             token.ThrowIfCancellationRequested();
             using var loader = new DbLoadSession();
             var name = Path.GetFileNameWithoutExtension(destinationPath);
+            string? root = workspace.IsBlank || !name.StartsWith("mp_", StringComparison.OrdinalIgnoreCase)
+                ? null : DbZoneCatalog.ResolveDependencyDirectory(workspace.SourcePath);
+            using var access = new SaveReadScope(candidatePath, root);
             LoadedXZone zone;
-            if (workspace.IsBlank || !name.StartsWith("mp_", StringComparison.OrdinalIgnoreCase))
+            if (root == null)
             {
                 zone = loader.DB_LoadXZone(candidatePath, XZoneFlags.DB_ZONE_DEV, captureZoneObject: false);
                 DbDefaultZoneDependencyLoader.ValidatePs3VertexShaderCapacity(loader, name);
             }
             else
             {
-                var root = DbZoneCatalog.ResolveDependencyDirectory(workspace.SourcePath);
                 zone = DbDefaultZoneDependencyLoader.LoadDefaultMpCandidateForValidation(loader, name,
-                    candidatePath, root, DbZoneCatalog.ResolveAdditionalDependencyDirectories(root));
+                    candidatePath, root, access.AdditionalDirectories);
             }
             token.ThrowIfCancellationRequested();
             _ = zone.FreezeLinkRoots();
@@ -262,42 +322,12 @@ public sealed class TransactionalSaveAsService
             }
         }
 
-        private static T? Take<T>(ref T? owned) where T : class
+        private void Finish(TransactionalSaveFile file, string kind, bool discard)
         {
-            var value = owned;
-            owned = null;
-            return value;
-        }
-
-        private void Discard(ref TransactionalSaveFile? pending, string kind)
-        {
-            if (Take(ref pending) is { } file)
-                Cleanup(() => fs.RollbackFile(file), $"Could not roll back the operation-created {kind} '{file.Path}'");
-        }
-
-        private void Release(TransactionalSaveFile file) =>
-            Cleanup(file.Dispose, $"Published '{file.Path}', but releasing its file handle failed");
-
-        private void Undo(Sidecar item)
-        {
-            string kind = $"{item.Kind} package";
-            if (!item.Installed || Take(ref item.Pending) is not { } published)
-            {
-                Discard(ref item.Pending, kind);
-                Discard(ref item.Previous, kind + " backup");
-            }
-            else if (Take(ref item.Previous) is { } saved)
-            {
-                var diagnostic = $"Could not restore the previous {kind} '{item.Path}'";
-                if (Cleanup(() => fs.CommitTemporaryFile(saved, item.Path, true), diagnostic))
-                {
-                    if (!Cleanup(saved.Dispose, diagnostic)) Release(saved);
-                }
-                else Cleanup(saved.Dispose, diagnostic);
-                Release(published);
-            }
-            else if (!Cleanup(() => fs.RollbackFile(published), $"Could not remove the operation-published {kind} '{item.Path}'"))
-                Release(published);
+            if (discard)
+                Cleanup(() => fs.RollbackFile(file), $"Could not remove the staged {kind} '{file.Path}'");
+            else
+                Cleanup(file.Dispose, $"Could not release the Save As file handle for '{file.Path}'");
         }
     }
 }

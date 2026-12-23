@@ -47,14 +47,3 @@ public sealed record WorkbenchDiagnostic
 
     public string LocationText => Location?.DisplayText ?? string.Empty;
 }
-
-public sealed class WorkbenchDiagnosticActivatedEventArgs : EventArgs
-{
-    public WorkbenchDiagnosticActivatedEventArgs(WorkbenchDiagnostic diagnostic)
-    {
-        Diagnostic = diagnostic
-            ?? throw new ArgumentNullException(nameof(diagnostic));
-    }
-
-    public WorkbenchDiagnostic Diagnostic { get; }
-}

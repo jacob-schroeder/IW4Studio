@@ -157,29 +157,6 @@ public sealed partial class WeaponEditorViewModel
     public bool HasCamoErrors => _camoDiagnostics.Any(issue =>
         issue.Severity == AssetValidationSeverity.Error);
 
-    public bool HasCamoStatus => !string.IsNullOrWhiteSpace(CamoStatusText);
-
-    public bool CamoStatusIsError => HasCamoErrors;
-
-    public string CamoStatusText
-    {
-        get
-        {
-            AssetValidationIssue? error = _camoDiagnostics.FirstOrDefault(issue =>
-                issue.Severity == AssetValidationSeverity.Error);
-            if (error is not null)
-                return error.Message;
-            if (_pendingCamoCompile is not null)
-            {
-                return $"Previewing {SelectedCamoStyle.Title.ToLowerInvariant()} camo. " +
-                    "Use the editor Apply button to keep it.";
-            }
-            if (_camoImage is null)
-                return "Choose a PNG or JPEG to preview it on this model.";
-            return "Choose a compatible material to stage the camo.";
-        }
-    }
-
     internal void ToggleCamoEditor()
     {
         if (IsCamoEditorOpen)
@@ -602,9 +579,6 @@ public sealed partial class WeaponEditorViewModel
         OnPropertyChanged(nameof(IsCamoAnimationPreviewEnabled));
         OnPropertyChanged(nameof(CamoAnimationPauseText));
         OnPropertyChanged(nameof(HasCamoErrors));
-        OnPropertyChanged(nameof(HasCamoStatus));
-        OnPropertyChanged(nameof(CamoStatusIsError));
-        OnPropertyChanged(nameof(CamoStatusText));
         OnPropertyChanged(nameof(HasCamoImage));
         OnPropertyChanged(nameof(CamoImagePreview));
         OnPropertyChanged(nameof(CamoImageName));

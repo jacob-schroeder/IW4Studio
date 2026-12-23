@@ -331,44 +331,6 @@ internal sealed class XSurfaceVertexDecoder
         return true;
     }
 
-    private static bool TryReadPackedDirection(
-        XSurface surface,
-        int vertexIndex,
-        VertexSource source,
-        out Vector3 value)
-    {
-        value = default;
-        if (source.StreamIndex != 1 ||
-            source.ComponentA != 0 ||
-            source.FormatByte0 != 1 ||
-            source.FormatByte1 != PackedDirectionRsxType ||
-            !TryGetVertexOffset(
-                vertexIndex,
-                source.Stride,
-                source.Offset,
-                out int offset) ||
-            surface.Verts1.Count < sizeof(uint) ||
-            offset > surface.Verts1.Count - sizeof(uint))
-        {
-            return false;
-        }
-
-        Span<byte> packedBytes = stackalloc byte[sizeof(uint)];
-        if (surface.Verts1 is byte[] array)
-        {
-            array.AsSpan(offset, sizeof(uint)).CopyTo(packedBytes);
-        }
-        else
-        {
-            for (int index = 0; index < packedBytes.Length; index++)
-                packedBytes[index] = surface.Verts1[offset + index];
-        }
-
-        return XSurfaceVertexCodec.TryDecodeDirection(
-            BinaryPrimitives.ReadUInt32BigEndian(packedBytes),
-            out value);
-    }
-
     private static bool TryDecodeRsxVertexInput(
         IReadOnlyList<byte> stream,
         int offset,

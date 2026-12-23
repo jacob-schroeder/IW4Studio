@@ -96,6 +96,7 @@ public sealed partial class ImageEditorView : UserControl
                 return;
 
             await using Stream input = await file.OpenReadAsync();
+            if (vm.IsDisposed) return;
             using var review = await vm.PrepareReplacementAsync(input, file.Name);
             if (vm.IsDisposed || TopLevel.GetTopLevel(this) != owner)
                 return;

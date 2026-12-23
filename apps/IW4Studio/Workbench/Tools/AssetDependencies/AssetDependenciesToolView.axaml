@@ -105,12 +105,11 @@
                    Margin="16"
                    FontSize="11"
                    Foreground="{DynamicResource StudioTextMutedBrush}" />
-        <TextBlock Text="{Binding ErrorMessage}"
-                   IsVisible="{Binding HasError}"
-                   Margin="16"
-                   TextWrapping="Wrap"
-                   FontSize="11"
-                   Foreground="{DynamicResource StudioErrorBrush}" />
+        <StackPanel IsVisible="{Binding HasError}" Margin="16" Spacing="8">
+          <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" FontSize="11"
+                     Foreground="{DynamicResource StudioErrorBrush}" />
+          <Button Content="Retry" Command="{Binding RetryCommand}" HorizontalAlignment="Left" />
+        </StackPanel>
         <TextBlock Text="{Binding EmptyText}"
                    IsVisible="{Binding IsEmpty}"
                    Margin="16"

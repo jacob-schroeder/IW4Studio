@@ -121,10 +121,6 @@ public sealed class MenuBehaviorEventHandlerSet
     public XPointer<XPointer<MenuEventHandler>[]> HandlerTablePointer { get; }
 
     public static MenuBehaviorEventHandlerSet Empty { get; } = new([]);
-
-    public MenuBehaviorEventHandlerSet WithHandlers(
-        IEnumerable<MenuBehaviorEventHandlerEntry> handlers) =>
-        new(handlers, HandlerTablePointer);
 }
 
 public abstract record MenuBehaviorEventHandler(

@@ -13,6 +13,9 @@ public sealed partial class D3dbspEditorView : UserControl
 
     public D3dbspEditorView() => AvaloniaXamlLoader.Load(this);
 
+    private void CancelImport_Click(object? sender, RoutedEventArgs e) =>
+        (DataContext as D3dbspEditorViewModel)?.CancelImport();
+
     private async void ImportButton_Click(object? sender, RoutedEventArgs e)
     {
         if (_isImportInProgress || DataContext is not D3dbspEditorViewModel viewModel)
@@ -29,18 +32,7 @@ public sealed partial class D3dbspEditorView : UserControl
                 return;
             }
 
-            IReadOnlyList<IStorageFile> files = await storage.OpenFilePickerAsync(
-                new FilePickerOpenOptions
-                {
-                    Title = "Import compiled IW4 D3DBSP",
-                    AllowMultiple = false,
-                    FileTypeFilter =
-                    [
-                        D3dbspDesktopFileStorage.FileType,
-                        FilePickerFileTypes.All
-                    ]
-                });
-            IStorageFile? source = files.FirstOrDefault();
+            IStorageFile? source = await D3dbspDesktopFileStorage.PickInputAsync(storage);
             if (source is null)
                 return;
 

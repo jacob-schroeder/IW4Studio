@@ -166,12 +166,12 @@ public sealed partial class CharacterEditorView : UserControl, IEditorTextNaviga
                     await viewModel.ImportGlbAsync(path, viewHands,
                         reasons => XModelImportWarningDialog.ConfirmAsync(this, viewModel, file.Name, reasons));
                 else
-                    viewModel.ReportReplacementFailure("Choose a GLB on the local filesystem.");
+                    viewModel.ReportFileOperation("Choose a GLB on the local filesystem.");
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            viewModel.ReportReplacementFailure(exception.Message);
+            viewModel.ReportFileOperation(exception.Message);
         }
     }
 

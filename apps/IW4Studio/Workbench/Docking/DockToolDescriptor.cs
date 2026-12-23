@@ -10,7 +10,6 @@ public sealed class DockToolDescriptor
         string title,
         string iconToken,
         int order,
-        bool isImplemented,
         bool isOpenByDefault,
         DockRegion allowedRegion,
         DockRailGroup railGroup)
@@ -37,7 +36,6 @@ public sealed class DockToolDescriptor
         Title = title;
         IconToken = iconToken;
         Order = order;
-        IsImplemented = isImplemented;
         IsOpenByDefault = isOpenByDefault;
         AllowedRegion = allowedRegion;
         RailGroup = railGroup;
@@ -53,8 +51,6 @@ public sealed class DockToolDescriptor
     /// Initial order within the descriptor's constrained region.
     /// </summary>
     public int Order { get; }
-
-    public bool IsImplemented { get; }
 
     public bool IsOpenByDefault { get; }
 

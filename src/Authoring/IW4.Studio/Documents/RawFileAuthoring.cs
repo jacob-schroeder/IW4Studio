@@ -79,16 +79,6 @@ public sealed class RawFileDraft
         Mode = RawFilePayloadMode.UncompressedBinary;
         ReplaceUncompressedContent(content);
     }
-    public void ClearBuffer()
-    {
-        if (Mode == RawFilePayloadMode.CompressedPayload)
-            throw new InvalidOperationException(
-                "Compressed RawFiles require a payload.");
-        HasBuffer = false;
-        CompressedLength = 0;
-        UncompressedLength = 0;
-        _serializedPayload = [];
-    }
 
     internal RawFileDraft Clone() => new(this);
 

@@ -17,31 +17,30 @@ namespace IW4.Studio.Desktop.Workbench.Navigation;
 internal sealed class GscWorkbenchNavigator
 {
     private readonly FastFileWorkspace _workspace;
-    private readonly GscWorkspaceIndexService _gscWorkspace;
     private readonly FastFileAssetsNavigatorViewModel _fastFileAssets;
     private readonly EditorViewModel _editor;
 
     internal GscWorkbenchNavigator(
         FastFileWorkspace workspace,
-        GscWorkspaceIndexService gscWorkspace,
         FastFileAssetsNavigatorViewModel fastFileAssets,
         EditorViewModel editor)
     {
         _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
-        _gscWorkspace = gscWorkspace
-            ?? throw new ArgumentNullException(nameof(gscWorkspace));
         _fastFileAssets = fastFileAssets
             ?? throw new ArgumentNullException(nameof(fastFileAssets));
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
     }
 
     /// <returns>Null on success; otherwise a user-facing failure reason.</returns>
-    internal string? NavigateTo(GscSourceLocation location)
+    internal string? NavigateTo(
+        GscSourceLocation location,
+        GscWorkspaceSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(location);
+        ArgumentNullException.ThrowIfNull(snapshot);
         try
         {
-            return NavigateCore(location);
+            return NavigateCore(location, snapshot);
         }
         catch (Exception exception) when (
             exception is ArgumentException or
@@ -53,9 +52,15 @@ internal sealed class GscWorkbenchNavigator
         }
     }
 
-    private string? NavigateCore(GscSourceLocation location)
+    private string? NavigateCore(
+        GscSourceLocation location,
+        GscWorkspaceSnapshot snapshot)
     {
-        GscWorkspaceSnapshot snapshot = _gscWorkspace.GetSnapshot();
+        if (snapshot.AssetPoolRevision != _workspace.LoadedZone.Context.AssetPool.Revision ||
+            snapshot.EditingSessionRevision != _editor.EditingSession.Revision)
+        {
+            return "the GSC workspace changed during definition lookup; try again.";
+        }
         GscWorkspaceAuthoredDocument? authoredDocument = snapshot
             .AuthoredDocuments
             .LastOrDefault(candidate =>

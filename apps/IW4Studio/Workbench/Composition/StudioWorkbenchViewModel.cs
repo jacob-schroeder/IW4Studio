@@ -15,6 +15,7 @@ using IW4.Studio.Desktop.Editors.D3dbsp;
 using IW4.Studio.Desktop.Editors.Font;
 using IW4.Studio.Desktop.Editors.Gsc;
 using IW4.Studio.Desktop.Editors.Menu;
+using IW4.Studio.Desktop.Editors.Shader;
 using IW4.Studio.Desktop.Editors.Sound;
 using IW4.Studio.Desktop.ViewModels;
 using IW4.Studio.Desktop.Workbench.Docking;
@@ -69,6 +70,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
     private readonly Dictionary<WorkbenchEditorTabKey, WorkbenchEditorTabViewModel>
         _editorTabsByKey = [];
     private int _sourceDumpInProgress;
+    private string? _saveBlockedMessage;
     private WorkbenchEditorTabViewModel? _selectedEditorTab;
     private bool _disposed;
 
@@ -102,7 +104,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 assetReferenceCatalog,
                 menuMaterialResolver);
             _gscWorkspace = new GscWorkspaceIndexService(editingSession);
-            _gscSourceNavigation = new GscSourceNavigationBroker();
+            _gscSourceNavigation = new GscSourceNavigationBroker(_gscWorkspace);
             GscUsages = new GscUsagesToolViewModel();
             _gscUsagesPresenter = new GscUsagesPresenter(
                 GscUsages,
@@ -164,7 +166,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             constructionResources.Add(FastFileAssets);
             _gscWorkbenchNavigator = new GscWorkbenchNavigator(
                 workspace,
-                _gscWorkspace,
                 FastFileAssets,
                 Editor);
             ImageFilePak = new ImageFilePakToolViewModel(
@@ -199,7 +200,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             ZoneDetails = new ZoneDetailsToolViewModel(editingSession);
             DependencyGraph = new DependencyGraphToolViewModel(workspace);
             AssetDependencies = new AssetDependenciesToolViewModel(
-                FastFileAssets.OpenCatalogEntry, editingSession);
+                FastFileAssets.OpenCatalogEntry, editingSession, RefreshAssetDependencies);
 
             StudioToolContext toolContext = new(
                 FastFileAssets,
@@ -215,12 +216,12 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 ZoneDetails,
                 DependencyGraph,
                 AssetDependencies);
-            Registrations = StudioToolRegistry.CreateDefault(toolContext);
-            _registrationsById = Registrations.ToDictionary(
+            var registrations = StudioToolRegistry.CreateDefault(toolContext);
+            _registrationsById = registrations.ToDictionary(
                 registration => registration.Descriptor.Id,
                 StringComparer.Ordinal);
             DockLayout = new DockLayoutController(
-                Registrations.Select(registration => registration.Descriptor),
+                registrations.Select(registration => registration.Descriptor),
                 new DockLayoutOptions(
                     new DockRegionSizeLimits(minimum: 220, maximum: 520, initial: 248),
                     new DockRegionSizeLimits(minimum: 140, maximum: 420, initial: 220),
@@ -229,6 +230,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             FastFileAssets.ContentsRequested += FastFileAssets_ContentsRequested;
             FastFileAssets.AssetOpenedFromContents += FastFileAssets_AssetOpenedFromContents;
             FastFileAssets.PropertyChanged += ContentsSelectionChanged;
+            FastFileAssets.LocalizeTable.PropertyChanged += PendingInputChanged;
+            FastFileDetails.PropertyChanged += PendingInputChanged;
+            ShowPendingInputCommand = new ViewModelCommand(() => RevealPendingInput());
             editingSession.AppliedAssetsChanged += DependencyAssetsChanged;
             _selectionContext.SelectionChanged += SelectionContext_SelectionChanged;
             _gscSourceNavigation.NavigationRequested +=
@@ -260,7 +264,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                         "catalog-ready",
                         WorkbenchDiagnosticSeverity.Information,
                         "Workspace",
-                        $"Workspace catalog loaded with {Editor.AssetCountText} entries.")
+                        $"Workspace catalog loaded with {Editor.CatalogEntries.Count:N0} entries.")
                 ]);
 
             CancellationToken warmupCancellation =
@@ -365,8 +369,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
 
     public AssetDependenciesToolViewModel AssetDependencies { get; }
 
-    public IReadOnlyList<StudioToolRegistration> Registrations { get; }
-
     public DockLayoutController DockLayout { get; }
 
     public IReadOnlyList<DockToolState> LeftTools => DockLayout.State.Left.Tools;
@@ -443,8 +445,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
 
     public string LeftTitle => DockLayout.State.Left.ActiveTool?.Title ?? string.Empty;
 
-    public string BottomTitle => DockLayout.State.Bottom.ActiveTool?.Title ?? string.Empty;
-
     public string RightTitle => DockLayout.State.Right.ActiveTool?.Title ?? string.Empty;
 
     public string? LeftActiveToolId => DockLayout.State.Left.ActiveToolId;
@@ -493,8 +493,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
     public string SelectedKind =>
         SelectedEditorTab?.Kind ?? string.Empty;
 
-    public string SelectedAccessBadge => SelectedEditorTab?.AccessBadge ?? string.Empty;
-
     public string SelectedProviderZone =>
         SelectedEditorTab?.ProviderZone ?? string.Empty;
 
@@ -514,9 +512,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
 
     public string ModeName => Editor.ModeName;
 
-    public string SearchResultText => Editor.SearchResultText;
-
-    public bool CanSaveAs => Editor.CanSaveAs;
+    public string CatalogCountText => $"{Editor.CatalogEntries.Count:N0} catalog entries";
 
     public bool CanDumpSourceAssets =>
         !_disposed && Volatile.Read(ref _sourceDumpInProgress) == 0;
@@ -590,6 +586,53 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         int targetIndex) =>
         DockLayout.MoveTool(toolId, region, targetIndex);
 
+    public ViewModelCommand ShowPendingInputCommand { get; }
+    public string? SaveBlockedMessage => _saveBlockedMessage;
+    public bool IsSaveBlocked => _saveBlockedMessage is not null;
+
+    // Shader source is compiled during Save As. Other input requires an explicit Apply.
+    private static bool BlocksSave(WorkbenchEditorTabViewModel tab) =>
+        tab.IsDirty && tab.CatalogEditor?.HostedViewModel is not ShaderEditorViewModel;
+
+    internal int PendingInputCount => _openEditorTabs.Count(BlocksSave) +
+        FastFileAssets.LocalizeTable.PendingCount + (FastFileDetails.HasDraftChanges ? 1 : 0);
+
+    internal bool RevealPendingInput()
+    {
+        WorkbenchEditorTabViewModel? tab = RefreshSaveBlocker();
+        if (tab is not null)
+            SelectedEditorTab = tab;
+        else if (FastFileAssets.LocalizeTable is { HasPendingChanges: true, FirstPendingEntry: { } entry })
+            FastFileAssets.OpenCatalogEntry(entry);
+        else if (FastFileDetails.HasDraftChanges)
+        {
+            if (DockLayout.State.FindTool(StudioToolIds.FastFileDetails) is { IsActive: false })
+                ActivateTool(StudioToolIds.FastFileDetails);
+            if (_registrationsById[StudioToolIds.FastFileDetails].Content is TabControl inspector)
+                inspector.SelectedIndex = 0;
+        }
+        return IsSaveBlocked;
+    }
+
+    private void PendingInputChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (IsSaveBlocked && args.PropertyName is (nameof(WorkbenchEditorTabViewModel.IsDirty)
+            or nameof(LocalizeTableViewModel.PendingCount) or nameof(FastFileDetailsToolViewModel.HasDraftChanges)))
+            RefreshSaveBlocker();
+    }
+
+    private WorkbenchEditorTabViewModel? RefreshSaveBlocker()
+    {
+        WorkbenchEditorTabViewModel? tab = _openEditorTabs.FirstOrDefault(BlocksSave);
+        string? target = tab is not null ? $"{tab.Kind} '{tab.Title}'"
+            : FastFileAssets.LocalizeTable.HasPendingChanges ? "Localize"
+            : FastFileDetails.HasDraftChanges ? "Inspector - Fastfile" : null;
+        string? message = target is null ? null : $"Save As blocked. Apply or discard changes in {target}.";
+        if (SetProperty(ref _saveBlockedMessage, message, nameof(SaveBlockedMessage)))
+            OnPropertyChanged(nameof(IsSaveBlocked));
+        return tab;
+    }
+
     public void RefreshAfterSave()
     {
         Editor.RefreshAfterSave();
@@ -604,8 +647,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             ? _openEditorTabs.Where(tab =>
                 tab.CatalogEditor?.Entry.Identity.TargetRowIdentity == identity).ToArray()
             : [];
-        if (affectedTabs.Any(tab => tab.IsDirty) ||
-            replaceRow is { } target && FastFileAssets.LocalizeTable.HasPendingEdit(target))
+        if (affectedTabs.Any(tab => tab.IsDirty))
         {
             throw new InvalidOperationException(
                 "Apply or revert the asset's unapplied editor changes before replacing it.");
@@ -698,7 +740,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         }
 
         _editorTabsByKey.Remove(tab.Key);
+        tab.PropertyChanged -= PendingInputChanged;
         _openEditorTabs.RemoveAt(closingIndex);
+        if (IsSaveBlocked) RefreshSaveBlocker();
         UpdateGscToolVisibility();
         if (tab.CatalogEditor is { } catalogEditor)
             Editor.CloseEditor(catalogEditor);
@@ -793,38 +837,19 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
             sourceDirectory = Path.GetFullPath(sourceDirectory);
             FastFileEditingSession session = Editor.EditingSession;
-            WorkspaceAssetCatalogEntry[] rows = session.Document.Rows.ToArray();
-            int supportedRowCount = rows.Count(row =>
-                SourceAssetDumpOperation.SupportedAssetTypes.Contains(
-                    row.AssetType));
-            int unsupportedRowCount = rows.Length - supportedRowCount;
-            int unavailableSupportedAssetCount = rows.Count(row =>
-                SourceAssetDumpOperation.SupportedAssetTypes.Contains(row.AssetType) &&
-                !row.HasDefinition);
-            AppliedAssetDefinitionsCapture capture = session.CaptureCurrentTargetAssets(
-                SourceAssetDumpOperation.SupportedAssetTypes);
-            IReadOnlyList<BaseAsset> targetProviders =
-                session.CaptureCurrentTargetProviders(
-                    SourceAssetDumpOperation.SupportedAssetTypes);
-            int supportedAssetCount = checked(
-                capture.Definitions.Count + targetProviders.Count);
-
+            CancellationToken cancellationToken = session.CancellationToken;
+            SourceAssetDumpCapture capture = await Task.Run(() => session.CaptureSourceAssets(
+                SourceAssetDumpOperation.SupportedAssetTypes), cancellationToken);
+            if (_disposed) return;
+            int supportedAssetCount = checked(capture.Targets.Definitions.Count + capture.Providers.Count);
             ConsoleOutput.Append(
                 ConsoleOutputLevel.Information,
                 "Source Dump",
                 $"Dumping {supportedAssetCount:N0} supported assets and their dependencies from " +
-                $"revision {capture.Revision:N0} to '{sourceDirectory}'.");
+                $"applied revision {capture.Targets.Revision:N0} to '{sourceDirectory}'.");
 
-            CancellationToken cancellationToken = session.CancellationToken;
             SourceAssetDumpResult result = await Task.Run(
-                () => SourceAssetDumpOperation.Execute(
-                    sourceDirectory,
-                    Workspace,
-                    capture,
-                    targetProviders,
-                    unavailableSupportedAssetCount,
-                    unsupportedRowCount,
-                    cancellationToken),
+                () => SourceAssetDumpOperation.Execute(sourceDirectory, Workspace, capture, cancellationToken),
                 cancellationToken);
             if (_disposed)
                 return;
@@ -908,6 +933,8 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         FastFileAssets.ContentsRequested -= FastFileAssets_ContentsRequested;
         FastFileAssets.AssetOpenedFromContents -= FastFileAssets_AssetOpenedFromContents;
         FastFileAssets.PropertyChanged -= ContentsSelectionChanged;
+        FastFileAssets.LocalizeTable.PropertyChanged -= PendingInputChanged;
+        FastFileDetails.PropertyChanged -= PendingInputChanged;
         Editor.EditingSession.AppliedAssetsChanged -= DependencyAssetsChanged;
         CancelDependencyBuild();
         _dependencyIndex = null;
@@ -936,7 +963,10 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         Properties.Dispose();
         Diagnostics.Dispose();
         foreach (WorkbenchEditorTabViewModel tab in _openEditorTabs)
+        {
+            tab.PropertyChanged -= PendingInputChanged;
             tab.Dispose();
+        }
         _openEditorTabs.Clear();
         _editorTabsByKey.Clear();
         _menuEditingCoordinator.Dispose();
@@ -952,9 +982,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             return null;
 
         if (toolId == StudioToolIds.ImageFilePak)
-            ImageFilePak.EnsureCaptured();
+            _ = ImageFilePak.EnsureCapturedAsync();
         else if (toolId == StudioToolIds.PackFilePak)
-            PackFilePak.EnsureCaptured();
+            _ = PackFilePak.EnsureCapturedAsync();
         return registration.Content;
     }
 
@@ -1009,9 +1039,15 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         GscSourceNavigationRequestedEventArgs args)
     {
         if (_disposed)
+        {
+            args.FailureReason = "the workbench is no longer available.";
             return;
+        }
 
-        string? failureReason = _gscWorkbenchNavigator.NavigateTo(args.Location);
+        string? failureReason = _gscWorkbenchNavigator.NavigateTo(
+            args.Location,
+            args.Snapshot);
+        args.FailureReason = failureReason;
         if (failureReason is not null)
         {
             ConsoleOutput.Append(
@@ -1038,11 +1074,11 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         ConsoleOutput.Append(
             ConsoleOutputLevel.Information,
             "Catalog",
-            $"Indexed {Editor.AssetCountText} catalog entries.");
+            $"Indexed {Editor.CatalogEntries.Count:N0} catalog entries.");
         ConsoleOutput.Append(
             ConsoleOutputLevel.Information,
             "Catalog",
-            $"Indexed {Editor.TargetRowCountText} target rows.");
+            $"Indexed {Editor.EditingSession.Document.Rows.Count:N0} target rows.");
         ConsoleOutput.Append(
             ConsoleOutputLevel.Information,
             "Asset Pool",
@@ -1125,9 +1161,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             ImageFilePakEntryViewModel? streamedImage = null;
             PackFilePakEntryViewModel? streamedSound = null;
             IDisposable? ownedContent = null;
-            if (selection.Identity.StreamedImageIdentity is { } imageIdentity)
+            if (selection.Identity.StreamedImageIdentity is not null)
             {
-                streamedImage = ImageFilePak.RequireEntry(imageIdentity);
+                streamedImage = ImageFilePak.RequireEntry(selection.Identity);
                 var preview = new ImageFilePakPreviewViewModel(streamedImage);
                 standaloneView = new ImageFilePakPreviewView
                 {
@@ -1135,10 +1171,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 };
                 ownedContent = preview;
             }
-            else if (selection.Identity.StreamedSoundIdentity is
-                     { } soundIdentity)
+            else if (selection.Identity.StreamedSoundIdentity is not null)
             {
-                streamedSound = PackFilePak.RequireEntry(soundIdentity);
+                streamedSound = PackFilePak.RequireEntry(selection.Identity);
                 SoundPreviewViewModel preview = streamedSound.CreatePreview();
                 standaloneView = new SoundPreviewView
                 {
@@ -1159,6 +1194,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 standaloneUsesWorkbenchScrollViewer:
                     streamedSound is null);
             _editorTabsByKey.Add(key, tab);
+            tab.PropertyChanged += PendingInputChanged;
             _openEditorTabs.Add(tab);
         }
         else
@@ -1319,13 +1355,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 NotifyCenterSelectionChanged();
             }
         }
-        else if (args.PropertyName == nameof(EditorViewModel.CanSaveAs))
+        else if (args.PropertyName == nameof(EditorViewModel.CatalogEntries))
         {
-            OnPropertyChanged(nameof(CanSaveAs));
-        }
-        else if (args.PropertyName == nameof(EditorViewModel.SearchResultText))
-        {
-            OnPropertyChanged(nameof(SearchResultText));
+            OnPropertyChanged(nameof(CatalogCountText));
         }
     }
 
@@ -1353,18 +1385,28 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         foreach (WorkbenchEditorTabViewModel tab in removedRowTabs)
             CloseEditorTab(tab);
 
-        ReanchorSelectedD3dbspTab();
+        ReanchorSelectedCatalogTab();
         DependencyAssetsChanged(sender, args);
     }
 
-    private void ReanchorSelectedD3dbspTab()
+    private void ReanchorSelectedCatalogTab()
     {
         WorkbenchEditorTabViewModel? tab = SelectedEditorTab;
         AssetEditorHostViewModel? currentHost = Editor.SelectedEditorHost;
         AssetEditorHostViewModel? tabHost = tab?.CatalogEditor;
         if (tab is null || currentHost is null || tabHost is null ||
-            ReferenceEquals(currentHost, tabHost) ||
-            !RepresentsSameD3dbspGroup(tabHost.Entry, currentHost.Entry) ||
+            ReferenceEquals(currentHost, tabHost))
+            return;
+
+        if (tabHost.Entry.Identity == currentHost.Entry.Identity)
+        {
+            tab.UpdateSelection(tab.Selection, tab.Route, currentHost);
+            NotifySelectedWeaponEditorChanged();
+            NotifyCenterSelectionChanged();
+            return;
+        }
+
+        if (!RepresentsSameD3dbspGroup(tabHost.Entry, currentHost.Entry) ||
             currentHost.Entry.Identity.TargetRowIdentity is not { } targetIdentity)
         {
             return;
@@ -1419,7 +1461,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         OnPropertyChanged(nameof(HasSelectedFullHeightHostedView));
         OnPropertyChanged(nameof(SelectedName));
         OnPropertyChanged(nameof(SelectedKind));
-        OnPropertyChanged(nameof(SelectedAccessBadge));
         OnPropertyChanged(nameof(SelectedProviderZone));
         OnPropertyChanged(nameof(EditorFallbackHeading));
         OnPropertyChanged(nameof(EditorFallbackMessage));
@@ -1480,7 +1521,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 OnPropertyChanged(nameof(IsBottomOpen));
                 OnPropertyChanged(nameof(BottomSize));
                 OnPropertyChanged(nameof(BottomPaneHeight));
-                OnPropertyChanged(nameof(BottomTitle));
                 OnPropertyChanged(nameof(BottomActiveToolId));
                 OnPropertyChanged(nameof(ActiveBottomContent));
                 break;

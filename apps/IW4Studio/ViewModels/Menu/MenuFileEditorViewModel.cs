@@ -4,7 +4,6 @@ using IW4.Game.Assets.Menu;
 using IW4.Game.Zone;
 using IW4.Runtime.Assets;
 using IW4.Studio.Desktop.Editors;
-using IW4.Studio.Desktop.Editors.AssetReferences;
 using IW4.Studio.Desktop.Editors.Inspector;
 using IW4.Studio.Documents;
 using IW4.Studio.Documents.MenuEditing;
@@ -32,7 +31,6 @@ public sealed class MenuFileEditorViewModel
     private readonly IMenuPreviewMaterialResolver _materialResolver;
     private readonly IMenuTextResourceResolver _textResourceResolver;
     private readonly TargetZoneRowIdentity? _rowIdentity;
-    private readonly bool _canSelectAssetReferences;
     private readonly Func<XAssetType, string?, bool>?
         _isAssetReferenceResolved;
     private MenuFileEditorSnapshot? _snapshot;
@@ -53,7 +51,6 @@ public sealed class MenuFileEditorViewModel
         MenuEditingCoordinator coordinator,
         IMenuPreviewMaterialResolver materialResolver,
         IMenuTextResourceResolver textResourceResolver,
-        bool canSelectAssetReferences = false,
         Func<XAssetType, string?, bool>? isAssetReferenceResolved = null)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
@@ -75,7 +72,6 @@ public sealed class MenuFileEditorViewModel
         }
 
         _rowIdentity = session.RowIdentity;
-        _canSelectAssetReferences = canSelectAssetReferences;
         _isAssetReferenceResolved = isAssetReferenceResolved;
         InitializeSnapshot();
         _designer = new MenuDesignerViewModel(
@@ -147,7 +143,6 @@ public sealed class MenuFileEditorViewModel
             AttachDesigner(
                 value,
                 preserveSelection: previous?.Id == value?.Id);
-            OnPropertyChanged(nameof(HasSelectedRegistration));
             OnPropertyChanged(nameof(CanRetargetRegistration));
             OnPropertyChanged(nameof(CanDuplicateRegistration));
             OnPropertyChanged(nameof(CanExportSelectedMenu));
@@ -155,8 +150,6 @@ public sealed class MenuFileEditorViewModel
             NotifyCommandsChanged();
         }
     }
-
-    public bool HasSelectedRegistration => SelectedRegistration is not null;
 
     public MenuDesignerViewModel Designer
     {
@@ -202,14 +195,7 @@ public sealed class MenuFileEditorViewModel
         Designer.InspectorSelection;
     public bool HasUnappliedChanges => Designer.HasStagedInput;
 
-    public event EventHandler<AssetReferenceSelectionRequestedEventArgs>?
-        AssetReferenceSelectionRequested;
-
-    public event EventHandler<MenuItemBehaviorEditRequestedEventArgs>?
-        ItemBehaviorEditRequested;
-
-    public event EventHandler<MenuDefinitionBehaviorEditRequestedEventArgs>?
-        MenuBehaviorEditRequested;
+    internal MenuEditorDialogRequests Dialogs { get; } = new();
 
     public event EventHandler? PropertiesRevealRequested;
 
@@ -579,8 +565,8 @@ public sealed class MenuFileEditorViewModel
         var designer = new MenuDesignerViewModel(
             menu,
             apply,
-            _canSelectAssetReferences && apply is not null
-                ? RequestAssetReferenceSelection
+            apply is not null
+                ? Dialogs.SelectAsset
                 : null,
             _materialResolver,
             _textResourceResolver,
@@ -588,8 +574,8 @@ public sealed class MenuFileEditorViewModel
                 ? null
                 : () => _selectedResolution?.CanEdit == true,
             _isAssetReferenceResolved,
-            RequestItemBehaviorEdit,
-            RequestMenuBehaviorEdit,
+            Dialogs.EditItemBehavior,
+            Dialogs.EditMenuBehavior,
             _coordinator,
             _snapshot?.Registrations);
         if (expandedNodeKeys is not null)
@@ -606,20 +592,6 @@ public sealed class MenuFileEditorViewModel
         OnPropertyChanged(nameof(HasUnappliedChanges));
         OnPropertyChanged(nameof(EditorProperties));
     }
-
-    private void RequestAssetReferenceSelection(
-        InspectorAssetReferencePropertyRowViewModel row) =>
-        AssetReferenceSelectionRequested?.Invoke(
-            this,
-            new AssetReferenceSelectionRequestedEventArgs(row));
-
-    private void RequestItemBehaviorEdit(
-        MenuItemBehaviorEditRequestedEventArgs args) =>
-        ItemBehaviorEditRequested?.Invoke(this, args);
-
-    private void RequestMenuBehaviorEdit(
-        MenuDefinitionBehaviorEditRequestedEventArgs args) =>
-        MenuBehaviorEditRequested?.Invoke(this, args);
 
     private void Designer_PropertiesRevealRequested(
         object? sender,

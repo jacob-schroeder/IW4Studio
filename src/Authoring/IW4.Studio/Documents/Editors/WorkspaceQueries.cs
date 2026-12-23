@@ -155,10 +155,11 @@ public sealed partial class AssetEditorSession
 
     public D3dbspFile CreateD3dbspFile() => D3dbspUnlinker.Unlink(CaptureD3dbspGroup().Assets);
     public Task<D3dbspWorkspaceImportResult> ImportD3dbspAsync(string inputPath, bool forceFullbright,
-        int fragmentProgramUploadCapacity)
+        int fragmentProgramUploadCapacity, CancellationToken cancellationToken)
     {
         CheckWritable();
         ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
-        return _session.ImportD3dbspAsync(inputPath, RequireD3dbspGroupName(), forceFullbright, fragmentProgramUploadCapacity);
+        return _session.ImportD3dbspAsync(inputPath, RequireD3dbspGroupName(), forceFullbright,
+            fragmentProgramUploadCapacity, cancellationToken);
     }
 }

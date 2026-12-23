@@ -91,12 +91,6 @@ internal sealed partial class WeaponAnimationPreviewWindow : Window
     private void FitButton_Click(object? sender, RoutedEventArgs e) =>
         _preview?.Fit();
 
-    private void PlayPauseButton_Click(object? sender, RoutedEventArgs e) =>
-        _previewViewModel?.TogglePlayback();
-
-    private void RestartButton_Click(object? sender, RoutedEventArgs e) =>
-        _previewViewModel?.RestartPlayback();
-
     private void Preview_RendererStatusChanged(object? sender, EventArgs e)
     {
         if (!_hasPreviewScene ||

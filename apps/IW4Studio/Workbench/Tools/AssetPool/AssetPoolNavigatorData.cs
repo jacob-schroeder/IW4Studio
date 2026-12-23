@@ -18,10 +18,8 @@ public sealed record AssetPoolSlotSnapshot
         XAssetType assetType,
         string displayName,
         string normalizedName,
-        int providerCount,
         XAssetProviderId activeProviderId,
         DbZoneHandle activeProviderOwner,
-        long activeProviderRegistrationSequence,
         bool isReferencePlaceholder,
         string? providerZone,
         string providerFileName,
@@ -32,10 +30,8 @@ public sealed record AssetPoolSlotSnapshot
         AssetType = assetType;
         DisplayName = displayName;
         NormalizedName = normalizedName;
-        ProviderCount = providerCount;
         ActiveProviderId = activeProviderId;
         ActiveProviderOwner = activeProviderOwner;
-        ActiveProviderRegistrationSequence = activeProviderRegistrationSequence;
         IsReferencePlaceholder = isReferencePlaceholder;
         ProviderZone = providerZone;
         ProviderFileName = providerFileName;
@@ -55,15 +51,9 @@ public sealed record AssetPoolSlotSnapshot
 
     public string NormalizedName { get; }
 
-    public int ProviderCount { get; }
-
-    public bool HasFallbackProviders => ProviderCount > 1;
-
     public XAssetProviderId ActiveProviderId { get; }
 
     public DbZoneHandle ActiveProviderOwner { get; }
-
-    public long ActiveProviderRegistrationSequence { get; }
 
     public bool IsReferencePlaceholder { get; }
 
@@ -104,10 +94,8 @@ public sealed class AssetPoolNavigatorSnapshot
         XAssetPoolAddress Address,
         XAssetType AssetType,
         string Name,
-        int ProviderCount,
         XAssetProviderId ActiveProviderId,
         DbZoneHandle ActiveProviderOwner,
-        long ActiveProviderRegistrationSequence,
         bool IsReferencePlaceholder,
         string? ProviderZone,
         string ProviderFileName,
@@ -154,10 +142,8 @@ public sealed class AssetPoolNavigatorSnapshot
                 slot.AssetType,
                 AssetExplorerEntryViewModel.GetDisplayName(slot.AssetType, slot.Name),
                 XAssetStableIdentity.NormalizeLookupName(slot.Name),
-                slot.ProviderCount,
                 slot.ActiveProviderId,
                 slot.ActiveProviderOwner,
-                slot.ActiveProviderRegistrationSequence,
                 slot.IsReferencePlaceholder,
                 slot.ProviderZone,
                 slot.ProviderFileName,
@@ -198,10 +184,8 @@ public sealed class AssetPoolNavigatorSnapshot
                 slot.Address,
                 slot.AssetType,
                 slot.Name,
-                slot.Providers.Count,
                 provider.Id,
                 provider.Owner,
-                provider.RegistrationSequence,
                 provider.IsReferencePlaceholder,
                 zoneName,
                 providerFileName,

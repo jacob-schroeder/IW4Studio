@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using IW4.Game.Assets.Material;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Render.Shaders;
@@ -10,6 +11,9 @@ namespace IW4.Studio.Desktop.Editors.Shader;
 
 public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagingState, IDisposable
 {
+    private static readonly Regex OutputDeclaration = new(
+        @"(?:\(|,)\s*out\s+\w+\s+(?<name>[A-Za-z_]\w*)\s*:\s*(?<semantic>POSITION|COLOR0)\b",
+        RegexOptions.CultureInvariant);
     private readonly AssetEditorSession _session;
     private readonly CancellationTokenSource _lifetime = new();
     private ShaderDraft _draft;
@@ -20,7 +24,6 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
     private ShaderPassChoice? _selectedPass;
     private MaterialAsset? _selectedMaterial;
     private bool _compiling;
-    private bool _sourceNeedsRetention;
     private ShaderCompilerChoice _compiler;
 
     public ShaderEditorViewModel(AssetEditorSession session)
@@ -34,11 +37,12 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
             ? new RsxCgSource(vertex
                 ? "void main(float4 clipPosition : ATTR0, out float4 position : POSITION)\n{\n    position = clipPosition;\n}\n"
                 : "void main(out half4 color : COLOR0)\n{\n    color = half4(1.0, 1.0, 1.0, 1.0);\n}\n", [], [])
-                { PrimaryOutput = vertex ? "position" : "color" }
             : RsxCgSourceDecompiler.Decompile(_draft.Bytecode.ToArray(), vertex);
-        _source = ShaderSourceStore.Read(_draft) ?? recovered.Source;
-        PrimaryOutput = recovered.PrimaryOutput;
+        string? retainedSource = ShaderSourceStore.Read(_draft);
+        _source = retainedSource ?? recovered.Source;
         _appliedSource = _source;
+        PrimaryOutput = retainedSource is null && recovered.PrimaryOutput is { } name
+            ? name : FindPrimaryOutput();
         _messages = string.Empty;
         _parameters = FormatParameters(recovered.Parameters);
         RefreshPasses();
@@ -59,12 +63,22 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
     public string ProgramSummary => $"{_draft.Kind} shader   -   {_draft.Bytecode.Length:N0} program bytes";
     public bool IsReadOnly => !_session.CanEdit || _compiling;
     private bool HasSourceEdits => _source != _appliedSource;
-    private bool IsRetentionRetry => _sourceNeedsRetention && !HasSourceEdits;
-    public bool HasUnappliedChanges => _session.CanEdit && (_draft.Bytecode.IsEmpty || HasSourceEdits || _sourceNeedsRetention);
+    public bool HasUnappliedChanges => _session.CanEdit && (_draft.Bytecode.IsEmpty || HasSourceEdits);
     public bool CanCompile => HasUnappliedChanges && !_compiling;
     public bool CanRestoreSource => !IsReadOnly && HasSourceEdits;
-    public string CompileAction => IsRetentionRetry ? "Retry saving source" : "Compile and apply";
-    public string? PrimaryOutput { get; }
+    internal string? PrimaryOutput { get; private set; }
+
+    private string? FindPrimaryOutput()
+    {
+        string semantic = _draft.Kind == MaterialShaderKind.Vertex ? "POSITION" : "COLOR0";
+        foreach (Match match in OutputDeclaration.Matches(Source))
+        {
+            if (match.Groups["semantic"].Value == semantic)
+                return match.Groups["name"].Value;
+        }
+        return null;
+    }
+
     public bool CanFindOutput => PrimaryOutputOffset >= 0;
     internal int PrimaryOutputOffset
     {
@@ -91,7 +105,6 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
         ? $"Read-only reference supplied by {zone}. Open its owning fastfile to edit the definition."
         : "Read-only workspace shader. Editing requires a uniquely owned shader definition in the target fastfile.";
     public string EditingHint => !_session.CanEdit ? ReadOnlyHint :
-        IsRetentionRetry ? (_compiling ? "Saving Cg source locally…" : "Retry saving the applied Cg source to your local user data.") :
         _compiling ? "Compiling the edited Cg program…" :
         HasRecoveryGaps ? "Partial reconstruction. Each marked operation needs an implementation before this source can compile." :
         _compiler.Kind == CgSourceCompilerKind.Managed &&
@@ -107,7 +120,7 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
     public string ExampleCode => _draft.Kind == MaterialShaderKind.Pixel
         ? $"{(CanFindOutput ? PrimaryOutput : "color")}.rgb *= half3(1.0, 0.5, 0.5);"
         : $"{(CanFindOutput ? PrimaryOutput : "position")}.xy *= 0.9;";
-    public string ExampleNameHint => CanFindOutput ? "The example uses this program’s recovered output name." :
+    public string ExampleNameHint => CanFindOutput ? "The example uses this program’s current output name." :
         "Use your shader’s output variable. If main returns the output directly, apply the same change to the returned value.";
     public string Source
     {
@@ -115,6 +128,7 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
         set
         {
             if (IsReadOnly || !SetProperty(ref _source, value)) return;
+            PrimaryOutput = FindPrimaryOutput();
             NotifyStaging();
             OnPropertyChanged(nameof(HasRecoveryGaps));
             OnPropertyChanged(nameof(CanFindOutput));
@@ -164,13 +178,15 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
 
     public Task CompileAndApplyAsync() => CompilePendingAsync([this], _lifetime.Token);
 
-    // Finish every compile and check the live drafts before publishing any of them.
-    internal static async Task<string?> CompilePendingAsync(
+    // Finish every compile and retain its source before publishing the batch.
+    internal static async Task<(ShaderEditorViewModel Editor, string Message)?> CompilePendingAsync(
         IEnumerable<ShaderEditorViewModel> editors, CancellationToken cancellation)
     {
         ShaderEditorViewModel[] pending = editors.Where(editor => editor.HasUnappliedChanges).Distinct().ToArray();
-        if (pending.Any(editor => editor._compiling)) return "A shader compilation is already in progress.";
-        var results = new List<(ShaderEditorViewModel Editor, byte[]? Program, string Log)>();
+        if (pending.Length == 0) return null;
+        if (pending.FirstOrDefault(editor => editor._compiling) is { } busy)
+            return (busy, "A shader compilation is already in progress.");
+        var results = new List<(ShaderEditorViewModel Editor, byte[] Program, string Log)>();
         ShaderEditorViewModel? active = null;
         foreach (var editor in pending) editor.SetCompiling(true);
         try
@@ -178,11 +194,6 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
             foreach (var editor in pending)
             {
                 active = editor;
-                if (editor.IsRetentionRetry)
-                {
-                    results.Add((editor, null, string.Empty));
-                    continue;
-                }
                 editor.Messages = "Compiling Cg…";
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, editor._lifetime.Token);
                 var result = await CgSourceCompiler.CompileAsync(editor.Source, editor._draft.Kind, editor._compiler, linked.Token);
@@ -194,25 +205,39 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
             {
                 active = result.Editor;
                 if (active._lifetime.IsCancellationRequested) throw new OperationCanceledException();
-                if (result.Program is { } program)
-                    active._session.ValidateCompiledShader(active._draft, program);
             }
-            foreach (var result in results)
+            var programs = results.Select(result =>
+                (result.Editor._session, result.Editor._draft, (ReadOnlyMemory<byte>)result.Program)).ToArray();
+            active = null;
+            var parameters = new string[results.Count];
+            AssetEditorSession.ApplyCompiledShaders(programs, candidates =>
             {
-                active = result.Editor;
-                if (result.Program is { } program)
+                var sources = new (ShaderDraft Draft, string Source)[results.Count];
+                for (int i = 0; i < results.Count; i++)
                 {
-                    active._session.ApplyCompiledShader(active._draft, program);
-                    active._draft = active._session.ReadDraft<ShaderDraft>();
-                    active._appliedSource = active.Source;
-                    active._sourceNeedsRetention = true;
-                    var reflection = RsxCgSourceDecompiler.Decompile(active._draft.Bytecode.ToArray(),
-                        active._draft.Kind == MaterialShaderKind.Vertex);
-                    active.Parameters = FormatParameters(reflection.Parameters);
-                    active.OnPropertyChanged(nameof(ProgramSummary));
+                    active = results[i].Editor;
+                    ShaderDraft candidate = candidates[i];
+                    sources[i] = (candidate, active.Source);
+                    var reflection = RsxCgSourceDecompiler.Decompile(candidate.Bytecode.ToArray(),
+                        candidate.Kind == MaterialShaderKind.Vertex);
+                    parameters[i] = FormatParameters(reflection.Parameters);
                 }
-                active.RetainAppliedSource();
-                active.Messages = string.IsNullOrWhiteSpace(result.Log) ? "Cg source saved locally." : result.Log;
+                active = null;
+                cancellation.ThrowIfCancellationRequested();
+                try { ShaderSourceStore.WriteBatch(sources); }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    throw new IOException($"Could not save compiled Cg source locally. No shaders were applied. {exception.Message}", exception);
+                }
+            });
+            for (int i = 0; i < results.Count; i++)
+            {
+                active = results[i].Editor;
+                active._draft = active._session.ReadDraft<ShaderDraft>();
+                active._appliedSource = active.Source;
+                active.Parameters = parameters[i];
+                active.OnPropertyChanged(nameof(ProgramSummary));
+                active.Messages = string.IsNullOrWhiteSpace(results[i].Log) ? "Cg source saved locally." : results[i].Log;
             }
             return null;
         }
@@ -220,25 +245,14 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
             or UnauthorizedAccessException or OperationCanceledException or ArgumentException or KeyNotFoundException)
         {
             string message = ex is OperationCanceledException ? "Compilation cancelled." : ex.Message;
-            if (active is not null) active.Messages = message;
-            return active is null ? message : $"{active.Name} — {message}";
+            foreach (var editor in pending)
+                editor.Messages = active is null || editor == active ? message
+                    : "Batch stopped. This shader still has unapplied source.";
+            return (active ?? pending[0], active is null ? message : $"{active.Name} - {message}");
         }
         finally
         {
             foreach (var editor in pending) editor.SetCompiling(false);
-        }
-    }
-
-    private void RetainAppliedSource()
-    {
-        try
-        {
-            ShaderSourceStore.Write(_draft, _appliedSource);
-            _sourceNeedsRetention = false;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            throw new IOException($"The shader was applied, but Studio could not save its Cg source locally. {exception.Message}", exception);
         }
     }
 
@@ -260,7 +274,6 @@ public sealed class ShaderEditorViewModel : ObservableObject, IAssetEditorStagin
         OnPropertyChanged(nameof(HasUnappliedChanges));
         OnPropertyChanged(nameof(CanCompile));
         OnPropertyChanged(nameof(CanRestoreSource));
-        OnPropertyChanged(nameof(CompileAction));
         OnPropertyChanged(nameof(EditingHint));
     }
 

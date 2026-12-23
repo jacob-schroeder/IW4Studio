@@ -162,15 +162,22 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
             throw new InvalidOperationException("This editor does not host a writable shader.");
     }
 
-    public bool ApplyCompiledShader(ShaderDraft expectedProgram, ReadOnlyMemory<byte> bytecode)
+    public static void ApplyCompiledShaders(
+        IReadOnlyList<(AssetEditorSession Editor, ShaderDraft ExpectedProgram, ReadOnlyMemory<byte> Bytecode)> programs,
+        Action<IReadOnlyList<ShaderDraft>> beforePublish)
     {
-        RequireEditableShader(expectedProgram);
-        return _session.PublishCompiledShader(Entry, expectedProgram, bytecode);
-    }
-    public void ValidateCompiledShader(ShaderDraft expectedProgram, ReadOnlyMemory<byte> bytecode)
-    {
-        RequireEditableShader(expectedProgram);
-        _session.ValidateCompiledShader(Entry, expectedProgram, bytecode);
+        ArgumentNullException.ThrowIfNull(programs);
+        ArgumentNullException.ThrowIfNull(beforePublish);
+        if (programs.Count == 0) return;
+
+        FastFileEditingSession session = programs[0].Editor._session;
+        foreach (var (editor, expected, _) in programs)
+        {
+            editor.RequireEditableShader(expected);
+            if (!ReferenceEquals(session, editor._session))
+                throw new InvalidOperationException("All shaders must belong to the same workspace.");
+        }
+        session.PublishCompiledShaders(programs, beforePublish);
     }
 
     private TargetZoneRowIdentity WritableTarget(XAssetType type)

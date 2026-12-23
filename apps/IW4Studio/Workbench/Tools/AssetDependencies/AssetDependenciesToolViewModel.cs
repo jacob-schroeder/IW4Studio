@@ -81,8 +81,10 @@ public sealed class AssetDependenciesToolViewModel : ObservableObject
 
     public AssetDependenciesToolViewModel(
         Action<WorkspaceAssetCatalogEntry> openAsset,
-        FastFileEditingSession editingSession)
+        FastFileEditingSession editingSession,
+        Action retry)
     {
+        RetryCommand = new ViewModelCommand(retry);
         _openAsset = openAsset ?? throw new ArgumentNullException(nameof(openAsset));
         _editingSession = editingSession ?? throw new ArgumentNullException(nameof(editingSession));
     }
@@ -104,6 +106,7 @@ public sealed class AssetDependenciesToolViewModel : ObservableObject
     };
     public string AssetType => _selection?.AssetType.ToString() ?? string.Empty;
     public bool IsLoading => _isLoading;
+    public ViewModelCommand RetryCommand { get; }
     public bool HasError => _errorMessage.Length != 0;
     public string ErrorMessage => _errorMessage;
     public string PackageStatusMessage

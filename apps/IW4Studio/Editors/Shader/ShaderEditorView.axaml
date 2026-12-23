@@ -14,7 +14,7 @@
       <ComboBox Grid.Column="1" ItemsSource="{Binding Compilers}" SelectedItem="{Binding SelectedCompiler, Mode=TwoWay}"
                 IsEnabled="{Binding !IsReadOnly}" VerticalAlignment="Center" AutomationProperties.Name="Cg compiler"
                 ToolTip.Tip="Compiler used for this shader"/>
-      <Button Grid.Column="2" Content="{Binding CompileAction}" IsEnabled="{Binding CanCompile}" Click="Compile_Click"/>
+      <Button Grid.Column="2" Content="Compile and apply" IsEnabled="{Binding CanCompile}" Click="Compile_Click"/>
     </Grid>
     <TabControl Grid.Row="1">
       <TabItem Header="Cg source">

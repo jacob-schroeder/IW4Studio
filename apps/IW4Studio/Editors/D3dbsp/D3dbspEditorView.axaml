@@ -40,9 +40,12 @@
                   MinHeight="32"
                   Padding="12,5"
                   IsEnabled="{Binding CanImport}"
+                  IsVisible="{Binding !IsImporting}"
                   Click="ImportButton_Click">
             <TextBlock Text="Import .d3dbsp" />
           </Button>
+          <Button Classes="ghost" MinHeight="32" Padding="12,5" Content="Cancel import"
+                  IsVisible="{Binding IsImporting}" Click="CancelImport_Click" />
         </StackPanel>
       </Grid>
     </Border>

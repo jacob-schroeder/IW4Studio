@@ -159,7 +159,7 @@ public static class D3dbspAssetLinker
         return (Array.AsReadOnly(materials), Array.AsReadOnly(presets));
     }
 
-    public static D3dbspLinkResult Link(D3dbspLinkRequest request)
+    public static D3dbspLinkResult Link(D3dbspLinkRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         string inputPath = request.InputPath;
@@ -190,8 +190,10 @@ public static class D3dbspAssetLinker
                 "Fragment-program upload capacity must be positive and leave room for the additional 0x1000-byte arena reservation.");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         string path = Path.GetFullPath(inputPath);
         D3dbspFile file = D3dbspFile.Read(path);
+        cancellationToken.ThrowIfCancellationRequested();
         uint checksum = CalculateChecksum(path);
 
         ComWorldAsset comWorld = D3dbspPrimaryLightCodec.DecodeComWorld(
@@ -245,6 +247,7 @@ public static class D3dbspAssetLinker
                     request.UseStaticModelCollisionTree,
                     request.StaticModelVisibility?.PlacementBounds);
 
+        cancellationToken.ThrowIfCancellationRequested();
         IReadOnlyList<CPlane> planes = D3dbspCollisionCodec.DecodePlanes(
             file.GetRequiredData(D3dbspLumpType.Planes));
         IReadOnlyList<ClipMaterial> clipMaterials = D3dbspCollisionCodec.DecodeMaterials(
@@ -310,6 +313,7 @@ public static class D3dbspAssetLinker
         int glassCellCount = checked(GetElementCount(file.GetRequiredData(D3dbspLumpType.Cells), 112, "render cell") + 1);
         (FxGlassSystem glassSystem, GGlassData gameGlass, ushort[] glassBrushIndices) =
             D3dbspGlassCodec.Decode(file.GetOptionalData(D3dbspLumpType.Glass), brushCount, glassCellCount);
+        cancellationToken.ThrowIfCancellationRequested();
         var brushGraph = D3dbspCollisionCodec.DecodeBrushes(
             diskBrushes,
             file.GetRequiredData(D3dbspLumpType.BrushSides),
@@ -413,6 +417,7 @@ public static class D3dbspAssetLinker
             PadD0ToFF = new byte[0x30]
         };
 
+        cancellationToken.ThrowIfCancellationRequested();
         bool hasLightRegions = file.HasLump(D3dbspLumpType.LightRegions);
         GfxLightGrid lightGrid = D3dbspLightingCodec.DecodeLightGrid(
             file.GetRequiredData(D3dbspLumpType.LightGridHeader),
@@ -428,6 +433,7 @@ public static class D3dbspAssetLinker
                 file.GetOptionalData(D3dbspLumpType.LightRegionAxes),
                 comWorld.PrimaryLightCount,
                 hasLightRegions);
+        cancellationToken.ThrowIfCancellationRequested();
         GfxWorldAsset gfxWorld = D3dbspGfxCodec.DecodeWorld(
             assetName,
             file,
@@ -455,6 +461,7 @@ public static class D3dbspAssetLinker
             sourceSkies: request.SourceSkies,
             sourceSun: request.SourceSun);
 
+        cancellationToken.ThrowIfCancellationRequested();
         var fxWorld = new FxWorldAsset
         {
             Name = assetName,
@@ -509,6 +516,7 @@ public static class D3dbspAssetLinker
             .Concat(EnumerateDynamicEntityDependencies(dynamicEntityDefinitions))
             .DistinctBy(asset => (asset.SerializedAssetType, asset.SerializedAssetName))
             .ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
         return new D3dbspLinkResult(
             Array.AsReadOnly(roots),
             Array.AsReadOnly<BaseAsset>([mapEnts, .. ownedMapImages]),

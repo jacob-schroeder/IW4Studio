@@ -106,7 +106,6 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
             blocks.CaptureBridge?.BindValidatedTarget(pointer, address, extent, capture);
     }
 
-    public void ValidateOffsetPointer<T>(XPointerReference pointer) => Check(pointer, typeof(T));
 
     public void ValidateOffsetPointerRange(XPointerReference pointer, int byteCount, string targetName) =>
         Check(pointer, null, byteCount, targetName);
@@ -243,43 +242,11 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
         return text;
     }
 
-    public byte[]? LoadBytes(FastFileCursor cursor, XPointerReference pointer, int byteCount, int alignment = 0)
-    {
-        if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
-        if (pointer.Type != PointerType.Null)
-        {
-            if (pointer.PackedAddress is not null) Check(pointer, typeof(byte[]), byteCount, "byte[]");
-            else if (pointer.ConsumesSource)
-            {
-                PatchInlinePointerCell(pointer, alignment);
-                return blocks.Load(cursor, byteCount);
-            }
-        }
-        return null;
-    }
-
     public T? ReadNullableInline<T>(FastFileCursor cursor, XPointerReference pointer, Func<T> readPayload, int alignment = 0) where T : class
     {
         if (pointer.Type == PointerType.Null || !pointer.ConsumesSource) return null;
         BeginInlinePayload(pointer, alignment);
         return readPayload();
-    }
-
-    public T ReadRequiredInline<T>(FastFileCursor cursor, XPointerReference pointer, Func<T> readPayload, string ownerName, int alignment = 0)
-    {
-        if (!pointer.ConsumesSource)
-            throw new InvalidDataException($"{ownerName} pointer 0x{pointer.Raw:X8} does not reference inline payload data.");
-        BeginInlinePayload(pointer, alignment);
-        return readPayload();
-    }
-
-    public void ReadInlinePayload(FastFileCursor cursor, XPointerReference pointer, Action readPayload, int alignment = 0)
-    {
-        if (pointer.ConsumesSource)
-        {
-            BeginInlinePayload(pointer, alignment);
-            readPayload();
-        }
     }
 
     public string? ReadCString(FastFileCursor cursor, XPointerReference pointer) =>

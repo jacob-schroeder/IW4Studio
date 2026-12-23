@@ -26,7 +26,7 @@ internal static class StudioMenu
             "File",
             Items:
             [
-                new("Save As…", StudioMenuAction.SaveAs, "CanSaveAs"),
+                new("Save As…", StudioMenuAction.SaveAs),
                 new("Open another fastfile…", StudioMenuAction.OpenAnother),
                 MenuEntry.Separator,
                 new("Exit", StudioMenuAction.Exit)
@@ -47,9 +47,9 @@ internal static class StudioMenu
                     "Live Preview",
                     StudioMenuAction.LivePreview,
                     IsVisibleBinding: "LivePreview.CanLaunch"),
-                new("Extract Zone", StudioMenuAction.ExtractZone),
+                new("Extract Loaded Zone…", StudioMenuAction.ExtractZone),
                 new(
-                    "Dump Source Assets",
+                    "Dump Applied Source Assets…",
                     StudioMenuAction.DumpSourceAssets,
                     "CanDumpSourceAssets")
             ]),
@@ -163,7 +163,7 @@ internal static class StudioMenu
         if (entry.IsEnabledBinding is not null)
             item.Bind(
                 NativeMenuItem.IsEnabledProperty,
-                CreateEnabledBinding(owner!, entry.IsEnabledBinding));
+                CreateBinding(owner!, entry.IsEnabledBinding));
         if (entry.IsVisibleBinding is not null)
             item.Bind(
                 NativeMenuItem.IsVisibleProperty,
@@ -203,7 +203,7 @@ internal static class StudioMenu
         if (entry.IsEnabledBinding is not null)
             item.Bind(
                 MenuItem.IsEnabledProperty,
-                CreateEnabledBinding(owner, entry.IsEnabledBinding));
+                CreateBinding(owner, entry.IsEnabledBinding));
         if (entry.IsVisibleBinding is not null)
             item.Bind(
                 MenuItem.IsVisibleProperty,
@@ -220,9 +220,6 @@ internal static class StudioMenu
 
         return item;
     }
-
-    private static Binding CreateEnabledBinding(Window owner, string propertyName) =>
-        CreateBinding(owner, propertyName);
 
     private static Binding CreateBinding(Window owner, string propertyName) =>
         new($"DataContext.{propertyName}") { Source = owner };

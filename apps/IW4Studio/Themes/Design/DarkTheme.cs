@@ -26,8 +26,7 @@ public sealed class DarkTheme : ITheme
             OnAccent: Color.FromUInt32(0xFF172006),
             Secondary: Color.FromUInt32(0xFF5F940F),
             SecondarySubtle: Color.FromUInt32(0xFF27381A),
-            SecondaryForeground: Color.FromUInt32(0xFF9DE13B),
-            OnSecondary: Color.FromUInt32(0xFF172006)),
+            SecondaryForeground: Color.FromUInt32(0xFF9DE13B)),
         Surfaces: new ThemeSurfacePalette(
             Canvas: Color.FromUInt32(0xFF1E1F22),
             Default: Color.FromUInt32(0xFF2B2D30),

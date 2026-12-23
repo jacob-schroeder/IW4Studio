@@ -87,28 +87,18 @@ internal static partial class SourceAssetDumpOperation
     internal static SourceAssetDumpResult Execute(
         string sourceDirectory,
         FastFileWorkspace workspace,
-        AppliedAssetDefinitionsCapture capture,
-        IReadOnlyList<BaseAsset> targetProviders,
-        int unavailableSupportedAssetCount,
-        int unsupportedRowCount,
+        SourceAssetDumpCapture capture,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
         ArgumentNullException.ThrowIfNull(workspace);
         ArgumentNullException.ThrowIfNull(capture);
-        ArgumentNullException.ThrowIfNull(targetProviders);
-        ArgumentOutOfRangeException.ThrowIfNegative(unavailableSupportedAssetCount);
-        ArgumentOutOfRangeException.ThrowIfNegative(unsupportedRowCount);
 
-        AppliedAssetDefinition[] definitions = capture.Definitions
-            .Where(value => SupportedAssetTypes.Contains(
-                value.Definition.SerializedAssetType))
-            .ToArray();
+        IReadOnlyList<AppliedAssetDefinition> definitions = capture.Targets.Definitions;
         BaseAsset[] roots = definitions
             .OrderBy(value => value.RowIdentity.SerializedIndex)
             .Select(value => value.Definition)
-            .Concat(targetProviders.Where(asset => SupportedAssetTypes.Contains(
-                asset.SerializedAssetType)))
+            .Concat(capture.Providers)
             .ToArray();
         var failures = new List<SourceAssetDumpFailure>();
         BaseAsset[] assets = CollectAssets(roots, workspace, cancellationToken, failures);
@@ -339,11 +329,11 @@ internal static partial class SourceAssetDumpOperation
         }
 
         return new SourceAssetDumpResult(
-            capture.Revision,
+            capture.Targets.Revision,
             dumpedAssetCount,
             dumpedFileCount,
-            unavailableSupportedAssetCount,
-            unsupportedRowCount,
+            capture.UnavailableSupportedAssetCount,
+            capture.UnsupportedRowCount,
             Array.AsReadOnly(failures.ToArray()));
     }
 

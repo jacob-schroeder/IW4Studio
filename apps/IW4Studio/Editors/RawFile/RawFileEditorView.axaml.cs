@@ -63,12 +63,6 @@ public sealed partial class RawFileEditorView : UserControl, IEditorTextNavigato
             await viewModel.ImportPayloadAsync();
     }
 
-    private async void AnalyzeGscButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is RawFileEditorViewModel viewModel)
-            await viewModel.AnalyzeGscAsync();
-    }
-
     public void NavigateTo(EditorTextLocation location)
     {
         TextEditor? editor = _contentEditor;
@@ -99,12 +93,13 @@ public sealed partial class RawFileEditorView : UserControl, IEditorTextNavigato
         }
     }
 
-    private void GoToGscDefinitionMenuItem_Click(
+    private async void GoToGscDefinitionMenuItem_Click(
         object? sender,
         RoutedEventArgs e)
     {
-        if (_contentEditor is not null)
-            _viewModel?.GoToGscDefinition(_contentEditor.TextArea.Caret.Offset);
+        if (_contentEditor is not null && _viewModel is { } viewModel)
+            await viewModel.GoToGscDefinitionAsync(
+                _contentEditor.TextArea.Caret.Offset);
     }
 
     private async void FindGscUsagesMenuItem_Click(
@@ -134,11 +129,9 @@ public sealed partial class RawFileEditorView : UserControl, IEditorTextNavigato
 
         if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.None)
         {
-            if (_contentEditor is not null)
-            {
-                _viewModel?.GoToGscDefinition(
+            if (_contentEditor is not null && _viewModel is { } viewModel)
+                await viewModel.GoToGscDefinitionAsync(
                     _contentEditor.TextArea.Caret.Offset);
-            }
             e.Handled = true;
             return;
         }
@@ -413,16 +406,24 @@ public sealed partial class RawFileEditorView : UserControl, IEditorTextNavigato
         _signatureWindow = null;
     }
 
-    private async void ExportPayloadButton_Click(object? sender, RoutedEventArgs e)
+    private async void CopyPayloadButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not RawFileEditorViewModel viewModel)
-            return;
-
-        string exported = viewModel.ExportPayload();
-        if (viewModel.PayloadMode is not null &&
-            TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        if (DataContext is not RawFileEditorViewModel viewModel) return;
+        if (viewModel.PayloadMode is null || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
         {
-            await clipboard.SetTextAsync(exported);
+            viewModel.ReportFileOperation("The payload or clipboard is unavailable.");
+            return;
+        }
+
+        try
+        {
+            await clipboard.SetTextAsync(viewModel.PayloadInput);
+            viewModel.ReportFileOperation("Copied the current editor contents.");
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or
+            UnauthorizedAccessException or NotSupportedException)
+        {
+            viewModel.ReportFileOperation($"Could not copy the editor contents. {error.Message}");
         }
     }
 
@@ -461,7 +462,7 @@ public sealed partial class RawFileEditorView : UserControl, IEditorTextNavigato
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            viewModel.ReportReplacementFailure(
+            viewModel.ReportFileOperation(
                 $"Could not read the replacement file: {exception.Message}");
         }
     }

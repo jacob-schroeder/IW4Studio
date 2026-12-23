@@ -30,126 +30,118 @@ public static class StudioToolRegistry
 
         return Array.AsReadOnly<StudioToolRegistration>(
         [
-            Implemented(
-                Descriptor(
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.FastFileAssets,
                     "Explorer",
                     "FileTreeOutline",
                     10,
-                    defaultOpen: true,
+                    isOpenByDefault: true,
                     DockRegion.Left,
                     DockRailGroup.LeftTop),
                 new FastFileAssetsNavigatorView
                 {
                     DataContext = context.FastFileAssets
-                },
-                context.FastFileAssets),
-            Implemented(
-                Descriptor(
+                }),
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.ImageFilePak,
                     "Streamed Images",
                     "ImageMultipleOutline",
                     30,
-                    defaultOpen: false,
+                    isOpenByDefault: false,
                     DockRegion.Left,
                     DockRailGroup.LeftTop),
                 new ImageFilePakToolView
                 {
                     DataContext = context.ImageFilePak
-                },
-                context.ImageFilePak),
-            Implemented(
-                Descriptor(
+                }),
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.PackFilePak,
                     "Streamed Sounds",
                     "MusicBoxMultipleOutline",
                     40,
-                    defaultOpen: false,
+                    isOpenByDefault: false,
                     DockRegion.Left,
                     DockRailGroup.LeftTop),
                 new PackFilePakToolView
                 {
                     DataContext = context.PackFilePak
-                },
-                context.PackFilePak),
-            Implemented(
-                Descriptor(
+                }),
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.ConsoleOutput,
                     "Console Output",
                     "ConsoleLine",
                     10,
-                    defaultOpen: false,
+                    isOpenByDefault: false,
                     DockRegion.Bottom,
                     DockRailGroup.LeftBottom),
                 new ConsoleOutputView
                 {
                     DataContext = context.ConsoleOutput
-                },
-                context.ConsoleOutput),
-            Implemented(
-                Descriptor(
+                }),
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.Diagnostics,
                     "Diagnostics",
                     "Pulse",
                     20,
-                    defaultOpen: false,
+                    isOpenByDefault: false,
                     DockRegion.Bottom,
                     DockRailGroup.LeftBottom),
                 new DiagnosticsView
                 {
                     DataContext = context.Diagnostics
-                },
-                context.Diagnostics),
-            Implemented(
-                Descriptor(
+                }),
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.GscFindings,
                     "GSC Errors",
                     "CodeBracesBox",
                     30,
-                    defaultOpen: false,
+                    isOpenByDefault: false,
                     DockRegion.Bottom,
                     DockRailGroup.LeftBottom),
                 new GscFindingsToolView
                 {
                     DataContext = context.GscFindings
-                },
-                context.GscFindings),
-            Implemented(
-                Descriptor(
+                }),
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.GscUsages,
                     "GSC References",
                     "FileFindOutline",
                     40,
-                    defaultOpen: false,
+                    isOpenByDefault: false,
                     DockRegion.Bottom,
                     DockRailGroup.LeftBottom),
                 new GscUsagesToolView
                 {
                     DataContext = context.GscUsages
-                },
-                context.GscUsages),
+                }),
             .. CreateLivePreview(context),
-            Implemented(
-                Descriptor(
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.Properties,
                     "Properties",
                     "TuneVariant",
                     30,
-                    defaultOpen: false,
+                    isOpenByDefault: false,
                     DockRegion.Right,
                     DockRailGroup.Right),
                 new PropertiesToolView
                 {
                     DataContext = context.Properties
-                },
-                context.Properties),
-            Implemented(
-                Descriptor(
+                }),
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.FastFileDetails,
                     "Inspector",
                     "FileDocumentOutline",
                     40,
-                    defaultOpen: true,
+                    isOpenByDefault: true,
                     DockRegion.Right,
                     DockRailGroup.Right),
                 new TabControl
@@ -169,36 +161,33 @@ public static class StudioToolRegistry
                             Content = new ZoneDetailsToolView { DataContext = context.ZoneDetails }
                         }
                     }
-                },
-                context),
-            Implemented(
-                Descriptor(
+                }),
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.AssetDependencies,
                     "Dependencies",
                     "SourceBranch",
                     50,
-                    defaultOpen: false,
+                    isOpenByDefault: false,
                     DockRegion.Right,
                     DockRailGroup.Right),
                 new AssetDependenciesToolView
                 {
                     DataContext = context.AssetDependencies
-                },
-                context.AssetDependencies),
-            Implemented(
-                Descriptor(
+                }),
+            new StudioToolRegistration(
+                new DockToolDescriptor(
                     StudioToolIds.DependencyGraph,
                     "Dependency Graph",
                     "GraphOutline",
                     60,
-                    defaultOpen: false,
+                    isOpenByDefault: false,
                     DockRegion.Right,
                     DockRailGroup.Right),
                 new DependencyGraphToolView
                 {
                     DataContext = context.DependencyGraph
-                },
-                context.DependencyGraph)
+                })
         ]);
     }
 
@@ -208,48 +197,18 @@ public static class StudioToolRegistry
         if (!context.LivePreview.CanLaunch)
             yield break;
 
-        yield return Implemented(
-            Descriptor(
+        yield return new StudioToolRegistration(
+            new DockToolDescriptor(
                 StudioToolIds.LivePreview,
                 "Live Preview",
                 "MapOutline",
                 10,
-                defaultOpen: false,
+                isOpenByDefault: false,
                 DockRegion.Right,
                 DockRailGroup.Right),
             new MapRenderToolView
             {
                 DataContext = context.LivePreview
-            },
-            context.LivePreview);
+            });
     }
-
-    private static StudioToolRegistration Implemented(
-        DockToolDescriptor descriptor,
-        Avalonia.Controls.Control content,
-        object viewModel) =>
-        new(descriptor, content, viewModel);
-
-    private static StudioToolRegistration Placeholder(
-        DockToolDescriptor descriptor) =>
-        new(descriptor, content: null, viewModel: null);
-
-    private static DockToolDescriptor Descriptor(
-        string id,
-        string title,
-        string iconToken,
-        int order,
-        bool defaultOpen,
-        DockRegion region,
-        DockRailGroup rail,
-        bool implemented = true) =>
-        new(
-            id,
-            title,
-            iconToken,
-            order,
-            implemented,
-            defaultOpen,
-            region,
-            rail);
 }

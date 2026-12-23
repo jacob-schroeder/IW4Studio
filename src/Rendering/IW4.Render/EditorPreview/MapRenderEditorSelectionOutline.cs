@@ -132,15 +132,4 @@ internal static class MapRenderEditorSelectionOutlineGeometry
         destination[7] = new Vector3(minimum.X, maximum.Y, maximum.Z);
     }
 
-    internal static Vector3[] CreateLineVertices(
-        MapRenderEditorSelectionOutline outline)
-    {
-        Span<Vector3> corners = stackalloc Vector3[CornerCount];
-        WriteCorners(outline, corners);
-        ReadOnlySpan<uint> indices = LineIndices;
-        var vertices = new Vector3[indices.Length];
-        for (int index = 0; index < indices.Length; index++)
-            vertices[index] = corners[checked((int)indices[index])];
-        return vertices;
-    }
 }

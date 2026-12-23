@@ -4,6 +4,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
         xmlns:viewModels="using:IW4.Studio.Desktop.ViewModels"
+        xmlns:xanim="using:IW4.Studio.Desktop.Editors.XAnim"
         xmlns:xmodel="using:IW4.Studio.Desktop.Editors.XModel"
         x:Class="IW4.Studio.Desktop.Editors.Weapon.WeaponAnimationPreviewWindow"
         x:DataType="viewModels:XAnimPreviewViewModel"
@@ -169,76 +170,7 @@
             Background="{DynamicResource StudioSurfaceBrush}"
             BorderBrush="{DynamicResource StudioBorderBrush}"
             BorderThickness="1">
-      <Grid ColumnDefinitions="Auto,8,Auto,16,*,16,Auto"
-            VerticalAlignment="Center">
-        <Button Width="38"
-                Height="38"
-                MinWidth="38"
-                MinHeight="38"
-                Padding="0"
-                CornerRadius="19"
-                Classes="primary"
-                IsEnabled="{Binding CanPlay}"
-                ToolTip.Tip="{Binding PlayPauseToolTip}"
-                Click="PlayPauseButton_Click">
-          <Grid>
-            <materialIcons:MaterialIcon Kind="PlayCircleOutline"
-                                        Width="21"
-                                        Height="21"
-                                        IsVisible="{Binding ShowPlayIcon}" />
-            <materialIcons:MaterialIcon Kind="PauseCircleOutline"
-                                        Width="21"
-                                        Height="21"
-                                        IsVisible="{Binding ShowPauseIcon}" />
-          </Grid>
-        </Button>
-
-        <Button Grid.Column="2"
-                Width="38"
-                Height="38"
-                MinWidth="38"
-                MinHeight="38"
-                Padding="0"
-                CornerRadius="19"
-                Classes="ghost"
-                IsEnabled="{Binding CanRestart}"
-                ToolTip.Tip="Restart animation preview"
-                Click="RestartButton_Click">
-          <materialIcons:MaterialIcon Kind="Restart"
-                                      Width="19"
-                                      Height="19" />
-        </Button>
-
-        <Grid Grid.Column="4"
-              RowDefinitions="Auto,7,Auto">
-          <ProgressBar Height="5"
-                       Minimum="0"
-                       Maximum="1"
-                       Value="{Binding Progress}" />
-          <TextBlock Grid.Row="2"
-                     Text="{Binding PlaybackStatus}"
-                     FontSize="9"
-                     TextTrimming="CharacterEllipsis"
-                     Foreground="{DynamicResource StudioTextMutedBrush}" />
-        </Grid>
-
-        <StackPanel Grid.Column="6"
-                    MinWidth="160"
-                    VerticalAlignment="Center"
-                    HorizontalAlignment="Right"
-                    Spacing="2">
-          <TextBlock Text="{Binding CurrentFrameText}"
-                     HorizontalAlignment="Right"
-                     FontFamily="Consolas"
-                     FontSize="10"
-                     Foreground="{DynamicResource StudioTextBrush}" />
-          <TextBlock Text="{Binding TimeText}"
-                     HorizontalAlignment="Right"
-                     FontFamily="Consolas"
-                     FontSize="9"
-                     Foreground="{DynamicResource StudioTextMutedBrush}" />
-        </StackPanel>
-      </Grid>
+      <xanim:XAnimPlaybackBar />
     </Border>
   </Grid>
 </Window>

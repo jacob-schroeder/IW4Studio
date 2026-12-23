@@ -30,27 +30,35 @@ internal static class ShaderSourceStore
         }
     }
 
-    internal static void Write(ShaderDraft draft, string source)
+    internal static void WriteBatch(IReadOnlyList<(ShaderDraft Draft, string Source)> sources)
     {
-        byte[] bytes = SourceEncoding.GetBytes(source);
-        string path = GetPath(draft);
-        string directory = Path.GetDirectoryName(path) ?? throw new IOException("The shader source folder is unavailable.");
-        Directory.CreateDirectory(directory);
-        string temporaryPath = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
+        var prepared = new List<(string TemporaryPath, string DestinationPath)>();
         try
         {
-            using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            foreach ((ShaderDraft draft, string source) in sources)
             {
+                byte[] bytes = SourceEncoding.GetBytes(source);
+                string path = GetPath(draft);
+                string directory = Path.GetDirectoryName(path) ?? throw new IOException("The shader source folder is unavailable.");
+                Directory.CreateDirectory(directory);
+                string temporaryPath = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
+                prepared.Add((temporaryPath, path));
+                using var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 stream.Write(SHA256.HashData(bytes));
                 stream.Write(bytes);
             }
-            File.Move(temporaryPath, path, overwrite: true);
+
+            foreach ((string temporaryPath, string path) in prepared)
+                File.Move(temporaryPath, path, overwrite: true);
         }
         finally
         {
-            try { File.Delete(temporaryPath); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            foreach ((string temporaryPath, _) in prepared)
+            {
+                try { File.Delete(temporaryPath); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
     }
 

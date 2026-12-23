@@ -137,19 +137,6 @@ public sealed partial class MenuEditingCoordinator
         return ResolveMenu(name);
     }
 
-    public MenuAuthorityResolutionSnapshot ResolveMenuFileRegistration(
-        TargetZoneRowIdentity rowIdentity,
-        MenuRegistrationId registrationId)
-    {
-        ThrowIfDisposed();
-        MenuFileRow row = RequireMenuFile(rowIdentity);
-        int index = RegistrationIndex(row.Identity, registrationId);
-        string name = row.Identity.Registrations[index].Name ??
-            row.Current.Menus[index].CanonicalMenu?.Window.Name ??
-            throw new InvalidDataException("The MenuFile registration has no name.");
-        return ResolveMenu(name);
-    }
-
     public MenuDefAsset CaptureMenuFileRegistrationForPackage(
         TargetZoneRowIdentity rowIdentity,
         MenuRegistrationId registrationId)

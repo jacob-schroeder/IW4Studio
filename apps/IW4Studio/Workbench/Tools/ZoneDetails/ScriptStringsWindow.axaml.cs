@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using IW4.Studio.Desktop.Lifecycle;
 using IW4.Studio.Documents;
 
 namespace IW4.Studio.Desktop.Workbench.Tools.ZoneDetails;
@@ -11,6 +12,7 @@ public sealed partial class ScriptStringsWindow : Window
     private readonly ZoneDetailsToolViewModel? _details;
     private ScriptStringEditSnapshot? _snapshot;
     private int _usedStringCount;
+    private bool _confirmingClose;
 
     public ScriptStringsWindow()
     {
@@ -119,6 +121,7 @@ public sealed partial class ScriptStringsWindow : Window
         {
             string?[] values = _rows.Select(row => row.Text).ToArray();
             _details.ApplyScriptStrings(_snapshot, values);
+            _snapshot = null;
             Close();
         }
         catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException
@@ -132,6 +135,40 @@ public sealed partial class ScriptStringsWindow : Window
     {
         ErrorText.Text = message;
         ErrorText.IsVisible = true;
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (_confirmingClose)
+            e.Cancel = true;
+        else if (_snapshot is { } snapshot &&
+            !_rows.Select(row => row.Text).SequenceEqual(snapshot.Rows.Select(row => row.Text)))
+        {
+            e.Cancel = true;
+            _ = ConfirmDiscardAsync();
+        }
+        base.OnClosing(e);
+    }
+
+    private async Task ConfirmDiscardAsync()
+    {
+        _confirmingClose = true;
+        try
+        {
+            var decision = await new AvaloniaUnsavedChangesDialog(this).ShowAsync(new UnsavedChangesPrompt(
+                DestructiveNavigationAction.CloseScriptStrings, Title ?? string.Empty, 1, false,
+                UnsavedChangesScope.EditorInput));
+            if (decision == UnsavedChangesDecision.DiscardChanges)
+            {
+                _snapshot = null;
+                _confirmingClose = false;
+                Close();
+            }
+        }
+        finally
+        {
+            _confirmingClose = false;
+        }
     }
 
     private void Cancel_Click(object? sender, RoutedEventArgs e) => Close();

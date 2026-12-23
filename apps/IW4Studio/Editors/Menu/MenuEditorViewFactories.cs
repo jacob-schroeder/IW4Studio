@@ -44,7 +44,6 @@ public sealed class MenuEditorViewFactory : IAssetEditorViewFactory
             _coordinator,
             _materialResolver,
             _textResourceResolver,
-            canSelectAssetReferences: true,
             isAssetReferenceResolved: _assetReferencePicker.IsResolved);
         var view = new MenuEditorView(viewModel, _assetReferencePicker);
         return new AssetEditorViewHost(view, viewModel, usesWorkbenchScrollViewer: false);
@@ -97,7 +96,6 @@ public sealed class MenuFileEditorViewFactory : IAssetEditorViewFactory
             _coordinator,
             _materialResolver,
             _textResourceResolver,
-            canSelectAssetReferences: true,
             isAssetReferenceResolved: _assetReferencePicker.IsResolved);
         var view = new MenuFileEditorView(viewModel, _assetReferencePicker,
             _editingSession, _applyPackageImport);

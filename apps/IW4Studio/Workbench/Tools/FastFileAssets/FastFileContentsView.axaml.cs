@@ -317,18 +317,7 @@ public sealed partial class FastFileContentsView : UserControl
         string? temporaryInputPath = null;
         try
         {
-            IReadOnlyList<IStorageFile> files = await storage.OpenFilePickerAsync(
-                new FilePickerOpenOptions
-                {
-                    Title = "Import compiled IW4 D3DBSP",
-                    AllowMultiple = false,
-                    FileTypeFilter =
-                    [
-                        D3dbspDesktopFileStorage.FileType,
-                        FilePickerFileTypes.All
-                    ]
-                });
-            IStorageFile? source = files.FirstOrDefault();
+            IStorageFile? source = await D3dbspDesktopFileStorage.PickInputAsync(storage);
             if (source is null)
                 return;
 

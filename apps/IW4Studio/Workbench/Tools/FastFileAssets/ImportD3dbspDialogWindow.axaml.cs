@@ -9,16 +9,16 @@ namespace IW4.Studio.Desktop.Workbench.Tools.FastFileAssets;
 public sealed partial class ImportD3dbspDialogWindow : Window
 {
     private readonly string _inputPath;
-    private readonly Func<string, string, bool, int,
+    private readonly Func<string, string, bool, int, CancellationToken,
         Task<D3dbspWorkspaceImportResult>> _import;
-    private bool _isImporting;
+    private CancellationTokenSource? _importing;
 
     public ImportD3dbspDialogWindow()
         : this(
             "design.d3dbsp",
             "maps/mp/design.d3dbsp",
             suggestedCapacity: null,
-            (_, _, _, _) => throw new InvalidOperationException(
+            (_, _, _, _, _) => throw new InvalidOperationException(
                 "D3DBSP import is unavailable."))
     {
     }
@@ -27,7 +27,7 @@ public sealed partial class ImportD3dbspDialogWindow : Window
         string inputPath,
         string suggestedAssetName,
         int? suggestedCapacity,
-        Func<string, string, bool, int,
+        Func<string, string, bool, int, CancellationToken,
             Task<D3dbspWorkspaceImportResult>> import)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
@@ -43,7 +43,12 @@ public sealed partial class ImportD3dbspDialogWindow : Window
             ? $"0x{capacity:X8}"
             : string.Empty;
         Opened += (_, _) => NameTextBox.Focus();
-        Closing += (_, args) => args.Cancel = _isImporting;
+        Closing += (_, args) =>
+        {
+            if (_importing is null) return;
+            args.Cancel = true;
+            CancelImport();
+        };
         RefreshValidation();
     }
 
@@ -52,14 +57,15 @@ public sealed partial class ImportD3dbspDialogWindow : Window
 
     private async void ImportButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (_isImporting || ValidateInputs() is not null ||
+        if (_importing is not null || ValidateInputs() is not null ||
             !TryParseCapacity(CapacityTextBox.Text, out int capacity))
         {
             RefreshValidation();
             return;
         }
 
-        _isImporting = true;
+        using var operation = new CancellationTokenSource();
+        _importing = operation;
         SetInputEnabled(false);
         ValidationTextBlock.Text = string.Empty;
         ImportButton.Content = "Importing...";
@@ -69,9 +75,14 @@ public sealed partial class ImportD3dbspDialogWindow : Window
                 _inputPath,
                 NameTextBox.Text!,
                 ForceFullbrightCheckBox.IsChecked == true,
-                capacity);
-            _isImporting = false;
+                capacity, operation.Token);
+            _importing = null;
             Close(true);
+        }
+        catch (OperationCanceledException)
+        {
+            _importing = null;
+            Close(false);
         }
         catch (Exception exception) when (exception is IOException or
                    UnauthorizedAccessException or InvalidDataException or
@@ -82,15 +93,25 @@ public sealed partial class ImportD3dbspDialogWindow : Window
         }
         finally
         {
-            _isImporting = false;
+            _importing = null;
             SetInputEnabled(true);
             ImportButton.Content = "Import";
             RefreshImportButton();
         }
     }
 
-    private void CancelButton_Click(object? sender, RoutedEventArgs e) =>
-        Close(false);
+    private void CancelButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_importing is null) Close(false);
+        else CancelImport();
+    }
+
+    private void CancelImport()
+    {
+        _importing?.Cancel();
+        CancelButton.IsEnabled = false;
+        ImportButton.Content = "Cancelling";
+    }
 
     private void RefreshValidation()
     {
@@ -123,7 +144,7 @@ public sealed partial class ImportD3dbspDialogWindow : Window
     private void RefreshImportButton()
     {
         if (ImportButton is not null)
-            ImportButton.IsEnabled = !_isImporting && ValidateInputs() is null;
+            ImportButton.IsEnabled = _importing is null && ValidateInputs() is null;
     }
 
     private void SetInputEnabled(bool enabled)
@@ -131,7 +152,7 @@ public sealed partial class ImportD3dbspDialogWindow : Window
         NameTextBox.IsEnabled = enabled;
         CapacityTextBox.IsEnabled = enabled;
         ForceFullbrightCheckBox.IsEnabled = enabled;
-        CancelButton.IsEnabled = enabled;
+        if (enabled) CancelButton.IsEnabled = true;
     }
 
     private static bool TryParseCapacity(string? text, out int capacity)

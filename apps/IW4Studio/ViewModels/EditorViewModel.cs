@@ -16,18 +16,12 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
 {
     private readonly AssetAuthoringAdapterRegistry _authoringRegistry;
     private readonly AssetEditorViewRegistry _viewRegistry;
-    private AssetExplorerEntryViewModel[] _allEntries = [];
     private Dictionary<AssetExplorerItemIdentity, AssetExplorerEntryViewModel> _entriesByIdentity = [];
     private readonly Dictionary<EditorHostKey, AssetEditorHostViewModel> _editorHosts = [];
-    private string _searchText = string.Empty;
-    private IReadOnlyList<AssetTreeNode> _assetGroups = Array.Empty<AssetTreeNode>();
-    private AssetTreeNode? _selectedNode;
     private AssetEditorHostViewModel? _selectedEditorHost;
     private AssetExplorerItemIdentity? _selectedIdentity;
     private WorkspaceAssetAccess? _selectedAccessOverride;
     private BaseAsset? _selectedDefinitionOverride;
-    private int _visibleAssetCount;
-    private bool _suppressTreeSelection;
     private bool _disposed;
 
     public EditorViewModel(
@@ -56,12 +50,6 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
         ModeName = workspace.ZonePlanProfileName is null
             ? "Single file"
             : workspace.ZonePlanProfileName + " dependencies";
-        ActiveZoneCount = workspace.ActiveZones.Count;
-        LoadedZoneCount = workspace.LoadedZones.Count;
-        ActiveZoneNames = string.Join(
-            ", ",
-            workspace.ActiveZones.Select(zone => zone.LogicalZoneName));
-
         CatalogEntries = Array.Empty<AssetExplorerEntryViewModel>();
         RebuildCatalogEntries(notify: false);
         EditingSession.TargetRowsChanged += EditingSession_TargetRowsChanged;
@@ -81,95 +69,11 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
 
     public string ModeName { get; }
 
-    public int ActiveZoneCount { get; }
-
-    public int LoadedZoneCount { get; }
-
-    public string ActiveZoneNames { get; }
-
-    public int AssetCount { get; private set; }
-
-    public string AssetCountText => AssetCount.ToString("N0");
-
-    public int TargetRowCount { get; private set; }
-
-    public string TargetRowCountText => TargetRowCount.ToString("N0");
-
-    public int DependencyAssetCount { get; private set; }
-
-    public string DependencyAssetCountText => DependencyAssetCount.ToString("N0");
-
-    public int AssetTypeCount { get; private set; }
-
-    public string AssetTypeCountText => AssetTypeCount.ToString("N0");
-
-    public string ActiveZoneCountText => ActiveZoneCount.ToString("N0");
-
-    public string SearchText
-    {
-        get => _searchText;
-        set
-        {
-            value ??= string.Empty;
-            if (!SetProperty(ref _searchText, value))
-                return;
-
-            RebuildAssetGroups();
-        }
-    }
-
-    public IReadOnlyList<AssetTreeNode> AssetGroups
-    {
-        get => _assetGroups;
-        private set => SetProperty(ref _assetGroups, value);
-    }
-
-    public int VisibleAssetCount
-    {
-        get => _visibleAssetCount;
-        private set
-        {
-            if (!SetProperty(ref _visibleAssetCount, value))
-                return;
-
-            OnPropertyChanged(nameof(SearchResultText));
-            OnPropertyChanged(nameof(HasSearchResults));
-            OnPropertyChanged(nameof(HasNoSearchResults));
-        }
-    }
-
-    public string SearchResultText => string.IsNullOrWhiteSpace(SearchText)
-        ? $"{AssetCount:N0} catalog entries"
-        : $"{VisibleAssetCount:N0} of {AssetCount:N0}";
-
-    public bool HasSearchResults => VisibleAssetCount > 0;
-
-    public bool HasNoSearchResults => !HasSearchResults;
-
-    public AssetTreeNode? SelectedNode
-    {
-        get => _selectedNode;
-        set
-        {
-            if (!SetProperty(ref _selectedNode, value) || _suppressTreeSelection)
-                return;
-
-            if (value?.ExplorerEntry is { } entry)
-                SelectEntry(entry.Identity, synchronizeTree: false);
-        }
-    }
-
     public AssetEditorHostViewModel? SelectedEditorHost
     {
         get => _selectedEditorHost;
         private set => SetProperty(ref _selectedEditorHost, value);
     }
-
-    /// <summary>
-    /// Save As is always available. The save transaction performs the single
-    /// authoritative validation pass and reports actionable errors.
-    /// </summary>
-    public bool CanSaveAs => true;
 
     public string? ValidateNewAssetName(XAssetType assetType, string name) =>
         EditingSession.ValidateNewAssetName(assetType, name);
@@ -181,7 +85,6 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
 
     public void RefreshAfterSave()
     {
-        OnPropertyChanged(nameof(CanSaveAs));
         foreach (AssetEditorHostViewModel editorHost in _editorHosts.Values)
         {
             editorHost.RefreshState();
@@ -208,22 +111,15 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>
-    /// Rebuilds catalog projections after filtering or a completed dependency
-    /// load without clearing selected identity, editor hosts, or session drafts.
-    /// </summary>
-    public void RefreshExplorer() => RebuildAssetGroups();
-
     public AssetEditorHostViewModel SelectEntry(
         AssetExplorerItemIdentity identity) =>
-        SelectEntry(identity, synchronizeTree: true);
+        SelectEntry(identity, null, null);
 
     internal AssetEditorHostViewModel SelectReadOnlyEntry(
         AssetExplorerItemIdentity identity,
         BaseAsset definition) =>
         SelectEntry(
             identity,
-            synchronizeTree: false,
             WorkspaceAssetAccess.ReadOnly,
             definition ?? throw new ArgumentNullException(nameof(definition)));
 
@@ -232,9 +128,7 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
         _selectedIdentity = null;
         _selectedAccessOverride = null;
         _selectedDefinitionOverride = null;
-        EditingSession.SelectRow(null);
         SelectedEditorHost = null;
-        SetSelectedNode(null);
     }
 
     public void CloseEditor(AssetEditorHostViewModel editorHost)
@@ -254,7 +148,6 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
             _selectedAccessOverride = null;
             _selectedDefinitionOverride = null;
             SelectedEditorHost = null;
-            SetSelectedNode(null);
         }
     }
 
@@ -298,7 +191,6 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
                     ? existing
                     : new AssetExplorerEntryViewModel(
                         entry,
-                        _authoringRegistry.TryGetAdapter(entry.AssetType, out _),
                         _viewRegistry.TryGetFactory(
                             entry.AssetType,
                             entry.OriginalName ?? entry.NormalizedName,
@@ -338,46 +230,24 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
             SelectedEditorHost = null;
         }
 
-        _allEntries = rebuilt;
         _entriesByIdentity = rebuiltByIdentity;
-        CatalogEntries = Array.AsReadOnly(_allEntries);
-        AssetCount = _allEntries.Length;
-        TargetRowCount = EditingSession.Document.Rows.Count;
-        DependencyAssetCount = Workspace.AssetCatalog.DependencyEntries.Count;
-        AssetTypeCount = _allEntries
-            .Select(entry => entry.AssetType)
-            .Distinct()
-            .Count();
+        CatalogEntries = Array.AsReadOnly(rebuilt);
         if (_selectedIdentity is { } liveSelectedIdentity)
         {
             _ = SelectEntry(
                 liveSelectedIdentity,
-                synchronizeTree: false,
                 _selectedAccessOverride,
                 _selectedDefinitionOverride);
         }
-        RebuildAssetGroups();
 
-        if (!notify)
-            return;
-
-        OnPropertyChanged(nameof(CatalogEntries));
-        OnPropertyChanged(nameof(AssetCount));
-        OnPropertyChanged(nameof(AssetCountText));
-        OnPropertyChanged(nameof(TargetRowCount));
-        OnPropertyChanged(nameof(TargetRowCountText));
-        OnPropertyChanged(nameof(DependencyAssetCount));
-        OnPropertyChanged(nameof(DependencyAssetCountText));
-        OnPropertyChanged(nameof(AssetTypeCount));
-        OnPropertyChanged(nameof(AssetTypeCountText));
-        OnPropertyChanged(nameof(SearchResultText));
+        if (notify)
+            OnPropertyChanged(nameof(CatalogEntries));
     }
 
     private AssetEditorHostViewModel SelectEntry(
         AssetExplorerItemIdentity identity,
-        bool synchronizeTree,
-        WorkspaceAssetAccess? accessOverride = null,
-        BaseAsset? definitionOverride = null)
+        WorkspaceAssetAccess? accessOverride,
+        BaseAsset? definitionOverride)
     {
         ThrowIfDisposed();
         if (!_entriesByIdentity.TryGetValue(identity, out AssetExplorerEntryViewModel? entry))
@@ -401,11 +271,7 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
         if (surfaceAccess == WorkspaceAssetAccess.Editable &&
             identity.TargetRowIdentity is { } targetRow)
         {
-            EditingSession.SelectRow(targetRow);
-        }
-        else
-        {
-            EditingSession.SelectRow(null);
+            _ = EditingSession.Document.GetRow(targetRow);
         }
 
         EditorHostKey editorHostKey = EditorHostKey.From(
@@ -415,35 +281,34 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
             EditorHostKey.TryGetD3dbspName(entry, out _)
                 ? null
                 : definitionOverride;
-        if (!_editorHosts.TryGetValue(editorHostKey, out AssetEditorHostViewModel? editorHost))
+        if (!_editorHosts.TryGetValue(editorHostKey, out var editorHost) ||
+            NeedsNewHost(editorHost, hostEntry, surfaceDefinitionOverride))
         {
-            editorHost = CreateEditorHost(
-                hostEntry,
-                surfaceAccess,
-                surfaceDefinitionOverride);
-            _editorHosts.Add(editorHostKey, editorHost);
-        }
-        else if (hostEntry.HasUsableEditor &&
-                 (editorHost.StructuralInspector is not null ||
-                  !ReferenceEquals(editorHost.Entry.Entry, hostEntry.Entry) ||
-                  surfaceDefinitionOverride is not null &&
-                  !ReferenceEquals(
-                      editorHost.Surface.Definition,
-                      surfaceDefinitionOverride)))
-        {
-            editorHost.Dispose();
-            editorHost = CreateEditorHost(
-                hostEntry,
-                surfaceAccess,
-                surfaceDefinitionOverride);
+            var previous = editorHost;
+            editorHost = CreateEditorHost(hostEntry, surfaceAccess, surfaceDefinitionOverride);
             _editorHosts[editorHostKey] = editorHost;
+            previous?.Dispose();
         }
 
         SelectedEditorHost = editorHost;
-        if (synchronizeTree)
-            SetSelectedNode(FindNode(identity));
-
         return editorHost;
+    }
+
+    private bool NeedsNewHost(
+        AssetEditorHostViewModel host,
+        AssetExplorerEntryViewModel entry,
+        BaseAsset? definitionOverride)
+    {
+        if (!ReferenceEquals(host.Entry.Entry, entry.Entry))
+            return true;
+        if (!entry.HasUsableEditor)
+            return false;
+        if (definitionOverride is not null && !ReferenceEquals(host.Surface.Definition, definitionOverride))
+            return true;
+
+        // Read-only viewers capture a definition, while editable hosts own a live draft.
+        return host.Surface is StructuralAssetInspector &&
+            (!host.HasHostedEditor || host.OpenedAtRevision != EditingSession.Revision);
     }
 
     private AssetEditorHostViewModel CreateEditorHost(
@@ -451,15 +316,9 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
         WorkspaceAssetAccess surfaceAccess,
         BaseAsset? definitionOverride)
     {
+        long revision = EditingSession.Revision;
         if (!entry.HasUsableEditor)
-        {
-            return new AssetEditorHostViewModel(
-                entry,
-                StructuralAssetInspector.Create(
-                    entry.Entry,
-                    $"No usable Desktop editor is available for this {entry.AssetType} catalog entry."),
-                viewHost: null);
-        }
+            return new AssetEditorHostViewModel(entry, new StructuralAssetInspector(entry.Entry), null, revision);
 
         AssetEditorSurface surface = surfaceAccess == WorkspaceAssetAccess.ReadOnly
             ? _authoringRegistry.CreateReadOnlySurface(
@@ -467,23 +326,7 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
                 entry.Entry,
                 definitionOverride)
             : _authoringRegistry.CreateSurface(EditingSession, entry.Entry);
-        if (_viewRegistry.TryGetFactory(
-                entry.AssetType,
-                entry.Entry.OriginalName ?? entry.Entry.NormalizedName,
-                out _))
-        {
-            return new AssetEditorHostViewModel(
-                entry,
-                surface,
-                _viewRegistry.Create(surface));
-        }
-
-        return new AssetEditorHostViewModel(
-            entry,
-            StructuralAssetInspector.Create(
-                entry.Entry,
-                $"A backend adapter is registered for '{entry.AssetType}', but no Desktop editor view factory is registered."),
-            viewHost: null);
+        return new AssetEditorHostViewModel(entry, surface, _viewRegistry.Create(surface), revision);
     }
 
     private AssetExplorerEntryViewModel ResolveEditorHostEntry(
@@ -492,7 +335,7 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
         if (!EditorHostKey.TryGetD3dbspName(selectedEntry, out string? normalizedName))
             return selectedEntry;
 
-        return _allEntries
+        return CatalogEntries
             .Where(entry =>
                 (selectedEntry.IsTargetRow || !entry.IsTargetRow) &&
                 EditorHostKey.TryGetD3dbspName(entry, out string? candidateName) &&
@@ -502,102 +345,6 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
             .ThenBy(entry => entry.AssetType == XAssetType.GfxMap ? 0 : 1)
             .ThenBy(entry => entry.AssetType)
             .First();
-    }
-
-    private void RebuildAssetGroups()
-    {
-        if (_disposed)
-            return;
-
-        AssetExplorerEntryViewModel[] visible = _allEntries
-            .Where(MatchesSearch)
-            .ToArray();
-        AssetExplorerEntryViewModel[] targetRows = visible
-            .Where(entry => entry.IsTargetRow)
-            .ToArray();
-        AssetExplorerEntryViewModel[] dependencies = visible
-            .Where(entry => !entry.IsTargetRow)
-            .ToArray();
-        var groups = new List<AssetTreeNode>();
-        AddGroup(groups, "SELECTED ZONE ROWS", "▰", targetRows, "Serialized target rows in current document order.");
-        AddGroup(groups, "DEPENDENCY CONTENT", "◆", dependencies, "Read-only active dependency content not represented by a target row.");
-
-        AssetGroups = Array.AsReadOnly(groups.ToArray());
-        VisibleAssetCount = visible.Length;
-        SetSelectedNode(_selectedIdentity is { } identity ? FindNode(identity) : null);
-        OnPropertyChanged(nameof(SearchResultText));
-    }
-
-    private bool MatchesSearch(AssetExplorerEntryViewModel entry)
-    {
-        string query = SearchText.Trim();
-        if (query.Length == 0)
-            return true;
-
-        return string.Join(
-                ' ',
-                entry.AssetType,
-                entry.Name,
-                entry.NormalizedName,
-                entry.Origin,
-                entry.ProviderZone,
-                entry.OwnershipBadge,
-                entry.ResolutionBadge,
-                entry.AccessBadge,
-                entry.EditorBadge)
-            .Contains(query, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void AddGroup(
-        ICollection<AssetTreeNode> groups,
-        string title,
-        string icon,
-        IReadOnlyList<AssetExplorerEntryViewModel> entries,
-        string description)
-    {
-        if (entries.Count == 0)
-            return;
-
-        AssetTreeNode[] children = entries
-            .Select(entry => new AssetTreeNode(
-                entry.Name,
-                entry.Detail,
-                entry.Icon,
-                entry.AssetType.ToString(),
-                entry.Description,
-                entry.ProviderZone,
-                entry.ToolTipText,
-                isGroup: false,
-                explorerEntry: entry))
-            .ToArray();
-        groups.Add(new AssetTreeNode(
-            title,
-            children.Length.ToString("N0"),
-            icon,
-            "Catalog projection",
-            description,
-            string.Empty,
-            description,
-            isGroup: true,
-            children));
-    }
-
-    private AssetTreeNode? FindNode(AssetExplorerItemIdentity identity) =>
-        AssetGroups
-            .SelectMany(group => group.Children)
-            .FirstOrDefault(node => node.ExplorerEntry?.Identity == identity);
-
-    private void SetSelectedNode(AssetTreeNode? node)
-    {
-        _suppressTreeSelection = true;
-        try
-        {
-            SelectedNode = node;
-        }
-        finally
-        {
-            _suppressTreeSelection = false;
-        }
     }
 
     private void ThrowIfDisposed()

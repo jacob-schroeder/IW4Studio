@@ -37,13 +37,11 @@
         </Grid>
       </Border>
 
-      <ListBox x:Name="DiagnosticsList"
-               Grid.Row="1"
+      <ListBox Grid.Row="1"
                Classes="studioOutputList outputTable"
                Margin="6"
                ItemsSource="{Binding Entries}"
-               SelectionMode="Single"
-               DoubleTapped="DiagnosticsList_DoubleTapped">
+               SelectionMode="Single">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="diagnostics:WorkbenchDiagnostic">
             <Grid ColumnDefinitions="110,120,170,*"

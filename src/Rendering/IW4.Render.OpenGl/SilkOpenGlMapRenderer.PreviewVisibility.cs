@@ -1277,13 +1277,6 @@ public sealed unsafe partial class SilkOpenGlMapRenderer
         return runtime.Instances.Length;
     }
 
-    private bool IsSelectedExactStaticReceiver(
-        MapRenderStaticModelInstance instance,
-        int lodIndex) =>
-        lodIndex >= 0 &&
-        _selectedStaticReceiverSurfaces.Contains(
-            new MapRenderStaticModelReceiverIdentity(instance, lodIndex));
-
     private bool IsStaticIdentityReplaced(
         StaticInstanceBufferRuntime runtime,
         MapRenderStaticModelInstance instance)

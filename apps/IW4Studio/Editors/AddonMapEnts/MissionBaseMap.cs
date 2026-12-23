@@ -41,7 +41,7 @@ internal static class MissionBaseMap
     internal static IReadOnlyList<AddonEntitySceneOutline> Load(string path, string mission)
     {
         using var session = new DbLoadSession();
-        var zone = session.DB_LoadXZone(path, XZoneFlags.DB_ZONE_DEV);
+        var zone = session.DB_LoadXZone(path, XZoneFlags.DB_ZONE_DEV, captureZoneObject: false);
         var map = Find(zone.Context.AssetPool.Entries.Select(e => e.Asset).OfType<ClipMapAsset>(), mission)
             ?? throw new InvalidDataException("This fastfile contains no matching collision geometry.");
         return Outlines(map);

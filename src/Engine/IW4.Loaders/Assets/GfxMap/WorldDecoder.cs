@@ -41,13 +41,6 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
         DbLoadExecutionContext context) =>
         new Reader(cursor, context, this).World(expectedRootAddress);
 
-    internal static GfxLightGrid ReadLightGridPayloads(FastFileCursor cursor, GfxLightGrid header,
-        DbLoadExecutionContext context) => new Reader(cursor, context).Grid(header);
-
-    internal static IReadOnlyList<ushort> ReadUInt16ArrayAllowOffset(FastFileCursor cursor,
-        XPointerReference pointer, int count, int alignment, DbLoadExecutionContext context, string memberName) =>
-        new Reader(cursor, context).SharedIndices(pointer, count, alignment, memberName);
-
     static int Size(uint count, string field) => count <= int.MaxValue ? (int)count :
         throw new InvalidDataException($"{field} {count} exceeds supported managed count range.");
 

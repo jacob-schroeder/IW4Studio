@@ -42,8 +42,6 @@ public partial class DbLoadExecutionContext
     public ZoneScriptStringTable ZoneScriptStrings => AssetLoadSessionCore.ZoneScriptStrings;
     protected XAssetLoadSession AssetLoadSessionCore { get; }
     protected MaterialTechniqueStateCache MaterialTechniqueStateCacheCore { get; }
-    protected IReadOnlyDictionary<XBlockAddress, MaterialAsset> MaterialsByAddressCore => materials;
-
     internal T RegisterMaterialized<T>(XBlockAddress address, T value, string targetName) where T : class =>
         registry.Register(address, value, targetName);
 

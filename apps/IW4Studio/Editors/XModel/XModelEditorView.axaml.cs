@@ -398,38 +398,7 @@ public sealed partial class XModelEditorView : UserControl
             if (destination is null)
                 return;
 
-            string? localPath = destination.TryGetLocalPath();
-            if (localPath is not null)
-            {
-                string directory = Path.GetDirectoryName(localPath) ??
-                    throw new IOException("The selected destination has no parent directory.");
-                string temporaryPath = Path.Combine(
-                    directory,
-                    $".{Path.GetFileName(localPath)}.{Guid.NewGuid():N}.tmp");
-                try
-                {
-                    await File.WriteAllBytesAsync(temporaryPath, glb);
-                    File.Move(temporaryPath, localPath, overwrite: true);
-                }
-                finally
-                {
-                    if (File.Exists(temporaryPath))
-                        File.Delete(temporaryPath);
-                }
-            }
-            else
-            {
-                await using Stream stream = await destination.OpenWriteAsync();
-                if (!stream.CanSeek)
-                {
-                    throw new NotSupportedException(
-                        "The selected storage destination does not support a safe replacement write.");
-                }
-                stream.SetLength(0);
-                stream.Position = 0;
-                await stream.WriteAsync(glb);
-                await stream.FlushAsync();
-            }
+            await AssetExportFile.WriteAsync(destination, glb);
 
             viewModel.ReportXModelExportSuccess(
                 $"Exported GLB for {modelName} LOD {lodIndex} to {destination.Name}; " +

@@ -335,9 +335,6 @@ public sealed partial class FastFileAssetsNavigatorViewModel : ObservableObject,
 
         WorkspaceAssetCatalogEntry entry = _applyImportedAsset(definition, replaceRow);
         SelectTargetRow(entry);
-        // Replacing source changes the value without replacing the catalog row.
-        if (replaceRow.HasValue && type == XAssetType.Localize && SelectedContentsRow is { } imported)
-            LocalizeTable.SetRows([imported]);
         ImportStatusMessage = replaceRow is null
             ? $"Imported {entry.OriginalName}."
             : $"Replaced {entry.OriginalName} from source.";
@@ -396,7 +393,8 @@ public sealed partial class FastFileAssetsNavigatorViewModel : ObservableObject,
         string inputPath,
         string assetName,
         bool forceFullbright,
-        int fragmentProgramUploadCapacity)
+        int fragmentProgramUploadCapacity,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetName);
@@ -408,7 +406,7 @@ public sealed partial class FastFileAssetsNavigatorViewModel : ObservableObject,
                 inputPath,
                 assetName,
                 forceFullbright,
-                fragmentProgramUploadCapacity);
+                fragmentProgramUploadCapacity, cancellationToken);
         TargetZoneRowIdentity anchorIdentity = imported.TargetRows
             .FirstOrDefault(entry => entry.AssetType == XAssetType.GfxMap)
             ?.TargetRowIdentity ??

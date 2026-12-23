@@ -23,6 +23,7 @@ public sealed class ImageEditorViewModel : ObservableObject, IAssetEditorStaging
     private ImageDraft _applied;
     private ImageDraft _draft;
     private CancellationTokenSource? _load;
+    private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<ImageMipItem> _mips = [];
     private ImageMipItem? _selectedMip;
     private Bitmap? _preview;
@@ -207,19 +208,23 @@ public sealed class ImageEditorViewModel : ObservableObject, IAssetEditorStaging
 
     internal Task<ImageReplacementReview> PrepareReplacementAsync(Stream stream, string fileName)
     {
+        CancellationToken token = _lifetime.Token;
         ImageDraft candidate = _draft.Clone();
         ImageEditorInfo current = Info;
         ImageEditorMip? before = _mips.FirstOrDefault()?.Mip;
         return Task.Run(() =>
         {
             var document = ImageEditorPixels.ReadPng(stream);
+            token.ThrowIfCancellationRequested();
             candidate.ReplacePixels(document);
+            token.ThrowIfCancellationRequested();
             var (levels, reason) = ImageEditorPixels.LoadAsset(candidate.Image,
-                UnavailableGfxImagePayloadResolver.Instance, CancellationToken.None);
+                UnavailableGfxImagePayloadResolver.Instance, token);
             ImageEditorMip replacement = levels.FirstOrDefault(level => level.Level == 0)
                 ?? throw new InvalidDataException($"Could not preview the replacement. {reason}");
+            token.ThrowIfCancellationRequested();
             return new ImageReplacementReview(fileName, candidate, current, before, replacement);
-        });
+        }, token);
     }
 
     internal void StageReplacement(ImageReplacementReview replacement)
@@ -385,7 +390,10 @@ public sealed class ImageEditorViewModel : ObservableObject, IAssetEditorStaging
 
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
         _load?.Cancel();
         SetMips([]);
     }

@@ -16,7 +16,4 @@ public sealed class FxImpactEntry
     public IReadOnlyList<XPointer<FxEffectDefAsset>> FleshEffectPointers { get; init; } = [];
     public IReadOnlyList<FxEffectDefAsset?> FleshEffects { get; init; } = [];
 
-    public XPointer<FxEffectDefAsset> GetFleshEffectPointer(FxFleshType type) => FleshEffectPointers[(int)type];
-
-    public FxEffectDefAsset? GetFleshEffect(FxFleshType type) => FleshEffects[(int)type];
 }

@@ -2045,21 +2045,6 @@ internal static class D3dbspMapEntsCodec
         }
     }
 
-    private static void RequireSameOrigin(Vec3 clipOrigin, Vec3 gfxOrigin, int index)
-    {
-        RequireFinite(clipOrigin.X, $"static model {index} ClipMap origin X");
-        RequireFinite(clipOrigin.Y, $"static model {index} ClipMap origin Y");
-        RequireFinite(clipOrigin.Z, $"static model {index} ClipMap origin Z");
-        if (BitConverter.SingleToInt32Bits(clipOrigin.X) != BitConverter.SingleToInt32Bits(gfxOrigin.X) ||
-            BitConverter.SingleToInt32Bits(clipOrigin.Y) != BitConverter.SingleToInt32Bits(gfxOrigin.Y) ||
-            BitConverter.SingleToInt32Bits(clipOrigin.Z) != BitConverter.SingleToInt32Bits(gfxOrigin.Z))
-        {
-            throw new InvalidDataException(
-                $"Static model {index} origins differ between ClipMap " +
-                $"'{FormatVec3(clipOrigin)}' and GfxWorld '{FormatVec3(gfxOrigin)}'.");
-        }
-    }
-
     private static float GetComponent(Vec3 value, int component) => component switch
     {
         0 => value.X,

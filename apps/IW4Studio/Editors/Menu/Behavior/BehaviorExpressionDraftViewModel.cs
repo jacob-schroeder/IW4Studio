@@ -145,10 +145,6 @@ public sealed class BehaviorExpressionDraftViewModel : ObservableObject
 
     public bool HasDiagnostics => _diagnostics.Count != 0;
 
-    public string ImportedStateText => IsOpaqueImported
-        ? "Imported expression is unsupported. Replace or remove it to edit."
-        : string.Empty;
-
     public string ResultKindText => _binding.Value is null
         ? "Not set"
         : ResultKind() == BehaviorExpressionResultKind.Unknown
@@ -445,7 +441,6 @@ public sealed class BehaviorExpressionDraftViewModel : ObservableObject
         OnPropertyChanged(nameof(HasValidationError));
         OnPropertyChanged(nameof(DiagnosticsText));
         OnPropertyChanged(nameof(HasDiagnostics));
-        OnPropertyChanged(nameof(ImportedStateText));
         OnPropertyChanged(nameof(ResultKindText));
         ClearCommand.RaiseCanExecuteChanged();
         UseOperationTemplateCommand.RaiseCanExecuteChanged();

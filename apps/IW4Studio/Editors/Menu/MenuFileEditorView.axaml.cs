@@ -4,7 +4,6 @@ using Avalonia.Interactivity;
 using IW4.Game.Zone;
 using IW4.Linker.Contracts;
 using IW4.Studio.Desktop.Editors.AssetReferences;
-using IW4.Studio.Desktop.Editors.Menu.Behavior;
 using IW4.Studio.Desktop.ViewModels.Menu;
 using IW4.Studio.Desktop.Workbench.Tools.FastFileAssets;
 using IW4.Studio.Documents;
@@ -56,32 +55,7 @@ public sealed partial class MenuFileEditorView : UserControl
         DataContext = viewModel;
         if (viewModel.MenuCount == 1 && viewModel.Designer.HasDocument)
             NavigationTabs.SelectedItem = ItemOutlineTab;
-        viewModel.AssetReferenceSelectionRequested +=
-            async (_, args) =>
-            {
-                if (TopLevel.GetTopLevel(this) is Window owner)
-                    await assetReferencePicker.ShowAsync(owner, args.Row);
-            };
-        viewModel.ItemBehaviorEditRequested +=
-            async (_, args) =>
-            {
-                if (TopLevel.GetTopLevel(this) is Window owner)
-                {
-                    await MenuItemBehaviorBuilderService.ShowAsync(
-                        owner,
-                        args);
-                }
-            };
-        viewModel.MenuBehaviorEditRequested +=
-            async (_, args) =>
-            {
-                if (TopLevel.GetTopLevel(this) is Window owner)
-                {
-                    await MenuItemBehaviorBuilderService.ShowAsync(
-                        owner,
-                        args);
-                }
-            };
+        MenuEditorDialogs.Attach(this, viewModel.Dialogs, assetReferencePicker);
     }
 
     private async void AddExistingMenu_Click(

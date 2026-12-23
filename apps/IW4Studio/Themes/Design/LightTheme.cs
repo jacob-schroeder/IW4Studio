@@ -26,8 +26,7 @@ public sealed class LightTheme : ITheme
             OnAccent: Color.FromUInt32(0xFF172006),
             Secondary: Color.FromUInt32(0xFF5F940F),
             SecondarySubtle: Color.FromUInt32(0xFFE6F2D2),
-            SecondaryForeground: Color.FromUInt32(0xFF42680C),
-            OnSecondary: Color.FromUInt32(0xFF172006)),
+            SecondaryForeground: Color.FromUInt32(0xFF42680C)),
         Surfaces: new ThemeSurfacePalette(
             Canvas: Color.FromUInt32(0xFFFFFFFF),
             Default: Color.FromUInt32(0xFFF7F8FA),

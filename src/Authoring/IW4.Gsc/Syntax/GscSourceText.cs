@@ -45,8 +45,6 @@ public sealed class GscSourceText
 
     public int Length => Text.Length;
 
-    public int LineCount => _lineStarts.Length;
-
     internal ReadOnlySpan<byte> Bytes => _bytes;
 
     internal int GetByteCount(string text) => _encoding.GetByteCount(text);

@@ -12,6 +12,7 @@ public enum DestructiveNavigationAction
     OpenAnother,
     CloseEditorTab,
     CloseEditorTabs,
+    CloseScriptStrings,
     Exit,
     WindowClose,
     ApplicationShutdown

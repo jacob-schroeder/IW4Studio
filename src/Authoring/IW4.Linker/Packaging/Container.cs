@@ -160,7 +160,7 @@ public sealed class FastFilePackager
         {
             var options = policy ?? FastFilePackagingPolicy.Canonical;
             int words = options.EmitDoubleTerminator ? 2 : 1;
-            byte[] body = PackedStreamEncoder.Encode(decodedZone, words, CompressionLevel.SmallestSize).Bytes;
+            var body = PackedStreamEncoder.Encode([decodedZone], decodedZone.Length, words, CompressionLevel.SmallestSize).Bytes;
             return FastFilePackagingResult.Success(Assemble(envelope, body, options));
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or OverflowException)
@@ -169,7 +169,7 @@ public sealed class FastFilePackager
         }
     }
 
-    private static byte[] Assemble(DbHeader header, byte[] body, FastFilePackagingPolicy options)
+    private static byte[] Assemble(DbHeader header, ReadOnlyMemory<byte> body, FastFilePackagingPolicy options)
     {
         int boundary = checked(DbHeader.UnsignedPrefixLength + 25 +
             header.LanguageTables.Length * (int)header.EntryCount * Entry.SerializedSize);
@@ -207,7 +207,7 @@ public sealed class FastFilePackager
         Word(limit);
         if (cursor != boundary)
             throw new InvalidDataException("PS3 header writer produced an inconsistent byte count.");
-        body.CopyTo(file, cursor);
+        body.CopyTo(file.AsMemory(cursor));
         return file;
     }
 }

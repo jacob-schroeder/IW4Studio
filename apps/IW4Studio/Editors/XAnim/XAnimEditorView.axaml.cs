@@ -137,10 +137,4 @@ public sealed partial class XAnimEditorView : UserControl
 
     private void FitButton_Click(object? sender, RoutedEventArgs e) =>
         _preview?.Fit();
-
-    private void PlayPauseButton_Click(object? sender, RoutedEventArgs e) =>
-        _viewModel?.TogglePlayback();
-
-    private void RestartButton_Click(object? sender, RoutedEventArgs e) =>
-        _viewModel?.RestartPlayback();
 }

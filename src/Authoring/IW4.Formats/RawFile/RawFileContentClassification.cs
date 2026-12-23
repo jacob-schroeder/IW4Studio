@@ -49,8 +49,6 @@ public static class RawFileContentClassifier
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly Encoding StrictWindows1252 = CreateWindows1252();
 
-    public static IReadOnlySet<string> DeclaredTextExtensions => TextExtensions;
-
     public static RawFileContentClassification Classify(
         string name,
         ReadOnlySpan<byte> logicalContent)

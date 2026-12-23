@@ -27,8 +27,7 @@ public sealed class DarkYellowTheme : ITheme
             OnAccent = Color.FromUInt32(0xFF241B0D),
             Secondary = Color.FromUInt32(0xFFAD7E31),
             SecondarySubtle = Color.FromUInt32(0xFF382F20),
-            SecondaryForeground = Color.FromUInt32(0xFFF1C16C),
-            OnSecondary = Color.FromUInt32(0xFF241B0D)
+            SecondaryForeground = Color.FromUInt32(0xFFF1C16C)
         },
         Controls = GreenPalette.Controls with
         {

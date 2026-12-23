@@ -406,7 +406,7 @@ public sealed partial class WelcomeWindow : Window
         if (_isClosing)
             return false;
 
-        SaveRecentFastFile(path);
+        _settingsStore.SaveRecentFastFile(path);
         Action<WelcomeWindow, FastFileWorkspace> opened = WorkspaceOpened
             ?? throw new InvalidOperationException(
                 "No application host is available to own the opened workspace.");
@@ -447,21 +447,5 @@ public sealed partial class WelcomeWindow : Window
 
         if (progress is { } value)
             _viewModel.ReportProgress(value);
-    }
-
-    private void SaveRecentFastFile(string path)
-    {
-        try
-        {
-            _settingsStore.SaveRecentFastFile(path);
-        }
-        catch (IOException)
-        {
-            // A workspace that opened successfully should not be blocked by its history entry.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // A workspace that opened successfully should not be blocked by its history entry.
-        }
     }
 }

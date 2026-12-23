@@ -164,7 +164,7 @@ public sealed partial class FastFileEditingSession
     static bool PackageMatches(AssetPackageMember? member, LinkAssetProvider provider) =>
         member != null && member.Type == provider.SerializedType && member.Included != provider.IsReferencePlaceholder;
 
-    byte[] PackageBytes(ZoneLinkRequest plan, bool export)
+    ReadOnlyMemory<byte> PackageBytes(ZoneLinkRequest plan, bool export)
     {
         var result = new ZoneLinker().Link(plan);
         var separator = export ? "; " : Environment.NewLine;
@@ -177,7 +177,7 @@ public sealed partial class FastFileEditingSession
         if (!image.Succeeded || export && image.Bytes is null)
             throw new InvalidDataException((export ? "Asset package container failed: " : "") +
                 string.Join(separator, image.Errors.Select(error => error.Message)));
-        return image.Bytes!.Value.ToArray();
+        return image.Bytes!.Value;
     }
 
     public AssetPackageExportPreview PreviewAssetPackageExport(IReadOnlyList<WorkspaceAssetCatalogEntry> selections, CancellationToken token = default)
@@ -201,7 +201,17 @@ public sealed partial class FastFileEditingSession
         {
             ThrowIfDisposedCore();
             List<AssetPackageRow> rows = [];
-            try { return new(rows, CollectPackage(selections, menu, rows, token)); }
+            FileStream? archive = null;
+            try
+            {
+                archive = AssetPackageArchive.CreateSpool();
+                CollectPackage(selections, menu, rows, archive, token);
+                archive.Flush();
+                token.ThrowIfCancellationRequested();
+                var preview = new AssetPackageExportPreview(rows, archive);
+                archive = null;
+                return preview;
+            }
             catch (Exception error) when (error is IOException or ArgumentException or KeyNotFoundException or OverflowException
                 or InvalidDataException or NotSupportedException or InvalidOperationException)
             {
@@ -210,11 +220,12 @@ public sealed partial class FastFileEditingSession
                     menu?.Window.Name ?? selection?.OriginalName ?? selection?.NormalizedName ?? "Selected rows", Status.Blocked, error.Message, []));
                 return new(rows, null);
             }
+            finally { archive?.Dispose(); }
         }
     }
 
-    byte[] CollectPackage(IReadOnlyList<WorkspaceAssetCatalogEntry> selections, MenuDefAsset? menu, List<AssetPackageRow> rows,
-        CancellationToken token)
+    void CollectPackage(IReadOnlyList<WorkspaceAssetCatalogEntry> selections, MenuDefAsset? menu, List<AssetPackageRow> rows,
+        Stream archive, CancellationToken token)
     {
         var current = _revision.LinkRequest;
         var existing = PackageInventory(current.Assets);
@@ -388,7 +399,7 @@ public sealed partial class FastFileEditingSession
                 topology[owner] = registered = Owned(owner.FreezeLinkRoots());
             if (registered.Contains(key)) Own($"package:closure:{closure++}", key, input.Definition);
         }
-        var streams = NativeStreamPackageBuilder.Repackage([.. inputs.Values], current.LanguageMask);
+        var streams = NativeStreamPackageBuilder.Build([.. inputs.Values], current.LanguageMask);
         pool ??= new LinkAssetPool([]);
         if (streams.Sources.Count > 0)
         {
@@ -417,23 +428,24 @@ public sealed partial class FastFileEditingSession
             var plan = ZoneLinker.ProjectDependencyRootOrder(new(pool, roots, current.LanguageMask,
                 current.SelectedLanguageMask, current.ScriptStrings));
             var file = PackageBytes(plan, true);
-            using var check = new AssetPackageZone(file, streams.ImagePackage, streams.SoundPackage);
-            var found = PackageInventory(check.Request.Assets);
-            foreach (var (key, provider) in found)
-                if (!PackageMatches(members.GetValueOrDefault(key), provider))
-                    throw new InvalidDataException($"Native package provider {key} differs from its inventory.");
-            int before = roots.Count;
-            foreach (var (key, item) in members)
+            using (var check = new AssetPackageZone(file, streams.ImagePackage, streams.SoundPackage))
             {
-                if (!item.Included || found.ContainsKey(key)) continue;
-                if (!promoted.Add(key))
-                    throw new InvalidDataException($"Native package did not emit required provider {key}.");
-                Own($"package:named:{promoted.Count}", key, inputs[key].Definition);
+                var found = PackageInventory(check.Request.Assets);
+                foreach (var (key, provider) in found)
+                    if (!PackageMatches(members.GetValueOrDefault(key), provider))
+                        throw new InvalidDataException($"Native package provider {key} differs from its inventory.");
+                int before = roots.Count;
+                foreach (var (key, item) in members)
+                {
+                    if (!item.Included || found.ContainsKey(key)) continue;
+                    if (!promoted.Add(key))
+                        throw new InvalidDataException($"Native package did not emit required provider {key}.");
+                    Own($"package:named:{promoted.Count}", key, inputs[key].Definition);
+                }
+                if (roots.Count != before) continue;
             }
-            if (roots.Count != before) continue;
-            using var zip = new MemoryStream();
-            AssetPackageArchive.Write(zip, new(file, streams.ImagePackage, streams.SoundPackage, manifest, [.. members.Values]));
-            return zip.ToArray();
+            AssetPackageArchive.Write(archive, file, streams.ImagePackage, streams.SoundPackage, manifest, [.. members.Values], token);
+            return;
         }
     }
 }

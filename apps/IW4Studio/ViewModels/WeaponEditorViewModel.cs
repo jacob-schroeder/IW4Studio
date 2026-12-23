@@ -59,7 +59,6 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
     private IReadOnlyList<AssetValidationIssue> _diagnostics = [];
     private string _previewStatus = string.Empty;
     private string _previewMessage = "Select a model slot";
-    private WeaponPreviewState _previewState = WeaponPreviewState.NoSelection;
     private long _sceneCacheRevision = -1;
     private int _rendererLodIndex = -1;
     private XModelViewerUploadResult? _rendererUploadResult;
@@ -128,12 +127,7 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
     public XModelRenderScene? Scene { get => _scene; private set => SetProperty(ref _scene, value); }
     public string PreviewStatus { get => _previewStatus; private set => SetProperty(ref _previewStatus, value); }
     public string PreviewMessage { get => _previewMessage; private set => SetProperty(ref _previewMessage, value); }
-    public WeaponPreviewState PreviewState { get => _previewState; private set => SetProperty(ref _previewState, value); }
     public bool HasPreviewMessage => !string.IsNullOrEmpty(PreviewMessage);
-    public bool HasPreviewDiagnostics =>
-        _previewDiagnostics.Count > 0 ||
-        _animationDiagnostics.Count > 0 ||
-        _rendererDiagnostics.Count > 0;
     public IReadOnlyList<XModelLodItemViewModel> Lods { get => _lods; private set => SetProperty(ref _lods, value); }
     public int SelectedLodIndex => SelectedLod?.LodIndex ?? -1;
     public XModelLodItemViewModel? SelectedLod
@@ -288,8 +282,6 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         SelectedCategory.Id == WeaponPropertyCategory.DamageRangeAndAiTuning;
     public bool IsBounceCategory =>
         SelectedCategory.Id == WeaponPropertyCategory.PhysicsAndProjectile;
-    public bool IsHideTagsCategory =>
-        SelectedCategory.Id == WeaponPropertyCategory.HideTagsAndNoteTracks;
     public bool IsHideTagTabSelected =>
         SelectedSemanticTab?.Rows.Any(row =>
             row.Kind == WeaponIndexedRowKind.HideTag) == true;
@@ -1214,14 +1206,14 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         ClearPreviewProjection();
         CompletePreviewProjection();
         WeaponModelSlotItemViewModel? slot = ModelSlots.FirstOrDefault(candidate => candidate.StableKey == selectedKey);
-        if (!HasDefinition || slot is null) { CompleteEmptyPreview(WeaponPreviewState.NoSelection, "Select a model slot", "No model selected"); return; }
-        if (slot.State == WeaponModelSlotState.TableAbsent) { CompleteEmptyPreview(WeaponPreviewState.TableAbsent, "No model list is available", $"{slot.RoleLabel} - table absent"); return; }
-        if (slot.State == WeaponModelSlotState.Malformed) { CompleteEmptyPreview(WeaponPreviewState.Malformed, "The model list is damaged", $"{slot.RoleLabel} - malformed table"); return; }
-        if (slot.State == WeaponModelSlotState.Empty) { CompleteEmptyPreview(WeaponPreviewState.Empty, "This model slot is empty", $"{slot.RoleLabel} - empty"); return; }
+        if (!HasDefinition || slot is null) { CompleteEmptyPreview("Select a model slot", "No model selected"); return; }
+        if (slot.State == WeaponModelSlotState.TableAbsent) { CompleteEmptyPreview("No model list is available", $"{slot.RoleLabel} - table absent"); return; }
+        if (slot.State == WeaponModelSlotState.Malformed) { CompleteEmptyPreview("The model list is damaged", $"{slot.RoleLabel} - malformed table"); return; }
+        if (slot.State == WeaponModelSlotState.Empty) { CompleteEmptyPreview("This model slot is empty", $"{slot.RoleLabel} - empty"); return; }
         if (slot.ResolvedModel is not { } model)
         {
             _previewDiagnostics = [new AssetValidationIssue("weapon.preview.model", $"{slot.RoleLabel}: model reference '{slot.SemanticName ?? "unnamed"}' is unresolved.", AssetValidationSeverity.Warning)];
-            CompleteEmptyPreview(WeaponPreviewState.Unresolved, "The model reference is unresolved", $"{slot.RoleLabel} - unresolved"); return;
+            CompleteEmptyPreview("The model reference is unresolved", $"{slot.RoleLabel} - unresolved"); return;
         }
         try
         {
@@ -1241,13 +1233,12 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
             {
                 slot.SetState(WeaponModelSlotState.NonRenderable);
                 _previewDiagnostics = [new AssetValidationIssue("weapon.preview.scene", $"{slot.RoleLabel} '{model.Name}': no complete loaded LOD geometry.", AssetValidationSeverity.Warning)];
-                CompleteEmptyPreview(WeaponPreviewState.NonRenderable, "The XModel has no complete loaded LOD geometry", $"{model.Name} - no complete loaded LOD"); return;
+                CompleteEmptyPreview("The XModel has no complete loaded LOD geometry", $"{model.Name} - no complete loaded LOD"); return;
             }
             _scene = scene;
             _lods = scene.Lods.Select(lod => new XModelLodItemViewModel(lod)).ToArray();
             int preferredLodIndex = previousLodIndex ?? scene.DefaultLodIndex;
             _selectedLod = _lods.FirstOrDefault(lod => lod.LodIndex == preferredLodIndex) ?? _lods.FirstOrDefault();
-            _previewState = WeaponPreviewState.Ready;
             _previewMessage = string.Empty;
             _previewStatus = $"{model.Name} - LOD {_selectedLod?.LodIndex ?? -1} - {(IsCamoAnimationPreviewEnabled ? "animated camo" : "static selected-model")} preview";
             _previewDiagnostics = Array.AsReadOnly(scene.Diagnostics.Select(message => new AssetValidationIssue("weapon.preview.scene", $"{slot.RoleLabel} '{model.Name}': {message}", AssetValidationSeverity.Warning)).GroupBy(issue => (issue.FieldPath, issue.Message, issue.Severity)).Select(group => group.First()).ToArray());
@@ -1256,24 +1247,24 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         {
             slot.SetState(WeaponModelSlotState.NonRenderable);
             _previewDiagnostics = [new AssetValidationIssue("weapon.preview.scene", $"{slot.RoleLabel}: {exception.Message}", AssetValidationSeverity.Warning)];
-            CompleteEmptyPreview(WeaponPreviewState.Failed, Bounded($"Selected-model preview failed: {exception.Message}"), $"{slot.RoleLabel} - scene build failed"); return;
+            CompleteEmptyPreview(Bounded($"Selected-model preview failed: {exception.Message}"), $"{slot.RoleLabel} - scene build failed"); return;
         }
         CompletePreviewProjection();
     }
     private void ClearPreviewProjection()
     {
         _scene = null; _lods = []; _selectedLod = null; _previewDiagnostics = []; _rendererDiagnostics = [];
-        _previewState = WeaponPreviewState.NoSelection; _previewMessage = "Select a model slot"; _previewStatus = "No model selected";
+        _previewMessage = "Select a model slot"; _previewStatus = "No model selected";
         ResetRendererStatus();
     }
-    private void CompleteEmptyPreview(WeaponPreviewState state, string message, string status)
+    private void CompleteEmptyPreview(string message, string status)
     {
-        _previewState = state; _previewMessage = message; _previewStatus = status; CompletePreviewProjection();
+        _previewMessage = message; _previewStatus = status; CompletePreviewProjection();
     }
     private void CompletePreviewProjection()
     {
         OnPropertyChanged(nameof(Scene)); OnPropertyChanged(nameof(Lods)); OnPropertyChanged(nameof(SelectedLod)); OnPropertyChanged(nameof(SelectedLodIndex));
-        OnPropertyChanged(nameof(PreviewState)); OnPropertyChanged(nameof(PreviewMessage)); OnPropertyChanged(nameof(PreviewStatus));
+        OnPropertyChanged(nameof(PreviewMessage)); OnPropertyChanged(nameof(PreviewStatus));
         RefreshDetectedModelTags();
         RefreshCollisionCapability(); RebuildDiagnostics(); NotifyState();
     }
@@ -1809,13 +1800,12 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         OnPropertyChanged(nameof(IsAccuracyCategory));
         OnPropertyChanged(nameof(IsLocationDamageCategory));
         OnPropertyChanged(nameof(IsBounceCategory));
-        OnPropertyChanged(nameof(IsHideTagsCategory));
         OnPropertyChanged(nameof(ShowsSemanticBrowser));
         OnPropertyChanged(nameof(IsHideTagTabSelected));
     }
     private void NotifyState()
     {
-        OnPropertyChanged(nameof(EditorProperties)); OnPropertyChanged(nameof(HasUnappliedChanges)); OnPropertyChanged(nameof(CanApply)); OnPropertyChanged(nameof(CanRevert)); OnPropertyChanged(nameof(CandidateState)); OnPropertyChanged(nameof(HasErrors)); OnPropertyChanged(nameof(HasPreviewMessage)); OnPropertyChanged(nameof(HasPreviewDiagnostics));
+        OnPropertyChanged(nameof(EditorProperties)); OnPropertyChanged(nameof(HasUnappliedChanges)); OnPropertyChanged(nameof(CanApply)); OnPropertyChanged(nameof(CanRevert)); OnPropertyChanged(nameof(CandidateState)); OnPropertyChanged(nameof(HasErrors)); OnPropertyChanged(nameof(HasPreviewMessage));
     }
     private void ResetRendererStatus()
     {
@@ -1894,7 +1884,6 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
 }
 
 public enum WeaponPropertyCategory { Overview, Models, AnimationNames, HideTagsAndNoteTracks, ClassificationAndReticle, ViewAndPositionalMovement, HudIconsAndAmmo, Timing, AimAndMovementTuning, OverlayAdsAndSpread, PhysicsAndProjectile, KickRecoilAndAccuracy, DamageRangeAndAiTuning, EffectsAndMaterials, SoundsAndBounce, HintsAndRumble, TurretAndMissile, TailAndPreservedStorage }
-public enum WeaponPreviewState { NoSelection, Empty, TableAbsent, Malformed, Unresolved, NonRenderable, Ready, Failed }
 public enum WeaponModelSlotState { Resolved, Empty, Unresolved, NonRenderable, TableAbsent, Malformed }
 public sealed class WeaponCategoryItemViewModel
 {

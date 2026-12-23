@@ -95,7 +95,11 @@ internal static class CgSourceCompiler
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            try { Directory.Delete(directory, recursive: true); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Cleanup is best effort. Preserve the compiler result or original failure.
+            }
         }
     }
 

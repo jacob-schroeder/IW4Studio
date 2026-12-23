@@ -4,7 +4,6 @@ using IW4.Game.Assets.Menu;
 using IW4.Game.Zone;
 using IW4.Runtime.Assets;
 using IW4.Studio.Desktop.Editors;
-using IW4.Studio.Desktop.Editors.AssetReferences;
 using IW4.Studio.Desktop.Editors.Inspector;
 using IW4.Studio.Documents;
 using IW4.Studio.Documents.MenuEditing;
@@ -41,7 +40,6 @@ public sealed class MenuEditorViewModel
         MenuEditingCoordinator coordinator,
         IMenuPreviewMaterialResolver materialResolver,
         IMenuTextResourceResolver textResourceResolver,
-        bool canSelectAssetReferences = false,
         Func<XAssetType, string?, bool>? isAssetReferenceResolved = null)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
@@ -65,15 +63,15 @@ public sealed class MenuEditorViewModel
         Designer = new MenuDesignerViewModel(
             snapshot,
             Mode == WorkspaceAssetAccess.Editable ? ApplyEdit : null,
-            Mode == WorkspaceAssetAccess.Editable && canSelectAssetReferences
-                ? RequestAssetReferenceSelection
+            Mode == WorkspaceAssetAccess.Editable
+                ? Dialogs.SelectAsset
                 : null,
             materialResolver,
             textResourceResolver,
             () => IsEditable,
             isAssetReferenceResolved,
-            RequestItemBehaviorEdit,
-            RequestMenuBehaviorEdit,
+            Dialogs.EditItemBehavior,
+            Dialogs.EditMenuBehavior,
             _coordinator);
         Designer.PropertyChanged += Designer_PropertyChanged;
         Designer.PropertiesRevealRequested += Designer_PropertiesRevealRequested;
@@ -131,14 +129,7 @@ public sealed class MenuEditorViewModel
 
     public bool HasUnappliedChanges => Designer.HasStagedInput;
 
-    public event EventHandler<AssetReferenceSelectionRequestedEventArgs>?
-        AssetReferenceSelectionRequested;
-
-    public event EventHandler<MenuItemBehaviorEditRequestedEventArgs>?
-        ItemBehaviorEditRequested;
-
-    public event EventHandler<MenuDefinitionBehaviorEditRequestedEventArgs>?
-        MenuBehaviorEditRequested;
+    internal MenuEditorDialogRequests Dialogs { get; } = new();
 
     public event EventHandler? PropertiesRevealRequested;
 
@@ -237,20 +228,6 @@ public sealed class MenuEditorViewModel
             ?? throw new InvalidDataException(
                 "The edited Menu authority returned no snapshot.");
     }
-
-    private void RequestAssetReferenceSelection(
-        InspectorAssetReferencePropertyRowViewModel row) =>
-        AssetReferenceSelectionRequested?.Invoke(
-            this,
-            new AssetReferenceSelectionRequestedEventArgs(row));
-
-    private void RequestItemBehaviorEdit(
-        MenuItemBehaviorEditRequestedEventArgs args) =>
-        ItemBehaviorEditRequested?.Invoke(this, args);
-
-    private void RequestMenuBehaviorEdit(
-        MenuDefinitionBehaviorEditRequestedEventArgs args) =>
-        MenuBehaviorEditRequested?.Invoke(this, args);
 
     private void Designer_PropertiesRevealRequested(
         object? sender,

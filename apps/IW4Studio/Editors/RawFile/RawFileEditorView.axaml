@@ -66,9 +66,9 @@
           <Button Classes="ghost"
                   MinHeight="31"
                   Padding="8,5"
-                  ToolTip.Tip="Copy to clipboard"
-                  AutomationProperties.Name="Copy to clipboard"
-                  Click="ExportPayloadButton_Click">
+                  ToolTip.Tip="Copy all editor contents"
+                  AutomationProperties.Name="Copy all editor contents"
+                  Click="CopyPayloadButton_Click">
             <materialIcons:MaterialIcon Kind="Clipboard" Width="16" Height="16" />
           </Button>
           <Button Classes="primary"

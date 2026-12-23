@@ -199,14 +199,17 @@ public sealed class WorkbenchEditorDiagnosticsBridge : IDisposable
             GscFindingsPresented?.Invoke(this, EventArgs.Empty);
     }
 
-    private void GscFindings_FindingActivated(
+    private async void GscFindings_FindingActivated(
         object? sender,
         GscFindingActivatedEventArgs args)
     {
         if (args.Finding.DependencyPath is { } path)
         {
-            _gscSourceNavigator.NavigateTo(new GscSourceLocation(path,
-                new GscTextSpan(args.Finding.Location.Start, args.Finding.Location.Length)));
+            await _gscSourceNavigator.NavigateToAsync(
+                new GscSourceLocation(path,
+                    new GscTextSpan(
+                        args.Finding.Location.Start,
+                        args.Finding.Location.Length)));
             return;
         }
 

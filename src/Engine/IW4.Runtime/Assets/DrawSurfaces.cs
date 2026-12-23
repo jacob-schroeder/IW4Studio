@@ -105,16 +105,6 @@ public static class MaterialPostLoadProcessor
         }
     }
 
-    public static ulong PackDrawSurf(MaterialAsset material, int sortedIndex, XAssetPool assetPool)
-    {
-        ArgumentNullException.ThrowIfNull(material);
-        ArgumentNullException.ThrowIfNull(assetPool);
-        if ((uint)sortedIndex > GfxDrawSurf.MaterialSortedIndexMask) throw new ArgumentOutOfRangeException(nameof(sortedIndex));
-        byte key = (byte)material.Info.SortKey;
-        if (key > 63) throw new InvalidDataException($"Material '{material.Info.Name}' has invalid 6-bit sort key {key}.");
-        return Encode(material, sortedIndex, new MaterialGraphResolver(assetPool));
-    }
-
     static ulong Encode(MaterialAsset material, int index, MaterialGraphResolver graph) =>
         ((ulong)index << GfxDrawSurf.MaterialSortedIndexShift) |
         ((ulong)(byte)material.Info.SortKey << GfxDrawSurf.PrimarySortKeyShift) |

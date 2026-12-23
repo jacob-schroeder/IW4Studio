@@ -46,12 +46,6 @@ public sealed class SysFileSystem
         return new SysFileHandle(handle, startOffset);
     }
 
-    public int Sys_Read(SysFileHandle file, Span<byte> destination)
-    {
-        ArgumentNullException.ThrowIfNull(file);
-        return file.Handle.Read(destination);
-    }
-
     public byte[] Sys_Read(SysFileHandle file, int byteCount)
     {
         ArgumentNullException.ThrowIfNull(file);
@@ -81,11 +75,5 @@ public sealed class SysFileSystem
         using var output = new MemoryStream();
         handle.CopyTo(output);
         return output.ToArray();
-    }
-
-    public void Sys_CloseFile(SysFileHandle file)
-    {
-        ArgumentNullException.ThrowIfNull(file);
-        file.Dispose();
     }
 }

@@ -327,7 +327,6 @@ public sealed class MenuBehaviorExpressionCodec : IMenuBehaviorExpressionCodec
     {
         if (source is not null &&
             Imported.TryGetValue(value, out imported!) &&
-            imported.CanReuseSource &&
             imported.Source is { } importedSource &&
             ReferenceEquals(
                 MenuGraphClone.ProvenanceIdentity(importedSource),

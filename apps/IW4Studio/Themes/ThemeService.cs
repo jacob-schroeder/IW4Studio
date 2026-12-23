@@ -81,7 +81,6 @@ internal sealed class ThemeService
         SetBrush("StudioAccentSecondaryBrush", palette.Accent.Secondary);
         SetBrush("StudioAccentSecondarySurfaceBrush", palette.Accent.SecondarySubtle);
         SetBrush("StudioAccentSecondaryForegroundBrush", palette.Accent.SecondaryForeground);
-        SetBrush("StudioOnAccentSecondaryBrush", palette.Accent.OnSecondary);
 
         SetBrush("StudioControlBrush", palette.Controls.Default);
         SetBrush("StudioControlHoverBrush", palette.Controls.Hovered);

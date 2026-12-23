@@ -5,7 +5,6 @@ using IW4.Loaders.Database;
 using IW4.Loaders.Database.Planning;
 using IW4.Game.Zone;
 using IW4.Linker.Contracts;
-using IW4.Linker.Plans;
 using IW4.Runtime.Assets;
 using IW4.Runtime.Assets.Sound;
 
@@ -56,7 +55,6 @@ public sealed class FastFileWorkspace : IDisposable
     public bool IsBlank => Document.IsBlank;
     public string SourcePath => Document.SourcePath;
     public LoadedXZone LoadedZone => Document.LoadedZone;
-    public ZoneObjectFile ZoneObjectFile => Document.ZoneObjectFile;
     public ZoneLinkRequest InitialLinkRequest => Document.InitialLinkRequest;
     public IReadOnlyList<WorkspaceZone> LoadedZones { get; }
     public IReadOnlyList<WorkspaceZone> ActiveZones { get; }

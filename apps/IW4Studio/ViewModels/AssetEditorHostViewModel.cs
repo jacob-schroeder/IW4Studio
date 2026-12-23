@@ -11,32 +11,36 @@ namespace IW4.Studio.Desktop.ViewModels;
 /// </summary>
 public sealed class AssetEditorHostViewModel : ObservableObject
 {
-    private readonly INotifyPropertyChanged? _hostedPropertySource;
+    private readonly IAssetEditorStagingState? _staging;
     private bool _isDirty;
 
     internal AssetEditorHostViewModel(
         AssetExplorerEntryViewModel entry,
         AssetEditorSurface surface,
-        AssetEditorViewHost? viewHost)
+        AssetEditorViewHost? viewHost,
+        long openedAtRevision)
     {
         Entry = entry ?? throw new ArgumentNullException(nameof(entry));
         Surface = surface ?? throw new ArgumentNullException(nameof(surface));
         ViewHost = viewHost;
-        _hostedPropertySource = viewHost?.ViewModel as INotifyPropertyChanged;
-        if (_hostedPropertySource is not null)
-            _hostedPropertySource.PropertyChanged += HostedViewModel_PropertyChanged;
-        _isDirty = ReadDirtyState();
+        OpenedAtRevision = openedAtRevision;
+        _staging = viewHost?.ViewModel as IAssetEditorStagingState;
+        if (_staging is not null)
+        {
+            _staging.PropertyChanged += HostedViewModel_PropertyChanged;
+            _isDirty = _staging.HasUnappliedChanges;
+        }
     }
 
     public AssetExplorerEntryViewModel Entry { get; }
 
     public AssetEditorSurface Surface { get; }
 
-    public AssetEditorViewHost? ViewHost { get; }
+    private AssetEditorViewHost? ViewHost { get; }
 
     public AssetEditorSession? BackendEditor => Surface as AssetEditorSession;
 
-    public StructuralAssetInspector? StructuralInspector => Surface as StructuralAssetInspector;
+    internal long OpenedAtRevision { get; }
 
     public Control? HostedView => ViewHost?.View;
 
@@ -56,33 +60,24 @@ public sealed class AssetEditorHostViewModel : ObservableObject
 
     public string Title => Entry.Name;
 
-    public string InspectorReason => StructuralInspector?.Reason
-        ?? "The selected editor has no Desktop view host.";
-
     public void Dispose()
     {
-        if (_hostedPropertySource is not null)
-            _hostedPropertySource.PropertyChanged -= HostedViewModel_PropertyChanged;
+        if (_staging is not null)
+            _staging.PropertyChanged -= HostedViewModel_PropertyChanged;
 
         BackendEditor?.Close();
         if (HostedViewModel is IDisposable disposable)
             disposable.Dispose();
     }
 
-    internal void RefreshState()
-    {
-        bool isDirty = ReadDirtyState();
-        SetProperty(ref _isDirty, isDirty, nameof(IsDirty));
-    }
+    internal void RefreshState() =>
+        SetProperty(ref _isDirty, _staging?.HasUnappliedChanges == true, nameof(IsDirty));
 
     private void HostedViewModel_PropertyChanged(
         object? sender,
-        PropertyChangedEventArgs args) =>
-        RefreshState();
-
-    private bool ReadDirtyState() =>
-        HostedViewModel is IAssetEditorStagingState
-        {
-            HasUnappliedChanges: true
-        };
+        PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is null or "" or nameof(IAssetEditorStagingState.HasUnappliedChanges))
+            RefreshState();
+    }
 }

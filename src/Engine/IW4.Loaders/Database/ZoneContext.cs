@@ -1,6 +1,5 @@
 using IW4.Game.Assets;
 using IW4.Game.Assets.Image;
-using IW4.Game.Assets.Material;
 using IW4.Game.Assets.Sound;
 using IW4.Game.Database;
 using IW4.Game.Database.Streaming;
@@ -51,7 +50,6 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
     public ManagedXAssetRuntimeLifecycle AssetRuntimeLifecycle { get; }
     public Action<XAssetLoadProgress>? AssetProgress { get; set; }
     public IReadOnlyDictionary<XBlockAddress, GfxImageAsset> GfxImagesByAddress => images;
-    public IReadOnlyDictionary<XBlockAddress, MaterialAsset> MaterialsByAddress => MaterialsByAddressCore;
     public DbZoneHandle ZoneOwner => AssetLoadSessionCore.ZoneOwner;
     IXZoneRuntimeMemory IDbZoneLoadRuntimeContext.Blocks => Blocks;
 
@@ -59,9 +57,6 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
         AssetLoadSessionCore.InternZoneString(text, user);
     internal DbZoneContributions FreezeZoneContributions() => AssetLoadSessionCore.FreezeZoneContributions();
     internal void BindZoneOwner(DbZoneHandle zone) => AssetLoadSessionCore.BindZoneOwner(zone);
-    public bool TryResolveAssetPoolPointer<TAsset>(int rawPointer, XAssetType expectedType, out TAsset? asset)
-        where TAsset : BaseAsset => AssetLoadSessionCore.AssetPool.TryResolve(rawPointer, expectedType, out asset);
-
     internal void BeginZoneObjectCapture(ReadOnlyMemory<byte> decodedTape, XFile layout)
     {
         if (ZoneObjectCapture != null)

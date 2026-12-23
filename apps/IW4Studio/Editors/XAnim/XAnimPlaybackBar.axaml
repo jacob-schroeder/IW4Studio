@@ -1,0 +1,22 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:editors="using:IW4.Studio.Desktop.Editors"
+             xmlns:viewModels="using:IW4.Studio.Desktop.ViewModels"
+             x:Class="IW4.Studio.Desktop.Editors.XAnim.XAnimPlaybackBar"
+             x:DataType="viewModels:XAnimPreviewViewModel">
+  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16" VerticalAlignment="Center">
+    <editors:PreviewPlaybackButtons />
+    <Grid Grid.Column="1" RowDefinitions="Auto,7,Auto">
+      <ProgressBar Height="5" Minimum="0" Maximum="1" Value="{Binding Progress}" />
+      <TextBlock Grid.Row="2" Text="{Binding PlaybackStatus}" FontSize="9"
+                 TextTrimming="CharacterEllipsis" Foreground="{DynamicResource StudioTextMutedBrush}" />
+    </Grid>
+    <StackPanel Grid.Column="2" MinWidth="150" VerticalAlignment="Center"
+                HorizontalAlignment="Right" Spacing="2">
+      <TextBlock Text="{Binding CurrentFrameText}" HorizontalAlignment="Right"
+                 FontFamily="Consolas" FontSize="10" Foreground="{DynamicResource StudioTextBrush}" />
+      <TextBlock Text="{Binding TimeText}" HorizontalAlignment="Right"
+                 FontFamily="Consolas" FontSize="9" Foreground="{DynamicResource StudioTextMutedBrush}" />
+    </StackPanel>
+  </Grid>
+</UserControl>

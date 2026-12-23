@@ -5,9 +5,8 @@ namespace IW4.Studio.Documents.MenuEditing.Behavior.Expressions;
 
 /// <summary>
 /// Immutable authoring wrapper for one Statement. Imported statements retain a
-/// private source reference and are emitted byte-for-byte at the statement
-/// level while untouched. Changing <see cref="Expression"/> intentionally
-/// rebuilds the token stream with canonical zero operator tails.
+/// source reference for lossless emission. Newly authored expressions
+/// rebuild the token stream with canonical zero operator tails.
 /// </summary>
 public sealed class BehaviorExpressionStatement
 {
@@ -16,7 +15,7 @@ public sealed class BehaviorExpressionStatement
     public BehaviorExpressionStatement(
         BehaviorExpression expression,
         BehaviorExpressionSupport? support = null)
-        : this(expression, support ?? BehaviorExpressionSupport.Empty, null, false, [])
+        : this(expression, support ?? BehaviorExpressionSupport.Empty, null, [])
     {
     }
 
@@ -24,35 +23,17 @@ public sealed class BehaviorExpressionStatement
         BehaviorExpression expression,
         BehaviorExpressionSupport support,
         Statement? source,
-        bool canReuseSource,
         IEnumerable<BehaviorExpressionDiagnostic> diagnostics)
     {
         Expression = expression ?? throw new ArgumentNullException(nameof(expression));
         Support = support ?? throw new ArgumentNullException(nameof(support));
         Source = source;
-        CanReuseSource = canReuseSource;
         _diagnostics = Array.AsReadOnly(diagnostics.ToArray());
     }
 
     public BehaviorExpression Expression { get; }
     public BehaviorExpressionSupport Support { get; }
     public IReadOnlyList<BehaviorExpressionDiagnostic> Diagnostics => _diagnostics;
-    public bool IsImported => Source is not null;
-    public bool CanReuseSource { get; }
-    public bool IsOpaque => BehaviorExpressionValidation.ContainsOpaque(Expression);
-
-    /// <summary>
-    /// Returns an immutable replacement. A changed expression cannot reuse the
-    /// old statement because source entries and operator-tail cells may differ.
-    /// </summary>
-    public BehaviorExpressionStatement WithExpression(BehaviorExpression expression)
-    {
-        ArgumentNullException.ThrowIfNull(expression);
-        return ReferenceEquals(Expression, expression)
-            ? this
-            : new BehaviorExpressionStatement(expression, Support, Source, false, []);
-    }
-
     internal Statement? Source { get; }
 }
 
@@ -105,7 +86,6 @@ public static class BehaviorExpressionStatementCodec
             expression,
             support,
             statement,
-            canReuseSource: true,
             diagnostics);
         return new BehaviorExpressionImportResult(result, diagnostics);
     }
@@ -115,7 +95,7 @@ public static class BehaviorExpressionStatementCodec
         BehaviorExpressionCatalog? catalog = null)
     {
         ArgumentNullException.ThrowIfNull(statement);
-        if (statement.CanReuseSource && statement.Source is { } source)
+        if (statement.Source is { } source)
             return new(source, statement.Diagnostics);
 
         var diagnostics = new List<BehaviorExpressionDiagnostic>(statement.Diagnostics);

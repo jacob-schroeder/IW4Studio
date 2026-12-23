@@ -25,9 +25,9 @@ internal readonly record struct PackedStreamPage(int EncodedOffset, int EncodedB
     public int EncodedEnd => checked(EncodedByteCount + EncodedOffset);
 }
 
-internal sealed class PackedStream(byte[] bytes, IEnumerable<PackedStreamPage> pages)
+internal sealed class PackedStream(ReadOnlyMemory<byte> bytes, IEnumerable<PackedStreamPage> pages)
 {
-    public byte[] Bytes { get; } = bytes ?? throw new ArgumentNullException(nameof(bytes));
+    public ReadOnlyMemory<byte> Bytes { get; } = bytes;
     public IReadOnlyList<PackedStreamPage> Pages { get; } =
         Array.AsReadOnly(pages?.ToArray() ?? throw new ArgumentNullException(nameof(pages)));
 }
@@ -38,31 +38,62 @@ internal static class PackedStreamEncoder
 {
     public const int LogicalPageSize = 65536;
 
-    public static PackedStream Encode(ReadOnlyMemory<byte> logicalBytes, int terminatorCount,
+    public static PackedStream Encode(IReadOnlyList<ReadOnlyMemory<byte>> segments, int logicalLength, int terminatorCount,
         CompressionLevel compressionLevel)
     {
         if (terminatorCount < 1)
             throw new ArgumentOutOfRangeException(nameof(terminatorCount));
 
-        int total = (int)((logicalBytes.Length + 65535L) / LogicalPageSize);
+        int total = (int)((logicalLength + (long)LogicalPageSize - 1) / LogicalPageSize);
         int workers = Environment.ProcessorCount;
         if (workers > 2) workers--;
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = workers };
         int width = total < 4 || workers == 1 ? 1 : Math.Min(total, 2 * workers);
         var frames = new ReadOnlyMemory<byte>[width];
+        var scratch = new byte[width][];
+        int next = 0;
+        ReadOnlyMemory<byte> remaining = default;
+
+        // Most pages can reference the input directly. For a page crossing a
+        // part boundary or ending in image padding, reuse one buffer per slot.
+        ReadOnlyMemory<byte> TakePage(int slot, int length)
+        {
+            int written = 0;
+            while (written < length)
+            {
+                while (remaining.IsEmpty && next < segments.Count) remaining = segments[next++];
+                if (remaining.IsEmpty) break;
+                if (written == 0 && remaining.Length >= length)
+                {
+                    var page = remaining[..length];
+                    remaining = remaining[length..];
+                    return page;
+                }
+                var buffer = scratch[slot] ??= new byte[LogicalPageSize];
+                int count = Math.Min(length - written, remaining.Length);
+                remaining.Span[..count].CopyTo(buffer.AsSpan(written));
+                remaining = remaining[count..];
+                written += count;
+            }
+            var result = scratch[slot] ??= new byte[LogicalPageSize];
+            result.AsSpan(written, length - written).Clear();
+            return result.AsMemory(0, length);
+        }
+
         var failures = new ExceptionDispatchInfo?[width];
         var offsets = new PackedStreamPage[total];
         using var data = new MemoryStream();
         for (int start = 0; start < total; start += width)
         {
             int length = Math.Min(total - start, width);
+            for (int i = 0; i < length; i++)
+                frames[i] = TakePage(i, Math.Min(LogicalPageSize, logicalLength - (start + i) * LogicalPageSize));
+
             void Prepare(int i)
             {
-                int pos = (start + i) * LogicalPageSize;
                 try
                 {
-                    frames[i] = Compress(logicalBytes.Slice(pos, Math.Min(LogicalPageSize,
-                        logicalBytes.Length - pos)), compressionLevel);
+                    frames[i] = Compress(frames[i], compressionLevel);
                 }
                 catch (Exception error)
                 {
@@ -84,7 +115,7 @@ internal static class PackedStreamEncoder
             }
         }
         while (terminatorCount-- > 0) data.Write([0, 1]);
-        return new(data.ToArray(), offsets);
+        return new(data.GetBuffer().AsMemory(0, checked((int)data.Length)), offsets);
     }
 
     private static ReadOnlyMemory<byte> Compress(ReadOnlyMemory<byte> page, CompressionLevel level)

@@ -17,53 +17,22 @@ public sealed record NativeStreamProviderInput(AssetKey Key, BaseAsset Definitio
 public sealed record NativeStreamPackageBuildResult(
     IReadOnlyList<LinkAssetProviderSource> Sources, byte[]? ImagePackage, byte[]? SoundPackage);
 
-public sealed record NativeStreamPackageBase(byte[]? ImagePackage, byte[]? SoundPackage)
-{
-    public NativeStreamPackageBase Copy() => this with
-    {
-        ImagePackage = ImagePackage?.ToArray(),
-        SoundPackage = SoundPackage?.ToArray()
-    };
-}
-
 public sealed partial class FastFileEditingSession
 {
+    private DirectoryInfo? _streamSnapshot;
     private NativeStreamPackageBase? _nativeStreamPackageBase;
 
     private NativeStreamPackageBase CurrentSidecars()
     {
         ThrowIfDisposedCore();
-        if (_nativeStreamPackageBase != null) return _nativeStreamPackageBase;
-        if (Workspace.IsBlank || string.IsNullOrWhiteSpace(Workspace.SourcePath))
-            return _nativeStreamPackageBase = new(null, null);
-
-        var full = Path.GetFullPath(Workspace.SourcePath);
-        var folder = Path.GetDirectoryName(full) ?? Environment.CurrentDirectory;
-        var parent = Directory.GetParent(folder)?.FullName ?? folder;
-        byte[]? Find(string name)
-        {
-            string file = Path.Combine(folder, name);
-            if (File.Exists(file)) return File.ReadAllBytes(file);
-            file = Path.Combine(parent, name);
-            return File.Exists(file) ? File.ReadAllBytes(file) : null;
-        }
-        return _nativeStreamPackageBase = new(Find(NativeStreamPackageBuilder.ImageName(full)),
-            Find(NativeStreamPackageBuilder.SoundName(full)));
+        return _nativeStreamPackageBase ??= Workspace.IsBlank || string.IsNullOrWhiteSpace(Workspace.SourcePath)
+            ? NativeStreamPackageBase.Empty : NativeStreamPackageBase.Capture(Workspace.SourcePath, out _streamSnapshot);
     }
 
-    internal NativeStreamPackageBase GetNativeStreamPackageBase()
+    internal (FastFileSaveRevision Revision, NativeStreamPackageBase Streams) CaptureSaveInputs()
     {
-        lock (_gate) return CurrentSidecars().Copy();
-    }
-
-    private void SetNativeStreamPackageBase(NativeStreamPackageBuildResult result)
-    {
-        ArgumentNullException.ThrowIfNull(result);
         lock (_gate)
-        {
-            var old = CurrentSidecars();
-            _nativeStreamPackageBase = new(result.ImagePackage ?? old.ImagePackage, result.SoundPackage ?? old.SoundPackage);
-        }
+            return (CaptureRevision(), CurrentSidecars());
     }
 }
 
@@ -78,6 +47,20 @@ public static class NativeStreamPackageBuilder
 
     public static NativeStreamPackageBuildResult Repackage(IReadOnlyList<NativeStreamProviderInput> providers,
         uint languageMask, byte[]? existingImages = null, byte[]? existingSounds = null)
+    {
+        var additions = Build(providers, languageMask, existingImages?.Length, existingSounds?.Length);
+        var images = additions.ImagePackage is { } image
+            ? Join(existingImages, existingImages?.Length ?? 0, image.Span) : null;
+        var sounds = additions.SoundPackage is { } sound
+            ? Join(existingSounds, SoundStart(existingSounds?.Length ?? 0), sound.Span) : null;
+        return new(additions.Sources, images, sounds);
+    }
+
+    // Only the new bytes are materialized. References already address the final
+    // package so the previous file can be streamed straight into the rebuilt zone.
+    internal static (IReadOnlyList<LinkAssetProviderSource> Sources, ReadOnlyMemory<byte>? ImagePackage, ReadOnlyMemory<byte>? SoundPackage)
+        Build(IReadOnlyList<NativeStreamProviderInput> providers, uint languageMask,
+            int? imageLength = null, int? soundLength = null)
     {
         ArgumentNullException.ThrowIfNull(providers);
         if (!DbLanguageMask.IsSupported(languageMask)) throw new ArgumentOutOfRangeException(nameof(languageMask));
@@ -101,9 +84,9 @@ public static class NativeStreamPackageBuilder
         }
 
         List<LinkAssetProviderSource> replacements = [];
-        var imageBytes = PackImages(images, languageMask, existingImages, replacements);
-        var soundBytes = PackSounds(sounds, existingSounds, replacements);
-        return new(Array.AsReadOnly(replacements.ToArray()), imageBytes, soundBytes);
+        var imageBytes = PackImages(images, languageMask, imageLength, replacements);
+        var soundBytes = PackSounds(sounds, soundLength, replacements);
+        return (replacements.AsReadOnly(), imageBytes, soundBytes);
     }
 
     private static LinkAssetProviderSource WithStreams(LinkAssetProviderSource original, BaseAsset definition,
@@ -112,11 +95,11 @@ public static class NativeStreamPackageBuilder
             tables == null ? LinkAssetProviderSourceDisposition.AuthoredDetached : original.Disposition,
             original.ImportedDefinition, original.SerializedName);
 
-    private static byte[] Join(byte[] prior, int start, ReadOnlySpan<byte> addition, int skip = 0)
+    private static byte[] Join(byte[]? prior, int start, ReadOnlySpan<byte> addition)
     {
-        var data = new byte[checked(start + addition.Length - skip)];
-        prior.CopyTo(data, 0);
-        addition[skip..].CopyTo(data.AsSpan(start));
+        var data = new byte[checked(start + addition.Length)];
+        prior?.CopyTo(data, 0);
+        addition.CopyTo(data.AsSpan(start));
         return data;
     }
 
@@ -133,7 +116,7 @@ public static class NativeStreamPackageBuilder
         throw new InvalidDataException($"Image '{image.Name}' requires language 0x{language:X}, but its resolver cannot read language-specific streams.");
     }
 
-    private static byte[]? PackImages(List<NativeStreamProviderInput> images, uint mask, byte[]? prior,
+    private static ReadOnlyMemory<byte>? PackImages(List<NativeStreamProviderInput> images, uint mask, int? priorLength,
         List<LinkAssetProviderSource> output)
     {
         List<ReadOnlyMemory<byte>> data = [];
@@ -165,10 +148,11 @@ public static class NativeStreamPackageBuilder
         if (!data.Any(part => !part.IsEmpty)) return null;
         var bundle = new ImageFilePackager().Package(DbHeaderImageStreamEntry.NamedFileIndex, data);
         const int prefix = DbHeader.UnsignedPrefixLength;
-        if (prior is { Length: < prefix })
+        if (priorLength is < prefix)
             throw new InvalidDataException("Existing named image package is shorter than its native prefix.");
-        var bytes = prior == null ? bundle.Bytes.Span.ToArray() : Join(prior, prior.Length, bundle.Bytes.Span, prefix);
-        uint shift = (uint)((prior?.Length ?? prefix) - prefix);
+        var bytes = priorLength.HasValue ? bundle.Bytes[prefix..] : bundle.Bytes;
+        _ = checked((priorLength ?? 0) + bytes.Length);
+        uint shift = (uint)((priorLength ?? prefix) - prefix);
 
         ImageFileStreamReference Adjust(ImageFileStreamReference part)
         {
@@ -191,12 +175,14 @@ public static class NativeStreamPackageBuilder
         return bytes;
     }
 
-    private static byte[]? PackSounds(List<NativeStreamProviderInput> sounds, byte[]? prior, List<LinkAssetProviderSource> output)
+    internal static int SoundStart(int length) => checked((length + 2048 - 1) & -2048);
+
+    private static ReadOnlyMemory<byte>? PackSounds(List<NativeStreamProviderInput> sounds, int? priorLength, List<LinkAssetProviderSource> output)
     {
         if (sounds.Count == 0) return null;
         var builder = new SoundFilePackager();
         List<(LinkAssetProviderSource Source, SoundAliasListAsset Asset)> updates = [];
-        int start = 0;
+        int start = SoundStart(priorLength ?? 0);
         foreach (var input in sounds)
         {
             var list = (SoundAliasListAsset)input.Definition;
@@ -209,9 +195,8 @@ public static class NativeStreamPackageBuilder
                     throw new InvalidDataException($"Cannot resolve streamed sound '{list.AliasName}/{alias.AliasName}': {reason}");
 
                 var changed = builder.AddPayload(bytes);
-                if (prior != null)
+                if (priorLength.HasValue)
                 {
-                    start = checked((prior.Length + 2048 - 1) & -2048);
                     var segment = changed.StreamFile!;
                     changed = new StreamedSound
                     {
@@ -235,8 +220,8 @@ public static class NativeStreamPackageBuilder
             }));
         }
         if (builder.PayloadCount == 0) return null;
-        var packed = builder.ToArray();
-        var package = prior == null ? packed : Join(prior, start, packed);
+        var package = builder.Bytes;
+        _ = checked(start + package.Length);
         foreach (var (source, asset) in updates) output.Add(WithStreams(source, asset));
         return package;
     }

@@ -12,7 +12,7 @@ public sealed record D3dbspGeneratedAssetTypeItem(string Name, string Role);
 public sealed class D3dbspEditorViewModel
     : ObservableObject,
       IAssetEditorProperties,
-      IAssetEditorDiagnostics
+      IAssetEditorDiagnostics, IDisposable
 {
     private static readonly IReadOnlyList<D3dbspGeneratedAssetTypeItem>
         GeneratedAssetTypesValue = Array.AsReadOnly<D3dbspGeneratedAssetTypeItem>(
@@ -27,6 +27,7 @@ public sealed class D3dbspEditorViewModel
     private readonly bool _supportsFileRoundTrip;
     private bool _forceFullbright;
     private bool _isBusy;
+    private CancellationTokenSource? _importing;
     private string _statusMessage;
     private IReadOnlyList<AssetValidationIssue> _diagnostics = [];
 
@@ -54,7 +55,12 @@ public sealed class D3dbspEditorViewModel
 
     public bool IsEditable => _session.CanEdit;
 
-    public bool CanImport => IsEditable && !IsBusy && _supportsFileRoundTrip;
+    public bool CanImport => IsEditable && _session.IsDraftOpen && !IsBusy && _supportsFileRoundTrip;
+    public bool IsImporting => _importing is not null;
+
+    public void CancelImport() => _importing?.Cancel();
+
+    public void Dispose() => CancelImport();
 
     public bool CanExport => !IsBusy && _supportsFileRoundTrip;
 
@@ -106,6 +112,9 @@ public sealed class D3dbspEditorViewModel
         if (!CanImport)
             return false;
 
+        using var operation = new CancellationTokenSource();
+        _importing = operation;
+        OnPropertyChanged(nameof(IsImporting));
         IsBusy = true;
         SetDiagnostics([]);
         StatusMessage = "Importing D3DBSP assets…";
@@ -121,7 +130,7 @@ public sealed class D3dbspEditorViewModel
                 await _session.ImportD3dbspAsync(
                     path,
                     forceFullbright,
-                    fragmentProgramUploadCapacity);
+                    fragmentProgramUploadCapacity, operation.Token);
             string discardedLighting = imported.DiscardedLightByteCount == 0
                 ? string.Empty
                 : $" Discarded {imported.DiscardedLightByteCount:N0} bytes of compiled lighting for the fullbright import.";
@@ -130,6 +139,11 @@ public sealed class D3dbspEditorViewModel
                 $"replaced {imported.ReplacedRowCount} and added {imported.AddedRowCount} assets." +
                 discardedLighting;
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Map import cancelled.";
+            return false;
         }
         catch (Exception exception) when (exception is IOException or
                    UnauthorizedAccessException or InvalidDataException or
@@ -141,6 +155,8 @@ public sealed class D3dbspEditorViewModel
         }
         finally
         {
+            _importing = null;
+            OnPropertyChanged(nameof(IsImporting));
             IsBusy = false;
         }
     }

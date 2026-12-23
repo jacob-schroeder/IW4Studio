@@ -74,14 +74,12 @@ public interface IAssetEditorViewFactory
 
 /// <summary>
 /// Desktop-only view/view-model registry, separate from backend authoring
-/// adapter registration. No production editor factories are registered until
-/// concrete editor work begins.
+/// adapter registration.
 /// </summary>
 public sealed class AssetEditorViewRegistry
 {
     private readonly Dictionary<XAssetType, FactoryRegistration> _factories = [];
 
-    /// <summary>Production Desktop factories available in this Studio step.</summary>
     public static AssetEditorViewRegistry CreateDefault(
         GscWorkspaceIndexService? gscWorkspace = null,
         IGscSourceNavigator? gscSourceNavigator = null,

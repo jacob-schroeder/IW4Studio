@@ -65,7 +65,7 @@ public sealed partial class StudioWorkbenchView : UserControl
         }
 
         DockToolState? tool = viewModel.DockLayout.State.FindTool(toolId);
-        if (tool is null || !tool.IsImplemented)
+        if (tool is null)
             return;
 
         _dragPayload = new DockRailDragPayload(tool.Id, tool.AllowedRegion);

@@ -312,23 +312,23 @@ public sealed partial class FastFileEditingSession : IDisposable
         string inputPath,
         string assetName,
         bool forceFullbright,
-        int fragmentProgramUploadCapacity)
+        int fragmentProgramUploadCapacity,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(assetName);
-        IReadOnlyList<XModelAsset> availableXModels =
-            CaptureAvailableD3dbspXModels();
-        D3dbspLinkResult linked = await Task.Run(() =>
-            D3dbspAssetLinker.Link(new D3dbspLinkRequest(
-                inputPath,
-                assetName,
-                forceFullbright,
-                fragmentProgramUploadCapacity,
-                availableXModels)));
-        return ImportD3dbsp(linked);
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken, cancellationToken);
+        CancellationToken token = operation.Token;
+        token.ThrowIfCancellationRequested();
+        var (revision, models) = CaptureAvailableD3dbspXModels();
+        var request = new D3dbspLinkRequest(inputPath, assetName, forceFullbright,
+            fragmentProgramUploadCapacity, models);
+        D3dbspLinkResult linked = await Task.Run(() => D3dbspAssetLinker.Link(request, token), token);
+        token.ThrowIfCancellationRequested();
+        return ImportD3dbsp(linked, revision, token);
     }
 
-    private IReadOnlyList<XModelAsset> CaptureAvailableD3dbspXModels()
+    private (long Revision, IReadOnlyList<XModelAsset> Models) CaptureAvailableD3dbspXModels()
     {
         lock (_gate)
         {
@@ -353,12 +353,12 @@ public sealed partial class FastFileEditingSession : IDisposable
                 }
             }
 
-            return Array.AsReadOnly(modelsByKey.Values.ToArray());
+            return (_revision.Revision, Array.AsReadOnly(modelsByKey.Values.ToArray()));
         }
     }
 
     private D3dbspWorkspaceImportResult ImportD3dbsp(
-        D3dbspLinkResult linked)
+        D3dbspLinkResult linked, long expectedRevision, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(linked);
         Dictionary<XAssetType, BaseAsset> definitionsByType =
@@ -381,6 +381,9 @@ public sealed partial class FastFileEditingSession : IDisposable
         lock (_gate)
         {
             ThrowIfDisposedCore();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_revision.Revision != expectedRevision)
+                throw new InvalidOperationException("The workspace changed while the map was linking. Import the map again.");
             WorkspaceAssetCatalogEntry[] existingRows = Document.Rows
                 .Where(entry =>
                     D3dbspAssetTypeFacts.IsMultiplayerType(entry.AssetType) &&
@@ -555,6 +558,7 @@ public sealed partial class FastFileEditingSession : IDisposable
                     opaqueHeader: null))
             ];
 
+            cancellationToken.ThrowIfCancellationRequested();
             Publish(
                 authoredAssets,
                 roots,
@@ -609,12 +613,6 @@ public sealed partial class FastFileEditingSession : IDisposable
             addedRowCount,
             replacedRowCount,
             linked.DiscardedLightByteCount);
-    }
-
-    public void SelectRow(TargetZoneRowIdentity? identity)
-    {
-        if (identity is { } row)
-            _ = Document.GetRow(row);
     }
 
     public long Revision
@@ -838,23 +836,28 @@ public sealed partial class FastFileEditingSession : IDisposable
         lock (_gate)
         {
             ThrowIfDisposedCore();
-            AppliedAssetDefinition[] definitions = Document.Rows
-                .Where(entry => entry.TargetRowIdentity is not null &&
-                    entry.Origin == WorkspaceAssetOrigin.TargetOwnedDefinition &&
-                    entry.Access == WorkspaceAssetAccess.Editable &&
-                    requested.Contains(entry.AssetType) &&
-                    entry.Definition is not null)
-                .Select(entry =>
-                {
-                    TargetZoneRowIdentity identity = entry.TargetRowIdentity!.Value;
-                    return new AppliedAssetDefinition(
-                        identity,
-                        DetachPublicAudioAsset(
-                            CurrentDefinitionForEntry(entry)));
-                })
-                .ToArray();
-            return new AppliedAssetDefinitionsCapture(_revision.Revision, definitions);
+            return CaptureTargetDefinitions(requested);
         }
+    }
+
+    private AppliedAssetDefinitionsCapture CaptureTargetDefinitions(IReadOnlySet<XAssetType> requested)
+    {
+        AppliedAssetDefinition[] definitions = Document.Rows
+            .Where(entry => entry.TargetRowIdentity is not null &&
+                entry.Origin == WorkspaceAssetOrigin.TargetOwnedDefinition &&
+                entry.Access == WorkspaceAssetAccess.Editable &&
+                requested.Contains(entry.AssetType) &&
+                entry.Definition is not null)
+            .Select(entry =>
+            {
+                TargetZoneRowIdentity identity = entry.TargetRowIdentity!.Value;
+                return new AppliedAssetDefinition(
+                    identity,
+                    DetachPublicAudioAsset(
+                        CurrentDefinitionForEntry(entry)));
+            })
+            .ToArray();
+        return new AppliedAssetDefinitionsCapture(_revision.Revision, definitions);
     }
 
     /// <summary>
@@ -923,11 +926,7 @@ public sealed partial class FastFileEditingSession : IDisposable
         }
     }
 
-    /// <summary>
-    /// Captures resolved target references and active full providers owned by
-    /// the selected target that are not represented by serialized target rows.
-    /// </summary>
-    public IReadOnlyList<BaseAsset> CaptureCurrentTargetProviders(
+    public SourceAssetDumpCapture CaptureSourceAssets(
         IEnumerable<XAssetType> assetTypes)
     {
         HashSet<XAssetType> requested = ValidateCapturedAssetTypes(assetTypes);
@@ -960,7 +959,9 @@ public sealed partial class FastFileEditingSession : IDisposable
                 .OfType<BaseAsset>();
             BaseAsset[] providers = resolvedReferences.Concat(targetProviders)
                 .Select(DetachPublicAudioAsset).ToArray();
-            return Array.AsReadOnly(providers);
+            return new SourceAssetDumpCapture(CaptureTargetDefinitions(requested), Array.AsReadOnly(providers),
+                Document.Rows.Count(row => requested.Contains(row.AssetType) && !row.HasDefinition),
+                Document.Rows.Count(row => !requested.Contains(row.AssetType)));
         }
     }
 
@@ -1202,7 +1203,7 @@ public sealed partial class FastFileEditingSession : IDisposable
         }
     }
 
-    internal FastFileSaveRevision CaptureRevision()
+    private FastFileSaveRevision CaptureRevision()
     {
         lock (_gate)
         {
@@ -2017,34 +2018,62 @@ public sealed partial class FastFileEditingSession : IDisposable
             definitions.OfType<MaterialAsset>());
     }
 
-    internal void ValidateCompiledShader(
-        WorkspaceAssetCatalogEntry entry,
-        ShaderDraft expectedProgram,
-        ReadOnlyMemory<byte> bytecode)
+    internal void PublishCompiledShaders(
+        IReadOnlyList<(AssetEditorSession Editor, ShaderDraft ExpectedProgram, ReadOnlyMemory<byte> Bytecode)> programs,
+        Action<IReadOnlyList<ShaderDraft>> beforePublish)
     {
-        lock (_gate)
-            _ = PrepareCompiledShader(entry, expectedProgram, bytecode);
-    }
-
-    internal bool PublishCompiledShader(
-        WorkspaceAssetCatalogEntry entry,
-        ShaderDraft expectedProgram,
-        ReadOnlyMemory<byte> bytecode)
-    {
+        var candidates = new ShaderDraft[programs.Count];
+        var updates = new List<(DraftState State, ShaderDraft Draft, LinkAssetProvider? Provider)>();
+        var keys = new HashSet<AssetKey>();
+        var sources = new List<LinkAssetProviderSource>();
+        LinkAssetPool? targets = null;
+        long revision;
         lock (_gate)
         {
-            (DraftState state, ShaderDraft candidate) =
-                PrepareCompiledShader(entry, expectedProgram, bytecode);
-            if (state.SemanticallyEqualsCurrent(candidate))
-                return false;
-            if (state.TargetProvider is not null)
-                _ = PublishProviderDraftCore(state, candidate);
-            else
-                PublishDefinitionCore(state, candidate);
+            revision = _revision.Revision;
+            for (int i = 0; i < programs.Count; i++)
+            {
+                var (editor, expected, bytecode) = programs[i];
+                var (state, draft) = PrepareCompiledShader(editor.Entry, expected, bytecode);
+                candidates[i] = draft;
+                if (state.SemanticallyEqualsCurrent(draft)) continue;
+
+                MaterialShaderAsset definition = draft.ToAsset();
+                LinkAssetProvider? replacement = null;
+                if (state.TargetProvider is { } provider)
+                {
+                    targets = ReplaceTargetProvider(targets ?? _targetBaseAssets, provider,
+                        state.Entry, definition, out replacement);
+                }
+                else
+                {
+                    AssetKey key = GetEditedDefinitionKey(definition);
+                    if (!keys.Add(key))
+                        throw new InvalidOperationException($"The batch contains more than one edit to {key}.");
+                    sources.Add(CreateEditedProviderSource(state, draft, definition, key));
+                }
+                updates.Add((state, draft, replacement));
+            }
         }
 
+        // Source retention can fail or block on disk. Keep it outside the workspace lock.
+        beforePublish(Array.AsReadOnly(candidates));
+        lock (_gate)
+        {
+            ThrowIfDisposedCore();
+            if (revision != _revision.Revision || programs.Any(program => !program.Editor.IsDraftOpen))
+                throw new InvalidOperationException("The workspace changed during compilation. Compile the shaders again.");
+            if (updates.Count == 0) return;
+
+            PublishEditedProviders(keys, sources, targets);
+            foreach (var (state, draft, provider) in updates)
+            {
+                if (provider is not null) state.TargetProvider = provider;
+                state.SetCurrent(draft, _revision.Revision);
+            }
+            RebuildChangeSet();
+        }
         AppliedAssetsChanged?.Invoke(this, EventArgs.Empty);
-        return true;
     }
 
     private (DraftState State, ShaderDraft Candidate) PrepareCompiledShader(
@@ -2119,14 +2148,8 @@ public sealed partial class FastFileEditingSession : IDisposable
         BaseAsset definition = draft is PhysPresetDraft preset && imported is PhysPresetAsset original
             ? preset.ToAsset(original)
             : state.Adapter.CreateDefinition(draft);
-        var source = LoadedZoneLinkExtensions.CreateCapturedProviderSource(
-            Workspace.LoadedZone,
-            definition,
-            imported,
-            provider.OriginalSerializedName,
-            LinkAssetProviderSourceDisposition.AuthoredDetached);
-        LinkAssetPool assets = _targetBaseAssets.WithReplacedProvider(
-            provider, source, out LinkAssetProvider current);
+        LinkAssetPool assets = ReplaceTargetProvider(_targetBaseAssets, provider, state.Entry,
+            definition, out LinkAssetProvider current);
         Dictionary<AssetKey, XModelSurfsDraft>? nextOverlays = null;
         Dictionary<AssetKey, XModelAsset>? nextOwners = null;
         Dictionary<AssetKey, XModelAsset>? nextBases = null;
@@ -2151,6 +2174,16 @@ public sealed partial class FastFileEditingSession : IDisposable
         state.SetCurrent(draft, _revision.Revision);
         RebuildChangeSet();
         return true;
+    }
+
+    private LinkAssetPool ReplaceTargetProvider(LinkAssetPool assets, LinkAssetProvider provider,
+        WorkspaceAssetCatalogEntry entry, BaseAsset definition, out LinkAssetProvider current)
+    {
+        var source = LoadedZoneLinkExtensions.CreateCapturedProviderSource(
+            Workspace.LoadedZone, definition,
+            entry.Definition ?? throw new InvalidOperationException("The selected provider has no imported definition."),
+            provider.OriginalSerializedName, LinkAssetProviderSourceDisposition.AuthoredDetached);
+        return assets.WithReplacedProvider(provider, source, out current);
     }
 
     private bool IsCurrentProviderDraft(DraftState state)
@@ -2647,7 +2680,7 @@ public sealed partial class FastFileEditingSession : IDisposable
 
     public void Dispose()
     {
-        bool disposeWorkspace;
+        DirectoryInfo? snapshot;
         lock (_gate)
         {
             if (_disposed)
@@ -2657,7 +2690,9 @@ public sealed partial class FastFileEditingSession : IDisposable
             foreach (var package in _packageZones)
                 package.Dispose();
             _packageZones.Clear();
-            disposeWorkspace = true;
+            snapshot = _streamSnapshot;
+            _streamSnapshot = null;
+            _nativeStreamPackageBase = null;
         }
 
         try
@@ -2668,12 +2703,12 @@ public sealed partial class FastFileEditingSession : IDisposable
         {
             try
             {
-                if (disposeWorkspace)
-                    Workspace.DisposeEditingSession(this);
+                Workspace.DisposeEditingSession(this);
             }
             finally
             {
                 _cancellation.Dispose();
+                if (snapshot is { Exists: true }) snapshot.Delete(recursive: true);
             }
         }
     }
@@ -2758,33 +2793,7 @@ public sealed partial class FastFileEditingSession : IDisposable
                 "An editor cannot change a hosted asset's stable identity.");
         }
 
-        LinkAssetProviderSource provider = detachedCandidate switch
-        {
-            _ when _packageDefinitionOwners.TryGetValue(candidateKey, out var owner) &&
-                state.Entry.Definition is { } packaged && detachedCandidate is not ImageDraft { RetainsOriginalPixels: false } =>
-                LoadedZoneLinkExtensions.CreateCapturedProviderSource(owner, definition, packaged, state.Entry.OriginalName,
-                    LinkAssetProviderSourceDisposition.AuthoredDetached),
-            ImageDraft image => CreateEditedImageProviderSource(state, image, definition),
-            XModelSurfsDraft when !Workspace.IsBlank &&
-                state.Identity.SerializedIndex < Workspace.InitialLinkRequest.Roots.Count &&
-                state.Entry.Definition is XModelSurfsAsset imported =>
-                LoadedZoneLinkExtensions.CreateCapturedProviderSource(
-                    Workspace.LoadedZone, definition, imported, state.Entry.OriginalName,
-                    LinkAssetProviderSourceDisposition.AuthoredDetached),
-            PhysCollmapDraft when !Workspace.IsBlank &&
-                state.Identity.SerializedIndex < Workspace.InitialLinkRequest.Roots.Count &&
-                state.Entry.Definition is PhysCollmapAsset imported =>
-                LoadedZoneLinkExtensions.CreateCapturedProviderSource(
-                    Workspace.LoadedZone, definition, imported, state.Entry.OriginalName,
-                    LinkAssetProviderSourceDisposition.AuthoredDetached),
-            VehicleDraft when !Workspace.IsBlank &&
-                state.Identity.SerializedIndex < Workspace.InitialLinkRequest.Roots.Count &&
-                state.Entry.Definition is VehicleDefAsset imported =>
-                LoadedZoneLinkExtensions.CreateCapturedProviderSource(
-                    Workspace.LoadedZone, definition, imported, state.Entry.OriginalName,
-                    LinkAssetProviderSourceDisposition.AuthoredDetached),
-            _ => new LinkAssetProviderSource(definition).AsAuthoredDetached()
-        };
+        LinkAssetProviderSource provider = CreateEditedProviderSource(state, detachedCandidate, definition, candidateKey);
         if (detachedCandidate is XModelSurfsDraft modelSurfs)
         {
             LinkAssetPool authoredAssets = _authoredAssets.WithoutProviders([candidateKey])
@@ -2812,12 +2821,43 @@ public sealed partial class FastFileEditingSession : IDisposable
         RebuildChangeSet();
     }
 
-    private void PublishEditedProviders(IReadOnlyCollection<AssetKey> keys, IReadOnlyList<LinkAssetProviderSource> sources)
-    {
-        if (_authoredAssetsValue is not null || sources.Any(source => source.ImportResolver is not null))
+    private LinkAssetProviderSource CreateEditedProviderSource(DraftState state, object detachedCandidate,
+        BaseAsset definition, AssetKey candidateKey) => detachedCandidate switch
         {
-            LinkAssetPool authored = _authoredAssets.WithoutProviders(keys).WithHighestPrecedenceProviders(sources);
-            Publish(authored, _revision.LinkRequest.Roots, publishedProviderKeys: keys);
+            _ when _packageDefinitionOwners.TryGetValue(candidateKey, out var owner) &&
+                state.Entry.Definition is { } packaged && detachedCandidate is not ImageDraft { RetainsOriginalPixels: false } =>
+                LoadedZoneLinkExtensions.CreateCapturedProviderSource(owner, definition, packaged, state.Entry.OriginalName,
+                    LinkAssetProviderSourceDisposition.AuthoredDetached),
+            ImageDraft image => CreateEditedImageProviderSource(state, image, definition),
+            XModelSurfsDraft when !Workspace.IsBlank &&
+                state.Identity.SerializedIndex < Workspace.InitialLinkRequest.Roots.Count &&
+                state.Entry.Definition is XModelSurfsAsset imported =>
+                LoadedZoneLinkExtensions.CreateCapturedProviderSource(
+                    Workspace.LoadedZone, definition, imported, state.Entry.OriginalName,
+                    LinkAssetProviderSourceDisposition.AuthoredDetached),
+            PhysCollmapDraft when !Workspace.IsBlank &&
+                state.Identity.SerializedIndex < Workspace.InitialLinkRequest.Roots.Count &&
+                state.Entry.Definition is PhysCollmapAsset imported =>
+                LoadedZoneLinkExtensions.CreateCapturedProviderSource(
+                    Workspace.LoadedZone, definition, imported, state.Entry.OriginalName,
+                    LinkAssetProviderSourceDisposition.AuthoredDetached),
+            VehicleDraft when !Workspace.IsBlank &&
+                state.Identity.SerializedIndex < Workspace.InitialLinkRequest.Roots.Count &&
+                state.Entry.Definition is VehicleDefAsset imported =>
+                LoadedZoneLinkExtensions.CreateCapturedProviderSource(
+                    Workspace.LoadedZone, definition, imported, state.Entry.OriginalName,
+                    LinkAssetProviderSourceDisposition.AuthoredDetached),
+            _ => new LinkAssetProviderSource(definition).AsAuthoredDetached()
+        };
+
+    private void PublishEditedProviders(IReadOnlyCollection<AssetKey> keys,
+        IReadOnlyList<LinkAssetProviderSource> sources, LinkAssetPool? targets = null)
+    {
+        if (targets is not null || _authoredAssetsValue is not null || sources.Any(source => source.ImportResolver is not null))
+        {
+            LinkAssetPool authored = sources.Count == 0 ? _authoredAssets
+                : _authoredAssets.WithoutProviders(keys).WithHighestPrecedenceProviders(sources);
+            Publish(authored, _revision.LinkRequest.Roots, publishedProviderKeys: keys, targetProviderAssets: targets);
             return;
         }
 

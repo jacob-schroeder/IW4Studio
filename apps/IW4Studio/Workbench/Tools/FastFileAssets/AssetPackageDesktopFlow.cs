@@ -33,7 +33,7 @@ internal static class AssetPackageDesktopFlow
     private static async Task ExportAsync(Window owner, string name, int selectionCount,
         Func<CancellationToken, AssetPackageExportPreview> prepare, CancellationToken token, Action<string> report)
     {
-        AssetPackageExportPreview preview = await Task.Run(() => prepare(token), token);
+        using AssetPackageExportPreview preview = await Task.Run(() => prepare(token), token);
         var dialog = new AssetPackagePreviewWindow(preview.Rows, isImport: false, apply: null);
         if (!await dialog.ShowDialog<bool>(owner))
             return;
@@ -51,7 +51,7 @@ internal static class AssetPackageDesktopFlow
 
         string path = destination.TryGetLocalPath() ?? throw new NotSupportedException(
             "Asset package export requires a local destination.");
-        await Task.Run(() => preview.WriteTo(path), token);
+        await Task.Run(() => preview.WriteTo(path, token), token);
         report(selectionCount == 1 ? $"Exported {name} to {destination.Name}." :
             $"Exported {selectionCount:N0} assets to {destination.Name}.");
     }

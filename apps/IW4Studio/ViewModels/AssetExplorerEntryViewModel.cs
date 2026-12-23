@@ -43,14 +43,11 @@ public sealed class AssetExplorerEntryViewModel
 {
     public AssetExplorerEntryViewModel(
         WorkspaceAssetCatalogEntry entry,
-        bool hasBackendAdapter,
         bool hasDesktopView)
     {
         Entry = entry ?? throw new ArgumentNullException(nameof(entry));
 
         Identity = AssetExplorerItemIdentity.From(entry);
-        HasBackendAdapter = hasBackendAdapter;
-        HasDesktopView = hasDesktopView;
         Name = entry.OriginalName is { } wireName
             ? GetDisplayName(entry.AssetType, wireName)
             : StructuralRowName(entry.Origin);
@@ -60,30 +57,29 @@ public sealed class AssetExplorerEntryViewModel
         Access = entry.Access;
         ProviderZone = entry.ResolvedProviderZone?.LogicalZoneName
             ?? string.Empty;
-        OwnershipBadge = GetOwnershipBadge(entry.Origin);
-        ResolutionBadge = GetResolutionBadge(entry, ProviderZone);
+        string ownershipBadge = GetOwnershipBadge(entry.Origin);
+        string resolutionBadge = GetResolutionBadge(entry, ProviderZone);
         HasUsableEditor = hasDesktopView &&
                           entry.HasDefinition &&
                           entry.ContentSource != WorkspaceAssetContentSource.Unavailable &&
                           entry.Origin is not WorkspaceAssetOrigin.NullRow and
                               not WorkspaceAssetOrigin.OpaqueRow;
-        EditorBadge = HasUsableEditor ? "EDITOR AVAILABLE" : "EDITOR UNAVAILABLE";
-        AccessBadge = entry.Access switch
+        string editorBadge = HasUsableEditor ? "EDITOR AVAILABLE" : "EDITOR UNAVAILABLE";
+        string accessBadge = entry.Access switch
         {
             WorkspaceAssetAccess.Editable => "EDITABLE",
             WorkspaceAssetAccess.ReadOnly => "READ ONLY",
             WorkspaceAssetAccess.ContentUnavailable => "CONTENT UNAVAILABLE",
             _ => throw new InvalidDataException($"Unknown workspace access '{entry.Access}'.")
         };
-        Description = BuildDescription(OwnershipBadge, AccessBadge, ResolutionBadge, EditorBadge);
         ToolTipText = string.Join(
             Environment.NewLine,
             entry.OriginalName == string.Empty ? $"{Name} (empty serialized name)" : Name,
             $"Type: {AssetType}",
-            $"Access: {AccessBadge}",
-            $"Ownership: {OwnershipBadge}",
-            $"Resolution: {ResolutionBadge}",
-            $"Editor: {EditorBadge}");
+            $"Access: {accessBadge}",
+            $"Ownership: {ownershipBadge}",
+            $"Resolution: {resolutionBadge}",
+            $"Editor: {editorBadge}");
     }
 
     public WorkspaceAssetCatalogEntry Entry { get; }
@@ -112,38 +108,9 @@ public sealed class AssetExplorerEntryViewModel
             : $"External reference. The definition is supplied by {ProviderZone}."
         : "External reference. No matching definition is loaded.";
 
-    public bool HasBackendAdapter { get; }
-
-    public bool HasDesktopView { get; }
-
     public bool HasUsableEditor { get; }
 
-    public string OwnershipBadge { get; }
-
-    public string ResolutionBadge { get; }
-
-    public string EditorBadge { get; }
-
-    public string AccessBadge { get; }
-
-    public string Description { get; }
-
     public string ToolTipText { get; }
-
-    public string Detail => string.IsNullOrEmpty(ProviderZone)
-        ? $"{OwnershipBadge} - {AccessBadge}"
-        : $"{OwnershipBadge} - {ProviderZone}";
-
-    public string Icon => Origin switch
-    {
-        WorkspaceAssetOrigin.TargetOwnedDefinition => "◇",
-        WorkspaceAssetOrigin.TargetResolvedReference => "↗",
-        WorkspaceAssetOrigin.TargetUnresolvedReference => "?",
-        WorkspaceAssetOrigin.DependencyOnly => "◆",
-        WorkspaceAssetOrigin.NullRow => "∅",
-        WorkspaceAssetOrigin.OpaqueRow => "◌",
-        _ => "?"
-    };
 
     public bool IsTargetRow => Identity.TargetRowIdentity is not null;
 
@@ -182,11 +149,4 @@ public sealed class AssetExplorerEntryViewModel
         WorkspaceAssetOrigin.NullRow or WorkspaceAssetOrigin.OpaqueRow => "STRUCTURAL ONLY",
         _ => throw new InvalidDataException($"Unknown catalog origin '{entry.Origin}'.")
     };
-
-    private static string BuildDescription(
-        string ownership,
-        string access,
-        string resolution,
-        string editor) =>
-        $"{ownership} - {access}. {resolution}. {editor}.";
 }

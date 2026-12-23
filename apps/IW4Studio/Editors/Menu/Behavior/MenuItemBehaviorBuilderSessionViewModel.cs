@@ -142,8 +142,6 @@ public sealed class MenuItemBehaviorBuilderSessionViewModel : ObservableObject
 
     internal bool IsMenuDefinition { get; }
 
-    public bool HasBindings => !IsMenuDefinition;
-
     public BehaviorEventHooksViewModel Events { get; }
 
     public BehaviorKeyHandlersViewModel Keys { get; }

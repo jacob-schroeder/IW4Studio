@@ -20,9 +20,9 @@
                  Padding="10,6"
                  PlaceholderText="Search streamed images"
                  FontSize="12" />
-        <TextBlock Text="{Binding ResultText}"
-                   FontSize="11"
-                   Foreground="{DynamicResource StudioTextSubtleBrush}" />
+        <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap"
+                   FontSize="11" Foreground="{DynamicResource StudioTextSubtleBrush}" />
+        <Button Content="Retry" IsVisible="{Binding HasError}" Command="{Binding RetryCommand}" />
       </StackPanel>
     </Border>
 
@@ -74,7 +74,7 @@
         </ListBox.ItemTemplate>
       </ListBox>
 
-      <StackPanel IsVisible="{Binding !HasEntries}"
+      <StackPanel IsVisible="{Binding IsEmpty}"
                   Margin="24"
                   HorizontalAlignment="Center"
                   VerticalAlignment="Center"

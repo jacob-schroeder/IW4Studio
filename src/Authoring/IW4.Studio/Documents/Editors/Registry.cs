@@ -95,14 +95,8 @@ public abstract class AssetEditorSurface
 
 public sealed class StructuralAssetInspector : AssetEditorSurface
 {
-    private StructuralAssetInspector(WorkspaceAssetCatalogEntry entry, string reason) : base(entry) { Reason = reason; }
-    private StructuralAssetInspector(WorkspaceAssetCatalogEntry entry, string reason, BaseAsset definition) : base(entry, definition) { Reason = reason; }
-    public string Reason { get; }
-    public bool HasWritableEditor => false;
-    public static StructuralAssetInspector Create(WorkspaceAssetCatalogEntry entry, string reason) =>
-        new(entry, reason);
-    internal static StructuralAssetInspector Create(WorkspaceAssetCatalogEntry entry, string reason, BaseAsset definition) =>
-        new(entry, reason, definition);
+    public StructuralAssetInspector(WorkspaceAssetCatalogEntry entry) : base(entry) { }
+    internal StructuralAssetInspector(WorkspaceAssetCatalogEntry entry, BaseAsset definition) : base(entry, definition) { }
 }
 
 public sealed class AssetAuthoringAdapterRegistry
@@ -176,15 +170,14 @@ public sealed class AssetAuthoringAdapterRegistry
     private AssetEditorSurface Open(FastFileEditingSession session, WorkspaceAssetCatalogEntry entry,
         BaseAsset? definition, bool inspect)
     {
-        const string reason = "No detached authoring adapter is available.";
         var type = entry.AssetType;
         definition ??= type == XAssetType.Techset && entry.Origin == WorkspaceAssetOrigin.TargetOwnedDefinition &&
             entry.Access == WorkspaceAssetAccess.Editable && entry.TargetRowIdentity is { } row && entry.HasDefinition
             ? session.CaptureCurrentDefinition(row) : entry.Definition;
-        if (definition == null) return StructuralAssetInspector.Create(entry, reason);
+        if (definition == null) return new StructuralAssetInspector(entry);
         if (inspect && definition.SerializedAssetType != type)
             throw new ArgumentException("The read-only definition must match the catalog entry's asset type.", nameof(definition));
-        if (!registered.TryGetValue(type, out var adapter)) return StructuralAssetInspector.Create(entry, reason, definition);
+        if (!registered.TryGetValue(type, out var adapter)) return new StructuralAssetInspector(entry, definition);
 
         var access = inspect ? WorkspaceAssetAccess.ReadOnly : entry.Access;
         if (access == WorkspaceAssetAccess.Editable && entry.DependencyIdentity != null && !session.CanEditProvider(entry, adapter))

@@ -126,8 +126,8 @@ public sealed partial class App : Application
         if (_themeService is null)
             return;
 
-        _settingsStore?.SaveTheme(mode);
         _themeService.SelectTheme(mode);
+        _settingsStore?.SaveTheme(mode);
 
         switch (_desktop?.MainWindow)
         {

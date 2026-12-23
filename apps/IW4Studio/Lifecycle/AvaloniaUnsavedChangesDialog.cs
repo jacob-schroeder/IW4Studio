@@ -96,6 +96,8 @@ internal sealed class AvaloniaUnsavedChangesDialog(Window owner) : IUnsavedChang
         private static string CreateDetail(UnsavedChangesPrompt prompt) =>
             prompt.Action switch
             {
+                DestructiveNavigationAction.CloseScriptStrings =>
+                    "Closing this window discards the changes you made to script strings.",
                 DestructiveNavigationAction.CloseEditorTab =>
                     "Closing this tab discards its unapplied edits. Changes already applied to the workspace can still be saved.",
                 DestructiveNavigationAction.CloseEditorTabs =>
@@ -103,8 +105,8 @@ internal sealed class AvaloniaUnsavedChangesDialog(Window owner) : IUnsavedChang
                     (prompt.ChangedItemCount == 1 ? "tab. " : "tabs. ") +
                     "Changes already applied to the workspace can still be saved.",
                 _ when prompt.Scope == UnsavedChangesScope.EditorInput =>
-                    $"Continuing discards unapplied edits in {prompt.ChangedItemCount:N0} " +
-                    (prompt.ChangedItemCount == 1 ? "tab." : "tabs."),
+                    $"Continuing discards unapplied input in {prompt.ChangedItemCount:N0} " +
+                    (prompt.ChangedItemCount == 1 ? "item." : "items."),
                 _ when prompt.CanSave =>
                     $"{prompt.FastFileName} has {FormatChangedItemCount(prompt.ChangedItemCount)}. " +
                     "Choose Save As to keep your changes.",

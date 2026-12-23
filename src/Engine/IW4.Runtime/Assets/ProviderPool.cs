@@ -261,14 +261,6 @@ public sealed partial class XAssetPool
             throw new InvalidOperationException($"{typeof(T).Name} has no canonical XAsset slot identity.");
     }
 
-    public XAssetHandle<TAsset> CreateHandle<TAsset>(TAsset asset) where TAsset : BaseAsset
-    {
-        var address = AddressOf(asset);
-        if (Lookup(address.RawValue, address.AssetType)?.Providers.Any(provider => ReferenceEquals(asset, provider.Asset)) != true)
-            throw new InvalidOperationException($"{typeof(TAsset).Name} points at {address}, but is not a provider of that canonical slot.");
-        return new(address);
-    }
-
     public TAsset ResolveCurrent<TAsset>(TAsset asset) where TAsset : BaseAsset
     {
         var address = AddressOf(asset);

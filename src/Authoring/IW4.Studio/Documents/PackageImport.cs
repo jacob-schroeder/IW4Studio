@@ -60,20 +60,22 @@ public sealed partial class FastFileEditingSession
         }
         list.Add(new("owned", provider.SerializedType, LinkRootIntent.Owned, key, provider.OriginalSerializedName, null));
         var one = originalPool.ForKeys([key]);
-        NativeStreamPackageBuildResult? data = null;
+        ReadOnlyMemory<byte>? images = null, sounds = null;
         if (definition is GfxImageAsset or SoundAliasListAsset)
         {
             var source = CreateAssetPackageSource(key, definition, owner);
-            data = NativeStreamPackageBuilder.Repackage([new(key, definition, owner, source)], languageMask);
-            if (data.Sources.Count > 0) one = one.WithoutProviders([key]).WithHighestPrecedenceProviders(data.Sources);
+            var streams = NativeStreamPackageBuilder.Build([new(key, definition, owner, source)], languageMask);
+            images = streams.ImagePackage;
+            sounds = streams.SoundPackage;
+            if (streams.Sources.Count > 0) one = one.WithoutProviders([key]).WithHighestPrecedenceProviders(streams.Sources);
         }
         var plan = ZoneLinker.ProjectDependencyRootOrder(new(one, list, languageMask, languageMask & (0u - languageMask), []));
         var result = new ZoneLinker().Link(plan);
         if (!result.Succeeded) throw new InvalidDataException(string.Join(Environment.NewLine, result.Errors));
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(result.DecodedBytes!.Value.Span);
-        if (data?.ImagePackage != null) hash.AppendData(data.ImagePackage);
-        if (data?.SoundPackage != null) hash.AppendData(data.SoundPackage);
+        if (images.HasValue) hash.AppendData(images.Value.Span);
+        if (sounds.HasValue) hash.AppendData(sounds.Value.Span);
         return hash.GetHashAndReset();
     }
 
@@ -146,14 +148,13 @@ public sealed partial class FastFileEditingSession
 
         void Load(string file, Stream source)
         {
-            var data = AssetPackageArchive.Read(source);
-            var zone = new AssetPackageZone(data.FastFile, data.ImagePackage, data.SoundPackage);
+            var zone = new AssetPackageZone(source, token, out var selectedRoots, out var members);
             zones.Add(zone);
-            selection.AddRange(data.SelectedRoots);
+            selection.AddRange(selectedRoots);
             var prefix = sources.Count > 1 ? file + ": " : "";
             var request = zone.Request;
             var providers = PackageInventory(request.Assets);
-            var inventory = data.Members.ToDictionary(member => PackageKey(member.Type, member.WireName));
+            var inventory = members.ToDictionary(member => PackageKey(member.Type, member.WireName));
             var roots = request.Roots.Where(root => root.Asset != null).ToDictionary(root => root.Asset!.Value);
             foreach (var (key, provider) in providers)
             {
@@ -165,7 +166,7 @@ public sealed partial class FastFileEditingSession
             }
             HashSet<AssetKey> selected = [];
             var counts = CountRows(request);
-            foreach (var root in data.SelectedRoots)
+            foreach (var root in selectedRoots)
             {
                 if (root.WireName == null)
                 {
@@ -181,7 +182,7 @@ public sealed partial class FastFileEditingSession
             if (counts.Values.Any(count => count > 0))
                 throw new InvalidDataException("The package contains undeclared structural rows.");
             var assets = PackageAssets(zone);
-            if (profile == null && !Workspace.IsBlank && Workspace.ZonePlanProfileName == null && data.Members.Any(member => !member.Included))
+            if (profile == null && !Workspace.IsBlank && Workspace.ZonePlanProfileName == null && members.Any(member => !member.Included))
             {
                 try { profile = FastFileOpenProfiles.ResolveForTarget(Workspace.SourcePath); }
                 catch (NotSupportedException) { }
@@ -392,8 +393,8 @@ public sealed partial class FastFileEditingSession
             inputs.Add(new(key, asset, source, LoadedZoneLinkExtensions.CreateCapturedProviderSource(
                 source, asset, asset, value.Provider!.OriginalSerializedName, LinkAssetProviderSourceDisposition.AuthoredDetached)));
         }
-        var prior = GetNativeStreamPackageBase();
-        var streams = NativeStreamPackageBuilder.Repackage(inputs, current.LanguageMask, prior.ImagePackage, prior.SoundPackage);
+        var prior = CurrentSidecars();
+        var streams = NativeStreamPackageBuilder.Build(inputs, current.LanguageMask, prior.ImageLength, prior.SoundLength);
         var occupied = current.Assets.Providers.Select(provider => provider.Key).Concat(install.Keys).ToHashSet();
         var parts = install.ToLookup(pair => pair.Value.SourcePackage, pair => pair.Key);
         LinkAssetPool additions = new([]);
@@ -414,8 +415,7 @@ public sealed partial class FastFileEditingSession
             current.LanguageMask, current.SelectedLanguageMask, current.ScriptStrings));
         // Reopen the candidate before publication so its materialized roots
         // bind to the providers chosen in the conflict preview.
-        var rebuilt = new AssetPackageZone(PackageBytes(candidate, false), streams.ImagePackage ?? prior.ImagePackage,
-            streams.SoundPackage ?? prior.SoundPackage);
+        var rebuilt = new AssetPackageZone(PackageBytes(candidate, false), streams.ImagePackage, streams.SoundPackage, prior);
         try
         {
             var rows = candidate.Roots.Zip(rebuilt.Workspace.AssetCatalog.TargetEntries, (root, entry) => (root.EntryId, entry)).ToDictionary();
@@ -455,7 +455,11 @@ public sealed partial class FastFileEditingSession
             }
             var bindings = refresh.Order().Select(Bind).ToArray();
             Publish(Merge(_authoredAssets), roots, publishedProviderKeys: install.Keys, validateRootOrder: true);
-            SetNativeStreamPackageBase(streams);
+            if (install.Count > 0)
+            {
+                _packageZones.Add(rebuilt);
+                _nativeStreamPackageBase = rebuilt.Sidecars;
+            }
             foreach (var (entry, draft) in bindings)
             {
                 var id = entry.TargetRowIdentity!.Value;
@@ -481,7 +485,6 @@ public sealed partial class FastFileEditingSession
             }
             if (install.Count > 0)
             {
-                _packageZones.Add(rebuilt);
                 foreach (var pair in assets)
                     if (pair.Value is GfxImageAsset or SoundAliasListAsset && _packageDefinitions.ContainsKey(pair.Key))
                         _packageStreamOwners.AddOrUpdate(pair.Value, rebuilt.Zone);

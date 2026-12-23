@@ -3,7 +3,6 @@ using IW4.Game.Zone;
 using IW4.Linker.Contracts;
 using IW4.Linker.Linking;
 using IW4.Linker.Packaging;
-using IW4.Linker.Plans;
 using IW4.Loaders.Database;
 using IW4.Loaders.Database.Planning;
 using IW4.Runtime.Assets;
@@ -129,16 +128,21 @@ public sealed class FastFileDocumentService(Action<XAssetLoadProgress>? assetPro
             switch (request.Mode)
             {
                 case Isolated:
+                {
+                    using var access = new SaveReadScope(path);
                     var zone = new WorkspaceZone(session.DB_LoadXZone(path, XZoneFlags.DB_ZONE_DEV), path, true, true);
                     zones = [zone];
                     captured = session.CaptureTargetProviders(zone.LoadResult);
                     graph = new([new FastFileDependencyNode(zone.PhysicalPath, DbDependencyRequestLoadStatus.Loaded, true)]);
                     break;
+                }
                 case ZonePlan plan:
+                {
                     profile = plan.ProfileName;
                     var dir = DbZoneCatalog.ResolveDependencyDirectory(path);
+                    using var access = new SaveReadScope(path, dir);
                     var run = DbDefaultZoneDependencyLoader.Execute(session, path, profile, dir,
-                        DbZoneCatalog.ResolveAdditionalDependencyDirectories(dir),
+                        access.AdditionalDirectories,
                         loaded =>
                         {
                             captured = session.CaptureTargetProviders(loaded);
@@ -148,6 +152,7 @@ public sealed class FastFileDocumentService(Action<XAssetLoadProgress>? assetPro
                         new WorkspaceZone(zone.LoadResult, zone.PhysicalPath, zone.IsTarget, zone.IsActive)).ToArray();
                     graph = new(run.Requests.Select(request => new FastFileDependencyNode(request.PhysicalPath, request.Status, request.IsTarget)));
                     break;
+                }
                 default:
                     throw new NotSupportedException("The requested fastfile open mode is not supported.");
             }
@@ -178,8 +183,6 @@ public sealed class FastFileDocument
     public LoadedXZone LoadedZone => source?.LoadResult ?? throw Missing("loaded zone");
     public ZoneLinkRequest InitialLinkRequest { get; }
     internal DbHeaderAuthoringMetadata InitialHeaderMetadata { get; }
-    public ZoneObjectFile ZoneObjectFile => source?.LoadResult.FreezeZoneObjectFile() ??
-        throw new InvalidOperationException("A blank or runtime-only dependency document has no source-layout object.");
 
     private static InvalidOperationException Missing(string what) => new($"A blank fastfile document has no {what}.");
 

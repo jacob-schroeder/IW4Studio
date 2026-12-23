@@ -24,8 +24,6 @@ public sealed class DockToolState : ObservableObject
 
     public string IconToken => Descriptor.IconToken;
 
-    public bool IsImplemented => Descriptor.IsImplemented;
-
     public DockRegion AllowedRegion => Descriptor.AllowedRegion;
 
     public DockRailGroup RailGroup => Descriptor.RailGroup;

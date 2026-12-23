@@ -83,7 +83,7 @@ public sealed partial class StudioWorkbenchViewModel
         }
         WorkspaceAssetCatalogEntry? entry = SelectedDependencyAsset();
         if (!invalidated && ReferenceEquals(entry, AssetDependencies.Selection) &&
-            (_dependencyIndex is not null || _dependencyBuild is not null || AssetDependencies.HasError))
+            (_dependencyIndex is not null || _dependencyBuild is not null))
             return;
         AssetDependencies.SetSelection(entry);
         if (entry is null)

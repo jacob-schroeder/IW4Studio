@@ -25,6 +25,7 @@ namespace IW4.Studio.Desktop.ViewModels;
 public sealed class FxEditorViewModel
     : ObservableObject,
       IAssetEditorProperties,
+      IPreviewPlayback,
       IDisposable
 {
     private static readonly TimeSpan PlaybackTickInterval =
@@ -481,10 +482,6 @@ public sealed class FxEditorViewModel
     public bool CanRestart => !_disposed && HasPreview;
 
     public bool IsPlaying => _isPlaying;
-
-    public bool ShowPlayIcon => !IsPlaying;
-
-    public bool ShowPauseIcon => IsPlaying;
 
     public string PlayPauseToolTip => IsPlaying
         ? "Pause FX preview"
@@ -973,8 +970,6 @@ public sealed class FxEditorViewModel
     private void NotifyPlaybackStateChanged()
     {
         OnPropertyChanged(nameof(IsPlaying));
-        OnPropertyChanged(nameof(ShowPlayIcon));
-        OnPropertyChanged(nameof(ShowPauseIcon));
         OnPropertyChanged(nameof(PlayPauseToolTip));
     }
 

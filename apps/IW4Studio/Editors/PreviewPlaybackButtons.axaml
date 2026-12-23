@@ -1,0 +1,22 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:editors="using:IW4.Studio.Desktop.Editors"
+             xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             x:Class="IW4.Studio.Desktop.Editors.PreviewPlaybackButtons"
+             x:DataType="editors:IPreviewPlayback">
+  <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+    <Button Width="38" Height="38" MinWidth="38" MinHeight="38" Padding="0"
+            Classes="primary" IsEnabled="{Binding CanPlay}" Click="PlayPause_Click"
+            ToolTip.Tip="{Binding PlayPauseToolTip}" AutomationProperties.Name="{Binding PlayPauseToolTip}">
+      <Grid>
+        <icons:MaterialIcon Kind="Play" Width="21" Height="21" IsVisible="{Binding !IsPlaying}" />
+        <icons:MaterialIcon Kind="Pause" Width="21" Height="21" IsVisible="{Binding IsPlaying}" />
+      </Grid>
+    </Button>
+    <Button Width="38" Height="38" MinWidth="38" MinHeight="38" Padding="0"
+            Classes="ghost" IsEnabled="{Binding CanRestart}" Click="Restart_Click"
+            ToolTip.Tip="Restart preview" AutomationProperties.Name="Restart preview">
+      <icons:MaterialIcon Kind="Restart" Width="19" Height="19" />
+    </Button>
+  </StackPanel>
+</UserControl>

@@ -11,6 +11,9 @@ internal sealed class AppSettingsStore
 {
     private const int MaximumRecentFastFiles = 3;
 
+    private static readonly StringComparer RecentPathComparer =
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
     private static readonly JsonSerializerOptions WriterOptions = new()
     {
         WriteIndented = true
@@ -40,18 +43,13 @@ internal sealed class AppSettingsStore
                 ? configuredTheme
                 : null;
 
-        return Enum.TryParse(value, ignoreCase: true, out ThemeMode mode)
+        return Enum.TryParse(value, ignoreCase: true, out ThemeMode mode) && Enum.IsDefined(mode)
             ? mode
             : ThemeMode.Dark;
     }
 
-    public void SaveTheme(ThemeMode mode)
-    {
-        JsonObject settings = ReadSettings();
-        settings["Theme"] = mode.ToString();
-
-        WriteSettings(settings);
-    }
+    public void SaveTheme(ThemeMode mode) =>
+        UpdateSettings(settings => settings["Theme"] = mode.ToString());
 
     public IReadOnlyList<string> LoadRecentFastFiles()
     {
@@ -67,22 +65,15 @@ internal sealed class AppSettingsStore
         if (!string.Equals(Path.GetExtension(fullPath), ".ff", StringComparison.OrdinalIgnoreCase))
             return;
 
-        JsonObject settings = ReadSettings();
-        var recentFiles = new List<string> { fullPath };
-        recentFiles.AddRange(
-            ReadRecentFastFiles(settings)
-                .Where(existingPath => !string.Equals(
-                    existingPath,
-                    fullPath,
-                    StringComparison.OrdinalIgnoreCase)));
-
-        settings["Recent"] = new JsonArray(
-            recentFiles
+        UpdateSettings(settings =>
+        {
+            var recent = ReadRecentFastFiles(settings)
+                .Where(path => !RecentPathComparer.Equals(path, fullPath))
+                .Prepend(fullPath)
                 .Take(MaximumRecentFastFiles)
-                .Select(path => (JsonNode?)JsonValue.Create(path))
-                .ToArray());
-
-        WriteSettings(settings);
+                .Select(path => (JsonNode?)JsonValue.Create(path));
+            settings["Recent"] = new JsonArray(recent.ToArray());
+        });
     }
 
     private static IReadOnlyList<string> ReadRecentFastFiles(JsonObject settings)
@@ -97,7 +88,7 @@ internal sealed class AppSettingsStore
                 || !value.TryGetValue(out string? path)
                 || string.IsNullOrWhiteSpace(path)
                 || !string.Equals(Path.GetExtension(path), ".ff", StringComparison.OrdinalIgnoreCase)
-                || paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                || paths.Contains(path, RecentPathComparer))
             {
                 continue;
             }
@@ -135,27 +126,37 @@ internal sealed class AppSettingsStore
         }
     }
 
-    private JsonObject ReadSettings()
-    {
-        if (!File.Exists(_settingsPath))
-            return new JsonObject();
+    private JsonObject ReadSettings() => TryReadSettings() ?? new JsonObject();
 
+    private JsonObject? TryReadSettings()
+    {
         try
         {
-            return JsonNode.Parse(File.ReadAllText(_settingsPath)) as JsonObject
-                ?? new JsonObject();
+            return JsonNode.Parse(File.ReadAllText(_settingsPath)) as JsonObject;
         }
-        catch (JsonException)
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
             return new JsonObject();
         }
-        catch (IOException)
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
         {
-            return new JsonObject();
+            // Reads can use defaults. Never replace an existing file we could not read.
+            return null;
         }
-        catch (UnauthorizedAccessException)
+    }
+
+    private void UpdateSettings(Action<JsonObject> update)
+    {
+        if (TryReadSettings() is not { } settings) return;
+        update(settings);
+        try
         {
-            return new JsonObject();
+            WriteSettings(settings);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // A read-only installation can still change theme and open workspaces.
+            return;
         }
     }
 }

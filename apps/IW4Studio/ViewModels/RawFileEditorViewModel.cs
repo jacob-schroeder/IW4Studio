@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using IW4.Formats.RawFile;
 using IW4.Game.Zone;
 using IW4.Gsc.Analysis;
@@ -51,14 +52,13 @@ public class RawFileEditorViewModel
     private RawFileDisplayEncoding _displayEncoding;
     private string _payloadInput = string.Empty;
     private string _draftPayloadPresentation = string.Empty;
-    private string _exportedPayload = string.Empty;
     private string _statusMessage = string.Empty;
     private IReadOnlyList<AssetValidationIssue> _diagnostics = [];
     private IReadOnlyList<EditorSourceDiagnostic> _sourceDiagnostics = [];
     private CancellationTokenSource? _gscAnalysisCancellation;
     private CancellationTokenSource? _gscUsageSearchCancellation;
+    private CancellationTokenSource? _gscDefinitionCancellation;
     private long _bufferVersion;
-    private bool _isAnalyzingGsc;
     private bool _isApplyingPayload;
     private string _gscAnalysisStatusMessage = string.Empty;
     private Bitmap? _nativePreview;
@@ -134,8 +134,6 @@ public class RawFileEditorViewModel
 
     public bool IsReadOnly => Mode == WorkspaceAssetAccess.ReadOnly;
 
-    public bool IsContentUnavailable => Mode == WorkspaceAssetAccess.ContentUnavailable;
-
     public bool IsInputReadOnly => !IsEditable;
 
     public bool CanImport => IsEditable && _draft is not null;
@@ -151,8 +149,6 @@ public class RawFileEditorViewModel
 
     public bool CanApply => HasPendingPayloadChanges && !IsApplyingPayload;
 
-    public bool CanClearBuffer => CanImport && _draft!.Mode != RawFilePayloadMode.CompressedPayload;
-
     public bool CanRevert => IsEditable;
 
     public bool IsGscSource =>
@@ -161,16 +157,12 @@ public class RawFileEditorViewModel
         (extension.Equals(".gsc", StringComparison.OrdinalIgnoreCase) ||
          extension.Equals(".csc", StringComparison.OrdinalIgnoreCase));
 
+    [MemberNotNullWhen(true, nameof(_gscLanguageSession), nameof(_gscSourceNavigator), nameof(_gscUsagesPresenter))]
     public bool HasGscWorkspaceFeatures =>
         IsGscSource &&
         _gscLanguageSession is not null &&
         _gscSourceNavigator is not null &&
         _gscUsagesPresenter is not null;
-
-    public bool CanAnalyzeGsc =>
-        IsGscSource &&
-        DisplayEncoding == RawFileDisplayEncoding.Text &&
-        !IsAnalyzingGsc;
 
     /// <summary>
     /// File replacement is intentionally offered only for RawFiles whose
@@ -178,9 +170,6 @@ public class RawFileEditorViewModel
     /// </summary>
     public bool CanReplaceFromFile =>
         CanImport && ContentKind == RawFileContentKind.Binary;
-
-    public bool IsCompressedPayload =>
-        PayloadMode == RawFilePayloadMode.CompressedPayload;
 
     public string OriginalName => _draft?.OriginalName ?? _readOnlySnapshot?.OriginalName ?? _editorSession.Entry.OriginalName ?? string.Empty;
 
@@ -194,26 +183,7 @@ public class RawFileEditorViewModel
 
     public RawFilePayloadMode? PayloadMode => _draft?.Mode ?? _readOnlySnapshot?.Mode;
 
-    public string PayloadModeText => PayloadMode switch
-    {
-        RawFilePayloadMode.UncompressedText => "UNCOMPRESSED TEXT (+ terminal null)",
-        RawFilePayloadMode.UncompressedBinary => "UNCOMPRESSED BINARY (+ terminal null)",
-        RawFilePayloadMode.CompressedPayload => "ZLIB-COMPRESSED",
-        null => "NO READABLE PAYLOAD",
-        _ => "INVALID PAYLOAD MODE"
-    };
-
     public RawFileContentKind? ContentKind => _contentClassification?.Kind;
-
-    public string ContentKindText => _contentClassification switch
-    {
-        { Kind: RawFileContentKind.Binary } => "BINARY",
-        { Kind: RawFileContentKind.Textual, TextEncoding: { } encoding } =>
-            $"TEXT ({RawFileContentClassifier.GetDisplayName(encoding)})",
-        { Kind: RawFileContentKind.Textual } => "TEXT",
-        null => "UNKNOWN",
-        _ => "INVALID"
-    };
 
     public string PropertySectionName => "RawFile";
 
@@ -232,9 +202,6 @@ public class RawFileEditorViewModel
 
     public int UncompressedLength => _draft?.UncompressedLength ?? _readOnlySnapshot?.UncompressedLength ?? 0;
 
-    public string SerializedLengthText =>
-        $"compressedLen: {CompressedLength}   len: {UncompressedLength}";
-
     public Bitmap? NativePreview => _nativePreview;
 
     public bool HasNativePreview => NativePreview is not null;
@@ -245,28 +212,7 @@ public class RawFileEditorViewModel
         _ => "NATIVE PREVIEW"
     };
 
-    public IReadOnlyList<RawFileDisplayEncoding> DisplayEncodings { get; } =
-        Array.AsReadOnly([RawFileDisplayEncoding.Text, RawFileDisplayEncoding.Hex]);
-
-    public RawFileDisplayEncoding DisplayEncoding
-    {
-        get => _displayEncoding;
-        set
-        {
-            if (value == RawFileDisplayEncoding.Text &&
-                _contentClassification?.IsTextual != true)
-            {
-                value = RawFileDisplayEncoding.Hex;
-            }
-
-            if (!SetProperty(ref _displayEncoding, value))
-                return;
-
-            // Display conversion reads a copied payload and never calls Apply.
-            RefreshPresentation();
-            OnPropertyChanged(nameof(CanAnalyzeGsc));
-        }
-    }
+    public RawFileDisplayEncoding DisplayEncoding => _displayEncoding;
 
     /// <summary>
     /// Staged text/hex input. It is not a semantic edit until
@@ -285,20 +231,6 @@ public class RawFileEditorViewModel
             InvalidateGscBufferState();
         }
     }
-
-    public string ExportedPayload
-    {
-        get => _exportedPayload;
-        private set
-        {
-            if (!SetProperty(ref _exportedPayload, value))
-                return;
-
-            OnPropertyChanged(nameof(HasExportedPayload));
-        }
-    }
-
-    public bool HasExportedPayload => ExportedPayload.Length != 0;
 
     public string StatusMessage
     {
@@ -337,18 +269,6 @@ public class RawFileEditorViewModel
         }
     }
 
-    public bool IsAnalyzingGsc
-    {
-        get => _isAnalyzingGsc;
-        private set
-        {
-            if (!SetProperty(ref _isAnalyzingGsc, value))
-                return;
-
-            OnPropertyChanged(nameof(CanAnalyzeGsc));
-        }
-    }
-
     public bool IsApplyingPayload
     {
         get => _isApplyingPayload;
@@ -367,59 +287,101 @@ public class RawFileEditorViewModel
         private set => SetProperty(ref _gscAnalysisStatusMessage, value);
     }
 
-    /// <summary>
-    /// Runs an immediate workspace-aware analysis of the current presentation
-    /// buffer. This method never applies the buffer to the detached RawFile
-    /// draft.
-    /// </summary>
-    public async Task AnalyzeGscAsync()
+    public async Task GoToGscDefinitionAsync(int sourceOffset)
     {
         if (_disposed ||
-            !IsGscSource ||
-            DisplayEncoding != RawFileDisplayEncoding.Text)
-        {
+            !HasGscWorkspaceFeatures ||
+            sourceOffset < 0 ||
+            sourceOffset > PayloadInput.Length)
             return;
-        }
 
-        GscAnalysisOperation operation = BeginGscAnalysis();
-        GscAnalysisOutcome? outcome = await RunGscAnalysisAsync(
-            operation,
-            delay: TimeSpan.Zero,
-            activeStatusMessage: "Analyzing GSC…");
-        RequestSourceDiagnosticsPresentation(outcome);
-    }
+        CancelGscDefinitionLookup();
+        var cancellation = new CancellationTokenSource();
+        _gscDefinitionCancellation = cancellation;
+        CancellationToken cancellationToken = cancellation.Token;
+        long version = _bufferVersion;
+        string assetName = OriginalName;
+        string source = PayloadInput;
+        RawFileTextEncoding? sourceEncoding = _contentClassification?.TextEncoding;
 
-    public void GoToGscDefinition(int sourceOffset)
-    {
-        if (!TryGetDefinitionTargets(
-                sourceOffset,
-                out GscSymbolDefinition[] definitions,
-                out Iw4GscBuiltInDefinition[] builtIns))
+        StatusMessage = "Finding GSC definition…";
+
+        try
         {
-            return;
-        }
+            var result = await Task.Run(() =>
+            {
+                _gscLanguageSession.FindDefinitionTargets(
+                    assetName,
+                    CreateGscSourceText(source, sourceEncoding),
+                    version,
+                    sourceOffset,
+                    out GscWorkspaceSnapshot snapshot,
+                    out GscSymbolDefinition[] definitions,
+                    out Iw4GscBuiltInDefinition[] builtIns,
+                    cancellationToken);
+                return (Snapshot: snapshot, Definitions: definitions, BuiltIns: builtIns);
+            }, cancellationToken);
 
-        if (definitions.Length == 0 && builtIns.Length == 0)
+            if (_disposed ||
+                version != _bufferVersion ||
+                !ReferenceEquals(_gscDefinitionCancellation, cancellation))
+                return;
+
+            GscSymbolDefinition[] definitions = result.Definitions;
+            Iw4GscBuiltInDefinition[] builtIns = result.BuiltIns;
+
+            if (definitions.Length == 0 && builtIns.Length == 0)
+            {
+                StatusMessage = "No GSC definition was found at the caret.";
+                return;
+            }
+
+            if (definitions.Length != 0)
+            {
+                string? failureReason = await _gscSourceNavigator.NavigateToAsync(
+                    definitions[0].Location,
+                    result.Snapshot,
+                    cancellationToken);
+                if (_disposed ||
+                    version != _bufferVersion ||
+                    !ReferenceEquals(_gscDefinitionCancellation, cancellation))
+                    return;
+
+                StatusMessage = failureReason is not null
+                    ? $"Could not navigate to GSC definition: {failureReason}"
+                    : definitions.Length == 1
+                        ? $"Navigated to '{definitions[0].SourceName}'."
+                        : $"Navigated to the first of {definitions.Length:N0} " +
+                          "matching definitions.";
+                return;
+            }
+
+            _gscSourceNavigator.NavigateTo(builtIns[0]);
+            StatusMessage = builtIns.Length == 1
+                ? $"Opened engine definition for '{builtIns[0].Name}'."
+                : $"Opened the first of {builtIns.Length:N0} engine registrations " +
+                  $"for '{builtIns[0].Name}'.";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            StatusMessage = "No GSC definition was found at the caret.";
-            return;
+            // A newer request or buffer owns the visible status.
         }
-
-        if (definitions.Length != 0)
+        catch (Exception exception) when (
+            exception is ArgumentException or
+                InvalidDataException or
+                InvalidOperationException)
         {
-            _gscSourceNavigator!.NavigateTo(definitions[0].Location);
-            StatusMessage = definitions.Length == 1
-                ? $"Navigated to '{definitions[0].SourceName}'."
-                : $"Navigated to the first of {definitions.Length:N0} " +
-                  "matching definitions.";
-            return;
+            if (!_disposed &&
+                version == _bufferVersion &&
+                ReferenceEquals(_gscDefinitionCancellation, cancellation))
+                StatusMessage = $"GSC definition lookup failed: {exception.Message}";
         }
-
-        _gscSourceNavigator!.NavigateTo(builtIns[0]);
-        StatusMessage = builtIns.Length == 1
-            ? $"Opened engine definition for '{builtIns[0].Name}'."
-            : $"Opened the first of {builtIns.Length:N0} engine registrations " +
-              $"for '{builtIns[0].Name}'.";
+        finally
+        {
+            if (ReferenceEquals(_gscDefinitionCancellation, cancellation))
+                _gscDefinitionCancellation = null;
+            cancellation.Dispose();
+        }
     }
 
     public async Task FindGscUsagesAsync(int sourceOffset)
@@ -643,37 +605,6 @@ public class RawFileEditorViewModel
         }
     }
 
-    public string ExportPayload()
-    {
-        if (PayloadMode is null)
-        {
-            StatusMessage = "No RawFile payload is available to export.";
-            return string.Empty;
-        }
-
-        ExportedPayload = FormatPayload(
-            CurrentLogicalContentCopy(),
-            _contentClassification,
-            DisplayEncoding);
-        StatusMessage = "Prepared content for copying; no file was written.";
-        return ExportedPayload;
-    }
-
-    public void ClearBuffer()
-    {
-        if (!CanClearBuffer)
-        {
-            StatusMessage = "Only an editable uncompressed RawFile can clear its buffer to null.";
-            return;
-        }
-
-        _editorSession.Apply<RawFileDraft>(draft => draft.ClearBuffer());
-        _draft = _editorSession.ReadDraft<RawFileDraft>();
-        Diagnostics = _editorSession.Validation.Issues;
-        StatusMessage = "Cleared the file buffer to null.";
-        RefreshPresentation();
-    }
-
     /// <summary>
     /// Replaces the selected binary RawFile with exact bytes read from a local
     /// file. The draft remains detached until the normal save flow is used.
@@ -708,7 +639,7 @@ public class RawFileEditorViewModel
         }
     }
 
-    public void ReportReplacementFailure(string message)
+    internal void ReportFileOperation(string message)
     {
         if (!string.IsNullOrWhiteSpace(message))
             StatusMessage = message;
@@ -760,22 +691,16 @@ public class RawFileEditorViewModel
 
         OnPropertyChanged(nameof(OriginalName));
         OnPropertyChanged(nameof(PayloadMode));
-        OnPropertyChanged(nameof(PayloadModeText));
         OnPropertyChanged(nameof(ContentKind));
-        OnPropertyChanged(nameof(ContentKindText));
-        OnPropertyChanged(nameof(IsCompressedPayload));
         OnPropertyChanged(nameof(HasBuffer));
         OnPropertyChanged(nameof(CompressedLength));
         OnPropertyChanged(nameof(UncompressedLength));
-        OnPropertyChanged(nameof(SerializedLengthText));
         OnPropertyChanged(nameof(EditorProperties));
         OnPropertyChanged(nameof(CanImport));
-        OnPropertyChanged(nameof(CanClearBuffer));
         OnPropertyChanged(nameof(CanRevert));
         OnPropertyChanged(nameof(CanReplaceFromFile));
         OnPropertyChanged(nameof(IsGscSource));
         OnPropertyChanged(nameof(HasGscWorkspaceFeatures));
-        OnPropertyChanged(nameof(CanAnalyzeGsc));
     }
 
     public string BaselineSource => _draftPayloadPresentation;
@@ -808,6 +733,7 @@ public class RawFileEditorViewModel
         _disposed = true;
         CancelGscAnalysis();
         CancelGscUsageSearch();
+        CancelGscDefinitionLookup();
         _nativePreview?.Dispose();
         _nativePreview = null;
         SourceDiagnosticsPresentationRequested = null;
@@ -978,6 +904,8 @@ public class RawFileEditorViewModel
     {
         _bufferVersion = checked(_bufferVersion + 1);
         CancelGscAnalysis();
+        if (CancelGscDefinitionLookup())
+            StatusMessage = "GSC definition lookup canceled because the editor changed.";
         if (CancelGscUsageSearch())
             StatusMessage = "GSC reference search canceled because the editor changed.";
 
@@ -1023,7 +951,6 @@ public class RawFileEditorViewModel
             if (!OwnsGscAnalysis(operation))
                 return null;
 
-            IsAnalyzingGsc = true;
             GscAnalysisStatusMessage = activeStatusMessage;
             IReadOnlyList<EditorSourceDiagnostic> diagnostics = await Task.Run(
                 () => AnalyzeAuthoritativeGscSnapshot(operation, cancellationToken),
@@ -1053,13 +980,8 @@ public class RawFileEditorViewModel
         }
         finally
         {
-            if (ReferenceEquals(
-                    _gscAnalysisCancellation,
-                    operation.Cancellation))
-            {
+            if (ReferenceEquals(_gscAnalysisCancellation, operation.Cancellation))
                 _gscAnalysisCancellation = null;
-                IsAnalyzingGsc = false;
-            }
 
             operation.Cancellation.Dispose();
         }
@@ -1081,16 +1003,24 @@ public class RawFileEditorViewModel
     {
         CancellationTokenSource? cancellation = _gscAnalysisCancellation;
         _gscAnalysisCancellation = null;
-        if (cancellation is not null)
-            cancellation.Cancel();
-
-        IsAnalyzingGsc = false;
+        cancellation?.Cancel();
     }
 
     private bool CancelGscUsageSearch()
     {
         CancellationTokenSource? cancellation = _gscUsageSearchCancellation;
         _gscUsageSearchCancellation = null;
+        if (cancellation is null)
+            return false;
+
+        cancellation.Cancel();
+        return true;
+    }
+
+    private bool CancelGscDefinitionLookup()
+    {
+        CancellationTokenSource? cancellation = _gscDefinitionCancellation;
+        _gscDefinitionCancellation = null;
         if (cancellation is null)
             return false;
 
@@ -1249,82 +1179,6 @@ public class RawFileEditorViewModel
         }
 
         return new GscUsagePresentation(definitions[0].SourceName, items);
-    }
-
-    private bool TryGetDefinitions(
-        int sourceOffset,
-        out GscWorkspaceSnapshot? snapshot,
-        out GscSymbolDefinition[] definitions)
-    {
-        snapshot = null;
-        definitions = [];
-        if (!HasGscWorkspaceFeatures ||
-            sourceOffset < 0 ||
-            sourceOffset > PayloadInput.Length)
-        {
-            return false;
-        }
-
-        try
-        {
-            _gscLanguageSession!.FindDefinitions(
-                OriginalName,
-                CreateGscSourceText(
-                    PayloadInput,
-                    _contentClassification?.TextEncoding),
-                _bufferVersion,
-                sourceOffset,
-                out GscWorkspaceSnapshot foundSnapshot,
-                out definitions);
-            snapshot = foundSnapshot;
-            return true;
-        }
-        catch (Exception exception) when (
-            exception is ArgumentException or
-                InvalidDataException or
-                InvalidOperationException)
-        {
-            StatusMessage = $"GSC workspace query failed: {exception.Message}";
-            return false;
-        }
-    }
-
-    private bool TryGetDefinitionTargets(
-        int sourceOffset,
-        out GscSymbolDefinition[] definitions,
-        out Iw4GscBuiltInDefinition[] builtIns)
-    {
-        definitions = [];
-        builtIns = [];
-        if (!HasGscWorkspaceFeatures ||
-            sourceOffset < 0 ||
-            sourceOffset > PayloadInput.Length)
-        {
-            return false;
-        }
-
-        try
-        {
-            _gscLanguageSession!.FindDefinitionTargets(
-                OriginalName,
-                CreateGscSourceText(
-                    PayloadInput,
-                    _contentClassification?.TextEncoding),
-                _bufferVersion,
-                sourceOffset,
-                out _,
-                out definitions,
-                out builtIns);
-            return true;
-        }
-        catch (Exception exception) when (
-            exception is ArgumentException or
-                InvalidDataException or
-                InvalidOperationException)
-        {
-            StatusMessage = $"GSC workspace query failed: {exception.Message}";
-            return false;
-        }
     }
 
     private static GscUsagePresentationItem CreateUsagePresentation(

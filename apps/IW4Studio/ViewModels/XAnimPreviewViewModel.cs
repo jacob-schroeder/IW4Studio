@@ -1,3 +1,4 @@
+using IW4.Studio.Desktop.Editors;
 using System.Diagnostics;
 using System.Globalization;
 using Avalonia.Threading;
@@ -9,7 +10,7 @@ using IW4.Studio.Desktop.Editors.XModel;
 
 namespace IW4.Studio.Desktop.ViewModels;
 
-public sealed class XAnimPreviewViewModel : ObservableObject, IDisposable
+public sealed class XAnimPreviewViewModel : ObservableObject, IPreviewPlayback, IDisposable
 {
     private static readonly TimeSpan PlaybackTickInterval =
         TimeSpan.FromMilliseconds(16);
@@ -201,10 +202,6 @@ public sealed class XAnimPreviewViewModel : ObservableObject, IDisposable
 
     public bool IsPlaying => _isPlaying;
 
-    public bool ShowPlayIcon => !IsPlaying;
-
-    public bool ShowPauseIcon => IsPlaying;
-
     public string PlayPauseToolTip => IsPlaying
         ? "Pause animation preview"
         : "Play animation preview";
@@ -349,8 +346,6 @@ public sealed class XAnimPreviewViewModel : ObservableObject, IDisposable
     private void NotifyPlaybackStateChanged()
     {
         OnPropertyChanged(nameof(IsPlaying));
-        OnPropertyChanged(nameof(ShowPlayIcon));
-        OnPropertyChanged(nameof(ShowPauseIcon));
         OnPropertyChanged(nameof(PlayPauseToolTip));
         OnPropertyChanged(nameof(PlaybackStatus));
         OnPropertyChanged(nameof(CanPlay));

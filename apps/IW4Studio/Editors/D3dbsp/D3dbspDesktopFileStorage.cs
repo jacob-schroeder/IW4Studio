@@ -10,6 +10,17 @@ internal static class D3dbspDesktopFileStorage
         Patterns = ["*.d3dbsp", "*.D3DBSP"]
     };
 
+    public static async Task<IStorageFile?> PickInputAsync(IStorageProvider storage)
+    {
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Import compiled IW4 D3DBSP",
+            AllowMultiple = false,
+            FileTypeFilter = [FileType, FilePickerFileTypes.All]
+        });
+        return files.FirstOrDefault();
+    }
+
     public static async Task<(string Path, string? TemporaryPath)>
         ResolveInputPathAsync(IStorageFile source)
     {

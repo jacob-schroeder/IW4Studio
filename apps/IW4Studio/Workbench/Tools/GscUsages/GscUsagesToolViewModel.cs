@@ -126,8 +126,10 @@ public sealed class GscUsagesPresenter : IGscUsagesPresenter, IDisposable
         PresentationRequested = null;
     }
 
-    private void Tool_UsageActivated(
+    private async void Tool_UsageActivated(
         object? sender,
-        GscUsageActivatedEventArgs args) =>
-        _navigator.NavigateTo(args.Usage.Location);
+        GscUsageActivatedEventArgs args)
+    {
+        await _navigator.NavigateToAsync(args.Usage.Location);
+    }
 }

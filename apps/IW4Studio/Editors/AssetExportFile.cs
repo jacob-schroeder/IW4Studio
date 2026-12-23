@@ -6,7 +6,7 @@ internal static class AssetExportFile
 {
     internal static async Task WriteAsync(
         IStorageFile destination,
-        byte[] bytes)
+        ReadOnlyMemory<byte> bytes)
     {
         string? localPath = destination.TryGetLocalPath();
         if (localPath is not null)

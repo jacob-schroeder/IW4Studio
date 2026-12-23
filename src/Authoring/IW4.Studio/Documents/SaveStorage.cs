@@ -20,10 +20,12 @@ public interface ITransactionalSaveFileSystem
 public sealed class TransactionalSaveDirectory
 {
     public string Path { get; }
-    internal TransactionalSaveDirectory(string path)
+    internal Guid Id { get; }
+
+    internal TransactionalSaveDirectory(string folder, string fastFileName, Guid id)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        Path = path;
+        Id = id;
+        Path = System.IO.Path.Combine(folder, $".{fastFileName}.{id:N}.save");
     }
 }
 
@@ -33,6 +35,7 @@ public sealed class TransactionalSaveFile : IDisposable
     public string Path { get; private set; }
     public long Length { get; }
     public ReadOnlyMemory<byte> ContentSha256 { get; }
+    internal string Digest => Convert.ToHexString(ContentSha256.Span);
 
     internal TransactionalSaveFile(string path, long length, ReadOnlySpan<byte> contentSha256, FileStream stream)
     {
@@ -133,10 +136,10 @@ public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem
         var folder = Parent(destinationPath);
         for (int remaining = 128; remaining > 0; --remaining)
         {
-            var stage = Path.Combine(folder, $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.save");
-            if (DirectoryExists(stage) || FileExists(stage)) continue;
-            Directory.CreateDirectory(stage);
-            return new(stage);
+            var stage = new TransactionalSaveDirectory(folder, Path.GetFileName(destinationPath), Guid.NewGuid());
+            if (DirectoryExists(stage.Path) || FileExists(stage.Path)) continue;
+            Directory.CreateDirectory(stage.Path);
+            return stage;
         }
         throw new IOException("Could not create a unique Save As staging directory.");
     }
@@ -151,11 +154,16 @@ public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem
     public TransactionalSaveFile WriteTemporaryCopy(TransactionalSaveDirectory directory, string fileName, string sourcePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
-        var source = ResolveExistingFilePath(sourcePath);
-        return WriteTemporaryFile(directory, fileName, File.ReadAllBytes(source));
+        using var input = new FileStream(ResolveExistingFilePath(sourcePath), FileMode.Open, FileAccess.Read,
+            Sharing, Buffer, FileOptions.SequentialScan);
+        return WriteStaged(directory, fileName, default, input);
     }
 
-    public TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, ReadOnlySpan<byte> bytes)
+    public TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, ReadOnlySpan<byte> bytes) =>
+        WriteStaged(directory, fileName, bytes, null);
+
+    private static TransactionalSaveFile WriteStaged(TransactionalSaveDirectory directory, string fileName,
+        ReadOnlySpan<byte> bytes, Stream? input)
     {
         ArgumentNullException.ThrowIfNull(directory);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
@@ -163,18 +171,36 @@ public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem
             throw new ArgumentException("A staged file name cannot contain a directory.", nameof(fileName));
         Guard(fileName);
         var target = Path.Combine(directory.Path, fileName);
-        var digest = SHA256.HashData(bytes);
         var writer = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, Buffer, FileOptions.WriteThrough);
         FileStream? reader = null;
         try
         {
+            byte[] digest;
+            long length;
             using (writer)
             {
-                writer.Write(bytes);
+                if (input is null)
+                {
+                    digest = SHA256.HashData(bytes);
+                    writer.Write(bytes);
+                }
+                else
+                {
+                    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    byte[] buffer = new byte[Buffer];
+                    int count;
+                    while ((count = input.Read(buffer)) > 0)
+                    {
+                        hash.AppendData(buffer, 0, count);
+                        writer.Write(buffer, 0, count);
+                    }
+                    digest = hash.GetHashAndReset();
+                }
+                length = writer.Position;
                 writer.Flush(true);
             }
             reader = new(target, FileMode.Open, FileAccess.Read, Sharing, Buffer, FileOptions.None);
-            return new(target, bytes.Length, digest, reader);
+            return new(target, length, digest, reader);
         }
         catch
         {
@@ -184,11 +210,36 @@ public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem
         }
     }
 
-    private static void CheckIdentity(TransactionalSaveFile file)
+    // File.Exists also reports false for inaccessible files. Recovery must distinguish
+    // an absent destination from one it cannot inspect, and must never follow a link.
+    internal static bool ExistsForRecovery(string path, bool directory = false)
+    {
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        if (attributes.HasFlag(FileAttributes.ReparsePoint) || attributes.HasFlag(FileAttributes.Directory) != directory)
+            throw new IOException($"Expected a {(directory ? "directory" : "file")} without a link at '{path}'.");
+        return true;
+    }
+
+    internal static TransactionalSaveFile? OpenForRecovery(string path)
+    {
+        if (!ExistsForRecovery(path)) return null;
+        var reader = new FileStream(path, FileMode.Open, FileAccess.Read, Sharing, Buffer, FileOptions.SequentialScan);
+        try { return new(path, reader.Length, SHA256.HashData(reader), reader); }
+        catch
+        {
+            reader.Dispose();
+            throw;
+        }
+    }
+
+    internal static void CheckIdentity(TransactionalSaveFile file)
     {
         var path = file.Path;
         var current = new FileInfo(path);
-        if (!current.Exists || current.Length != file.Length)
+        if (!ExistsForRecovery(path) || current.Length != file.Length)
             throw new IOException($"Operation-created file '{path}' no longer has its owned identity.");
         using var input = File.Open(path, FileMode.Open, FileAccess.Read, Sharing);
         if (!CryptographicOperations.FixedTimeEquals(file.ContentSha256.Span, SHA256.HashData(input)))

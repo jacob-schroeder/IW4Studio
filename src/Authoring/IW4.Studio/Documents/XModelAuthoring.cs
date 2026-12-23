@@ -45,7 +45,6 @@ public sealed partial class XModelDraft
     public bool RebuildVisualBounds { get; private set; }
     internal bool RebuildWeightedBoneBounds { get; private set; }
     internal IReadOnlyCollection<BaseAsset> GlbRenderProviders { get; private set; } = [];
-    public bool HasStagedAssemblyChanges => !AssemblyEquals(CreateAssembly(Model), Model.CollLod, _lodAssembly, CollisionLod) || !CollSurfsEqual(Model.CollSurfs, _collisionSurfaces) || !ReferenceEquals(Model.PhysPreset, PhysPreset) || !ReferenceEquals(Model.PhysCollmap, PhysCollmap);
 
     public XModelDraft Clone() => new(this);
 
@@ -251,16 +250,6 @@ public sealed partial class XModelDraft
         }
         return mappings;
     }
-
-    private static bool AssemblyEquals(IReadOnlyList<XModelLodDraft> left, byte leftCollision, IReadOnlyList<XModelLodDraft> right, byte rightCollision) =>
-        leftCollision == rightCollision && left.Count == right.Count && left.Zip(right).All(pair =>
-            pair.First.Distance.Equals(pair.Second.Distance) &&
-            ReferenceEquals(pair.First.BaselineLod, pair.Second.BaselineLod) &&
-            DocumentsEqual(pair.First.ImportedDocument, pair.Second.ImportedDocument) &&
-            pair.First.MaterialMappings.SequenceEqual(pair.Second.MaterialMappings));
-
-    private static bool DocumentsEqual(XModelExportDocument? left, XModelExportDocument? right) =>
-        XModelExportDocumentsEqual(left, right);
 
     internal static bool XModelExportDocumentsEqual(XModelExportDocument? left, XModelExportDocument? right) =>
         ReferenceEquals(left, right) || left is not null && right is not null &&
@@ -511,11 +500,8 @@ internal sealed class XModelAdapter : AssetAuthoringAdapter<XModelAsset, XModelD
         left.LodAssembly.Zip(right.LodAssembly).All(pair =>
             pair.First.Distance.Equals(pair.Second.Distance) &&
             ReferenceEquals(pair.First.BaselineLod, pair.Second.BaselineLod) &&
-            DocumentsEqual(pair.First.ImportedDocument, pair.Second.ImportedDocument) &&
+            XModelDraft.XModelExportDocumentsEqual(pair.First.ImportedDocument, pair.Second.ImportedDocument) &&
             pair.First.MaterialMappings.SequenceEqual(pair.Second.MaterialMappings));
-
-    private static bool DocumentsEqual(XModelExportDocument? left, XModelExportDocument? right) =>
-        XModelDraft.XModelExportDocumentsEqual(left, right);
 
     private static bool CollSurfsEqual(
         IReadOnlyList<XModelCollSurf> left,

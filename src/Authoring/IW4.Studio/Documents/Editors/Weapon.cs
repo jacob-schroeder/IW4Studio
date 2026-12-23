@@ -56,8 +56,6 @@ public sealed partial class WeaponDraft
     private static ScriptStringReference PreserveScriptString(ScriptStringReference current, ScriptStringReference value) =>
         current.Text == value.Text ? current : new(0, value.Text, ScriptStringHandle.Null, default);
 
-    private static XPointer<T> ProviderPointerIfUnchanged<T>(T? current, T? value, XPointer<T> pointer) where T : BaseAsset =>
-        ProviderEquals(current, value) ? pointer : default;
     private static XString XStringIfUnchanged(string? current, string? value, XString pointer) =>
         current == value ? pointer : default;
 

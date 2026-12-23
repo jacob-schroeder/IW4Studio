@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using IW4.Studio.Desktop.Editors;
 using IW4.Studio.Desktop.Editors.Gsc;
 using IW4.Studio.Desktop.Editors.Shader;
 using IW4.Studio.Desktop.Lifecycle;
@@ -164,12 +165,6 @@ public sealed partial class EditorWindow : Window
         Func<Task> shutdownAsync) =>
         RequestNavigationAsync(DestructiveNavigationAction.ApplicationShutdown, shutdownAsync);
 
-    private async void OpenAnotherButton_Click(object? sender, RoutedEventArgs e) =>
-        await RequestOpenAnotherAsync();
-
-    private async void SaveAsButton_Click(object? sender, RoutedEventArgs e) =>
-        await RequestSaveAsAsync();
-
     private void RevertWeaponDraftButton_Click(
         object? sender,
         RoutedEventArgs e) =>
@@ -225,7 +220,7 @@ public sealed partial class EditorWindow : Window
         workbench.ConsoleOutput.Append(
             Workbench.Tools.ConsoleOutput.ConsoleOutputLevel.Information,
             "Live Preview",
-            "Opening the native in-game rendering preview.");
+            "Opening the loaded map. Workspace edits require saving and reopening the fastfile.");
         renderWindow.Show(this);
     }
 
@@ -348,7 +343,8 @@ public sealed partial class EditorWindow : Window
                 _ = new MapConverterWindow().ShowDialog(this);
                 break;
             case StudioMenuAction.SaveAs:
-                await RequestSaveAsAsync();
+                if (Volatile.Read(ref _navigationInProgress) == 0)
+                    await RequestSaveAsAsync(fromNavigation: false);
                 break;
             case StudioMenuAction.ExtractZone:
                 await RequestExtractZoneAsync();
@@ -447,7 +443,7 @@ public sealed partial class EditorWindow : Window
                 action,
                 _unsavedChangesDialog,
                 proceedAsync,
-                workbench.CanSaveAs ? RequestSaveAsAsync : null,
+                () => RequestSaveAsAsync(fromNavigation: true),
                 supplementalChanges: CaptureShaderSourceChanges,
                 stagedEditorChanges: CaptureStagedEditorChanges);
         }
@@ -459,14 +455,10 @@ public sealed partial class EditorWindow : Window
         }
     }
 
-    private Task<WorkspaceSaveOutcome> RequestSaveAsAsync()
+    private Task<WorkspaceSaveOutcome> RequestSaveAsAsync(bool fromNavigation)
     {
-        if (_disposed ||
-            _workbench is not { } workbench ||
-            !workbench.CanSaveAs)
-        {
+        if (_disposed || _workbench is not { } workbench)
             return Task.FromResult(WorkspaceSaveOutcome.Cancellation);
-        }
         if (Interlocked.CompareExchange(
                 ref _saveAsInProgress,
                 1,
@@ -475,11 +467,11 @@ public sealed partial class EditorWindow : Window
             return Task.FromResult(WorkspaceSaveOutcome.Cancellation);
         }
 
-        return RequestSaveAsCoreAsync(workbench);
+        return RequestSaveAsCoreAsync(workbench, fromNavigation);
     }
 
     private async Task<WorkspaceSaveOutcome> RequestSaveAsCoreAsync(
-        StudioWorkbenchViewModel workbench)
+        StudioWorkbenchViewModel workbench, bool fromNavigation)
     {
         string originalTitle = Title ?? "IW4 Studio";
         void ShowProgress(string message)
@@ -492,6 +484,11 @@ public sealed partial class EditorWindow : Window
         bool wasContentEnabled = editorContent?.IsEnabled == true;
         try
         {
+            // Destructive navigation has already obtained a discard decision for staged input.
+            if (!fromNavigation && workbench.RevealPendingInput())
+                return WorkspaceSaveOutcome.Failure;
+
+            if (editorContent is not null) editorContent.IsEnabled = false;
             string? destination =
                 await SelectSaveDestinationAsync(workbench.TargetFileName);
             if (destination is null || _disposed)
@@ -502,17 +499,22 @@ public sealed partial class EditorWindow : Window
                 .OfType<ShaderEditorViewModel>().Where(shader => shader.HasUnappliedChanges).ToArray();
             if (shaders.Length != 0)
             {
-                if (editorContent is not null) editorContent.IsEnabled = false;
                 ShowProgress("Compiling shaders");
-                string? error = await ShaderEditorViewModel.CompilePendingAsync(
+                var failure = await ShaderEditorViewModel.CompilePendingAsync(
                     shaders, workbench.Editor.EditingSession.CancellationToken);
                 if (_disposed) return WorkspaceSaveOutcome.Cancellation;
-                if (error is not null)
+                if (failure is { } error)
                 {
-                    await ShowSaveResultAsync(false, [error]);
+                    workbench.SelectedEditorTab = workbench.OpenEditorTabs.FirstOrDefault(tab =>
+                        ReferenceEquals(tab.CatalogEditor?.HostedViewModel, error.Editor));
+                    await ShowSaveResultAsync(false, [error.Message]);
                     return WorkspaceSaveOutcome.Failure;
                 }
             }
+
+            // An outstanding import can finish while the picker or compiler is open.
+            if (!fromNavigation && workbench.RevealPendingInput())
+                return WorkspaceSaveOutcome.Failure;
 
             var progress = new Progress<SaveAsProgress>(value => ShowProgress(value.Message));
             SaveAsResult result = await Task.Run(() => _saveAsService.SaveAs(
@@ -534,6 +536,16 @@ public sealed partial class EditorWindow : Window
                 : result.Cancelled
                     ? WorkspaceSaveOutcome.Cancellation
                     : WorkspaceSaveOutcome.Failure;
+        }
+        catch (OperationCanceledException)
+        {
+            return WorkspaceSaveOutcome.Cancellation;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+            InvalidOperationException or NotSupportedException or ArgumentException)
+        {
+            if (!_disposed) await ShowSaveResultAsync(false, [error.Message]);
+            return WorkspaceSaveOutcome.Failure;
         }
         finally
         {
@@ -565,9 +577,11 @@ public sealed partial class EditorWindow : Window
                     FilePickerFileTypes.All
                 ]
             });
-            return file?.TryGetLocalPath();
+            if (file is null) return null;
+            return file.TryGetLocalPath() ??
+                throw new NotSupportedException("Choose a local folder so Studio can validate and replace the fastfile.");
         }
-        catch
+        catch (OperationCanceledException)
         {
             return null;
         }
@@ -585,7 +599,7 @@ public sealed partial class EditorWindow : Window
             IStorageFile? destination = await StorageProvider.SaveFilePickerAsync(
                 new FilePickerSaveOptions
                 {
-                    Title = "Extract decoded IW4 zone",
+                    Title = "Extract the originally loaded IW4 zone",
                     SuggestedFileName = filePrefix,
                     DefaultExtension = "zone",
                     ShowOverwritePrompt = true,
@@ -601,21 +615,16 @@ public sealed partial class EditorWindow : Window
             if (destination is null || _disposed)
                 return;
 
-            await using Stream output = await destination.OpenWriteAsync();
-            if (!output.CanSeek)
-            {
-                throw new NotSupportedException(
-                    "The selected storage destination does not support a safe replacement write.");
-            }
+            string path = destination.TryGetLocalPath() ??
+                throw new NotSupportedException("Choose a local folder so Studio can safely replace the extracted zone.");
+            if (_saveAsService.TargetsOpenFastFile(workbench.Workspace, path))
+                throw new InvalidOperationException("Choose a different file. Extract Zone cannot overwrite the open fastfile.");
 
-            output.SetLength(0);
-            output.Position = 0;
-            await output.WriteAsync(workbench.Workspace.LoadedZone.DecodedZone);
-            await output.FlushAsync();
+            await AssetExportFile.WriteAsync(destination, workbench.Workspace.LoadedZone.DecodedZone);
             workbench.ConsoleOutput.Append(
                 Workbench.Tools.ConsoleOutput.ConsoleOutputLevel.Information,
                 "Extract Zone",
-                $"Extracted decoded zone to '{destination.Name}'.");
+                $"Extracted the originally loaded zone to '{destination.Name}'.");
         }
         catch (OperationCanceledException)
         {
@@ -656,7 +665,7 @@ public sealed partial class EditorWindow : Window
             IReadOnlyList<IStorageFolder> folders =
                 await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
                 {
-                    Title = "Select source asset dump folder",
+                    Title = "Choose a folder for applied source assets",
                     AllowMultiple = false
                 });
             string? destinationDirectory = folders.Count == 0
@@ -730,10 +739,7 @@ public sealed partial class EditorWindow : Window
         if (_disposed || _workbench is not { } workbench)
             return SupplementalUnsavedChanges.Clean;
 
-        int changedItemCount = checked(
-            workbench.OpenEditorTabs.Count(tab => tab.IsDirty && tab.CatalogEditor?.HostedViewModel is not ShaderEditorViewModel) +
-            workbench.FastFileAssets.LocalizeTable.PendingCount +
-            (workbench.FastFileDetails.HasDraftChanges ? 1 : 0));
+        int changedItemCount = workbench.PendingInputCount;
         return changedItemCount == 0
             ? SupplementalUnsavedChanges.Clean
             : new SupplementalUnsavedChanges(

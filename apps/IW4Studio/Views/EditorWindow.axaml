@@ -43,9 +43,9 @@
     </Style>
   </Window.Styles>
 
-  <Grid RowDefinitions="44,*,25" Margin="{Binding $parent[Window].OffScreenMargin}">
+  <Grid RowDefinitions="44,Auto,*,25" Margin="{Binding $parent[Window].OffScreenMargin}">
     <!-- Scale the shine and its travel together so it clears both edges at any window size. -->
-    <Viewbox Grid.RowSpan="3" ZIndex="-1" Stretch="Fill" ClipToBounds="True" IsHitTestVisible="False">
+    <Viewbox Grid.RowSpan="4" ZIndex="-1" Stretch="Fill" ClipToBounds="True" IsHitTestVisible="False">
       <Canvas Width="1000" Height="600">
         <Border x:Name="GlassShine" Width="1000" Height="600" Opacity="0.12">
           <Border.RenderTransform>
@@ -127,9 +127,16 @@
       </Grid>
     </Border>
 
-    <composition:StudioWorkbenchView Grid.Row="1" />
+    <Grid Grid.Row="1" IsVisible="{Binding IsSaveBlocked}"
+          ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="14,4,14,8">
+      <materialIcons:MaterialIcon Kind="AlertOutline" Width="18" Height="18" VerticalAlignment="Center" />
+      <TextBlock Grid.Column="1" Text="{Binding SaveBlockedMessage}" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SaveBlockedMessage}" />
+      <Button Grid.Column="2" Content="Show changes" Command="{Binding ShowPendingInputCommand}" />
+    </Grid>
+    <composition:StudioWorkbenchView Grid.Row="2" />
 
-    <Border Grid.Row="2" Padding="12,0">
+    <Border Grid.Row="3" Padding="12,0">
       <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="18">
         <ContentPresenter Classes="platformBadge" />
         <composition:WorkbenchActivityIndicator
@@ -144,7 +151,7 @@
                    FontSize="10"
                    Foreground="{DynamicResource StudioTextMutedBrush}" />
         <TextBlock Grid.Column="3"
-                   Text="{Binding SearchResultText}"
+                   Text="{Binding CatalogCountText}"
                    VerticalAlignment="Center"
                    FontSize="10"
                    Foreground="{DynamicResource StudioTextMutedBrush}" />

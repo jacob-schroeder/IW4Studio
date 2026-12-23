@@ -6,7 +6,6 @@ public enum DockActivationResult
     Switched,
     Collapsed,
     ToolNotFound,
-    ToolNotImplemented,
     ToolHidden
 }
 
@@ -59,7 +58,7 @@ public sealed class DockLayoutController
         foreach (DockRegionState region in State.Regions)
         {
             DockToolState? defaultTool = region.Tools.FirstOrDefault(
-                tool => tool.Descriptor.IsOpenByDefault && tool.IsImplemented);
+                tool => tool.Descriptor.IsOpenByDefault);
             region.SetActiveTool(defaultTool);
         }
     }
@@ -72,9 +71,6 @@ public sealed class DockLayoutController
 
         if (!State.TryGetTool(toolId, out DockToolState? tool) || tool is null)
             return DockActivationResult.ToolNotFound;
-
-        if (!tool.IsImplemented)
-            return DockActivationResult.ToolNotImplemented;
 
         DockRegionState region = State.Region(tool.AllowedRegion);
         if (ReferenceEquals(region.ActiveTool, tool))

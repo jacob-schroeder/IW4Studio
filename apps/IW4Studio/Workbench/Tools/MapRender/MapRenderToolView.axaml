@@ -52,6 +52,8 @@
         </Grid>
       </Border>
 
+      <TextBlock Text="Preview uses the loaded map. Save and reopen the fastfile to see edits."
+                 TextWrapping="Wrap" Foreground="{DynamicResource StudioTextSubtleBrush}" />
       <Button Classes="primary"
               HorizontalAlignment="Stretch"
               Content="Open Live Preview"

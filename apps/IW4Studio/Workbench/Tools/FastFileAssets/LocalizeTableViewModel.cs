@@ -30,9 +30,9 @@ public sealed class LocalizeTableViewModel : ObservableObject
 
     public bool HasPendingChanges => PendingCount != 0;
 
-    public bool HasPendingEdit(TargetZoneRowIdentity identity) =>
-        _ownedRows.TryGetValue(identity, out LocalizeTableRowViewModel? row) &&
-        row.HasPendingChange;
+    internal WorkspaceAssetCatalogEntry? FirstPendingEntry =>
+        _ownedRows.Where(pair => pair.Value.HasPendingChange)
+            .Select(pair => _ownedEntries[pair.Key]).FirstOrDefault();
 
     public bool HasPendingReplacement(IReadOnlySet<AssetKey> replacing) =>
         _ownedRows.Any(pair => pair.Value.HasPendingChange &&

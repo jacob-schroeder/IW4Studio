@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -38,7 +39,7 @@ public static class AssetPackageArchive
     public const string FastFileEntryName = "zone.ff", ImagePackageEntryName = "zone.pak",
         SoundPackageEntryName = "zone_snd.pak";
     const string Index = "manifest.json", Id = "iw4-studio-package";
-    const int IndexLimit = 16 << 20, Limit = int.MaxValue - (1 << 20);
+    const int IndexLimit = 16 << 20, Limit = int.MaxValue - (1 << 20), BlockSize = 64 * 1024;
     sealed record Inventory(string Format, string Game, string Platform,
         AssetPackageRoot[] SelectedRoots, AssetPackageMember[] Members, Payload[] Files);
     sealed record Payload(string Name, long Length, string Sha256);
@@ -57,13 +58,13 @@ public static class AssetPackageArchive
         if (!valid) throw new InvalidDataException("Asset package " + reason);
     }
 
-    static void Validate(AssetPackageContents data)
+    static void ValidateMetadata(IReadOnlyList<AssetPackageRoot> selectedRoots,
+        IReadOnlyList<AssetPackageMember> members, long fastFileLength, long imageLength, long soundLength)
     {
-        long fastFileLength = data.FastFile.Length;
-        Check(fastFileLength > 0 && fastFileLength + (data.ImagePackage?.Length ?? 0) + (data.SoundPackage?.Length ?? 0) <= Limit,
+        Check(fastFileLength > 0 && fastFileLength + imageLength + soundLength <= Limit,
             "native payload is empty or too large.");
-        Check(data.SelectedRoots.Count > 0, "has no selected rows.");
-        foreach (var root in data.SelectedRoots)
+        Check(selectedRoots.Count > 0, "has no selected rows.");
+        foreach (var root in selectedRoots)
         {
             Check(root != null && Enum.IsDefined(root.Type) && Enum.IsDefined(root.Intent), "has an invalid selected row.");
             if (root!.Intent is LinkRootIntent.External or LinkRootIntent.Owned)
@@ -75,7 +76,7 @@ public static class AssetPackageArchive
                 "structural row is malformed.");
         }
         HashSet<AssetKey> seen = [];
-        foreach (var member in data.Members)
+        foreach (var member in members)
         {
             Check(member?.WireName != null && Enum.IsDefined(member.Type) && member.Included != member.WireName.StartsWith(','),
                 "has an invalid member.");
@@ -83,69 +84,125 @@ public static class AssetPackageArchive
         }
     }
 
-    static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
-
     public static void Write(Stream destination, AssetPackageContents contents)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(contents);
         if (!destination.CanWrite) throw new ArgumentException("Destination must be writable.", nameof(destination));
-        Validate(contents);
-        Dictionary<string, byte[]> parts = new() { [FastFileEntryName] = contents.FastFile };
-        if (contents.ImagePackage != null) parts.Add(ImagePackageEntryName, contents.ImagePackage);
-        if (contents.SoundPackage != null) parts.Add(SoundPackageEntryName, contents.SoundPackage);
-        var info = parts.Select(part => new Payload(part.Key, part.Value.Length, Digest(part.Value))).ToArray();
+        Write(destination, contents.FastFile, contents.ImagePackage?.AsMemory(), contents.SoundPackage?.AsMemory(),
+            contents.SelectedRoots, contents.Members, CancellationToken.None);
+    }
+
+    internal static void Write(Stream destination, ReadOnlyMemory<byte> fastFile,
+        ReadOnlyMemory<byte>? images, ReadOnlyMemory<byte>? sounds, IReadOnlyList<AssetPackageRoot> selectedRoots,
+        IReadOnlyList<AssetPackageMember> members, CancellationToken token)
+    {
+        ValidateMetadata(selectedRoots, members, fastFile.Length, images?.Length ?? 0, sounds?.Length ?? 0);
+        Dictionary<string, ReadOnlyMemory<byte>> parts = new() { [FastFileEntryName] = fastFile };
+        if (images is { } image) parts.Add(ImagePackageEntryName, image);
+        if (sounds is { } sound) parts.Add(SoundPackageEntryName, sound);
+        var info = parts.Select(part =>
+        {
+            token.ThrowIfCancellationRequested();
+            return new Payload(part.Key, part.Value.Length, Convert.ToHexStringLower(SHA256.HashData(part.Value.Span)));
+        }).ToArray();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new Inventory(Id, "iw4", "ps3",
-            [.. contents.SelectedRoots], [.. contents.Members], info), Json);
+            [.. selectedRoots], [.. members], info), Json);
         Check(bytes.Length <= IndexLimit, "manifest is too large.");
 
         using var zip = new ZipArchive(destination, ZipArchiveMode.Create, true);
-        void Put(string path, byte[] data, CompressionLevel level)
+        void Put(string path, ReadOnlyMemory<byte> data, CompressionLevel level)
         {
             var file = zip.CreateEntry(path, level);
             file.LastWriteTime = new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
             using var writer = file.Open();
-            writer.Write(data);
+            while (!data.IsEmpty)
+            {
+                token.ThrowIfCancellationRequested();
+                int count = Math.Min(data.Length, BlockSize);
+                writer.Write(data.Span[..count]);
+                data = data[count..];
+            }
         }
         Put(Index, bytes, CompressionLevel.Optimal);
         foreach (var pair in parts) Put(pair.Key, pair.Value, CompressionLevel.NoCompression);
     }
 
-    static void CopyLimited(Stream input, MemoryStream buffer, long max, string reason)
+    internal static FileStream CreateSpool() => new(
+        Path.Combine(Path.GetTempPath(), $"IW4Studio-package-{Guid.NewGuid():N}.tmp"),
+        FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, BlockSize, FileOptions.DeleteOnClose);
+
+    internal static long CopyLimited(Stream input, Stream output, long max, string reason, CancellationToken token,
+        IncrementalHash? digest = null)
     {
-        var block = new byte[65536];
-        while (true)
+        var block = ArrayPool<byte>.Shared.Rent(BlockSize);
+        try
         {
-            int used = input.Read(block);
-            if (used == 0) break;
-            Check(buffer.Length + used <= max, reason);
-            buffer.Write(block.AsSpan(0, used));
+            long copied = 0;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                int used = input.Read(block, 0, BlockSize);
+                if (used == 0) return copied;
+                Check(copied <= max - used, reason);
+                digest?.AppendData(block, 0, used);
+                output.Write(block, 0, used);
+                copied += used;
+            }
         }
-        buffer.Position = 0;
+        finally { ArrayPool<byte>.Shared.Return(block); }
     }
 
-    static byte[] Unpack(ZipArchiveEntry part, long max)
+    static byte[] ReadManifest(ZipArchiveEntry part, CancellationToken token)
     {
-        var reason = $"entry '{part.FullName}' is too large.";
-        Check(part.Length >= 0 && part.Length <= max, reason);
+        const string reason = "manifest size is invalid.";
+        Check(part.Length is >= 0 and <= IndexLimit, reason);
         using var reader = part.Open();
-        using var storage = new MemoryStream(checked((int)part.Length));
-        CopyLimited(reader, storage, max, reason);
-        return storage.Length == storage.Capacity ? storage.GetBuffer() : storage.ToArray();
+        var bytes = new byte[checked((int)part.Length)];
+        using var storage = new MemoryStream(bytes, writable: true);
+        Check(CopyLimited(reader, storage, bytes.Length, reason, token) == bytes.Length, reason);
+        return bytes;
     }
 
     static bool IsPayload(string path) => path is FastFileEntryName or SoundPackageEntryName or ImagePackageEntryName;
 
     public static AssetPackageContents Read(Stream source)
     {
+        Dictionary<string, byte[]> parts = [];
+        var inventory = ReadCore(source, (name, length) =>
+        {
+            var bytes = new byte[checked((int)length)];
+            parts.Add(name, bytes);
+            return new MemoryStream(bytes, writable: true);
+        }, CancellationToken.None);
+        return new AssetPackageContents(parts[FastFileEntryName], parts.GetValueOrDefault(ImagePackageEntryName),
+            parts.GetValueOrDefault(SoundPackageEntryName), inventory.SelectedRoots, inventory.Members);
+    }
+
+    internal static (IReadOnlyList<AssetPackageRoot> Roots, IReadOnlyList<AssetPackageMember> Members) ReadTo(
+        Stream source, DirectoryInfo folder, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        var inventory = ReadCore(source,
+            (name, _) => new FileStream(Path.Join(folder.FullName, name), FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, BlockSize), token);
+        return (Array.AsReadOnly(inventory.SelectedRoots), Array.AsReadOnly(inventory.Members));
+    }
+
+    static Inventory ReadCore(Stream source, Func<string, long, Stream> openDestination, CancellationToken token)
+    {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead) throw new ArgumentException("Source must be readable.", nameof(source));
-        const string sizeError = "ZIP is too large.";
-        using var copy = source.CanSeek ? null : new MemoryStream();
-        if (copy == null) Check(source.Length - source.Position <= Limit, sizeError);
-        else CopyLimited(source, copy, Limit, sizeError);
+        const string zipSizeError = "ZIP is too large.";
+        using var spool = source.CanSeek ? null : CreateSpool();
+        if (spool == null) Check(source.Length - source.Position <= Limit, zipSizeError);
+        else
+        {
+            CopyLimited(source, spool, Limit, zipSizeError, token);
+            spool.Position = 0;
+        }
 
-        using var zip = new ZipArchive(copy ?? source, ZipArchiveMode.Read, true);
+        using var zip = new ZipArchive(spool ?? source, ZipArchiveMode.Read, true);
         HashSet<string> paths = [];
         Check(zip.Entries.Count is >= 2 and <= 4 && zip.Entries.All(entry =>
             (entry.FullName == Index || IsPayload(entry.FullName)) && paths.Add(entry.FullName)),
@@ -154,7 +211,7 @@ public static class AssetPackageArchive
         Inventory inv;
         try
         {
-            inv = JsonSerializer.Deserialize<Inventory>(Unpack(document, IndexLimit), Json)
+            inv = JsonSerializer.Deserialize<Inventory>(ReadManifest(document, token), Json)
                 ?? throw new InvalidDataException("Asset package manifest is empty.");
         }
         catch (JsonException error)
@@ -166,28 +223,35 @@ public static class AssetPackageArchive
         paths.Clear();
         Check(inv.Files!.Length + 1 == zip.Entries.Count && inv.Files.All(payload => payload != null && paths.Add(payload.Name)),
             "manifest file inventory is invalid.");
-        long remaining = Limit;
-        Dictionary<string, byte[]> parts = [];
         foreach (var descriptor in inv.Files)
-        {
             Check(IsPayload(descriptor.Name) && descriptor.Length is >= 0 and <= Limit && descriptor.Sha256?.Length == 64,
                 "has an invalid native file entry.");
-            var payload = zip.GetEntry(descriptor.Name) ?? throw new InvalidDataException($"Asset package is missing '{descriptor.Name}'.");
-            var data = Unpack(payload, remaining);
-            remaining = checked(remaining - data.Length);
-            Check(descriptor.Length == data.Length && StringComparer.OrdinalIgnoreCase.Equals(Digest(data), descriptor.Sha256),
-                $"file '{descriptor.Name}' failed its SHA-256 check.");
-            parts[descriptor.Name] = data;
+        var lengths = inv.Files.ToDictionary(file => file.Name, file => file.Length);
+        Check(lengths.ContainsKey(FastFileEntryName), "has no native fastfile.");
+        try
+        {
+            ValidateMetadata(inv.SelectedRoots!, inv.Members!, lengths[FastFileEntryName],
+                lengths.GetValueOrDefault(ImagePackageEntryName), lengths.GetValueOrDefault(SoundPackageEntryName));
         }
-        Check(parts.TryGetValue(FastFileEntryName, out var fastFile), "has no native fastfile.");
-        var result = new AssetPackageContents(fastFile!, parts.GetValueOrDefault(ImagePackageEntryName),
-            parts.GetValueOrDefault(SoundPackageEntryName), inv.SelectedRoots!, inv.Members!);
-        try { Validate(result); }
         catch (Exception error) when (error is OverflowException or ArgumentException)
         {
             throw new InvalidDataException("Asset package manifest contains an invalid asset identity.", error);
         }
-        return result;
+
+        foreach (var descriptor in inv.Files)
+        {
+            token.ThrowIfCancellationRequested();
+            var payload = zip.GetEntry(descriptor.Name) ?? throw new InvalidDataException($"Asset package is missing '{descriptor.Name}'.");
+            string sizeError = $"file '{descriptor.Name}' does not match its declared length.";
+            Check(payload.Length == descriptor.Length, sizeError);
+            using var reader = payload.Open();
+            using var destination = openDestination(descriptor.Name, descriptor.Length);
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            Check(CopyLimited(reader, destination, descriptor.Length, sizeError, token, digest) == descriptor.Length, sizeError);
+            Check(StringComparer.OrdinalIgnoreCase.Equals(Convert.ToHexStringLower(digest.GetHashAndReset()), descriptor.Sha256),
+                $"file '{descriptor.Name}' failed its SHA-256 check.");
+        }
+        return inv;
     }
 }
 
@@ -199,27 +263,38 @@ public sealed record AssetPackageRow(AssetKey? Key, XAssetType Type, string Name
     public bool IsMissingDependency { get; internal init; }
 }
 
-public sealed class AssetPackageExportPreview
+public sealed class AssetPackageExportPreview : IDisposable
 {
-    readonly byte[]? content;
+    readonly FileStream? content;
     public IReadOnlyList<AssetPackageRow> Rows { get; }
 
-    internal AssetPackageExportPreview(IReadOnlyList<AssetPackageRow> rows, byte[]? bytes) =>
-        (Rows, content) = (Array.AsReadOnly(rows.ToArray()), bytes);
+    internal AssetPackageExportPreview(IReadOnlyList<AssetPackageRow> rows, FileStream? archive) =>
+        (Rows, content) = (Array.AsReadOnly(rows.ToArray()), archive);
 
-    public void WriteTo(string path)
+    public void WriteTo(string path, CancellationToken token = default)
     {
         if (content == null) throw new InvalidOperationException("Resolve the blocked assets before exporting.");
+        token.ThrowIfCancellationRequested();
         var final = Path.GetFullPath(path);
         var temp = Path.Combine(Path.GetDirectoryName(final)!, $".{Guid.NewGuid():N}.iw4pkg.tmp");
+        var output = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            using (var output = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                output.Write(content);
+            using (output)
+            lock (content)
+            {
+                content.Position = 0;
+                long length = content.Length;
+                if (CopyLimited(content, output, length, "preview has changed.", token) != length)
+                    throw new InvalidDataException("The asset package preview was truncated.");
+            }
+            token.ThrowIfCancellationRequested();
             File.Move(temp, final, true);
         }
         finally { File.Delete(temp); }
     }
+
+    public void Dispose() => content?.Dispose();
 }
 
 internal sealed class AssetPackageZone : IDisposable
@@ -229,20 +304,32 @@ internal sealed class AssetPackageZone : IDisposable
     internal ZoneLinkRequest Request => Workspace.InitialLinkRequest;
     internal LoadedXZone Zone => Workspace.LoadedZone;
 
-    internal AssetPackageZone(byte[] fastFile, byte[]? imagePackage, byte[]? soundPackage)
+    internal AssetPackageZone(Stream source, CancellationToken token, out IReadOnlyList<AssetPackageRoot> roots,
+        out IReadOnlyList<AssetPackageMember> members)
     {
-        string Place(string name, byte[]? data)
-        {
-            var target = Path.Join(folder.FullName, name);
-            if (data != null) File.WriteAllBytes(target, data);
-            return target;
-        }
         try
         {
-            ArgumentNullException.ThrowIfNull(fastFile, "bytes");
-            var zone = Place(FastFileEntryName, fastFile);
-            Place(ImagePackageEntryName, imagePackage);
-            Place(SoundPackageEntryName, soundPackage);
+            (roots, members) = ReadTo(source, folder, token);
+            token.ThrowIfCancellationRequested();
+            Workspace = new FastFileDocumentService().Open(new(Path.Join(folder.FullName, FastFileEntryName), Isolated.Instance));
+        }
+        catch
+        {
+            folder.Delete(true);
+            throw;
+        }
+    }
+
+    internal NativeStreamPackageBase Sidecars { get; } = NativeStreamPackageBase.Empty;
+
+    internal AssetPackageZone(ReadOnlyMemory<byte> fastFile, ReadOnlyMemory<byte>? imagePackage,
+        ReadOnlyMemory<byte>? soundPackage, NativeStreamPackageBase? prior = null)
+    {
+        try
+        {
+            var zone = Path.Join(folder.FullName, FastFileEntryName);
+            File.WriteAllBytes(zone, fastFile.Span);
+            Sidecars = (prior ?? NativeStreamPackageBase.Empty).WriteTo(folder, imagePackage, soundPackage);
             Workspace = new FastFileDocumentService().Open(new(zone, Isolated.Instance));
         }
         catch
@@ -254,8 +341,8 @@ internal sealed class AssetPackageZone : IDisposable
 
     public void Dispose()
     {
-        Workspace.Dispose();
-        folder.Delete(true);
+        try { Workspace.Dispose(); }
+        finally { folder.Delete(true); }
     }
 }
 

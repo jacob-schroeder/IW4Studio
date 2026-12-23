@@ -200,8 +200,6 @@ public sealed class MenuPreviewDebugViewModel : ObservableObject
          Interaction.ActivationIssueCount > 0 ||
          Interaction.ResultIssueCount > 0);
 
-    public bool IsEvaluationReady => IsSimulating && !HasEvaluationIssues;
-
     public string FocusedItemSummary
     {
         get
@@ -271,7 +269,6 @@ public sealed class MenuPreviewDebugViewModel : ObservableObject
         UpdateRequiredInputs();
         OnPropertyChanged(nameof(EvaluationSummary));
         OnPropertyChanged(nameof(HasEvaluationIssues));
-        OnPropertyChanged(nameof(IsEvaluationReady));
         OnPropertyChanged(nameof(SelectedEvaluationSummary));
         OnPropertyChanged(nameof(HasSelectedAuthoredVisibilityExpression));
     }
@@ -346,7 +343,6 @@ public sealed class MenuPreviewDebugViewModel : ObservableObject
         OnPropertyChanged(nameof(AdvancedEvaluationHeading));
         OnPropertyChanged(nameof(AdvancedEvaluationDetails));
         OnPropertyChanged(nameof(HasEvaluationIssues));
-        OnPropertyChanged(nameof(IsEvaluationReady));
         OnPropertyChanged(nameof(FocusedItemSummary));
         OnPropertyChanged(nameof(SelectedEvaluationSummary));
         OnPropertyChanged(nameof(HasSelectedAuthoredVisibilityExpression));
