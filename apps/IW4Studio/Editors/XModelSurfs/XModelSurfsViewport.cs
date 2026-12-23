@@ -1,7 +1,6 @@
 using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Media;
 using Vector = Avalonia.Vector;
 
@@ -23,7 +22,7 @@ public sealed record XModelSurfsViewportSurface(
 public readonly record struct XModelSurfsViewportEdit(
     int Index, Vector3 Position, Vector3 Size, XModelSurfsViewportPhase Phase);
 
-public sealed partial class XModelSurfsViewport : Control
+public sealed partial class XModelSurfsViewport : EditorDragViewport
 {
     private static readonly IBrush Stage = new SolidColorBrush(Color.FromRgb(39, 47, 46));
     private static readonly Pen Grid = new(new SolidColorBrush(Color.FromArgb(35, 176, 195, 183)), 1);
@@ -34,7 +33,6 @@ public sealed partial class XModelSurfsViewport : Control
     private bool _canEdit = true;
     private bool _fitted;
     private readonly ViewportProjection _projection = new();
-    private int _hotAxis = -1;
     private Drag? _drag;
 
     public XModelSurfsViewport()
@@ -178,7 +176,7 @@ public sealed partial class XModelSurfsViewport : Control
         foreach (Grip grip in GetGrips())
         {
             IBrush brush = EditorViewportDrawing.AxisBrushes[grip.Axis];
-            var pen = new Pen(brush, grip.Axis == _hotAxis ? 3.5 : 2.5);
+            var pen = new Pen(brush, grip.Axis == HotAxis ? 3.5 : 2.5);
             context.DrawLine(pen, grip.Start, grip.End);
             if (_tool == XModelSurfsViewportTool.Size)
                 context.DrawRectangle(brush, new Pen(Stage, 1.5), new Rect(grip.End.X - 6, grip.End.Y - 6, 12, 12));
@@ -201,7 +199,7 @@ public sealed partial class XModelSurfsViewport : Control
         }
     }
 
-    private int HitGrip(Point point)
+    protected override int HitGrip(Point point)
     {
         if (!_canEdit || _selectedIndex < 0 || _selectedIndex >= _surfaces.Count || !_surfaces[_selectedIndex].CanEdit)
             return -1;

@@ -8,9 +8,6 @@
              mc:Ignorable="d"
              d:DesignWidth="680"
              d:DesignHeight="500">
-  <UserControl.Styles>
-    <StyleInclude Source="BehaviorSectionHeaderStyles.axaml" />
-  </UserControl.Styles>
   <Grid RowDefinitions="Auto,8,Auto,8,*,10,Auto">
     <StackPanel Spacing="3">
       <TextBlock Classes="behaviorSectionTitle" Text="KEY HANDLERS" />

@@ -1,10 +1,12 @@
 using IW4.Studio.Desktop.ViewModels;
 using IW4.Studio.Desktop.Workbench.Selection;
 using IW4.Studio.Documents;
+using Material.Icons;
 
 namespace IW4.Studio.Desktop.Workbench.Tools;
 
-public abstract class StreamedAssetBrowser<TEntry> : ObservableObject, IDisposable where TEntry : class
+public abstract class StreamedAssetBrowser<TEntry> : ObservableObject, IStreamedAssetBrowser, IDisposable
+    where TEntry : class, IStreamedAssetEntry
 {
     private readonly IWorkbenchSelectionContext _selection;
     private readonly WorkbenchAssetSelectionSource _source;
@@ -29,7 +31,17 @@ public abstract class StreamedAssetBrowser<TEntry> : ObservableObject, IDisposab
         RetryCommand = new ViewModelCommand(() => _ = EnsureCapturedAsync());
     }
 
+    IReadOnlyList<IStreamedAssetEntry> IStreamedAssetBrowser.VisibleEntries => VisibleEntries;
+    IStreamedAssetEntry? IStreamedAssetBrowser.SelectedEntry
+    {
+        get => SelectedEntry;
+        set => SelectedEntry = (TEntry?)value;
+    }
+
+    public abstract MaterialIconKind EmptyIcon { get; }
+    public string EmptyMessage => $"No {_label} found";
     public ViewModelCommand RetryCommand { get; }
+    public string SearchPlaceholderText => $"Search {_label}";
     public bool HasError => _failure is not null;
     public bool IsEmpty => _workspace is null && VisibleEntries.Count == 0;
     public string ResultText => _failure ?? (_loading ? $"Loading {_label}…"
@@ -58,7 +70,7 @@ public abstract class StreamedAssetBrowser<TEntry> : ObservableObject, IDisposab
         set
         {
             if (SetProperty(ref _selectedEntry, value) && value is not null)
-                _selection.Select(ToSelection(value));
+                _selection.Select(value.ToSelection());
         }
     }
 
@@ -98,7 +110,6 @@ public abstract class StreamedAssetBrowser<TEntry> : ObservableObject, IDisposab
     }
 
     private protected abstract IReadOnlyList<TEntry> CaptureEntries(FastFileWorkspace workspace, CancellationToken token);
-    private protected abstract WorkbenchAssetSelection ToSelection(TEntry entry);
     private protected abstract bool Matches(TEntry entry, string query);
 
     internal TEntry RequireEntry(WorkbenchAssetSelectionIdentity identity) =>
@@ -111,7 +122,7 @@ public abstract class StreamedAssetBrowser<TEntry> : ObservableObject, IDisposab
         int? ordinal = key.StreamedImageIdentity?.Ordinal ?? key.StreamedSoundIdentity?.Ordinal;
         if (ordinal is not int index || (uint)index >= (uint)_entries.Count) return null;
         TEntry entry = _entries[index];
-        return ToSelection(entry).Identity == key ? entry : null;
+        return entry.ToSelection().Identity == key ? entry : null;
     }
 
     private void RebuildProjection()

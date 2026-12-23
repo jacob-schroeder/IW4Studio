@@ -396,17 +396,17 @@ public sealed partial class FastFileAssetsNavigatorViewModel : ObservableObject,
         int fragmentProgramUploadCapacity,
         CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(assetName);
-        if (_disposed)
-            throw new ObjectDisposedException(nameof(FastFileAssetsNavigatorViewModel));
-
+        ObjectDisposedException.ThrowIf(_disposed, this);
         D3dbspWorkspaceImportResult imported =
             await _editor.EditingSession.ImportD3dbspAsync(
                 inputPath,
                 assetName,
                 forceFullbright,
-                fragmentProgramUploadCapacity, cancellationToken);
+                fragmentProgramUploadCapacity,
+                cancellationToken);
+        if (_disposed)
+            return imported;
+
         TargetZoneRowIdentity anchorIdentity = imported.TargetRows
             .FirstOrDefault(entry => entry.AssetType == XAssetType.GfxMap)
             ?.TargetRowIdentity ??

@@ -5,6 +5,7 @@ using IW4.Runtime.Assets;
 using IW4.Runtime.Assets.Images;
 using IW4.Studio.Desktop.Workbench.Selection;
 using IW4.Studio.Documents;
+using Material.Icons;
 
 namespace IW4.Studio.Desktop.Workbench.Tools.ImageFilePak;
 
@@ -12,7 +13,7 @@ namespace IW4.Studio.Desktop.Workbench.Tools.ImageFilePak;
 /// One streamed GfxImage definition together with the physical fastfile and
 /// image package metadata needed to inspect it.
 /// </summary>
-public sealed class ImageFilePakEntryViewModel
+public sealed class ImageFilePakEntryViewModel : IStreamedAssetEntry
 {
     private readonly GfxImageAsset _image;
     private readonly IGfxImagePayloadResolver _payloadResolver;
@@ -21,7 +22,7 @@ public sealed class ImageFilePakEntryViewModel
         GfxImageAsset image,
         IGfxImagePayloadResolver payloadResolver,
         string owningFastFilePath,
-        WorkbenchStreamedImageIdentity identity)
+        WorkbenchStreamedIdentity<GfxImageAsset> identity)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(payloadResolver);
@@ -85,9 +86,13 @@ public sealed class ImageFilePakEntryViewModel
             $"{image.StreamData.Max(part => part.CumulativeByteCount):N0} bytes";
     }
 
+    MaterialIconKind IStreamedAssetEntry.Icon => MaterialIconKind.ImageOutline;
+    string IStreamedAssetEntry.DisplayName => Name;
+    string IStreamedAssetEntry.SizeText => DimensionsText;
+
     public string Name { get; }
 
-    public WorkbenchStreamedImageIdentity Identity { get; }
+    public WorkbenchStreamedIdentity<GfxImageAsset> Identity { get; }
 
     public string OwningFastFilePath { get; }
 

@@ -1,6 +1,5 @@
 using IW4.Game.Assets.Menu;
 using IW4.Game.Pointers;
-using IW4.Studio.Documents.MenuEditing.Behavior.Expressions;
 
 namespace IW4.Studio.Documents.MenuEditing.Behavior;
 
@@ -12,11 +11,11 @@ namespace IW4.Studio.Documents.MenuEditing.Behavior;
 /// </summary>
 public sealed class MenuItemBehaviorCodec
 {
-    private readonly IMenuBehaviorExpressionCodec _expressions;
+    private readonly MenuBehaviorExpressionCodec _expressions;
 
-    public MenuItemBehaviorCodec(IMenuBehaviorExpressionCodec? expressions = null)
+    public MenuItemBehaviorCodec(MenuBehaviorExpressionCodec expressions)
     {
-        _expressions = expressions ?? ImportedMenuBehaviorExpressionCodec.Instance;
+        _expressions = expressions ?? throw new ArgumentNullException(nameof(expressions));
     }
 
     public MenuItemBehaviorBindings Import(ItemDefAsset source)
@@ -35,14 +34,10 @@ public sealed class MenuItemBehaviorCodec
             ReadEventBinding(source.ListBox?.DoubleClickSet, source.ListBox?.DoubleClick ?? default),
             ReadKeyHandlers(source.OnKeyHandler, source.OnKey),
             new MenuItemBehaviorExpressionBindings(
-                ReadExpression(source.VisibleStatement, source.VisibleExpression,
-                    new(MenuBehaviorExpressionSiteKind.ItemVisible)),
-                ReadExpression(source.DisabledStatement, source.DisabledExpression,
-                    new(MenuBehaviorExpressionSiteKind.ItemDisabled)),
-                ReadExpression(source.TextStatement, source.TextExpression,
-                    new(MenuBehaviorExpressionSiteKind.ItemText)),
-                ReadExpression(source.MaterialStatement, source.MaterialExpression,
-                    new(MenuBehaviorExpressionSiteKind.ItemMaterial)),
+                _expressions.Import(source.VisibleStatement, source.VisibleExpression),
+                _expressions.Import(source.DisabledStatement, source.DisabledExpression),
+                _expressions.Import(source.TextStatement, source.TextExpression),
+                _expressions.Import(source.MaterialStatement, source.MaterialExpression),
                 ReadFloatExpressions(source)));
     }
 
@@ -66,9 +61,7 @@ public sealed class MenuItemBehaviorCodec
         IReadOnlyList<ItemFloatExpression> floatExpressions = expressions.FloatExpressions.Entries
             .Select(expression =>
             {
-                MenuBehaviorNativeExpressionBinding native = WriteExpression(
-                    expression.Expression,
-                    MenuBehaviorExpressionSite.Float(expression.Target));
+                MenuBehaviorNativeExpressionBinding native = WriteExpression(expression.Expression);
                 return new ItemFloatExpression
                 {
                     Target = expression.Target,
@@ -90,10 +83,10 @@ public sealed class MenuItemBehaviorCodec
             WriteEventBinding(bindings.ListBoxDoubleClick),
             PointerFor(bindings.KeyHandlers.RootPointer, bindings.KeyHandlers.Handlers.Length != 0),
             WriteKeyHandlers(bindings.KeyHandlers),
-            WriteExpression(expressions.Visible, new(MenuBehaviorExpressionSiteKind.ItemVisible)),
-            WriteExpression(expressions.Disabled, new(MenuBehaviorExpressionSiteKind.ItemDisabled)),
-            WriteExpression(expressions.Text, new(MenuBehaviorExpressionSiteKind.ItemText)),
-            WriteExpression(expressions.Material, new(MenuBehaviorExpressionSiteKind.ItemMaterial)),
+            WriteExpression(expressions.Visible),
+            WriteExpression(expressions.Disabled),
+            WriteExpression(expressions.Text),
+            WriteExpression(expressions.Material),
             PointerFor(expressions.FloatExpressions.SourcePointer, floatExpressions.Count != 0),
             floatExpressions);
     }
@@ -171,10 +164,7 @@ public sealed class MenuItemBehaviorCodec
         MenuBehaviorFloatExpressionBinding[] entries = source.LoadedFloatExpressions
             .Select(expression => new MenuBehaviorFloatExpressionBinding(
                 expression.Target,
-                ReadExpression(
-                    expression.Statement,
-                    expression.Expression,
-                    MenuBehaviorExpressionSite.Float(expression.Target))))
+                _expressions.Import(expression.Statement, expression.Expression)))
             .ToArray();
 
         foreach (IGrouping<ItemFloatExpressionTarget,
@@ -237,10 +227,9 @@ public sealed class MenuItemBehaviorCodec
     {
         ConditionalScript? conditional = source.ConditionalScript;
         return new MenuBehaviorConditionalEventHandler(
-            ReadExpression(
+            _expressions.Import(
                 conditional?.EventStatement,
-                conditional?.EventExpression ?? default,
-                new(MenuBehaviorExpressionSiteKind.Conditional)),
+                conditional?.EventExpression ?? default),
             ReadEventSet(conditional?.EventHandlers, ancestry),
             conditional?.EventHandlerSet ?? default,
             raw);
@@ -256,10 +245,9 @@ public sealed class MenuItemBehaviorCodec
         return new MenuBehaviorSetLocalVariableEventHandler(
             valueType,
             local?.LocalVarNameString,
-            ReadExpression(
+            _expressions.Import(
                 local?.ExpressionStatement,
-                local?.Expression ?? default,
-                MenuBehaviorExpressionSite.Local(valueType)),
+                local?.Expression ?? default),
             source.EventData.SetLocalVarData?.SetLocalVarDataPointer ?? default,
             local?.LocalVarName ?? default,
             raw);
@@ -287,20 +275,6 @@ public sealed class MenuItemBehaviorCodec
             handlers,
             rootPointer,
             current is not null);
-    }
-
-    private MenuBehaviorExpressionBinding ReadExpression(
-        Statement? source,
-        XPointer<Statement> pointer,
-        MenuBehaviorExpressionSite site)
-    {
-        BehaviorExpression? value = _expressions.Import(source, site);
-        return new MenuBehaviorExpressionBinding(value, pointer)
-        {
-            SourceStatement = source,
-            Support = _expressions.SupportFor(value),
-            ImportDiagnostics = _expressions.ImportDiagnosticsFor(value)
-        };
     }
 
     private MenuBehaviorNativeEventBinding WriteEventBinding(
@@ -371,9 +345,7 @@ public sealed class MenuItemBehaviorCodec
     private MenuEventHandler WriteConditional(MenuBehaviorConditionalEventHandler source)
     {
         MenuEventHandlerSet? then = WriteEventSet(source.Then);
-        MenuBehaviorNativeExpressionBinding condition = WriteExpression(
-            source.Condition,
-            new(MenuBehaviorExpressionSiteKind.Conditional));
+        MenuBehaviorNativeExpressionBinding condition = WriteExpression(source.Condition);
         XPointer<ConditionalScript> payloadPointer = PointerFor(
             source.Raw.EventDataPointer.AsPointer<ConditionalScript>(),
             then is not null || condition.Statement is not null);
@@ -417,9 +389,7 @@ public sealed class MenuItemBehaviorCodec
 
     private MenuEventHandler WriteSetLocal(MenuBehaviorSetLocalVariableEventHandler source)
     {
-        MenuBehaviorNativeExpressionBinding expression = WriteExpression(
-            source.Expression,
-            MenuBehaviorExpressionSite.Local(source.ValueType));
+        MenuBehaviorNativeExpressionBinding expression = WriteExpression(source.Expression);
         bool hasData = source.Name is not null || expression.Statement is not null;
         XPointer<SetLocalVarData> payloadPointer = PointerFor(source.DataPointer, hasData);
 
@@ -465,15 +435,9 @@ public sealed class MenuItemBehaviorCodec
         return next;
     }
 
-    private MenuBehaviorNativeExpressionBinding WriteExpression(
-        MenuBehaviorExpressionBinding source,
-        MenuBehaviorExpressionSite site)
+    private MenuBehaviorNativeExpressionBinding WriteExpression(MenuBehaviorExpressionBinding source)
     {
-        Statement? statement = _expressions.Export(
-            source.Value,
-            source.SourceStatement,
-            site,
-            source.Support);
+        Statement? statement = _expressions.Export(source);
         return new MenuBehaviorNativeExpressionBinding(
             statement,
             PointerFor(source.SourcePointer, statement is not null));

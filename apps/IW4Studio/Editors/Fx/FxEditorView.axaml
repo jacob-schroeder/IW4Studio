@@ -40,9 +40,8 @@
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,10,*">
-    <Border Classes="editorHeader">
-      <Grid ColumnDefinitions="*,Auto"
-            ColumnSpacing="16">
+    <HeaderedContentControl Classes="assetHeader">
+      <HeaderedContentControl.Header>
         <StackPanel Spacing="3">
           <TextBlock Classes="editorTitle" Text="{Binding Name}" />
           <StackPanel Classes="editorFacts">
@@ -53,11 +52,10 @@
             <TextBlock Classes="subtle" Text="{Binding LoopingLifeText, StringFormat='looping life {0}'}" />
           </StackPanel>
         </StackPanel>
-
-        <Button x:Name="EditLayersButton" Grid.Column="1" VerticalAlignment="Center"
-                Content="Edit layers…" Click="EditLayersButton_Click" IsVisible="False" />
-      </Grid>
-    </Border>
+      </HeaderedContentControl.Header>
+      <Button x:Name="EditLayersButton"
+              Content="Edit layers…" Click="EditLayersButton_Click" IsVisible="False" />
+    </HeaderedContentControl>
 
     <Border Classes="editorViewport" Grid.Row="2">
       <Grid ColumnDefinitions="220,1,*">

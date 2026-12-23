@@ -13,9 +13,8 @@
              d:DesignWidth="1080"
              d:DesignHeight="720">
   <Grid RowDefinitions="Auto,10,*">
-    <Border Classes="editorHeader">
-      <Grid ColumnDefinitions="*,Auto"
-            ColumnSpacing="16">
+    <HeaderedContentControl Classes="assetHeader">
+      <HeaderedContentControl.Header>
         <StackPanel Spacing="3">
           <TextBlock Classes="editorTitle" Text="{Binding Name}" />
           <StackPanel Classes="editorFacts">
@@ -30,58 +29,57 @@
           <TextBlock Classes="editorStatus" Text="{Binding StatusMessage}"
                      IsVisible="{Binding HasStatusMessage}" />
         </StackPanel>
+      </HeaderedContentControl.Header>
+      <StackPanel Classes="editorActions">
+        <Border Classes="editorAccess" IsVisible="{Binding IsReadOnly}">
+          <TextBlock Classes="editorAccessBadge" Text="READ ONLY" />
+        </Border>
 
-        <StackPanel Classes="editorActions" Grid.Column="1">
-          <Border Classes="editorAccess" IsVisible="{Binding IsReadOnly}">
-            <TextBlock Classes="editorAccessBadge" Text="READ ONLY" />
-          </Border>
+        <Button Classes="ghost"
+                IsVisible="{Binding IsEditable}"
+                IsEnabled="{Binding CanRevert}"
+                ToolTip.Tip="Discard the staged image or restore the saved Material"
+                Click="RevertButton_Click">
+          <editors:EditorActionLabel Icon="Undo" Text="Revert" />
+        </Button>
 
-          <Button Classes="ghost"
-                  IsVisible="{Binding IsEditable}"
-                  IsEnabled="{Binding CanRevert}"
-                  ToolTip.Tip="Discard the staged image or restore the saved Material"
-                  Click="RevertButton_Click">
-            <editors:EditorActionLabel Icon="Undo" Text="Revert" />
-          </Button>
+        <Button Classes="ghost"
+                IsVisible="{Binding IsEditable}"
+                IsEnabled="{Binding CanImport}"
+                ToolTip.Tip="Replace the selected preview texture from an IW4 IWI or DDS file"
+                Click="ImportButton_Click">
+          <editors:EditorActionLabel Icon="FileImport" Text="Import…" />
+        </Button>
 
-          <Button Classes="ghost"
-                  IsVisible="{Binding IsEditable}"
-                  IsEnabled="{Binding CanImport}"
-                  ToolTip.Tip="Replace the selected preview texture from an IW4 IWI or DDS file"
-                  Click="ImportButton_Click">
-            <editors:EditorActionLabel Icon="FileImport" Text="Import…" />
-          </Button>
+        <Button Classes="ghost"
+                IsEnabled="{Binding CanExport}"
+                ToolTip.Tip="Export the selected Material preview texture">
+          <Button.Flyout>
+            <MenuFlyout Placement="BottomEdgeAlignedRight">
+              <MenuItem Header="IW4 IWI (.iwi)"
+                        ToolTip.Tip="Export an IW4 version 8 IWI"
+                        Click="ExportIwiMenuItem_Click" />
+              <MenuItem Header="DDS (.dds)"
+                        ToolTip.Tip="Export an RGBA8 DirectDraw Surface"
+                        Click="ExportDdsMenuItem_Click" />
+            </MenuFlyout>
+          </Button.Flyout>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <materialIcons:MaterialIcon Kind="Export" Width="15" Height="15" />
+            <TextBlock Text="Export" />
+            <materialIcons:MaterialIcon Kind="ChevronDown" Width="13" Height="13" />
+          </StackPanel>
+        </Button>
 
-          <Button Classes="ghost"
-                  IsEnabled="{Binding CanExport}"
-                  ToolTip.Tip="Export the selected Material preview texture">
-            <Button.Flyout>
-              <MenuFlyout Placement="BottomEdgeAlignedRight">
-                <MenuItem Header="IW4 IWI (.iwi)"
-                          ToolTip.Tip="Export an IW4 version 8 IWI"
-                          Click="ExportIwiMenuItem_Click" />
-                <MenuItem Header="DDS (.dds)"
-                          ToolTip.Tip="Export an RGBA8 DirectDraw Surface"
-                          Click="ExportDdsMenuItem_Click" />
-              </MenuFlyout>
-            </Button.Flyout>
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <materialIcons:MaterialIcon Kind="Export" Width="15" Height="15" />
-              <TextBlock Text="Export" />
-              <materialIcons:MaterialIcon Kind="ChevronDown" Width="13" Height="13" />
-            </StackPanel>
-          </Button>
-
-          <Button Classes="primary"
-                  IsVisible="{Binding IsEditable}"
-                  IsEnabled="{Binding CanApply}"
-                  ToolTip.Tip="Apply the imported image to this Material"
-                  Click="ApplyButton_Click">
-            <editors:EditorActionLabel Icon="Check" Text="Apply Changes" />
-          </Button>
-        </StackPanel>
-      </Grid>
-    </Border>
+        <Button Classes="primary"
+                IsVisible="{Binding IsEditable}"
+                IsEnabled="{Binding CanApply}"
+                ToolTip.Tip="Apply the imported image to this Material"
+                Click="ApplyButton_Click">
+          <editors:EditorActionLabel Icon="Check" Text="Apply Changes" />
+        </Button>
+      </StackPanel>
+    </HeaderedContentControl>
 
     <Border Classes="editorViewport" Grid.Row="2">
       <Grid RowDefinitions="38,*,Auto">

@@ -121,7 +121,7 @@ public sealed class BehaviorBindingsViewModel : ObservableObject
 
 public sealed class BehaviorFixedBindingViewModel : ObservableObject
 {
-    private readonly MenuBehaviorExpressionSite _site;
+    private readonly MenuBehaviorExpressionSiteKind _site;
 
     internal BehaviorFixedBindingViewModel(
         string title,
@@ -133,7 +133,7 @@ public sealed class BehaviorFixedBindingViewModel : ObservableObject
     {
         Title = title;
         ExpectedType = expectedType;
-        _site = new(site);
+        _site = site;
         Expression = new BehaviorExpressionDraftViewModel(source, expressionSupport, changed);
     }
 
@@ -274,14 +274,8 @@ public sealed class BehaviorFloatBindingDraftViewModel : BehaviorOrderedRowViewM
                 Target,
                 Expression.ToBinding());
 
-    internal IReadOnlyList<string> Validate(int row)
-    {
-        var messages = new List<string>();
-        messages.AddRange(Expression.Validate(
-            $"Float binding {row} ({Target})", required: true,
-            MenuBehaviorExpressionSite.Float(Target)));
-        return messages;
-    }
+    internal IReadOnlyList<string> Validate(int row) =>
+        Expression.Validate($"Float binding {row} ({Target})", required: true, MenuBehaviorExpressionSiteKind.ItemFloat);
 
     private static string FormatTarget(ItemFloatExpressionTarget target) => target switch
     {

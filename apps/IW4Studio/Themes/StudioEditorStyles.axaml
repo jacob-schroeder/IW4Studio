@@ -10,6 +10,28 @@
   <Style Selector="Border.editorHeader">
     <Setter Property="Padding" Value="14,10" />
   </Style>
+  <Style Selector="HeaderedContentControl.assetHeader">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Classes="editorHeader">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <ContentPresenter Name="PART_HeaderPresenter" Content="{TemplateBinding Header}" />
+            <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1"
+                              Content="{TemplateBinding Content}" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="HeaderedContentControl.assetHeader.readOnly">
+    <Setter Property="Content">
+      <Template>
+        <Border Classes="editorAccess">
+          <TextBlock Classes="editorAccessBadge" Text="READ ONLY" />
+        </Border>
+      </Template>
+    </Setter>
+  </Style>
   <Style Selector="TextBlock.editorTitle">
     <Setter Property="FontSize" Value="17" />
     <Setter Property="FontWeight" Value="SemiBold" />

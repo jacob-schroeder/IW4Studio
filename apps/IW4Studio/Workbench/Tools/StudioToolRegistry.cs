@@ -8,9 +8,7 @@ using IW4.Studio.Desktop.Workbench.Tools.FastFileAssets;
 using IW4.Studio.Desktop.Workbench.Tools.FastFileDetails;
 using IW4.Studio.Desktop.Workbench.Tools.GscFindings;
 using IW4.Studio.Desktop.Workbench.Tools.GscUsages;
-using IW4.Studio.Desktop.Workbench.Tools.ImageFilePak;
 using IW4.Studio.Desktop.Workbench.Tools.MapRender;
-using IW4.Studio.Desktop.Workbench.Tools.PackFilePak;
 using IW4.Studio.Desktop.Workbench.Tools.Properties;
 using IW4.Studio.Desktop.Workbench.Tools.ZoneDetails;
 
@@ -52,7 +50,7 @@ public static class StudioToolRegistry
                     isOpenByDefault: false,
                     DockRegion.Left,
                     DockRailGroup.LeftTop),
-                new ImageFilePakToolView
+                new StreamedAssetBrowserView
                 {
                     DataContext = context.ImageFilePak
                 }),
@@ -65,7 +63,7 @@ public static class StudioToolRegistry
                     isOpenByDefault: false,
                     DockRegion.Left,
                     DockRailGroup.LeftTop),
-                new PackFilePakToolView
+                new StreamedAssetBrowserView
                 {
                     DataContext = context.PackFilePak
                 }),

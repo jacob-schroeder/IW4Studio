@@ -12,9 +12,8 @@
              d:DesignWidth="1080"
              d:DesignHeight="720">
   <Grid RowDefinitions="Auto,10,Auto,10,*">
-    <Border Classes="editorHeader">
-      <Grid ColumnDefinitions="*,Auto"
-            ColumnSpacing="16">
+    <HeaderedContentControl Classes="assetHeader">
+      <HeaderedContentControl.Header>
         <StackPanel Spacing="3">
           <TextBlock Classes="editorTitle" Text="{Binding Name}" />
           <StackPanel Classes="editorFacts">
@@ -26,36 +25,34 @@
                      IsVisible="{Binding HasStatusMessage}"
                      MaxWidth="660" />
         </StackPanel>
+      </HeaderedContentControl.Header>
+      <Grid>
+        <Border Classes="editorAccess" IsVisible="{Binding IsReadOnly}">
+          <TextBlock Classes="editorAccessBadge" Text="READ ONLY" />
+        </Border>
 
-        <Grid Grid.Column="1"
-              VerticalAlignment="Center">
-          <Border Classes="editorAccess" IsVisible="{Binding IsReadOnly}">
-            <TextBlock Classes="editorAccessBadge" Text="READ ONLY" />
-          </Border>
-
-          <StackPanel Classes="editorActions" IsVisible="{Binding IsEditable}">
-            <Button Classes="ghost"
-                    IsEnabled="{Binding CanRevert}"
-                    ToolTip.Tip="Discard the staged replacement or restore the saved Font"
-                    Click="RevertFontButton_Click">
-              <editors:EditorActionLabel Icon="Undo" Text="Revert" />
-            </Button>
-            <Button Classes="ghost"
-                    IsEnabled="{Binding CanReplace}"
-                    ToolTip.Tip="Compile a TrueType or OpenType file into this IW4 Font"
-                    Click="ReplaceFontButton_Click">
-              <editors:EditorActionLabel Icon="FileCode" Text="Replace…" />
-            </Button>
-            <Button Classes="primary"
-                    IsEnabled="{Binding CanApply}"
-                    ToolTip.Tip="Publish the compiled Font and generated providers"
-                    Click="ApplyFontButton_Click">
-              <editors:EditorActionLabel Icon="Check" Text="Apply" />
-            </Button>
-          </StackPanel>
-        </Grid>
+        <StackPanel Classes="editorActions" IsVisible="{Binding IsEditable}">
+          <Button Classes="ghost"
+                  IsEnabled="{Binding CanRevert}"
+                  ToolTip.Tip="Discard the staged replacement or restore the saved Font"
+                  Click="RevertFontButton_Click">
+            <editors:EditorActionLabel Icon="Undo" Text="Revert" />
+          </Button>
+          <Button Classes="ghost"
+                  IsEnabled="{Binding CanReplace}"
+                  ToolTip.Tip="Compile a TrueType or OpenType file into this IW4 Font"
+                  Click="ReplaceFontButton_Click">
+            <editors:EditorActionLabel Icon="FileCode" Text="Replace…" />
+          </Button>
+          <Button Classes="primary"
+                  IsEnabled="{Binding CanApply}"
+                  ToolTip.Tip="Publish the compiled Font and generated providers"
+                  Click="ApplyFontButton_Click">
+            <editors:EditorActionLabel Icon="Check" Text="Apply" />
+          </Button>
+        </StackPanel>
       </Grid>
-    </Border>
+    </HeaderedContentControl>
 
     <Border Classes="editorPanel" Grid.Row="2"
             Padding="10,7">

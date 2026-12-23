@@ -399,7 +399,7 @@ public sealed class BehaviorConditionalEventHandlerDraftViewModel
         var messages = new List<string>();
         messages.AddRange(Condition.Validate(
             $"{path} condition", required: true,
-            new(MenuBehaviorExpressionSiteKind.Conditional)));
+            MenuBehaviorExpressionSiteKind.Conditional));
         messages.AddRange(Then.Validate($"{path}, then"));
         if (HasOtherwise)
             messages.AddRange(Otherwise.Validate($"{path}, otherwise"));
@@ -548,7 +548,7 @@ public sealed class BehaviorSetLocalEventHandlerDraftViewModel
         if (string.IsNullOrWhiteSpace(Name))
             messages.Add($"{path}: enter a local variable name.");
         messages.AddRange(Expression.Validate(
-            $"{path} value", required: true, MenuBehaviorExpressionSite.Local(ValueType)));
+            $"{path} value", required: true, MenuBehaviorExpressionSiteKind.SetLocalVariable));
         return messages;
     }
 }

@@ -33,9 +33,8 @@
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,10,Auto,10,*">
-    <Border Classes="editorHeader">
-      <Grid ColumnDefinitions="*,Auto"
-            ColumnSpacing="16">
+    <HeaderedContentControl Classes="assetHeader readOnly">
+      <HeaderedContentControl.Header>
         <StackPanel Spacing="3">
           <TextBlock Classes="editorTitle" Text="{Binding Name}" />
           <StackPanel Classes="editorFacts">
@@ -44,13 +43,8 @@
             <TextBlock Classes="subtle" Text="{Binding WorldVertexFormat, StringFormat='World vertices: {0}'}" />
           </StackPanel>
         </StackPanel>
-
-        <Border Classes="editorAccess" Grid.Column="1"
-                VerticalAlignment="Center">
-          <TextBlock Classes="editorAccessBadge" Text="READ ONLY" />
-        </Border>
-      </Grid>
-    </Border>
+      </HeaderedContentControl.Header>
+    </HeaderedContentControl>
 
     <Border Grid.Row="2"
             Padding="12,8"

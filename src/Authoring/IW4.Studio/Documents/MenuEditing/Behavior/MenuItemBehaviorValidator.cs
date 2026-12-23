@@ -10,11 +10,11 @@ namespace IW4.Studio.Documents.MenuEditing.Behavior;
 /// </summary>
 public sealed class MenuItemBehaviorValidator
 {
-    private readonly IMenuBehaviorExpressionCodec _expressions;
+    private readonly MenuBehaviorExpressionCodec _expressions;
 
-    public MenuItemBehaviorValidator(IMenuBehaviorExpressionCodec? expressions = null)
+    public MenuItemBehaviorValidator(MenuBehaviorExpressionCodec expressions)
     {
-        _expressions = expressions ?? ImportedMenuBehaviorExpressionCodec.Instance;
+        _expressions = expressions ?? throw new ArgumentNullException(nameof(expressions));
     }
 
     public IReadOnlyList<MenuBehaviorValidationIssue> Validate(
@@ -160,7 +160,7 @@ public sealed class MenuItemBehaviorValidator
                 else
                     ValidateRequiredExpression(
                         conditional.Condition,
-                        new(MenuBehaviorExpressionSiteKind.Conditional),
+                        MenuBehaviorExpressionSiteKind.Conditional,
                         $"{path}.condition",
                         mode,
                         issues);
@@ -198,7 +198,7 @@ public sealed class MenuItemBehaviorValidator
                 else
                     ValidateRequiredExpression(
                         local.Expression,
-                        MenuBehaviorExpressionSite.Local(local.ValueType),
+                        MenuBehaviorExpressionSiteKind.SetLocalVariable,
                         $"{path}.expression",
                         mode,
                         issues);
@@ -290,25 +290,25 @@ public sealed class MenuItemBehaviorValidator
 
         ValidateOptionalExpression(
             expressions.Visible,
-            new(MenuBehaviorExpressionSiteKind.ItemVisible),
+            MenuBehaviorExpressionSiteKind.ItemVisible,
             "item.expressions.visible",
             mode,
             issues);
         ValidateOptionalExpression(
             expressions.Disabled,
-            new(MenuBehaviorExpressionSiteKind.ItemDisabled),
+            MenuBehaviorExpressionSiteKind.ItemDisabled,
             "item.expressions.disabled",
             mode,
             issues);
         ValidateOptionalExpression(
             expressions.Text,
-            new(MenuBehaviorExpressionSiteKind.ItemText),
+            MenuBehaviorExpressionSiteKind.ItemText,
             "item.expressions.text",
             mode,
             issues);
         ValidateOptionalExpression(
             expressions.Material,
-            new(MenuBehaviorExpressionSiteKind.ItemMaterial),
+            MenuBehaviorExpressionSiteKind.ItemMaterial,
             "item.expressions.material",
             mode,
             issues);
@@ -341,7 +341,7 @@ public sealed class MenuItemBehaviorValidator
 
             ValidateRequiredExpression(
                 binding.Expression,
-                MenuBehaviorExpressionSite.Float(binding.Target),
+                MenuBehaviorExpressionSiteKind.ItemFloat,
                 $"{path}.expression",
                 mode,
                 issues);
@@ -350,7 +350,7 @@ public sealed class MenuItemBehaviorValidator
 
     private void ValidateOptionalExpression(
         MenuBehaviorExpressionBinding binding,
-        MenuBehaviorExpressionSite site,
+        MenuBehaviorExpressionSiteKind site,
         string path,
         MenuBehaviorValidationMode mode,
         List<MenuBehaviorValidationIssue> issues)
@@ -373,7 +373,7 @@ public sealed class MenuItemBehaviorValidator
 
     private void ValidateRequiredExpression(
         MenuBehaviorExpressionBinding binding,
-        MenuBehaviorExpressionSite site,
+        MenuBehaviorExpressionSiteKind site,
         string path,
         MenuBehaviorValidationMode mode,
         List<MenuBehaviorValidationIssue> issues)
@@ -395,7 +395,7 @@ public sealed class MenuItemBehaviorValidator
 
     private void AddExpressionIssues(
         MenuBehaviorExpressionBinding binding,
-        MenuBehaviorExpressionSite site,
+        MenuBehaviorExpressionSiteKind site,
         string path,
         MenuBehaviorValidationMode mode,
         List<MenuBehaviorValidationIssue> issues) =>

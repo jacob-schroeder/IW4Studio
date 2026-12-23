@@ -10,17 +10,13 @@
              d:DesignWidth="900"
              d:DesignHeight="640">
   <Grid RowDefinitions="Auto,10,*">
-    <Border Classes="editorHeader">
-      <Grid ColumnDefinitions="*,Auto"
-            ColumnSpacing="16">
+    <HeaderedContentControl Classes="assetHeader">
+      <HeaderedContentControl.Header>
         <TextBlock Classes="editorTitle" Text="{Binding OriginalName}"
                    VerticalAlignment="Center" />
-
-        <editors:TextDraftButtons Grid.Column="1"
-                                  HorizontalAlignment="Right"
-                                  VerticalAlignment="Center" />
-      </Grid>
-    </Border>
+      </HeaderedContentControl.Header>
+      <editors:TextDraftButtons HorizontalAlignment="Right" />
+    </HeaderedContentControl>
 
     <Border Grid.Row="2" Classes="editorInput">
       <TextBox Text="{Binding ValueInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

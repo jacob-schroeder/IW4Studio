@@ -262,7 +262,7 @@ public sealed class BehaviorExpressionDraftViewModel : ObservableObject
     internal IReadOnlyList<string> Validate(
         string label,
         bool required,
-        MenuBehaviorExpressionSite site)
+        MenuBehaviorExpressionSiteKind site)
     {
         var messages = new List<string>();
         if (HasValidationError)

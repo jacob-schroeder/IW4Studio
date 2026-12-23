@@ -3,18 +3,18 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
-             xmlns:imageFilePak="using:IW4.Studio.Desktop.Workbench.Tools.ImageFilePak"
-             x:Class="IW4.Studio.Desktop.Workbench.Tools.ImageFilePak.ImageFilePakToolView"
-             x:DataType="imageFilePak:ImageFilePakToolViewModel"
+             xmlns:tools="using:IW4.Studio.Desktop.Workbench.Tools"
+             x:Class="IW4.Studio.Desktop.Workbench.Tools.StreamedAssetBrowserView"
+             x:DataType="tools:IStreamedAssetBrowser"
              mc:Ignorable="d"
              d:DesignWidth="340"
              d:DesignHeight="760">
   <Grid RowDefinitions="Auto,*">
-    <Border Grid.Row="0" Classes="studioPackageSearchHeader">
+    <Border Classes="studioPackageSearchHeader">
       <StackPanel Spacing="5">
         <TextBox Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                  Classes="studioPackageSearchInput"
-                 PlaceholderText="Search streamed images" />
+                 PlaceholderText="{Binding SearchPlaceholderText}" />
         <TextBlock Classes="studioPackageSearchResult" Text="{Binding ResultText}" />
         <Button Content="Retry" IsVisible="{Binding HasError}" Command="{Binding RetryCommand}" />
       </StackPanel>
@@ -23,14 +23,14 @@
     <Grid Grid.Row="1">
       <ListBox Classes="studioNavigatorList"
                Margin="6"
+               SelectionMode="Single"
                ItemsSource="{Binding VisibleEntries}"
-               SelectedItem="{Binding SelectedEntry, Mode=TwoWay}"
-               SelectionMode="Single">
+               SelectedItem="{Binding SelectedEntry, Mode=TwoWay}">
         <ListBox.ItemTemplate>
-          <DataTemplate x:DataType="imageFilePak:ImageFilePakEntryViewModel">
+          <DataTemplate x:DataType="tools:IStreamedAssetEntry">
             <Grid Classes="studioPackageEntry" ColumnDefinitions="28,*,Auto">
               <Border>
-                <materialIcons:MaterialIcon Kind="ImageOutline"
+                <materialIcons:MaterialIcon Kind="{Binding Icon}"
                                             Width="14"
                                             Height="14"
                                             HorizontalAlignment="Center"
@@ -38,8 +38,8 @@
                                             Foreground="{DynamicResource StudioAccentBrush}" />
               </Border>
               <StackPanel Grid.Column="1" Spacing="2">
-                <TextBlock Text="{Binding Name}"
-                           ToolTip.Tip="{Binding Name}"
+                <TextBlock Text="{Binding DisplayName}"
+                           ToolTip.Tip="{Binding DisplayName}"
                            Classes="studioPackageEntryName" />
                 <TextBlock Text="{Binding OwningFastFileName}"
                            Classes="studioPackageEntrySource" />
@@ -47,7 +47,7 @@
                            Classes="studioPackageEntryPackage" />
               </StackPanel>
               <TextBlock Grid.Column="2"
-                         Text="{Binding DimensionsText}"
+                         Text="{Binding SizeText}"
                          Classes="studioPackageEntrySize" />
             </Grid>
           </DataTemplate>
@@ -55,12 +55,12 @@
       </ListBox>
 
       <StackPanel Classes="studioPackageEmpty" IsVisible="{Binding IsEmpty}">
-        <materialIcons:MaterialIcon Kind="ImageOffOutline"
+        <materialIcons:MaterialIcon Kind="{Binding EmptyIcon}"
                                     Width="28"
                                     Height="28"
                                     HorizontalAlignment="Center"
                                     Foreground="{DynamicResource StudioTextSubtleBrush}" />
-        <TextBlock Text="No streamed images found" />
+        <TextBlock Text="{Binding EmptyMessage}" />
       </StackPanel>
     </Grid>
   </Grid>

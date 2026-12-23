@@ -12,9 +12,8 @@
              d:DesignWidth="1080"
              d:DesignHeight="720">
   <Grid RowDefinitions="Auto,12,*">
-    <Border Classes="editorHeader">
-      <Grid ColumnDefinitions="*,Auto"
-            ColumnSpacing="16">
+    <HeaderedContentControl Classes="assetHeader">
+      <HeaderedContentControl.Header>
         <StackPanel Spacing="3">
           <TextBlock Classes="editorTitle" Text="{Binding Name}" />
           <StackPanel Classes="editorFacts">
@@ -25,45 +24,44 @@
           <TextBlock Classes="editorStatus" Text="{Binding StatusMessage}"
                      IsVisible="{Binding HasStatusMessage}" />
         </StackPanel>
+      </HeaderedContentControl.Header>
+      <StackPanel Classes="editorActions">
+        <Border Classes="editorAccess" IsVisible="{Binding IsSelectedPayloadReadOnly}">
+          <TextBlock Classes="editorAccessBadge" Text="{Binding ReadOnlyBadgeText}" />
+        </Border>
 
-        <StackPanel Classes="editorActions" Grid.Column="1">
-          <Border Classes="editorAccess" IsVisible="{Binding IsSelectedPayloadReadOnly}">
-            <TextBlock Classes="editorAccessBadge" Text="{Binding ReadOnlyBadgeText}" />
-          </Border>
+        <Button Classes="ghost"
+                IsVisible="{Binding HasEditorSession}"
+                IsEnabled="{Binding CanRevert}"
+                ToolTip.Tip="Discard the imported payload or restore the saved Sound"
+                Click="RevertButton_Click">
+          <editors:EditorActionLabel Icon="Undo" Text="Revert" />
+        </Button>
 
-          <Button Classes="ghost"
-                  IsVisible="{Binding HasEditorSession}"
-                  IsEnabled="{Binding CanRevert}"
-                  ToolTip.Tip="Discard the imported payload or restore the saved Sound"
-                  Click="RevertButton_Click">
-            <editors:EditorActionLabel Icon="Undo" Text="Revert" />
-          </Button>
+        <Button Classes="ghost"
+                IsEnabled="{Binding CanExport}"
+                ToolTip.Tip="Export the selected MPEG payload without changing the Sound"
+                Click="ExportButton_Click">
+          <editors:EditorActionLabel Icon="Export" Text="Export…" />
+        </Button>
 
-          <Button Classes="ghost"
-                  IsEnabled="{Binding CanExport}"
-                  ToolTip.Tip="Export the selected MPEG payload without changing the Sound"
-                  Click="ExportButton_Click">
-            <editors:EditorActionLabel Icon="Export" Text="Export…" />
-          </Button>
+        <Button Classes="ghost"
+                IsVisible="{Binding HasEditorSession}"
+                IsEnabled="{Binding CanImport}"
+                ToolTip.Tip="Import MP3 audio into an embedded payload owned only by this Sound"
+                Click="ImportButton_Click">
+          <editors:EditorActionLabel Icon="FileImport" Text="Import…" />
+        </Button>
 
-          <Button Classes="ghost"
-                  IsVisible="{Binding HasEditorSession}"
-                  IsEnabled="{Binding CanImport}"
-                  ToolTip.Tip="Import MP3 audio into an embedded payload owned only by this Sound"
-                  Click="ImportButton_Click">
-            <editors:EditorActionLabel Icon="FileImport" Text="Import…" />
-          </Button>
-
-          <Button Classes="primary"
-                  IsVisible="{Binding HasEditorSession}"
-                  IsEnabled="{Binding CanApply}"
-                  ToolTip.Tip="Apply the imported MPEG payload to this Sound"
-                  Click="ApplyButton_Click">
-            <editors:EditorActionLabel Icon="Check" Text="Apply" />
-          </Button>
-        </StackPanel>
-      </Grid>
-    </Border>
+        <Button Classes="primary"
+                IsVisible="{Binding HasEditorSession}"
+                IsEnabled="{Binding CanApply}"
+                ToolTip.Tip="Apply the imported MPEG payload to this Sound"
+                Click="ApplyButton_Click">
+          <editors:EditorActionLabel Icon="Check" Text="Apply" />
+        </Button>
+      </StackPanel>
+    </HeaderedContentControl>
 
     <Border Grid.Row="2"
             Padding="24"

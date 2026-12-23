@@ -5,6 +5,7 @@ using IW4.Runtime.Assets.Sound;
 using IW4.Studio.Desktop.ViewModels;
 using IW4.Studio.Desktop.Workbench.Selection;
 using IW4.Studio.Documents;
+using Material.Icons;
 
 namespace IW4.Studio.Desktop.Workbench.Tools.PackFilePak;
 
@@ -12,7 +13,7 @@ namespace IW4.Studio.Desktop.Workbench.Tools.PackFilePak;
 /// One packed sound-file row together with its owning Sound and fastfile.
 /// Package lookup and byte-range validation remain resolver responsibilities.
 /// </summary>
-public sealed class PackFilePakEntryViewModel
+public sealed class PackFilePakEntryViewModel : IStreamedAssetEntry
 {
     private readonly SoundAliasListAsset _sound;
     private readonly ISoundPayloadResolver _payloadResolver;
@@ -23,7 +24,7 @@ public sealed class PackFilePakEntryViewModel
         string owningFastFilePath,
         int aliasIndex,
         int fileIndex,
-        WorkbenchStreamedSoundIdentity identity)
+        WorkbenchStreamedIdentity<SoundAliasListAsset> identity)
     {
         ArgumentNullException.ThrowIfNull(sound);
         ArgumentNullException.ThrowIfNull(payloadResolver);
@@ -90,6 +91,10 @@ public sealed class PackFilePakEntryViewModel
         DisplayName = $"{choiceDisplayName} - {OwningFastFileName}";
     }
 
+    MaterialIconKind IStreamedAssetEntry.Icon => MaterialIconKind.MusicBoxMultipleOutline;
+    string IStreamedAssetEntry.PackageText => PackageName;
+    string IStreamedAssetEntry.SizeText => ByteCountText;
+
     public string Name { get; }
 
     public string DisplayName { get; }
@@ -114,7 +119,7 @@ public sealed class PackFilePakEntryViewModel
 
     public int FileIndex { get; }
 
-    public WorkbenchStreamedSoundIdentity Identity { get; }
+    public WorkbenchStreamedIdentity<SoundAliasListAsset> Identity { get; }
 
     public WorkbenchAssetSelection ToSelection() =>
         new(

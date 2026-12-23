@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
@@ -112,28 +113,19 @@ internal static class StudioMenu
         var item = new NativeMenuItem
         {
             Header = entry.Header,
-            Command = (owner as EditorWindow)?.ClipboardCommands.For(entry.Clipboard),
-            ToggleType = entry.Theme is null
-                ? MenuItemToggleType.None
-                : MenuItemToggleType.Radio,
-            CommandParameter = entry.Theme?.ToString()
+            Command = entry.CommandFor(owner),
+            ToggleType = entry.ToggleType,
+            CommandParameter = entry.CommandParameter
         };
-        if (entry.IsEnabledBinding is not null)
-            item.Bind(
-                NativeMenuItem.IsEnabledProperty,
-                CreateBinding(owner, entry.IsEnabledBinding));
-        if (entry.IsVisibleBinding is not null)
-            item.Bind(
-                NativeMenuItem.IsVisibleProperty,
-                CreateBinding(owner, entry.IsVisibleBinding));
-        if (entry.Action is not null || entry.Theme is not null)
+        entry.BindState(item, owner, NativeMenuItem.IsEnabledProperty, NativeMenuItem.IsVisibleProperty);
+        if (entry.HasClickAction)
             item.Click += (_, _) => execute(entry);
         if (entry.Items is { } children)
         {
             var childMenu = new NativeMenu();
             foreach (MenuEntry child in children)
                 childMenu.Items.Add(CreateNativeItem(child, owner, execute));
-            if (owner is EditorWindow editor && children.Any(child => child.Clipboard is not null))
+            if (owner is EditorWindow editor && entry.HasClipboardItems)
                 childMenu.NeedsUpdate += (_, _) => editor.ClipboardCommands.Refresh();
             item.Menu = childMenu;
         }
@@ -152,35 +144,23 @@ internal static class StudioMenu
         var item = new MenuItem
         {
             Header = entry.Header,
-            Command = (owner as EditorWindow)?.ClipboardCommands.For(entry.Clipboard),
-            ToggleType = entry.Theme is null
-                ? MenuItemToggleType.None
-                : MenuItemToggleType.Radio,
-            CommandParameter = entry.Theme?.ToString()
+            Command = entry.CommandFor(owner),
+            ToggleType = entry.ToggleType,
+            CommandParameter = entry.CommandParameter
         };
-        if (entry.IsEnabledBinding is not null)
-            item.Bind(
-                MenuItem.IsEnabledProperty,
-                CreateBinding(owner, entry.IsEnabledBinding));
-        if (entry.IsVisibleBinding is not null)
-            item.Bind(
-                MenuItem.IsVisibleProperty,
-                CreateBinding(owner, entry.IsVisibleBinding));
-        if (entry.Action is not null || entry.Theme is not null)
+        entry.BindState(item, owner, MenuItem.IsEnabledProperty, MenuItem.IsVisibleProperty);
+        if (entry.HasClickAction)
             item.Click += (_, _) => execute(entry);
         if (entry.Items is { } children)
         {
             foreach (MenuEntry child in children)
                 item.Items.Add(CreateWindowItem(child, owner, execute));
-            if (owner is EditorWindow editor && children.Any(child => child.Clipboard is not null))
+            if (owner is EditorWindow editor && entry.HasClipboardItems)
                 item.SubmenuOpened += (_, _) => editor.ClipboardCommands.Refresh();
         }
 
         return item;
     }
-
-    private static Binding CreateBinding(Window owner, string propertyName) =>
-        new($"DataContext.{propertyName}") { Source = owner };
 
     internal sealed record MenuEntry(
         string? Header = null,
@@ -193,6 +173,23 @@ internal static class StudioMenu
         bool IsSeparator = false)
     {
         public static MenuEntry Separator { get; } = new(IsSeparator: true);
+
+        internal MenuItemToggleType ToggleType => Theme is null ? MenuItemToggleType.None : MenuItemToggleType.Radio;
+        internal string? CommandParameter => Theme?.ToString();
+        internal bool HasClickAction => Action is not null || Theme is not null;
+        internal bool HasClipboardItems => Items?.Any(child => child.Clipboard is not null) == true;
+
+        internal RelayCommand? CommandFor(Window owner) => (owner as EditorWindow)?.ClipboardCommands.For(Clipboard);
+
+        internal void BindState(AvaloniaObject item, Window owner, AvaloniaProperty enabled, AvaloniaProperty visible)
+        {
+            Binding FromOwner(string property) => new($"DataContext.{property}") { Source = owner };
+
+            if (IsEnabledBinding is not null)
+                item.Bind(enabled, FromOwner(IsEnabledBinding));
+            if (IsVisibleBinding is not null)
+                item.Bind(visible, FromOwner(IsVisibleBinding));
+        }
 
         internal void ExecuteShared(Window owner, Action? showAbout, Action<ThemeMode>? selectTheme)
         {

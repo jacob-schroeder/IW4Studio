@@ -3,6 +3,7 @@ using IW4.Game.Zone;
 using IW4.Runtime.Assets;
 using IW4.Studio.Desktop.Workbench.Selection;
 using IW4.Studio.Documents;
+using Material.Icons;
 
 namespace IW4.Studio.Desktop.Workbench.Tools.PackFilePak;
 
@@ -15,7 +16,7 @@ public sealed class PackFilePakToolViewModel : StreamedAssetBrowser<PackFilePakE
     public PackFilePakToolViewModel(FastFileWorkspace workspace, IWorkbenchSelectionContext selectionContext)
         : base(workspace, selectionContext, WorkbenchAssetSelectionSource.PackFilePak, "packed sounds") { }
 
-    private protected override WorkbenchAssetSelection ToSelection(PackFilePakEntryViewModel entry) => entry.ToSelection();
+    public override MaterialIconKind EmptyIcon => MaterialIconKind.MusicBoxMultipleOutline;
 
     private protected override bool Matches(PackFilePakEntryViewModel entry, string query) =>
         string.Join(' ', entry.Name, entry.AliasName, entry.ChoiceText, entry.OwningFastFileName,
@@ -81,7 +82,7 @@ public sealed class PackFilePakToolViewModel : StreamedAssetBrowser<PackFilePakE
                         zone.PhysicalPath,
                         aliasIndex,
                         fileIndex,
-                        new WorkbenchStreamedSoundIdentity(
+                        new WorkbenchStreamedIdentity<SoundAliasListAsset>(
                             workspace.Document.DocumentId,
                             entries.Count)));
                 }

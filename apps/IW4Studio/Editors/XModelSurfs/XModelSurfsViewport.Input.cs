@@ -59,23 +59,12 @@ public sealed partial class XModelSurfsViewport
         e.Handled = true;
     }
 
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        base.OnPointerMoved(e);
-        Point point = e.GetPosition(this);
-        if (_drag is not { } drag)
-        {
-            int axis = HitGrip(point);
-            if (_hotAxis != axis) { _hotAxis = axis; InvalidateVisual(); }
-            return;
-        }
-        if (drag.Pointer != e.Pointer) return;
-        MoveDrag(drag, point);
-        e.Handled = true;
-    }
+    protected override bool HandlesDragMovement => true;
+    protected override IPointer? ActiveDragPointer => _drag?.Pointer;
 
-    private void MoveDrag(Drag drag, Point point)
+    protected override void MoveActiveDrag(Point point)
     {
+        if (_drag is not { } drag) return;
         Vector delta = point - drag.Start;
         if (drag.Orbit)
         {
@@ -107,34 +96,10 @@ public sealed partial class XModelSurfsViewport
             XModelSurfsViewportPhase.Update));
     }
 
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    {
-        base.OnPointerReleased(e);
-        if (_drag is not { } drag || drag.Pointer != e.Pointer) return;
-        MoveDrag(drag, e.GetPosition(this));
-        EndDrag(false);
-        e.Handled = true;
-    }
-
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
-    {
-        base.OnPointerCaptureLost(e);
-        if (_drag is not null) EndDrag(true);
-    }
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        base.OnKeyDown(e);
-        if (e.Key != Key.Escape || _drag is null) return;
-        EndDrag(true);
-        e.Handled = true;
-    }
-
-    private void EndDrag(bool cancel)
+    protected override void EndActiveDrag(bool cancel)
     {
         if (_drag is not { } drag) return;
         _drag = null;
-        _hotAxis = -1;
         if (drag.Orbit)
         {
             if (cancel) OrbitDegrees = drag.StartOrbit;
@@ -146,7 +111,5 @@ public sealed partial class XModelSurfsViewport
                 cancel || !changed ? XModelSurfsViewportPhase.Cancel : XModelSurfsViewportPhase.Commit));
             _redrawMesh = true;
         }
-        if (drag.Pointer.Captured == this) drag.Pointer.Capture(null);
-        InvalidateVisual();
     }
 }

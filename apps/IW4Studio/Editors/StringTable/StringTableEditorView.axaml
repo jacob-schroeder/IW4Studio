@@ -11,9 +11,8 @@
              d:DesignWidth="900"
              d:DesignHeight="640">
   <Grid RowDefinitions="Auto,10,*">
-    <Border Classes="editorHeader">
-      <Grid ColumnDefinitions="*,Auto"
-            ColumnSpacing="16">
+    <HeaderedContentControl Classes="assetHeader">
+      <HeaderedContentControl.Header>
         <StackPanel Spacing="3">
           <TextBlock Classes="editorTitle" Text="{Binding OriginalName}" />
           <TextBlock Classes="editorSubtitle" Text="{Binding DimensionText}" />
@@ -30,19 +29,18 @@
             </TextBlock.IsVisible>
           </TextBlock>
         </StackPanel>
-
-        <StackPanel Grid.Column="1" Classes="editorActions">
-          <Border Padding="8,4"
-                  CornerRadius="4"
-                  Background="{DynamicResource StudioSurfaceSunkenBrush}"
-                  BorderBrush="{DynamicResource StudioBorderBrush}"
-                  BorderThickness="1">
-            <TextBlock Classes="editorAccessBadge" Text="{Binding ModeText}" />
-          </Border>
-          <editors:TextDraftButtons />
-        </StackPanel>
-      </Grid>
-    </Border>
+      </HeaderedContentControl.Header>
+      <StackPanel Classes="editorActions">
+        <Border Padding="8,4"
+                CornerRadius="4"
+                Background="{DynamicResource StudioSurfaceSunkenBrush}"
+                BorderBrush="{DynamicResource StudioBorderBrush}"
+                BorderThickness="1">
+          <TextBlock Classes="editorAccessBadge" Text="{Binding ModeText}" />
+        </Border>
+        <editors:TextDraftButtons />
+      </StackPanel>
+    </HeaderedContentControl>
 
     <Border Grid.Row="2" Classes="editorInput">
       <Grid RowDefinitions="Auto,*">

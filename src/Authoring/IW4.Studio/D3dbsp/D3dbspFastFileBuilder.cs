@@ -1234,16 +1234,16 @@ public static partial class D3dbspFastFileBuilder
             cancellationToken.ThrowIfCancellationRequested();
             if (imagePackage is not null)
             {
-                WriteNewFileAtomically(imagePackagePath, imagePackage.Bytes);
+                D3dbspOutputFile.WriteNew(imagePackagePath, imagePackage.Bytes);
                 wroteImagePackage = true;
             }
             if (soundPackager.PayloadCount != 0)
             {
-                WriteNewFileAtomically(soundPackagePath, soundPackager.ToArray());
+                D3dbspOutputFile.WriteNew(soundPackagePath, soundPackager.ToArray());
                 wroteSoundPackage = true;
             }
             cancellationToken.ThrowIfCancellationRequested();
-            WriteNewFileAtomically(outputPath, packageBytes.Span);
+            D3dbspOutputFile.WriteNew(outputPath, packageBytes);
             wroteFastFile = true;
             cancellationToken.ThrowIfCancellationRequested();
         }
@@ -1977,45 +1977,6 @@ public static partial class D3dbspFastFileBuilder
         {
             throw new ArgumentException(
                 $"The output path must be different from the {sourceDescription} path.");
-        }
-    }
-
-    private static void WriteNewFileAtomically(
-        string outputPath,
-        ReadOnlySpan<byte> bytes)
-    {
-        string directory = Path.GetDirectoryName(outputPath) ??
-            throw new InvalidDataException("The fastfile output path has no containing directory.");
-        string temporaryPath = Path.Combine(
-            directory,
-            $".{Path.GetFileName(outputPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 1024 * 1024,
-                FileOptions.SequentialScan))
-            {
-                stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
-            }
-            File.Move(temporaryPath, outputPath);
-        }
-        finally
-        {
-            try
-            {
-                File.Delete(temporaryPath);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
         }
     }
 }

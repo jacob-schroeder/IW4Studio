@@ -8,9 +8,6 @@
              mc:Ignorable="d"
              d:DesignWidth="680"
              d:DesignHeight="500">
-  <UserControl.Styles>
-    <StyleInclude Source="BehaviorSectionHeaderStyles.axaml" />
-  </UserControl.Styles>
   <Grid RowDefinitions="Auto,12,*">
     <StackPanel Spacing="3">
       <TextBlock Classes="behaviorSectionTitle" Text="EVENT HOOKS" />

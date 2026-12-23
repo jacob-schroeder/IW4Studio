@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using IW4.Game.Assets.Menu;
-using IW4.Studio.Documents;
+using IW4.Game.Pointers;
 using IW4.Studio.Documents.MenuEditing.Behavior.Expressions;
 
 namespace IW4.Studio.Documents.MenuEditing.Behavior;
@@ -12,7 +12,7 @@ namespace IW4.Studio.Documents.MenuEditing.Behavior;
 /// wrapper by identity; a newly parsed root is lowered as a new copy-on-write
 /// Statement.
 /// </summary>
-public sealed class MenuBehaviorExpressionCodec : IMenuBehaviorExpressionCodec
+public sealed class MenuBehaviorExpressionCodec
 {
     // Snapshot import and document compilation deliberately use separate
     // codec instances. Keep source provenance keyed by the immutable root;
@@ -32,7 +32,7 @@ public sealed class MenuBehaviorExpressionCodec : IMenuBehaviorExpressionCodec
         Support = BehaviorExpressionSupport.Import(supportingData);
     }
 
-    public BehaviorExpressionSupport Support { get; }
+    internal BehaviorExpressionSupport Support { get; }
 
     internal ExpressionSupportingData? SupportingData { get; }
 
@@ -88,47 +88,31 @@ public sealed class MenuBehaviorExpressionCodec : IMenuBehaviorExpressionCodec
             IndexSupport(SupportingData);
     }
 
-    public BehaviorExpression? Import(
-        Statement? source,
-        MenuBehaviorExpressionSite site)
+    internal MenuBehaviorExpressionBinding Import(Statement? source, XPointer<Statement> pointer)
     {
         if (source is null)
-            return null;
+            return new MenuBehaviorExpressionBinding(null, pointer) { Support = Support };
 
-        BehaviorExpressionImportResult imported =
-            BehaviorExpressionStatementCodec.Import(source, SupportingData);
-        Imported.Add(imported.Statement.Expression, imported.Statement);
-        return imported.Statement.Expression;
+        BehaviorExpressionStatement imported =
+            BehaviorExpressionStatementCodec.Import(source, SupportingData).Statement;
+        Imported.Add(imported.Expression, imported);
+        return new MenuBehaviorExpressionBinding(imported.Expression, pointer)
+        {
+            SourceStatement = source,
+            Support = imported.Support,
+            ImportDiagnostics = imported.Diagnostics.ToImmutableArray()
+        };
     }
 
-    public BehaviorExpressionSupport SupportFor(BehaviorExpression? value) =>
-        value is not null &&
-        Imported.TryGetValue(value, out BehaviorExpressionStatement? imported)
-            ? imported.Support
-            : Support;
-
-    public ImmutableArray<BehaviorExpressionDiagnostic> ImportDiagnosticsFor(
-        BehaviorExpression? value) =>
-        value is not null &&
-        Imported.TryGetValue(value, out BehaviorExpressionStatement? imported)
-            ? imported.Diagnostics.ToImmutableArray()
-            : [];
-
-    public Statement? Export(
-        BehaviorExpression? value,
-        Statement? existing,
-        MenuBehaviorExpressionSite site,
-        BehaviorExpressionSupport support)
+    internal Statement? Export(MenuBehaviorExpressionBinding binding)
     {
-        if (value is null)
+        if (binding.Value is not { } value)
             return null;
 
-        if (TryGetReusableImportedStatement(
-                value,
-                existing,
-                out BehaviorExpressionStatement? imported))
+        Statement? existing = binding.SourceStatement;
+        Imported.TryGetValue(value, out BehaviorExpressionStatement? imported);
+        if (ReusableSource(imported, existing) is { } importedSource)
         {
-            Statement importedSource = imported.Source!;
             if (!_hasCurrentBaseline)
                 return existing;
             if (_currentStatements.TryGetValue(
@@ -143,7 +127,7 @@ public sealed class MenuBehaviorExpressionCodec : IMenuBehaviorExpressionCodec
                 "current Menu graph clone.");
         }
 
-        BehaviorExpressionSupport effectiveSupport = CurrentSupport(support);
+        BehaviorExpressionSupport effectiveSupport = CurrentSupport(binding.Support);
         var statement = new BehaviorExpressionStatement(value, effectiveSupport);
         BehaviorExpressionResult<Statement> lowered =
             BehaviorExpressionStatementCodec.Lower(statement);
@@ -241,9 +225,9 @@ public sealed class MenuBehaviorExpressionCodec : IMenuBehaviorExpressionCodec
         yield return value.OnEscape;
     }
 
-    public IReadOnlyList<MenuBehaviorValidationIssue> Validate(
+    internal IReadOnlyList<MenuBehaviorValidationIssue> Validate(
         MenuBehaviorExpressionBinding binding,
-        MenuBehaviorExpressionSite site,
+        MenuBehaviorExpressionSiteKind site,
         string path,
         MenuBehaviorValidationMode mode)
     {
@@ -256,12 +240,8 @@ public sealed class MenuBehaviorExpressionCodec : IMenuBehaviorExpressionCodec
         BehaviorExpressionSupport effectiveSupport = binding.Support.Source is not null
             ? binding.Support
             : Support;
-        bool isImported = Imported.TryGetValue(
-            value,
-            out BehaviorExpressionStatement? importedStatement);
-        if (isImported && !HasSameSupportTable(
-                importedStatement!.Support,
-                effectiveSupport))
+        Imported.TryGetValue(value, out BehaviorExpressionStatement? imported);
+        if (imported is not null && !HasSameSupportTable(imported.Support, effectiveSupport))
         {
             diagnostics.Add(new(
                 BehaviorExpressionDiagnosticCode.InvalidStatementShape,
@@ -275,10 +255,7 @@ public sealed class MenuBehaviorExpressionCodec : IMenuBehaviorExpressionCodec
             BehaviorExpressionCatalog.Default,
             diagnostics);
 
-        bool retainsReusableSource = TryGetReusableImportedStatement(
-            value,
-            binding.SourceStatement,
-            out _);
+        bool retainsReusableSource = ReusableSource(imported, binding.SourceStatement) is not null;
         var issues = diagnostics.Select(diagnostic =>
             new MenuBehaviorValidationIssue(
                 path,
@@ -320,41 +297,29 @@ public sealed class MenuBehaviorExpressionCodec : IMenuBehaviorExpressionCodec
     /// the binding that supplied its source Statement. Comparing clone
     /// provenance avoids treating a copied/moved root as unchanged.
     /// </summary>
-    private static bool TryGetReusableImportedStatement(
-        BehaviorExpression value,
-        Statement? source,
-        out BehaviorExpressionStatement imported)
-    {
-        if (source is not null &&
-            Imported.TryGetValue(value, out imported!) &&
-            imported.Source is { } importedSource &&
-            ReferenceEquals(
-                MenuGraphClone.ProvenanceIdentity(importedSource),
-                MenuGraphClone.ProvenanceIdentity(source)))
-        {
-            return true;
-        }
-
-        imported = null!;
-        return false;
-    }
+    private static Statement? ReusableSource(BehaviorExpressionStatement? imported, Statement? source) =>
+        source is not null &&
+        imported?.Source is { } original &&
+        ReferenceEquals(MenuGraphClone.ProvenanceIdentity(original), MenuGraphClone.ProvenanceIdentity(source))
+            ? original
+            : null;
 
     public static string? GetBindingResultTypeMismatch(
         BehaviorExpression value,
-        MenuBehaviorExpressionSite site)
+        MenuBehaviorExpressionSiteKind site)
     {
         ArgumentNullException.ThrowIfNull(value);
 
         // PS3 item text and local assignments coerce each scalar result to
         // the destination type. Boolean expressions use integer operands.
-        if (site.Kind is MenuBehaviorExpressionSiteKind.ItemText or
+        if (site is MenuBehaviorExpressionSiteKind.ItemText or
             MenuBehaviorExpressionSiteKind.SetLocalVariable)
         {
             return null;
         }
 
         BehaviorExpressionResultKind actual = ResultKind(value);
-        BehaviorExpressionResultKind expected = ExpectedKind(site.Kind);
+        BehaviorExpressionResultKind expected = ExpectedKind(site);
         if (IsCompatible(actual, expected))
             return null;
 

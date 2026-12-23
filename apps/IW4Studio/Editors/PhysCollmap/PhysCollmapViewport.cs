@@ -1,7 +1,6 @@
 using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Media;
 using IW4.Formats.XModel;
 using IW4.Game.Assets.Physics;
@@ -21,7 +20,7 @@ public readonly record struct PhysCollmapViewportEdit(
     int Index, Vector3 Position, Vector3 Size, Vector3 RotationDegrees,
     PhysCollmapViewportPhase Phase);
 
-public sealed partial class PhysCollmapViewport : Control
+public sealed partial class PhysCollmapViewport : EditorDragViewport
 {
     private static readonly IBrush Stage = new SolidColorBrush(Color.FromRgb(39, 47, 46));
     private static readonly Pen Grid = new(new SolidColorBrush(Color.FromArgb(32, 176, 195, 183)), 1);
@@ -47,7 +46,6 @@ public sealed partial class PhysCollmapViewport : Control
     private bool _editBalancePoint;
     private bool _canEdit = true;
     private Drag? _drag;
-    private int _hotAxis = -1;
 
     public PhysCollmapViewport()
     {
@@ -280,7 +278,7 @@ public sealed partial class PhysCollmapViewport : Control
         foreach (Grip grip in GetGrips())
         {
             IBrush brush = EditorViewportDrawing.AxisBrushes[grip.Axis];
-            var pen = new Pen(brush, grip.Axis == _hotAxis ? 3.5 : 2.5);
+            var pen = new Pen(brush, grip.Axis == HotAxis ? 3.5 : 2.5);
             if (_tool == PhysCollmapViewportTool.Rotate && !_editBalancePoint)
             {
                 for (int i = 1; i < grip.Points.Length; i++)
@@ -314,7 +312,7 @@ public sealed partial class PhysCollmapViewport : Control
         }
     }
 
-    private int HitGrip(Point point)
+    protected override int HitGrip(Point point)
     {
         if (!_canEdit || _layer == PhysCollmapViewportLayer.Model) return -1;
         if (!_editBalancePoint && (_selectedIndex < 0 || _selectedIndex >= _shapes.Count ||

@@ -1,3 +1,5 @@
+using IW4.Game.Assets.Image;
+using IW4.Game.Assets.Sound;
 using IW4.Game.Zone;
 using IW4.Runtime.Assets;
 using IW4.Studio.Documents;
@@ -18,54 +20,6 @@ public enum WorkbenchAssetSelectionSource
 }
 
 /// <summary>
-/// Stable identity for one streamed-image definition in the current document
-/// workspace. The ordinal follows dependency load and source-image order.
-/// </summary>
-public readonly record struct WorkbenchStreamedImageIdentity
-{
-    public WorkbenchStreamedImageIdentity(
-        Guid documentId,
-        int ordinal)
-    {
-        if (documentId == Guid.Empty)
-            throw new ArgumentOutOfRangeException(nameof(documentId));
-        if (ordinal < 0)
-            throw new ArgumentOutOfRangeException(nameof(ordinal));
-
-        DocumentId = documentId;
-        Ordinal = ordinal;
-    }
-
-    public Guid DocumentId { get; }
-
-    public int Ordinal { get; }
-}
-
-/// <summary>
-/// Stable identity for one packed streamed-sound row in the current document
-/// workspace. The ordinal follows dependency load, asset, alias, and row order.
-/// </summary>
-public readonly record struct WorkbenchStreamedSoundIdentity
-{
-    public WorkbenchStreamedSoundIdentity(
-        Guid documentId,
-        int ordinal)
-    {
-        if (documentId == Guid.Empty)
-            throw new ArgumentOutOfRangeException(nameof(documentId));
-        if (ordinal < 0)
-            throw new ArgumentOutOfRangeException(nameof(ordinal));
-
-        DocumentId = documentId;
-        Ordinal = ordinal;
-    }
-
-    public Guid DocumentId { get; }
-
-    public int Ordinal { get; }
-}
-
-/// <summary>
 /// Stable, scalar-only locator for an asset selected in a workbench navigator.
 /// A center editor can resolve a target row through the workspace catalog or a
 /// runtime asset through the pool without either navigator retaining that
@@ -77,8 +31,8 @@ public readonly record struct WorkbenchAssetSelectionIdentity
         WorkbenchAssetSelectionSource source,
         TargetZoneRowIdentity? targetRowIdentity,
         XAssetPoolAddress? assetPoolAddress,
-        WorkbenchStreamedImageIdentity? streamedImageIdentity,
-        WorkbenchStreamedSoundIdentity? streamedSoundIdentity,
+        WorkbenchStreamedIdentity<GfxImageAsset>? streamedImageIdentity,
+        WorkbenchStreamedIdentity<SoundAliasListAsset>? streamedSoundIdentity,
         WorkspaceDependencyAssetIdentity? dependencyIdentity = null)
     {
         int populatedIdentityCount =
@@ -122,9 +76,9 @@ public readonly record struct WorkbenchAssetSelectionIdentity
 
     public XAssetPoolAddress? AssetPoolAddress { get; }
 
-    public WorkbenchStreamedImageIdentity? StreamedImageIdentity { get; }
+    public WorkbenchStreamedIdentity<GfxImageAsset>? StreamedImageIdentity { get; }
 
-    public WorkbenchStreamedSoundIdentity? StreamedSoundIdentity { get; }
+    public WorkbenchStreamedIdentity<SoundAliasListAsset>? StreamedSoundIdentity { get; }
 
     public bool IsEmpty => Source == WorkbenchAssetSelectionSource.None;
 
@@ -156,7 +110,7 @@ public readonly record struct WorkbenchAssetSelectionIdentity
             streamedSoundIdentity: null);
 
     public static WorkbenchAssetSelectionIdentity ForStreamedImage(
-        WorkbenchStreamedImageIdentity identity) =>
+        WorkbenchStreamedIdentity<GfxImageAsset> identity) =>
         new(
             WorkbenchAssetSelectionSource.ImageFilePak,
             targetRowIdentity: null,
@@ -165,7 +119,7 @@ public readonly record struct WorkbenchAssetSelectionIdentity
             streamedSoundIdentity: null);
 
     public static WorkbenchAssetSelectionIdentity ForStreamedSound(
-        WorkbenchStreamedSoundIdentity identity) =>
+        WorkbenchStreamedIdentity<SoundAliasListAsset> identity) =>
         new(
             WorkbenchAssetSelectionSource.PackFilePak,
             targetRowIdentity: null,

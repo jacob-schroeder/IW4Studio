@@ -16,6 +16,18 @@
         mc:Ignorable="d"
         d:DesignWidth="1060"
         d:DesignHeight="760">
+  <Window.Styles>
+    <Style Selector="TextBlock.behaviorSectionTitle">
+      <Setter Property="FontSize" Value="10" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="LetterSpacing" Value="0.8" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextSubtleBrush}" />
+    </Style>
+    <Style Selector="TextBlock.behaviorSectionSummary">
+      <Setter Property="FontSize" Value="10" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
+    </Style>
+  </Window.Styles>
   <Border Padding="22,18"
           Background="{DynamicResource StudioBackgroundBrush}">
     <Grid RowDefinitions="Auto,14,*,14,Auto">

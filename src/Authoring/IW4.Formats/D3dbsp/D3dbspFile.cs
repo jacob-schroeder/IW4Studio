@@ -202,33 +202,7 @@ public sealed class D3dbspFile
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (Lumps.Count > MaximumChunkCount)
             throw new InvalidOperationException($"A version 22 d3dbsp cannot contain more than {MaximumChunkCount} chunks.");
-        string outputPath = Path.GetFullPath(path);
-        if (!overwrite && File.Exists(outputPath))
-            throw new IOException($"Output file '{outputPath}' already exists.");
-        string directory = Path.GetDirectoryName(outputPath) ??
-            throw new InvalidDataException("The d3dbsp output path has no containing directory.");
-        string temporaryPath = Path.Combine(
-            directory,
-            $".{Path.GetFileName(outputPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 1024 * 1024,
-                FileOptions.SequentialScan))
-            {
-                WriteTo(stream);
-                stream.Flush(flushToDisk: true);
-            }
-            File.Move(temporaryPath, outputPath, overwrite);
-        }
-        finally
-        {
-            TryDeleteTemporaryFile(temporaryPath);
-        }
+        D3dbspOutputFile.Write(path, overwrite, WriteTo);
     }
 
     private void WriteTo(Stream stream)
@@ -251,20 +225,6 @@ public sealed class D3dbspFile
         {
             stream.Write(lump.Data);
             stream.Write(lump.Padding);
-        }
-    }
-
-    private static void TryDeleteTemporaryFile(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
         }
     }
 

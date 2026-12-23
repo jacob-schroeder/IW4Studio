@@ -64,22 +64,11 @@ public sealed partial class PhysCollmapViewport
         e.Handled = true;
     }
 
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        base.OnPointerMoved(e);
-        Point point = e.GetPosition(this);
-        if (_drag is not { } drag)
-        {
-            int hot = HitGrip(point);
-            if (_hotAxis != hot) { _hotAxis = hot; InvalidateVisual(); }
-            return;
-        }
-        if (e.Pointer != drag.Pointer) return;
-        MoveDrag(drag, point);
-    }
+    protected override IPointer? ActiveDragPointer => _drag?.Pointer;
 
-    private void MoveDrag(Drag drag, Point point)
+    protected override void MoveActiveDrag(Point point)
     {
+        if (_drag is not { } drag) return;
         Vector delta = point - drag.Start;
         if (!drag.Moved && delta.Length < 2) return;
         drag.Moved = true;
@@ -172,41 +161,15 @@ public sealed partial class PhysCollmapViewport
     private static float Component(Vector3 value, int axis) => axis == 0 ? value.X : axis == 1 ? value.Y : value.Z;
     private static Vector3 SetComponent(Vector3 value, int axis, float component) => axis == 0 ? value with { X = component }
         : axis == 1 ? value with { Y = component } : value with { Z = component };
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    {
-        base.OnPointerReleased(e);
-        if (_drag is not { } drag || drag.Pointer != e.Pointer) return;
-        MoveDrag(drag, e.GetPosition(this));
-        EndDrag(false);
-        e.Handled = true;
-    }
 
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
-    {
-        base.OnPointerCaptureLost(e);
-        if (_drag is not null) EndDrag(true);
-    }
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        base.OnKeyDown(e);
-        if (e.Key != Key.Escape || _drag is null) return;
-        EndDrag(true);
-        e.Handled = true;
-    }
-
-    private void EndDrag(bool cancel)
+    protected override void EndActiveDrag(bool cancel)
     {
         if (_drag is not { } drag) return;
         _drag = null;
-        _hotAxis = -1;
         if (drag.Orbit && cancel)
             OrbitDegrees = drag.StartOrbit;
         else if (drag.Editable)
             EditRequested?.Invoke(new PhysCollmapViewportEdit(drag.Index, drag.Position, drag.Size, drag.Rotation,
                 cancel || !drag.Moved ? PhysCollmapViewportPhase.Cancel : PhysCollmapViewportPhase.Commit));
-        if (drag.Pointer.Captured == this)
-            drag.Pointer.Capture(null);
-        InvalidateVisual();
     }
 }

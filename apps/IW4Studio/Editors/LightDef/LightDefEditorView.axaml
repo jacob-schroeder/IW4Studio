@@ -10,20 +10,14 @@
              d:DesignWidth="1080"
              d:DesignHeight="720">
   <Grid RowDefinitions="Auto,10,Auto,10,*">
-    <Border Classes="editorHeader">
-      <Grid ColumnDefinitions="*,Auto"
-            ColumnSpacing="16">
+    <HeaderedContentControl Classes="assetHeader readOnly">
+      <HeaderedContentControl.Header>
         <StackPanel Spacing="3">
           <TextBlock Classes="editorTitle" Text="{Binding Name}" />
           <TextBlock Classes="editorSubtitle" Text="Reusable attenuation profile for dynamic point and spot lights" />
         </StackPanel>
-
-        <Border Classes="editorAccess" Grid.Column="1"
-                VerticalAlignment="Center">
-          <TextBlock Classes="editorAccessBadge" Text="READ ONLY" />
-        </Border>
-      </Grid>
-    </Border>
+      </HeaderedContentControl.Header>
+    </HeaderedContentControl>
 
     <Border Classes="editorPanel" Grid.Row="2"
             Padding="12,9">
