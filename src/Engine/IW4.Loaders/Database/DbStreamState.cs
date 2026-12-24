@@ -192,24 +192,35 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     {
         // A range descriptor costs more than a small inline field. Keep those in the
         // header buffer and index bulk data only, without advancing a second cursor.
-        if (byteCount >= 1024 && Dependency is { } sourceFile &&
-            (Current.Memory.Sparse != null || CurrentBlock == XFileBlockType.TEMP) &&
-            cursor.DecodedTapeOffsetAt(cursor.Offset) is int offset)
+        int start = cursor.Offset;
+        if (byteCount >= 1024 && cursor.DecodedTapeOffsetAt(start) is int offset)
         {
-            var payload = sourceFile.Payload(offset, byteCount);
             if (Current.Memory.Sparse is { } sparse)
             {
-                int start = Current.Position;
-                cursor.Skip(byteCount);
+                var destination = CurrentAddress;
+                // A target already owns the decoded tape. A dependency keeps a file range.
+                ReadOnlyMemory<byte> payload;
+                if (Dependency is { } sourceFile)
+                {
+                    payload = sourceFile.Payload(offset, byteCount);
+                    cursor.Skip(byteCount);
+                }
+                else
+                {
+                    payload = cursor.ReadMemory(byteCount);
+                }
                 Advance(byteCount);
-                sparse.Defer(start, payload);
+                sparse.Defer(destination.Offset, payload);
+                CaptureBridge?.RecordLoad(cursor, start, byteCount, destination, Current.TakeAlignment(),
+                    ZoneMaterializationKind.StreamCopy);
+                return payload;
             }
-            else
+            if (CurrentBlock == XFileBlockType.TEMP && Dependency is { } dependency)
             {
                 // Shader programs also occupy a temporary staging range until the next pop.
                 LoadMemory(cursor, byteCount, out _);
+                return dependency.Payload(offset, byteCount);
             }
-            return payload;
         }
         var source = LoadMemory(cursor, byteCount, out var address);
         return retain ? RetainPayload(source, address) : source;

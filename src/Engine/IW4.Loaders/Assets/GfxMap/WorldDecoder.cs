@@ -81,6 +81,8 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
         }
         public ushort[] Shorts() => Rows(static (row, _) => row.ReadUInt16());
         public uint[] Words() => Rows(static (row, _) => row.ReadUInt32());
+        public IReadOnlyList<T> PayloadRows<T>(Func<FastFileCursor, T> read) =>
+            DependencyArray<T>.Read(Bytes, Count, read);
     }
 
     sealed class Reader(FastFileCursor input, DbLoadExecutionContext db, GfxWorldLoader? owner = null)
@@ -475,11 +477,14 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                 RawRowDataSize = grid.RawRowDataSize, RawRowDataPointer = grid.RawRowDataPointer,
                 RawRowData = Payload(Take(grid.RawRowDataPointer, Size(grid.RawRowDataSize, "rawRowDataSize"), 1, "GfxLightGrid.rawRowData", 1, payload: true)),
                 EntryCount = grid.EntryCount, EntriesPointer = grid.EntriesPointer,
-                Entries = Take(grid.EntriesPointer, Size(grid.EntryCount, "entryCount"), GfxLightGridEntry.SerializedSize, "GfxLightGrid.entries")
-                    .Rows((row, _) => new GfxLightGridEntry(row.ReadUInt16(), row.ReadByte(), row.ReadByte())),
+                Entries = Take(grid.EntriesPointer, Size(grid.EntryCount, "entryCount"), GfxLightGridEntry.SerializedSize,
+                    "GfxLightGrid.entries", payload: true)
+                    .PayloadRows(static row => new GfxLightGridEntry(row.ReadUInt16(), row.ReadByte(), row.ReadByte())),
                 ColorCount = grid.ColorCount, ColorsPointer = grid.ColorsPointer,
-                Colors = Take(grid.ColorsPointer, Size(grid.ColorCount, "colorCount"), GfxLightGridColors.SerializedSize, "GfxLightGrid.colors")
-                    .Rows((row, _) => new GfxLightGridColors(row.ReadBytes(GfxLightGridColors.SerializedSize)))
+                Colors = Take(grid.ColorsPointer, Size(grid.ColorCount, "colorCount"), GfxLightGridColors.SerializedSize,
+                    "GfxLightGrid.colors", payload: true)
+                    .PayloadRows(static row => new GfxLightGridColors(
+                        DbStreamState.ReadOnlyBytes(row.ReadMemory(GfxLightGridColors.SerializedSize))))
             };
         }
 

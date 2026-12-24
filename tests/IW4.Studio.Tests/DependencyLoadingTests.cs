@@ -9,6 +9,7 @@ using IW4.Game.Assets.TechniqueSet;
 using IW4.Game.IO;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
+using IW4.Linker.Capture;
 using IW4.Linker.Contracts;
 using IW4.Linker.Packaging;
 using IW4.Loaders.Database;
@@ -85,6 +86,61 @@ public sealed class DependencyLoadingTests : IDisposable
     private static bool PoolInitialized(ZoneLinkRequest request) =>
         Assert.IsType<Lazy<LinkAssetPool>>(typeof(ZoneLinkRequest)
             .GetField("pool", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(request)).IsValueCreated;
+
+    [Fact]
+    public void Target_runtime_writes_detach_from_the_captured_payload_and_preserve_neighboring_bytes()
+    {
+        var bytes = new byte[8193];
+        new Random(63).NextBytes(bytes.AsSpan(0, bytes.Length - 1));
+        WriteZone("target.ff", [
+            new RawFileAsset { Name = "large.bin", Len = bytes.Length - 1, Buffer = bytes },
+            Localize("after", "still present")]);
+        using var workspace = new FastFileDocumentService().Open(new(Path("target.ff"), Isolated.Instance));
+        var zone = workspace.LoadedZone;
+        var observation = Assert.IsType<ZoneObjectObservation>(zone.Observation);
+        var range = Assert.Single(observation.Events.OfType<ZoneMaterialized>(),
+            item => item.Length == bytes.Length && item.Destination.BlockType == XFileBlockType.LARGE);
+        var tape = observation.DecodedTape.Slice(Assert.IsType<int>(range.DecodedOffset), range.Length);
+        var raw = Assert.IsType<RawFileAsset>(zone.LoadedAssets[0].Asset);
+        Assert.Equal(tape, raw.CaptureBuffer().GetValueOrDefault());
+        var blocks = zone.Context.Blocks;
+        var boundary = range.Destination.Add(-1);
+        byte[] original = blocks.ReadBytes(boundary, bytes.Length + 2);
+        Assert.Equal(bytes, original[1..^1]);
+        Assert.Equal(0, original[0]);
+
+        original[2] ^= 0xff;
+        blocks.WriteBytes(range.Destination.Add(1), original.AsSpan(2, 1));
+        Assert.Equal(original, blocks.ReadBytes(boundary, original.Length));
+        Assert.Equal(bytes, tape.ToArray());
+        Assert.Equal(bytes, raw.CaptureBuffer().GetValueOrDefault().ToArray());
+    }
+
+    [Fact]
+    public void Reused_temp_pointer_cells_resolve_only_within_their_own_provider()
+    {
+        WriteZone("target.ff", [
+            new RawFileAsset { Name = "first", Len = 1023, Buffer = new byte[1024] },
+            new RawFileAsset { Name = "second", Len = 4095, Buffer = new byte[4096] },
+            new RawFileAsset { Name = "third", Len = 2047, Buffer = new byte[2048] },
+            Localize("unrelated", "entry")]);
+        using var workspace = new FastFileDocumentService().Open(new(Path("target.ff"), Isolated.Instance));
+        var zone = workspace.LoadedZone;
+        var resolver = ZoneObjectObservationTranslator.Translate(Assert.IsType<ZoneObjectObservation>(zone.Observation)).Resolver;
+        var files = zone.LoadedAssets.Select(row => row.Asset).OfType<RawFileAsset>().ToArray();
+        Assert.Equal(3, files.Length);
+        var pointer = Assert.Single(files.Select(file => file.BufferPointer.Untyped).Distinct());
+        Assert.Equal(XFileBlockType.TEMP, pointer.CellAddress?.BlockType);
+        foreach (var file in files)
+        {
+            var match = resolver.ResolvePointer(file, pointer, "RawFile.buffer");
+            Assert.Same(resolver.ResolveProviderRootPointer(file, 12, "RawFile.buffer"), match);
+            var segment = Assert.Single(resolver.ResolveDirectStorageRange(match, file.BufferLength, "RawFile.buffer"));
+            Assert.Equal(file.BufferLength, segment.Symbol.Allocation.Length);
+        }
+        var other = Assert.IsType<LocalizeAsset>(zone.LoadedAssets[^1].Asset);
+        Assert.Throws<InvalidDataException>(() => resolver.ResolvePointer(other, pointer, "unrelated"));
+    }
 
     [Fact]
     public void Dependency_buffers_are_deferred_across_frames_and_stay_bound_to_the_open_file()

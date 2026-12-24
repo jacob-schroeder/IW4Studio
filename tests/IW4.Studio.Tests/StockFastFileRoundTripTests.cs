@@ -73,7 +73,7 @@ public sealed class StockFastFileRoundTripTests
     [Theory]
     [InlineData("mp_terminal.ff", "common_mp")]
     [InlineData("boneyard.ff", "common")]
-    public void Dependency_payloads_and_runtime_blocks_match_the_eager_plan(string target, string dependencyName)
+    public void Target_and_dependency_runtime_blocks_match_the_eager_plan(string target, string dependencyName)
     {
         string path = Path.Combine(StockFastFilesDirectory, target);
         var catalog = new DbZoneCatalog(StockFastFilesDirectory,
@@ -104,7 +104,7 @@ public sealed class StockFastFileRoundTripTests
         ushort[] triangles;
         byte[] pixels, shader, samples;
         XFileBlockType[] blocks = [XFileBlockType.LARGE, XFileBlockType.PHYSICAL];
-        var hashes = new Dictionary<XFileBlockType, byte[]>();
+        var hashes = new Dictionary<XFileBlockType, (byte[] Target, byte[] Dependency)>();
         using (var eager = new DbLoadSession())
         {
             var result = DbLoadPlanExecutor.Execute(plan, eager, captureTargetZoneObject: false);
@@ -116,7 +116,8 @@ public sealed class StockFastFileRoundTripTests
             shader = Shader(providers);
             samples = Samples(providers);
             foreach (var block in blocks)
-                hashes.Add(block, SHA256.HashData(common.Zone.Memory[block].Data));
+                hashes.Add(block, (SHA256.HashData(result.Target.Zone.Memory[block].Data),
+                    SHA256.HashData(common.Zone.Memory[block].Data)));
         }
 
         using var workspace = new FastFileDocumentService().OpenWithDefaultProfile(path);
@@ -128,7 +129,10 @@ public sealed class StockFastFileRoundTripTests
         Assert.Equal(shader, Shader(loaded));
         Assert.Equal(samples, Samples(loaded));
         foreach (var block in blocks)
-            Assert.Equal(hashes[block], SHA256.HashData(dependency.Zone.Memory[block].Data));
+        {
+            Assert.Equal(hashes[block].Target, SHA256.HashData(workspace.LoadedZone.Zone.Memory[block].Data));
+            Assert.Equal(hashes[block].Dependency, SHA256.HashData(dependency.Zone.Memory[block].Data));
+        }
     }
 
     [Theory]

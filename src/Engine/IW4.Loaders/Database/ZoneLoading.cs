@@ -112,7 +112,7 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
                 ? new DependencyScan(sysFile, source, context) : null;
             var state = scan?.ReadHeader(headers, layouts) ?? DB_InitLoadXFile(file, sysFile, context);
             var storage = db.ZoneMemoryAllocator.DB_AllocXZoneMemory(state.XFile, file.Name,
-                context.Blocks.Dependency != null);
+                sparsePayloads: scan != null || context.CaptureZoneObject);
             context.Blocks.DB_InitStreams(storage);
             var pending = new XZone(file, unknown48, flags, DB_GetZoneAllocType(flags), storage);
             db.BeginXZoneLoad(pending, context);

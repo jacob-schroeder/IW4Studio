@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using IW4.Game.Assets;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
@@ -96,18 +97,18 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
     private sealed class Node
     {
         public readonly List<AllocationSymbol> Edges = [];
-        public Dictionary<int, List<PointerRelocation>>? RootFields;
+        public Dictionary<int, PointerRelocationCandidates>? RootFields;
         public HashSet<AllocationSymbol>? Closure;
     }
 
     public LinkAssetImportIdentityScope IdentityScope { get; } = new();
     private readonly Dictionary<BaseAsset, LocalAssetProviderSymbol> roots = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<AllocationSymbol, Node> graph = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<AliasCellSymbol, List<PointerRelocation>> writes = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<AliasCellSymbol, PointerRelocationCandidates> writes = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<AliasCellSymbol> aliases;
-    private readonly Dictionary<CaptureOccurrence, PointerRelocation> events = [];
-    private readonly Dictionary<(XBlockAddress, int, XPointerResolutionMode), List<PointerRelocation>> fields = [];
-    private readonly Dictionary<(XFileBlockType, long, int), AllocationSymbol> spans = [];
+    private readonly Dictionary<CaptureOccurrence, PointerRelocation> events;
+    private readonly Dictionary<(XBlockAddress, int, XPointerResolutionMode), PointerRelocationCandidates> fields;
+    private readonly Dictionary<(XFileBlockType, long, int), AllocationSymbol> spans;
 
     private Node GetNode(AllocationSymbol key)
     {
@@ -115,18 +116,18 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
         return node;
     }
 
-    private static void Index<TKey>(Dictionary<TKey, List<PointerRelocation>> map, TKey key, PointerRelocation value)
-        where TKey : notnull
-    {
-        if (!map.TryGetValue(key, out var list)) map.Add(key, list = []);
-        list.Add(value);
-    }
+    private static void Index<TKey>(Dictionary<TKey, PointerRelocationCandidates> map, TKey key, PointerRelocation value)
+        where TKey : notnull =>
+        CollectionsMarshal.GetValueRefOrAddDefault(map, key, out _).Add(value);
 
     public ZoneObjectLinkImportResolver(ZoneObjectFile objectFile,
         IReadOnlyDictionary<BaseAsset, CaptureOccurrence> providerOccurrences)
     {
         ArgumentNullException.ThrowIfNull(objectFile);
         ArgumentNullException.ThrowIfNull(providerOccurrences);
+        events = new(objectFile.Relocations.Count);
+        fields = new(objectFile.Relocations.Count);
+        spans = new(objectFile.Allocations.Count);
         var available = objectFile.LocalAssetProviders.ToDictionary(provider => provider.Occurrence);
         foreach (var pair in providerOccurrences)
         {
@@ -193,30 +194,14 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
         return node.Closure = all;
     }
 
-    private static PointerRelocation Single(List<PointerRelocation>? choices, string path, string kind,
-        HashSet<AllocationSymbol>? allowed = null)
-    {
-        PointerRelocation? selected = null;
-        int count = 0;
-        if (choices != null)
-        foreach (var item in choices)
-        {
-            if (allowed != null && (item.Source is not { } source || !allowed.Contains(source.Symbol))) continue;
-            selected = item;
-            ++count;
-        }
-        return count == 1 ? selected! :
-            throw new InvalidDataException($"{path} has {count} {kind} candidates; exact occurrence identity is required.");
-    }
-
     public PointerRelocation ResolvePointer(BaseAsset provider, XPointerReference pointer, string fieldPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldPath);
         if (pointer.CellAddress is not XBlockAddress cell)
             throw new NotSupportedException($"{fieldPath} has no captured pointer-cell occurrence.");
         var allowed = cell.BlockType == XFileBlockType.TEMP ? Walk(Root(provider, fieldPath)) : null;
-        return Single(fields.GetValueOrDefault((cell, pointer.Raw, pointer.ResolutionMode)),
-            fieldPath, "captured pointer relocation", allowed);
+        return fields.GetValueOrDefault((cell, pointer.Raw, pointer.ResolutionMode))
+            .Single(fieldPath, "captured pointer relocation", allowed);
     }
 
     public PointerRelocation ResolveProviderRootPointer(BaseAsset provider, int rootRelativeOffset, string fieldPath)
@@ -225,8 +210,8 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
         var symbol = Root(provider, fieldPath);
         if (rootRelativeOffset < 0 || rootRelativeOffset > symbol.Allocation.Length - 4)
             throw new InvalidDataException($"{fieldPath} root pointer cell +0x{rootRelativeOffset:X} lies outside its provider body.");
-        return Single(graph[symbol].RootFields!.GetValueOrDefault(rootRelativeOffset),
-            fieldPath, "provider-root pointer relocation");
+        return graph[symbol].RootFields!.GetValueOrDefault(rootRelativeOffset)
+            .Single(fieldPath, "provider-root pointer relocation");
     }
 
     private PointerRelocation Lookup(PointerRelocation pointer, string path)
@@ -278,6 +263,7 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
     public SymbolReference? ResolveAliasCellValue(AliasCellSymbol aliasCell, string fieldPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldPath);
-        return Single(writes.GetValueOrDefault(Own(aliasCell, fieldPath)), fieldPath, "captured alias-cell value").Target;
+        return writes.GetValueOrDefault(Own(aliasCell, fieldPath))
+            .Single(fieldPath, "captured alias-cell value").Target;
     }
 }
