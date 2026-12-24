@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using IW4.Game.Zone;
 using System.IO.Compression;
 using IW4.Loaders.Compression;
+using IW4.Loaders.IO;
 using IW4.Runtime.Diagnostics;
 using IW4.Game.IO;
 
@@ -13,6 +14,36 @@ public sealed class DbPackedStreamReader
 {
     private const ushort ZoneBlockTerminator = 1;
     internal const int FullBlockSize = 0x10000;
+
+    internal static FastFileCursor OpenInput(SysFileHandle file)
+    {
+        var stream = file.Handle;
+        if (!stream.CanSeek)
+        {
+            // The header needs the actual file length and a second pass over its wire bytes.
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            return new FastFileCursor(copy.GetBuffer().AsMemory(0, (int)copy.Length));
+        }
+
+        int origin = file.File.StartOffset;
+        long length = stream.Length - origin;
+        if (length < 0 || length > int.MaxValue)
+            throw new InvalidDataException("SysFile length is outside the managed 2 GiB source limit.");
+
+        var packed = new byte[Math.Min(FullBlockSize, (int)length)];
+        return new FastFileCursor((int)length, ReadPacked);
+
+        ReadOnlyMemory<byte> ReadPacked(int offset, int count)
+        {
+            long position = origin + (long)offset;
+            if (stream.Position != position) stream.Position = position;
+            // Only the serialized DB header can exceed one packed frame.
+            var bytes = count > packed.Length ? new byte[count] : packed;
+            stream.ReadExactly(bytes.AsSpan(0, count));
+            return bytes.AsMemory(0, count);
+        }
+    }
 
     public byte[] ReadZone(
         FastFileCursor cursor,

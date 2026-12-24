@@ -45,35 +45,4 @@ public sealed class SysFileSystem
 
         return new SysFileHandle(handle, startOffset);
     }
-
-    public byte[] Sys_Read(SysFileHandle file, int byteCount)
-    {
-        ArgumentNullException.ThrowIfNull(file);
-        if (byteCount < 0)
-            throw new ArgumentOutOfRangeException(nameof(byteCount));
-
-        byte[] bytes = new byte[byteCount];
-        file.Handle.ReadExactly(bytes);
-        return bytes;
-    }
-
-    public byte[] Sys_ReadToEnd(SysFileHandle file)
-    {
-        ArgumentNullException.ThrowIfNull(file);
-
-        Stream handle = file.Handle;
-        if (handle.CanSeek)
-        {
-            handle.Position = file.File.StartOffset;
-            long byteCount = handle.Length - file.File.StartOffset;
-            if (byteCount > int.MaxValue)
-                throw new InvalidDataException("SysFile exceeds the managed 2 GiB source limit.");
-
-            return Sys_Read(file, checked((int)byteCount));
-        }
-
-        using var output = new MemoryStream();
-        handle.CopyTo(output);
-        return output.ToArray();
-    }
 }

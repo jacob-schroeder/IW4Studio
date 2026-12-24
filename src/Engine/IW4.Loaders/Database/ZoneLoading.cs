@@ -126,7 +126,7 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
     public XFileLoadState DB_InitLoadXFile(DbFile file, SysFileHandle sysFile, DbLoadContext context)
     {
         CheckArguments(file, sysFile, context);
-        var input = new FastFileCursor(fs.Sys_ReadToEnd(sysFile));
+        var input = DbPackedStreamReader.OpenInput(sysFile);
         var header = headers.Read(input, context);
         ReadOnlyMemory<byte> tape = compression.ReadZoneMemory(input, header.FileSize, context.Diagnostics);
         context.DecodedZoneBytes = tape;

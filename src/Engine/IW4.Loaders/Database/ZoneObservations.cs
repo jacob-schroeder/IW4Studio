@@ -9,7 +9,11 @@ namespace IW4.Loaders.Database;
 // Capture the serialized provider source before body loading, since TEMP reuse can overwrite its source
 // address.
 public readonly record struct ProviderRegistrationOccurrence(XBlockAddress SourcePointerCell, long SourceEpoch,
-    XBlockAddress? InsertProviderCell);
+    XBlockAddress? InsertProviderCell)
+{
+    // Registration can finish after the source TEMP epoch has retired.
+    internal long CapturedPointerId { get; init; }
+}
 
 public enum ZoneMaterializationKind { StreamCopy, CString, RuntimeZeroFill, VirtualReservation, InsertCell }
 
@@ -36,11 +40,11 @@ public sealed class ZoneObjectObservation
     public IReadOnlyList<ZoneObjectObservationEvent> Events { get; }
 
     internal ZoneObjectObservation(ReadOnlyMemory<byte> decodedTape, XFile layout,
-        IReadOnlyList<ZoneObjectObservationEvent> events)
+        List<ZoneObjectObservationEvent> events)
     {
         DecodedTape = decodedTape;
         Layout = new(layout.Size, layout.ExternalSize, layout.BlockSizes);
-        Events = events.ToList().AsReadOnly();
+        Events = events.AsReadOnly();
     }
 }
 
@@ -48,9 +52,7 @@ internal sealed class ZoneObjectObservationBuilder(ReadOnlyMemory<byte> tape, XF
 {
     readonly XFile origin = new(layout.Size, layout.ExternalSize, layout.BlockSizes);
     List<ZoneObjectObservationEvent>? log = [];
-    readonly Dictionary<long, int> rawById = [];
-    readonly Dictionary<long, ZoneInlineTargetBound> bindings = [];
-    internal readonly Stack<long> Lifetimes = new([1L]);
+    readonly Dictionary<long, ZoneInlineTargetBound?> inlinePointers = [];
     long lastEpoch = 1, sequence;
 
     List<ZoneObjectObservationEvent> Log => log ??
@@ -60,18 +62,11 @@ internal sealed class ZoneObjectObservationBuilder(ReadOnlyMemory<byte> tape, XF
     {
         var events = Log;
         long id = checked(++lastEpoch);
-        Lifetimes.Push(id);
         events.Add(new TempEpochEntered(id));
         return id;
     }
 
-    public void RetireTempEpoch(long epoch)
-    {
-        var events = Log;
-        if (Lifetimes.Count < 2 || epoch != Lifetimes.Peek() || epoch == 1)
-            throw new InvalidDataException("TEMP observation lifetime stack is unbalanced.");
-        events.Add(new TempEpochRetired(Lifetimes.Pop()));
-    }
+    public void RetireTempEpoch(long epoch) => Log.Add(new TempEpochRetired(epoch));
 
     public long RecordMaterialization(int? decodedOffset, int length, XBlockAddress destination,
         int alignment, ZoneMaterializationKind kind, long tempEpoch)
@@ -84,7 +79,8 @@ internal sealed class ZoneObjectObservationBuilder(ReadOnlyMemory<byte> tape, XF
         long temporalEpoch, long cellTempEpoch)
     {
         Log.Add(new ZonePointerRead(checked(++sequence), decodedOffset, cell, raw, mode, temporalEpoch, cellTempEpoch));
-        rawById.Add(sequence, raw);
+        if (XPointerCodec.GetType(raw) is PointerType.Insert or PointerType.Inline)
+            inlinePointers.Add(sequence, null);
         return sequence;
     }
 
@@ -94,14 +90,14 @@ internal sealed class ZoneObjectObservationBuilder(ReadOnlyMemory<byte> tape, XF
     public void BindInlineTarget(long pointerId, XBlockAddress target, int alignment, long targetTempEpoch)
     {
         var events = Log;
-        if (!rawById.TryGetValue(pointerId, out int raw) ||
-            XPointerCodec.GetType(raw) is not (PointerType.Insert or PointerType.Inline))
+        if (!inlinePointers.TryGetValue(pointerId, out var existing))
             throw new InvalidDataException($"Pointer observation {pointerId} is not an inline/insert source sentinel.");
         if (alignment < 0 || alignment != 0 && target.Offset % alignment != 0)
             throw new InvalidDataException("Inline target does not satisfy its requested alignment.");
         var edge = new ZoneInlineTargetBound(pointerId, target, alignment, targetTempEpoch);
-        if (!bindings.TryAdd(pointerId, edge) && bindings[pointerId] != edge)
+        if (existing is not null && existing != edge)
             throw new InvalidDataException($"Pointer observation {pointerId} was bound to incompatible inline targets.");
+        inlinePointers[pointerId] = edge;
         events.Add(edge);
     }
 
@@ -122,8 +118,6 @@ internal sealed class ZoneObjectObservationBuilder(ReadOnlyMemory<byte> tape, XF
     {
         var entries = Log;
         log = null;
-        rawById.Clear();
-        bindings.Clear();
         return new(tape, origin, entries);
     }
 }
@@ -133,29 +127,29 @@ internal sealed class ZoneObjectObservationBuilder(ReadOnlyMemory<byte> tape, XF
 internal sealed class ZoneObjectCaptureBridge(ReadOnlyMemory<byte> decodedTape, XFile layout)
 {
     readonly ZoneObjectObservationBuilder journal = new(decodedTape, layout);
-    readonly Dictionary<(XBlockAddress, long), long> sources = [];
+    readonly Dictionary<XBlockAddress, long> sources = [];
+    // A retired TEMP address can be reused. Keep its lookup table only while its epoch is active.
+    readonly Stack<(long Epoch, Dictionary<XBlockAddress, long> Sources)> tempScopes = new([(1, [])]);
     readonly HashSet<BaseAsset> providers = new(ReferenceEqualityComparer.Instance);
     bool finished;
 
-    long activeLifetime = 1;
-    public long CurrentTempEpoch => activeLifetime;
+    public long CurrentTempEpoch => tempScopes.Peek().Epoch;
     long Lifetime(XBlockAddress location) => location.BlockType == XFileBlockType.TEMP ? CurrentTempEpoch : 1;
 
     public void Push(XFileBlockType block)
     {
-        if (block == XFileBlockType.TEMP) activeLifetime = journal.EnterTempEpoch();
+        if (block == XFileBlockType.TEMP)
+            tempScopes.Push((journal.EnterTempEpoch(), []));
     }
 
     public void Pop(XFileBlockType block, long restoredEpoch)
     {
         if (block != XFileBlockType.TEMP) return;
-        var stack = journal.Lifetimes;
-        if (stack.Count < 2 || stack.Peek() != CurrentTempEpoch)
+        if (tempScopes.Count < 2)
             throw new InvalidDataException("TEMP capture bridge lifetime stack is unbalanced.");
-        journal.RetireTempEpoch(CurrentTempEpoch);
-        if (restoredEpoch != stack.Peek())
+        journal.RetireTempEpoch(tempScopes.Pop().Epoch);
+        if (restoredEpoch != CurrentTempEpoch)
             throw new InvalidDataException("TEMP capture bridge restored the wrong parent lifetime.");
-        activeLifetime = restoredEpoch;
     }
 
     public long RecordLoad(FastFileCursor cursor, int sourceOffset, int length, XBlockAddress destination,
@@ -172,10 +166,13 @@ internal sealed class ZoneObjectCaptureBridge(ReadOnlyMemory<byte> decodedTape, 
     {
         long epoch = cellAddress is { } address ? Lifetime(address) : CurrentTempEpoch;
         var id = journal.RecordPointer(cursor.DecodedTapeOffsetAt(cellOffset), cellAddress, raw, mode, CurrentTempEpoch, epoch);
-        if (cellAddress is { } location && !sources.TryAdd((location, epoch), id))
+        if (cellAddress is { } location && !SourceIndex(location).TryAdd(location, id))
             throw new InvalidDataException($"Serialized pointer cell {location} was captured more than once in one TEMP lifetime.");
         return id;
     }
+
+    Dictionary<XBlockAddress, long> SourceIndex(XBlockAddress cell) =>
+        cell.BlockType == XFileBlockType.TEMP ? tempScopes.Peek().Sources : sources;
 
     long Identify(XBlockAddress? cell, XPointerReadHandle? handle)
     {
@@ -184,12 +181,12 @@ internal sealed class ZoneObjectCaptureBridge(ReadOnlyMemory<byte> decodedTape, 
                 "A tape-only pointer source requires its exact pointer-read handle for target binding.");
         long id = 0;
         if (address.BlockType != XFileBlockType.TEMP)
-            sources.TryGetValue((address, 1), out id);
+            sources.TryGetValue(address, out id);
         else
         {
-            foreach (long epoch in journal.Lifetimes)
+            foreach (var scope in tempScopes)
             {
-                if (!sources.TryGetValue((address, epoch), out long found)) continue;
+                if (!scope.Sources.TryGetValue(address, out long found)) continue;
                 if (id != 0) { id = 0; break; }
                 id = found;
             }
@@ -214,9 +211,9 @@ internal sealed class ZoneObjectCaptureBridge(ReadOnlyMemory<byte> decodedTape, 
         if (XPointerCodec.GetType(value) != PointerType.Offset ||
             !XPointerCodec.TryDecodeBlockAddress(value, out var target)) return;
 
-        bool TryBind(long epoch)
+        bool TryBind(Dictionary<XBlockAddress, long> index)
         {
-            if (!sources.TryGetValue((cell, epoch), out long id)) return false;
+            if (!index.TryGetValue(cell, out long id)) return false;
             try
             {
                 journal.BindInlineTarget(id, target, pendingAlignment, Lifetime(target));
@@ -226,22 +223,33 @@ internal sealed class ZoneObjectCaptureBridge(ReadOnlyMemory<byte> decodedTape, 
             catch (InvalidDataException) { return false; }
         }
 
-        if (cell.BlockType != XFileBlockType.TEMP) TryBind(1);
-        else foreach (var lifetime in journal.Lifetimes)
-            if (TryBind(lifetime)) break;
+        if (cell.BlockType != XFileBlockType.TEMP)
+        {
+            TryBind(sources);
+            return;
+        }
+        foreach (var scope in tempScopes)
+            if (TryBind(scope.Sources)) break;
     }
 
     public void MarkXString(CStringMaterializationHandle handle) => journal.MarkXString(handle.Occurrence);
 
     public ProviderRegistrationOccurrence CreateProviderRegistrationOccurrence(XBlockAddress sourceCell,
-        XBlockAddress? insertProviderCell) => new(sourceCell, Lifetime(sourceCell), insertProviderCell);
+        XBlockAddress? insertProviderCell)
+    {
+        long epoch = Lifetime(sourceCell);
+        if (!SourceIndex(sourceCell).TryGetValue(sourceCell, out long id))
+            throw new InvalidDataException($"Pointer cell {sourceCell} has no captured source occurrence in TEMP epoch {epoch}.");
+        return new(sourceCell, epoch, insertProviderCell) { CapturedPointerId = id };
+    }
 
     public void RecordProvider(ProviderRegistrationOccurrence providerRegistration, XBlockAddress materialization,
         long incomingProviderIdentity, long activeProviderIdentity, BaseAsset provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
         var (cell, epoch, insert) = providerRegistration;
-        if (!sources.TryGetValue((cell, epoch), out long id))
+        long id = providerRegistration.CapturedPointerId;
+        if (id == 0)
             throw new InvalidDataException($"Pointer cell {cell} has no captured source occurrence in TEMP epoch {epoch}.");
         journal.RecordProviderRegistration(id, materialization, incomingProviderIdentity, activeProviderIdentity, insert, provider);
         if (!providers.Add(provider))
