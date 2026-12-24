@@ -68,353 +68,166 @@ public sealed class StructuredDataDefSetLoader : XAssetLoader<StructuredDataDefS
         };
     }
 
-    private static IReadOnlyList<StructuredDataDef> ReadDefArray(
+    private static T[] ReadRows<T>(
         FastFileCursor cursor,
         XPointerReference pointer,
         int count,
-        DbLoadExecutionContext context)
+        int stride,
+        DbLoadExecutionContext context,
+        Func<FastFileCursor, DbLoadExecutionContext, T> readRow,
+        Func<T, FastFileCursor, DbLoadExecutionContext, T>? loadChildren = null)
     {
         if (count < 0)
-            throw new InvalidDataException($"Invalid negative StructuredDataDef count {count}.");
+            throw new InvalidDataException($"Invalid negative {typeof(T).Name} count {count}.");
 
+        string label = typeof(T[]).Name;
         if (pointer.Type == PointerType.Null)
         {
             if (count == 0) return [];
-            throw new InvalidDataException($"StructuredDataDef[] has count {count}, but its pointer is null.");
+            throw new InvalidDataException($"{label} has count {count}, but its pointer is null.");
         }
         if (!context.PointerReader.HasInlinePayload(pointer))
         {
-            context.PointerReader.ValidateOffsetPointerRange<StructuredDataDef[]>(pointer, checked(count * StructuredDataDef.SerializedSize), "StructuredDataDef[]");
-            return context.ResolveMaterializedDirect<StructuredDataDef[]>(pointer, "StructuredDataDef[]");
+            context.PointerReader.ValidateOffsetPointerRange<T[]>(pointer, checked(count * stride), label);
+            return context.ResolveMaterializedDirect<T[]>(pointer, label);
         }
 
         AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] bytes = context.Blocks.Load(cursor, checked(count * StructuredDataDef.SerializedSize), out XBlockAddress tableAddress);
+        byte[] bytes = context.Blocks.Load(cursor, checked(count * stride), out XBlockAddress tableAddress);
         var rowCursor = new FastFileCursor(bytes, tableAddress);
-        var defs = new StructuredDataDef[count];
-        context.RegisterMaterialized(tableAddress, defs, "StructuredDataDef[]");
-
-        for (int i = 0; i < defs.Length; i++)
+        var rows = new T[count];
+        context.RegisterMaterialized(tableAddress, rows, label);
+        for (int i = 0; i < rows.Length; i++)
         {
-            int rowStart = rowCursor.Offset;
-            defs[i] = new StructuredDataDef
-            {
-                Version = rowCursor.ReadInt32(),
-                FormatChecksum = rowCursor.ReadUInt32(),
-                EnumCount = rowCursor.ReadInt32(),
-                EnumsPointer = ReadPointer<StructuredDataEnum[]>(rowCursor, context),
-                StructCount = rowCursor.ReadInt32(),
-                StructsPointer = ReadPointer<StructuredDataStruct[]>(rowCursor, context),
-                IndexedArrayCount = rowCursor.ReadInt32(),
-                IndexedArraysPointer = ReadPointer<StructuredDataIndexedArray[]>(rowCursor, context),
-                EnumedArrayCount = rowCursor.ReadInt32(),
-                EnumedArraysPointer = ReadPointer<StructuredDataEnumedArray[]>(rowCursor, context),
-                RootType = ReadStructuredDataType(rowCursor),
-                Size = rowCursor.ReadUInt32()
-            };
-
-            if (rowCursor.Offset - rowStart != StructuredDataDef.SerializedSize)
-                throw new InvalidDataException($"StructuredDataDef consumed 0x{rowCursor.Offset - rowStart:X} bytes instead of 0x{StructuredDataDef.SerializedSize:X}.");
+            int start = rowCursor.Offset;
+            rows[i] = readRow(rowCursor, context);
+            int consumed = rowCursor.Offset - start;
+            if (consumed != stride)
+                throw new InvalidDataException($"{typeof(T).Name} consumed 0x{consumed:X} bytes instead of 0x{stride:X}.");
         }
 
-        foreach (StructuredDataDef def in defs)
+        // Inline children follow the complete table. Offset references reuse it without reading again.
+        if (loadChildren is not null)
         {
-            def.Enums = ReadEnumArray(cursor, def.EnumsPointer.Untyped, def.EnumCount, context);
-            def.Structs = ReadStructArray(cursor, def.StructsPointer.Untyped, def.StructCount, context);
-            def.IndexedArrays = ReadIndexedArray(cursor, def.IndexedArraysPointer.Untyped, def.IndexedArrayCount, context);
-            def.EnumedArrays = ReadEnumedArray(cursor, def.EnumedArraysPointer.Untyped, def.EnumedArrayCount, context);
+            for (int i = 0; i < rows.Length; i++)
+                rows[i] = loadChildren(rows[i], cursor, context);
         }
 
-        return defs;
+        return rows;
     }
+
+    private static IReadOnlyList<StructuredDataDef> ReadDefArray(
+        FastFileCursor cursor, XPointerReference pointer, int count, DbLoadExecutionContext context) =>
+        ReadRows(cursor, pointer, count, StructuredDataDef.SerializedSize, context,
+            static (row, context) => new StructuredDataDef
+            {
+                Version = row.ReadInt32(),
+                FormatChecksum = row.ReadUInt32(),
+                EnumCount = row.ReadInt32(),
+                EnumsPointer = ReadPointer<StructuredDataEnum[]>(row, context),
+                StructCount = row.ReadInt32(),
+                StructsPointer = ReadPointer<StructuredDataStruct[]>(row, context),
+                IndexedArrayCount = row.ReadInt32(),
+                IndexedArraysPointer = ReadPointer<StructuredDataIndexedArray[]>(row, context),
+                EnumedArrayCount = row.ReadInt32(),
+                EnumedArraysPointer = ReadPointer<StructuredDataEnumedArray[]>(row, context),
+                RootType = ReadStructuredDataType(row),
+                Size = row.ReadUInt32()
+            },
+            static (value, cursor, context) =>
+            {
+                value.Enums = ReadEnumArray(cursor, value.EnumsPointer.Untyped, value.EnumCount, context);
+                value.Structs = ReadStructArray(cursor, value.StructsPointer.Untyped, value.StructCount, context);
+                value.IndexedArrays = ReadIndexedArray(cursor, value.IndexedArraysPointer.Untyped, value.IndexedArrayCount, context);
+                value.EnumedArrays = ReadEnumedArray(cursor, value.EnumedArraysPointer.Untyped, value.EnumedArrayCount, context);
+                return value;
+            });
 
     private static IReadOnlyList<StructuredDataEnum> ReadEnumArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
-    {
-        if (count < 0)
-            throw new InvalidDataException($"Invalid negative StructuredDataEnum count {count}.");
-
-        if (pointer.Type == PointerType.Null)
-        {
-            if (count == 0) return [];
-            throw new InvalidDataException($"StructuredDataEnum[] has count {count}, but its pointer is null.");
-        }
-        if (!context.PointerReader.HasInlinePayload(pointer))
-        {
-            context.PointerReader.ValidateOffsetPointerRange<StructuredDataEnum[]>(pointer, checked(count * StructuredDataEnum.SerializedSize), "StructuredDataEnum[]");
-            return context.ResolveMaterializedDirect<StructuredDataEnum[]>(pointer, "StructuredDataEnum[]");
-        }
-
-        AlignStream(cursor, context, 4);
-        context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] bytes = context.Blocks.Load(cursor, checked(count * StructuredDataEnum.SerializedSize), out XBlockAddress tableAddress);
-        var rowCursor = new FastFileCursor(bytes, tableAddress);
-        var enums = new StructuredDataEnum[count];
-        context.RegisterMaterialized(tableAddress, enums, "StructuredDataEnum[]");
-
-        for (int i = 0; i < enums.Length; i++)
-        {
-            int rowStart = rowCursor.Offset;
-            enums[i] = new StructuredDataEnum
+        FastFileCursor cursor, XPointerReference pointer, int count, DbLoadExecutionContext context) =>
+        ReadRows(cursor, pointer, count, StructuredDataEnum.SerializedSize, context,
+            static (row, context) => new StructuredDataEnum
             {
-                EntryCount = rowCursor.ReadInt32(),
-                ReservedEntryCount = rowCursor.ReadInt32(),
-                EntriesPointer = ReadPointer<StructuredDataEnumEntry[]>(rowCursor, context)
-            };
-
-            if (rowCursor.Offset - rowStart != StructuredDataEnum.SerializedSize)
-                throw new InvalidDataException($"StructuredDataEnum consumed 0x{rowCursor.Offset - rowStart:X} bytes instead of 0x{StructuredDataEnum.SerializedSize:X}.");
-        }
-
-        foreach (StructuredDataEnum value in enums)
-            value.Entries = ReadEnumEntryArray(cursor, value.EntriesPointer.Untyped, value.EntryCount, context);
-
-        return enums;
-    }
+                EntryCount = row.ReadInt32(),
+                ReservedEntryCount = row.ReadInt32(),
+                EntriesPointer = ReadPointer<StructuredDataEnumEntry[]>(row, context)
+            },
+            static (value, cursor, context) =>
+            {
+                value.Entries = ReadEnumEntryArray(cursor, value.EntriesPointer.Untyped, value.EntryCount, context);
+                return value;
+            });
 
     private static IReadOnlyList<StructuredDataEnumEntry> ReadEnumEntryArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
-    {
-        if (count < 0)
-            throw new InvalidDataException($"Invalid negative StructuredDataEnumEntry count {count}.");
-
-        if (pointer.Type == PointerType.Null)
-        {
-            if (count == 0) return [];
-            throw new InvalidDataException($"StructuredDataEnumEntry[] has count {count}, but its pointer is null.");
-        }
-        if (!context.PointerReader.HasInlinePayload(pointer))
-        {
-            context.PointerReader.ValidateOffsetPointerRange<StructuredDataEnumEntry[]>(pointer, checked(count * StructuredDataEnumEntry.SerializedSize), "StructuredDataEnumEntry[]");
-            return context.ResolveMaterializedDirect<StructuredDataEnumEntry[]>(pointer, "StructuredDataEnumEntry[]");
-        }
-
-        AlignStream(cursor, context, 4);
-        context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] bytes = context.Blocks.Load(cursor, checked(count * StructuredDataEnumEntry.SerializedSize), out XBlockAddress tableAddress);
-        var rowCursor = new FastFileCursor(bytes, tableAddress);
-        var entries = new StructuredDataEnumEntry[count];
-        context.RegisterMaterialized(tableAddress, entries, "StructuredDataEnumEntry[]");
-
-        for (int i = 0; i < entries.Length; i++)
-        {
-            int rowStart = rowCursor.Offset;
-            entries[i] = new StructuredDataEnumEntry
+        FastFileCursor cursor, XPointerReference pointer, int count, DbLoadExecutionContext context) =>
+        ReadRows(cursor, pointer, count, StructuredDataEnumEntry.SerializedSize, context,
+            static (row, context) => new StructuredDataEnumEntry
             {
-                StringPointer = ReadXStringPointer(rowCursor, context),
-                Index = rowCursor.ReadUInt16(),
-                Padding = rowCursor.ReadUInt16()
-            };
-
-            if (rowCursor.Offset - rowStart != StructuredDataEnumEntry.SerializedSize)
-                throw new InvalidDataException($"StructuredDataEnumEntry consumed 0x{rowCursor.Offset - rowStart:X} bytes instead of 0x{StructuredDataEnumEntry.SerializedSize:X}.");
-        }
-
-        for (int i = 0; i < entries.Length; i++)
-        {
-            string? value = context.PointerReader.LoadXString(cursor, entries[i].StringPointer);
-            entries[i] = new StructuredDataEnumEntry
+                StringPointer = ReadXStringPointer(row, context),
+                Index = row.ReadUInt16(),
+                Padding = row.ReadUInt16()
+            },
+            static (value, cursor, context) => new StructuredDataEnumEntry
             {
-                StringPointer = entries[i].StringPointer,
-                String = value,
-                Index = entries[i].Index,
-                Padding = entries[i].Padding
-            };
-        }
-
-        return entries;
-    }
+                StringPointer = value.StringPointer,
+                String = context.PointerReader.LoadXString(cursor, value.StringPointer),
+                Index = value.Index,
+                Padding = value.Padding
+            });
 
     private static IReadOnlyList<StructuredDataStruct> ReadStructArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
-    {
-        if (count < 0)
-            throw new InvalidDataException($"Invalid negative StructuredDataStruct count {count}.");
-
-        if (pointer.Type == PointerType.Null)
-        {
-            if (count == 0) return [];
-            throw new InvalidDataException($"StructuredDataStruct[] has count {count}, but its pointer is null.");
-        }
-        if (!context.PointerReader.HasInlinePayload(pointer))
-        {
-            context.PointerReader.ValidateOffsetPointerRange<StructuredDataStruct[]>(pointer, checked(count * StructuredDataStruct.SerializedSize), "StructuredDataStruct[]");
-            return context.ResolveMaterializedDirect<StructuredDataStruct[]>(pointer, "StructuredDataStruct[]");
-        }
-
-        AlignStream(cursor, context, 4);
-        context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] bytes = context.Blocks.Load(cursor, checked(count * StructuredDataStruct.SerializedSize), out XBlockAddress tableAddress);
-        var rowCursor = new FastFileCursor(bytes, tableAddress);
-        var structs = new StructuredDataStruct[count];
-        context.RegisterMaterialized(tableAddress, structs, "StructuredDataStruct[]");
-
-        for (int i = 0; i < structs.Length; i++)
-        {
-            int rowStart = rowCursor.Offset;
-            structs[i] = new StructuredDataStruct
+        FastFileCursor cursor, XPointerReference pointer, int count, DbLoadExecutionContext context) =>
+        ReadRows(cursor, pointer, count, StructuredDataStruct.SerializedSize, context,
+            static (row, context) => new StructuredDataStruct
             {
-                PropertyCount = rowCursor.ReadInt32(),
-                PropertiesPointer = ReadPointer<StructuredDataStructProperty[]>(rowCursor, context),
-                Size = rowCursor.ReadInt32(),
-                BitOffset = rowCursor.ReadUInt32()
-            };
-
-            if (rowCursor.Offset - rowStart != StructuredDataStruct.SerializedSize)
-                throw new InvalidDataException($"StructuredDataStruct consumed 0x{rowCursor.Offset - rowStart:X} bytes instead of 0x{StructuredDataStruct.SerializedSize:X}.");
-        }
-
-        foreach (StructuredDataStruct value in structs)
-            value.Properties = ReadStructPropertyArray(cursor, value.PropertiesPointer.Untyped, value.PropertyCount, context);
-
-        return structs;
-    }
+                PropertyCount = row.ReadInt32(),
+                PropertiesPointer = ReadPointer<StructuredDataStructProperty[]>(row, context),
+                Size = row.ReadInt32(),
+                BitOffset = row.ReadUInt32()
+            },
+            static (value, cursor, context) =>
+            {
+                value.Properties = ReadStructPropertyArray(cursor, value.PropertiesPointer.Untyped, value.PropertyCount, context);
+                return value;
+            });
 
     private static IReadOnlyList<StructuredDataStructProperty> ReadStructPropertyArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
-    {
-        if (count < 0)
-            throw new InvalidDataException($"Invalid negative StructuredDataStructProperty count {count}.");
-
-        if (pointer.Type == PointerType.Null)
-        {
-            if (count == 0) return [];
-            throw new InvalidDataException($"StructuredDataStructProperty[] has count {count}, but its pointer is null.");
-        }
-        if (!context.PointerReader.HasInlinePayload(pointer))
-        {
-            context.PointerReader.ValidateOffsetPointerRange<StructuredDataStructProperty[]>(pointer, checked(count * StructuredDataStructProperty.SerializedSize), "StructuredDataStructProperty[]");
-            return context.ResolveMaterializedDirect<StructuredDataStructProperty[]>(pointer, "StructuredDataStructProperty[]");
-        }
-
-        AlignStream(cursor, context, 4);
-        context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] bytes = context.Blocks.Load(cursor, checked(count * StructuredDataStructProperty.SerializedSize), out XBlockAddress tableAddress);
-        var rowCursor = new FastFileCursor(bytes, tableAddress);
-        var properties = new StructuredDataStructProperty[count];
-        context.RegisterMaterialized(tableAddress, properties, "StructuredDataStructProperty[]");
-
-        for (int i = 0; i < properties.Length; i++)
-        {
-            int rowStart = rowCursor.Offset;
-            properties[i] = new StructuredDataStructProperty
+        FastFileCursor cursor, XPointerReference pointer, int count, DbLoadExecutionContext context) =>
+        ReadRows(cursor, pointer, count, StructuredDataStructProperty.SerializedSize, context,
+            static (row, context) => new StructuredDataStructProperty
             {
-                NamePointer = ReadXStringPointer(rowCursor, context),
-                Type = ReadStructuredDataType(rowCursor),
-                Offset = rowCursor.ReadUInt32()
-            };
-
-            if (rowCursor.Offset - rowStart != StructuredDataStructProperty.SerializedSize)
-                throw new InvalidDataException($"StructuredDataStructProperty consumed 0x{rowCursor.Offset - rowStart:X} bytes instead of 0x{StructuredDataStructProperty.SerializedSize:X}.");
-        }
-
-        for (int i = 0; i < properties.Length; i++)
-        {
-            string? name = context.PointerReader.LoadXString(cursor, properties[i].NamePointer);
-            properties[i] = new StructuredDataStructProperty
+                NamePointer = ReadXStringPointer(row, context),
+                Type = ReadStructuredDataType(row),
+                Offset = row.ReadUInt32()
+            },
+            static (value, cursor, context) => new StructuredDataStructProperty
             {
-                NamePointer = properties[i].NamePointer,
-                Name = name,
-                Type = properties[i].Type,
-                Offset = properties[i].Offset
-            };
-        }
-
-        return properties;
-    }
+                NamePointer = value.NamePointer,
+                Name = context.PointerReader.LoadXString(cursor, value.NamePointer),
+                Type = value.Type,
+                Offset = value.Offset
+            });
 
     private static IReadOnlyList<StructuredDataIndexedArray> ReadIndexedArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
-    {
-        if (count < 0)
-            throw new InvalidDataException($"Invalid negative StructuredDataIndexedArray count {count}.");
-
-        if (pointer.Type == PointerType.Null)
-        {
-            if (count == 0) return [];
-            throw new InvalidDataException($"StructuredDataIndexedArray[] has count {count}, but its pointer is null.");
-        }
-        if (!context.PointerReader.HasInlinePayload(pointer))
-        {
-            context.PointerReader.ValidateOffsetPointerRange<StructuredDataIndexedArray[]>(pointer, checked(count * StructuredDataIndexedArray.SerializedSize), "StructuredDataIndexedArray[]");
-            return context.ResolveMaterializedDirect<StructuredDataIndexedArray[]>(pointer, "StructuredDataIndexedArray[]");
-        }
-
-        AlignStream(cursor, context, 4);
-        context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] bytes = context.Blocks.Load(cursor, checked(count * StructuredDataIndexedArray.SerializedSize), out XBlockAddress tableAddress);
-        var rowCursor = new FastFileCursor(bytes, tableAddress);
-        var values = new StructuredDataIndexedArray[count];
-        context.RegisterMaterialized(tableAddress, values, "StructuredDataIndexedArray[]");
-
-        for (int i = 0; i < values.Length; i++)
-        {
-            values[i] = new StructuredDataIndexedArray
+        FastFileCursor cursor, XPointerReference pointer, int count, DbLoadExecutionContext context) =>
+        ReadRows(cursor, pointer, count, StructuredDataIndexedArray.SerializedSize, context,
+            static (row, _) => new StructuredDataIndexedArray
             {
-                ArraySize = rowCursor.ReadInt32(),
-                ElementType = ReadStructuredDataType(rowCursor),
-                ElementSize = rowCursor.ReadUInt32()
-            };
-        }
-
-        return values;
-    }
+                ArraySize = row.ReadInt32(),
+                ElementType = ReadStructuredDataType(row),
+                ElementSize = row.ReadUInt32()
+            });
 
     private static IReadOnlyList<StructuredDataEnumedArray> ReadEnumedArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
-    {
-        if (count < 0)
-            throw new InvalidDataException($"Invalid negative StructuredDataEnumedArray count {count}.");
-
-        if (pointer.Type == PointerType.Null)
-        {
-            if (count == 0) return [];
-            throw new InvalidDataException($"StructuredDataEnumedArray[] has count {count}, but its pointer is null.");
-        }
-        if (!context.PointerReader.HasInlinePayload(pointer))
-        {
-            context.PointerReader.ValidateOffsetPointerRange<StructuredDataEnumedArray[]>(pointer, checked(count * StructuredDataEnumedArray.SerializedSize), "StructuredDataEnumedArray[]");
-            return context.ResolveMaterializedDirect<StructuredDataEnumedArray[]>(pointer, "StructuredDataEnumedArray[]");
-        }
-
-        AlignStream(cursor, context, 4);
-        context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] bytes = context.Blocks.Load(cursor, checked(count * StructuredDataEnumedArray.SerializedSize), out XBlockAddress tableAddress);
-        var rowCursor = new FastFileCursor(bytes, tableAddress);
-        var values = new StructuredDataEnumedArray[count];
-        context.RegisterMaterialized(tableAddress, values, "StructuredDataEnumedArray[]");
-
-        for (int i = 0; i < values.Length; i++)
-        {
-            values[i] = new StructuredDataEnumedArray
+        FastFileCursor cursor, XPointerReference pointer, int count, DbLoadExecutionContext context) =>
+        ReadRows(cursor, pointer, count, StructuredDataEnumedArray.SerializedSize, context,
+            static (row, _) => new StructuredDataEnumedArray
             {
-                EnumIndex = rowCursor.ReadInt32(),
-                ElementType = ReadStructuredDataType(rowCursor),
-                ElementSize = rowCursor.ReadUInt32()
-            };
-        }
-
-        return values;
-    }
+                EnumIndex = row.ReadInt32(),
+                ElementType = ReadStructuredDataType(row),
+                ElementSize = row.ReadUInt32()
+            });
 
     private static StructuredDataType ReadStructuredDataType(FastFileCursor cursor)
     {

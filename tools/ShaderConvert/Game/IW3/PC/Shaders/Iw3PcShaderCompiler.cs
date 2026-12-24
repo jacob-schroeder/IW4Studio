@@ -2424,7 +2424,6 @@ internal sealed class Iw3PcShaderCompiler
 
     private static int Align(int value, int alignment) => checked((value + alignment - 1) & -alignment);
     private static uint ReadLittleEndian(ReadOnlySpan<byte> value, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(value.Slice(offset, 4));
-    private static ushort ReadLittleEndian16(ReadOnlySpan<byte> value, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(value.Slice(offset, 2));
     private static uint ReadBigEndian(ReadOnlySpan<byte> value, int offset) => BinaryPrimitives.ReadUInt32BigEndian(value.Slice(offset, 4));
     private static ushort ReadBigEndian16(ReadOnlySpan<byte> value, int offset) => BinaryPrimitives.ReadUInt16BigEndian(value.Slice(offset, 2));
     private static void WriteBigEndian(Span<byte> value, int offset, uint integer) => BinaryPrimitives.WriteUInt32BigEndian(value.Slice(offset, 4), integer);

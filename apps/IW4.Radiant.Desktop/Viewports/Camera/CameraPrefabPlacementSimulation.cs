@@ -11,15 +11,7 @@ namespace IW4.Radiant.Desktop.Viewports.Camera;
 // Editor-only rigid bodies. The authored entities are changed only by Apply in CameraViewport.
 internal sealed class CameraPrefabPlacementSimulation : IDisposable
 {
-    private static readonly ObjectLayer StaticLayer = 0, MovingLayer = 1;
-    private const float Gravity = 800;
-    private readonly ObjectLayerPairFilterTable _pairFilter;
-    private readonly BroadPhaseLayerInterfaceTable _broadPhase;
-    private readonly ObjectVsBroadPhaseLayerFilterTable _broadPhaseFilter;
-    private readonly PhysicsSystem _physics;
-    private readonly JobSystemThreadPool _jobs;
-    private readonly List<Shape> _shapes;
-    private readonly List<BodyID> _bodyIds;
+    private readonly CameraRigidBodyWorld _world;
     private readonly List<PlacedBody> _placed;
     private readonly IReadOnlyDictionary<MapEntity, MapEntity> _preview;
     private readonly IReadOnlyDictionary<MapBrush, MapEntity> _clipOwners;
@@ -47,18 +39,9 @@ internal sealed class CameraPrefabPlacementSimulation : IDisposable
         internal Quaternion Rotation { get; set; } = rotation;
     }
 
-    private CameraPrefabPlacementSimulation(ObjectLayerPairFilterTable pairFilter,
-        BroadPhaseLayerInterfaceTable broadPhase, ObjectVsBroadPhaseLayerFilterTable broadPhaseFilter,
-        PhysicsSystem physics, JobSystemThreadPool jobs, List<Shape> shapes, List<BodyID> bodyIds,
-        List<PlacedBody> placed)
+    private CameraPrefabPlacementSimulation(CameraRigidBodyWorld world, List<PlacedBody> placed)
     {
-        _pairFilter = pairFilter;
-        _broadPhase = broadPhase;
-        _broadPhaseFilter = broadPhaseFilter;
-        _physics = physics;
-        _jobs = jobs;
-        _shapes = shapes;
-        _bodyIds = bodyIds;
+        _world = world;
         _placed = placed;
         _preview = placed.ToDictionary<PlacedBody, MapEntity, MapEntity>(body => body.Source,
             body => body.Pose, ReferenceEqualityComparer.Instance);
@@ -220,47 +203,29 @@ internal sealed class CameraPrefabPlacementSimulation : IDisposable
             throw new InvalidOperationException("The Jolt native library is unavailable for placement on this system.", exception);
         }
 
-        ObjectLayerPairFilterTable? pairFilter = null;
-        BroadPhaseLayerInterfaceTable? broadPhase = null;
-        ObjectVsBroadPhaseLayerFilterTable? broadPhaseFilter = null;
-        PhysicsSystem? physics = null;
-        JobSystemThreadPool? jobs = null;
-        var shapes = new List<Shape>();
-        var ids = new List<BodyID>();
+        CameraRigidBodyWorld? world = null;
         var placed = new List<PlacedBody>();
         try
         {
-            pairFilter = new ObjectLayerPairFilterTable(2);
-            pairFilter.EnableCollision(StaticLayer, MovingLayer);
-            pairFilter.EnableCollision(MovingLayer, MovingLayer);
-            broadPhase = new BroadPhaseLayerInterfaceTable(2, 2);
-            broadPhase.MapObjectToBroadPhaseLayer(StaticLayer, 0);
-            broadPhase.MapObjectToBroadPhaseLayer(MovingLayer, 1);
-            broadPhaseFilter = new ObjectVsBroadPhaseLayerFilterTable(broadPhase, 2, pairFilter, 2);
-            physics = new PhysicsSystem(new PhysicsSystemSettings
-            {
-                MaxBodies = Math.Max(1024, prepared.StaticBrushes.Length + prepared.Moving.Length + 16),
-                ObjectLayerPairFilter = pairFilter,
-                BroadPhaseLayerInterface = broadPhase,
-                ObjectVsBroadPhaseLayerFilter = broadPhaseFilter
-            });
-            physics.Gravity = -Vector3.UnitZ * Gravity;
-            jobs = new JobSystemThreadPool();
+            world = CameraRigidBodyWorld.Create(
+                Math.Max(1024, prepared.StaticBrushes.Length + prepared.Moving.Length + 16));
             foreach (Vector3[] points in prepared.StaticBrushes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using var settings = new ConvexHullShapeSettings(points);
                 Shape shape = settings.Create();
-                shapes.Add(shape);
-                AddBody(shape, Vector3.Zero, Quaternion.Identity, MotionType.Static, StaticLayer, Activation.DontActivate);
+                world.TrackShape(shape);
+                AddBody(shape, Vector3.Zero, Quaternion.Identity, MotionType.Static,
+                    CameraRigidBodyWorld.StaticLayer, Activation.DontActivate);
             }
             if (prepared.TerrainTriangles.Length > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using var settings = new MeshShapeSettings(prepared.TerrainVertices, prepared.TerrainTriangles);
                 Shape shape = settings.Create();
-                shapes.Add(shape);
-                AddBody(shape, Vector3.Zero, Quaternion.Identity, MotionType.Static, StaticLayer, Activation.DontActivate);
+                world.TrackShape(shape);
+                AddBody(shape, Vector3.Zero, Quaternion.Identity, MotionType.Static,
+                    CameraRigidBodyWorld.StaticLayer, Activation.DontActivate);
             }
             foreach (var item in prepared.Moving)
             {
@@ -270,7 +235,7 @@ internal sealed class CameraPrefabPlacementSimulation : IDisposable
                 {
                     using var boxSettings = new BoxShapeSettings(box.HalfExtent);
                     Shape boxShape = boxSettings.Create();
-                    shapes.Add(boxShape);
+                    world.TrackShape(boxShape);
                     using var offset = new RotatedTranslatedShapeSettings(box.Center, Quaternion.Identity, boxShape);
                     shape = offset.Create();
                 }
@@ -287,43 +252,34 @@ internal sealed class CameraPrefabPlacementSimulation : IDisposable
                         cancellationToken.ThrowIfCancellationRequested();
                         using var hull = new ConvexHullShapeSettings(points);
                         Shape child = hull.Create();
-                        shapes.Add(child);
+                        world.TrackShape(child);
                         compound.AddShape(Vector3.Zero, Quaternion.Identity, child);
                     }
                     shape = compound.Create();
                 }
-                shapes.Add(shape);
-                BodyID id = AddBody(shape, item.Origin, item.Rotation, MotionType.Dynamic, MovingLayer, Activation.Activate);
+                world.TrackShape(shape);
+                BodyID id = AddBody(shape, item.Origin, item.Rotation, MotionType.Dynamic,
+                    CameraRigidBodyWorld.MovingLayer, Activation.Activate);
                 placed.Add(new PlacedBody(item.Source, item.Pose, id, item.Origin, item.Rotation, item.Clips));
             }
             cancellationToken.ThrowIfCancellationRequested();
-            physics.OptimizeBroadPhase();
+            world.Physics.OptimizeBroadPhase();
             cancellationToken.ThrowIfCancellationRequested();
-            return new CameraPrefabPlacementSimulation(pairFilter, broadPhase, broadPhaseFilter,
-                physics, jobs, shapes, ids, placed);
+            return new CameraPrefabPlacementSimulation(world, placed);
 
             BodyID AddBody(Shape shape, Vector3 position, Quaternion rotation, MotionType motion,
                 ObjectLayer layer, Activation activation)
             {
                 using var settings = new BodyCreationSettings(shape, position, rotation, motion, layer);
-                BodyID id = physics.BodyInterface.CreateAndAddBody(settings, activation);
+                BodyID id = world.Physics.BodyInterface.CreateAndAddBody(settings, activation);
                 if (id.IsInvalid) throw new InvalidOperationException("Jolt could not allocate a placement collision body.");
-                ids.Add(id);
+                world.TrackBody(id);
                 return id;
             }
         }
         catch
         {
-            if (physics is not null)
-            {
-                foreach (BodyID id in ids) physics.BodyInterface.RemoveAndDestroyBody(id);
-                physics.Dispose();
-            }
-            jobs?.Dispose();
-            foreach (Shape shape in shapes) shape.Dispose();
-            broadPhaseFilter?.Dispose();
-            broadPhase?.Dispose();
-            pairFilter?.Dispose();
+            world?.Dispose();
             throw;
         }
 
@@ -332,21 +288,21 @@ internal sealed class CameraPrefabPlacementSimulation : IDisposable
     internal void Step(float seconds)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(CameraPrefabPlacementSimulation));
-        PhysicsUpdateError error = _physics.Update(seconds, 1, _jobs);
+        PhysicsUpdateError error = _world.Physics.Update(seconds, 1, _world.Jobs);
         if (error != PhysicsUpdateError.None)
             throw new InvalidOperationException($"Jolt placement update failed: {error}.");
     }
 
-    internal bool AllSleeping => _placed.All(body => !_physics.BodyInterface.IsActive(body.Id));
+    internal bool AllSleeping => _placed.All(body => !_world.Physics.BodyInterface.IsActive(body.Id));
 
     internal bool Reset()
     {
         if (_disposed) throw new ObjectDisposedException(nameof(CameraPrefabPlacementSimulation));
         foreach (PlacedBody body in _placed)
         {
-            _physics.BodyInterface.SetPositionRotationAndVelocity(body.Id, body.InitialOrigin,
+            _world.Physics.BodyInterface.SetPositionRotationAndVelocity(body.Id, body.InitialOrigin,
                 body.InitialRotation, Vector3.Zero, Vector3.Zero);
-            _physics.BodyInterface.ActivateBody(body.Id);
+            _world.Physics.BodyInterface.ActivateBody(body.Id);
         }
         return CapturePoses();
     }
@@ -383,8 +339,8 @@ internal sealed class CameraPrefabPlacementSimulation : IDisposable
         bool changed = false;
         foreach (PlacedBody body in _placed)
         {
-            Vector3 position = _physics.BodyInterface.GetPosition(body.Id);
-            Quaternion rotation = _physics.BodyInterface.GetRotation(body.Id);
+            Vector3 position = _world.Physics.BodyInterface.GetPosition(body.Id);
+            Quaternion rotation = _world.Physics.BodyInterface.GetRotation(body.Id);
             if (!Finite(position) || !Finite(rotation))
                 throw new InvalidOperationException("Placement simulation produced a non-finite transform.");
             if (Vector3.DistanceSquared(position, body.Origin) <= 0.000001f &&
@@ -407,13 +363,7 @@ internal sealed class CameraPrefabPlacementSimulation : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        foreach (BodyID id in _bodyIds) _physics.BodyInterface.RemoveAndDestroyBody(id);
-        _physics.Dispose();
-        _jobs.Dispose();
-        foreach (Shape shape in _shapes) shape.Dispose();
-        _broadPhaseFilter.Dispose();
-        _broadPhase.Dispose();
-        _pairFilter.Dispose();
+        _world.Dispose();
     }
 
     private static bool Finite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);

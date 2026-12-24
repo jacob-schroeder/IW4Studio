@@ -6,6 +6,14 @@ on:
       - main
     paths:
       - apps/IW4.Radiant.Desktop/**
+      - apps/Shared/**
+      - apps/IW4Studio/Themes/Design/*.cs
+      - apps/IW4Studio/Themes/ITheme.cs
+      - apps/IW4Studio/Themes/ThemeMode.cs
+      - apps/IW4Studio/Themes/ThemePalette.cs
+      - apps/IW4Studio/Themes/ThemeService.cs
+      - apps/IW4Studio/Themes/StudioWindowStyles.axaml
+      - Resources/Advisors/xmodel-import-advisor.zip
       - Resources/iw4radiant_logo.*
       - Resources/Bootstrap/ps3/**
       - src/**

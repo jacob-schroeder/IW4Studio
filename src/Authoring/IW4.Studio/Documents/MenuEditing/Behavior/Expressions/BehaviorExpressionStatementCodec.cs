@@ -128,254 +128,75 @@ public static class BehaviorExpressionStatementCodec
         }, diagnostics);
     }
 
-    private sealed class StatementImporter
+    private sealed class StatementImporter(
+        IReadOnlyList<ExpressionEntry> entries,
+        BehaviorExpressionSupport support,
+        BehaviorExpressionCatalog catalog,
+        List<BehaviorExpressionDiagnostic> diagnostics) : MenuExpressionReducer<BehaviorExpression>(entries)
     {
-        private readonly IReadOnlyList<ExpressionEntry> _entries;
-        private readonly BehaviorExpressionSupport _support;
-        private readonly BehaviorExpressionCatalog _catalog;
-        private readonly List<BehaviorExpressionDiagnostic> _diagnostics;
-        private readonly List<List<BehaviorExpression>> _operandLists = [];
-        private readonly Stack<BehaviorOperatorFrame> _operators = new();
-        private string? _failure;
+        protected override string? OperatorError(ExpressionEntry entry, int index) =>
+            entry.IsOperator && BehaviorExpressionNativeGrammar.IsKnownOperation(entry.Operation) &&
+            catalog.TryGet(entry.Operation, out _)
+                ? null
+                : $"Expression entry {index} has an unknown representation or opcode {entry.OperationCode}.";
 
-        public StatementImporter(
-            IReadOnlyList<ExpressionEntry> entries,
-            BehaviorExpressionSupport support,
-            BehaviorExpressionCatalog catalog,
-            List<BehaviorExpressionDiagnostic> diagnostics)
+        protected override BehaviorExpression InvalidResult(int listCount, int valueCount) =>
+            Invalid("The statement did not reduce to one expression.");
+
+        protected override bool TryCompileOperand(ExpressionEntry entry, out BehaviorExpression operand)
         {
-            _entries = entries;
-            _support = support;
-            _catalog = catalog;
-            _diagnostics = diagnostics;
+            operand = entry.Operand.DataType switch
+            {
+                ExpDataType.VAL_INT when entry.Operand.Value is IntOperandValue value =>
+                    new BehaviorIntegerExpression(value.Value),
+                ExpDataType.VAL_FLOAT when entry.Operand.Value is FloatOperandValue value =>
+                    new BehaviorFloatExpression(value.Value),
+                ExpDataType.VAL_STRING => new BehaviorStringExpression(entry.StringValue ?? string.Empty),
+                ExpDataType.VAL_FUNCTION when entry.FunctionStatement is { } statement &&
+                    support.TryGetReusableExpression(statement, out var id) =>
+                    new BehaviorReusableExpressionReferenceExpression(id),
+                ExpDataType.VAL_FUNCTION =>
+                    Invalid("A VAL_FUNCTION operand does not resolve to a reusable expression in the support table."),
+                _ => Invalid($"Unsupported operand discriminator '{entry.Operand.DataType}'.")
+            };
+            return operand is not BehaviorOpaqueExpression;
         }
 
-        public BehaviorExpression Compile()
+        protected override BehaviorExpression Unary(OperationEnum operation, BehaviorExpression operand) =>
+            new BehaviorUnaryExpression(operation, operand);
+
+        protected override BehaviorExpression Binary(
+            OperationEnum operation, BehaviorExpression left, BehaviorExpression right) =>
+            new BehaviorBinaryExpression(operation, left, right);
+
+        protected override string UnsupportedOperator(OperationEnum operation) =>
+            operation == OperationEnum.OP_NOOP
+                ? "The expression contains OP_NOOP."
+                : $"Unsupported expression operation '{operation}'.";
+
+        protected override void CompileFunction(OperationEnum operation, BehaviorExpression[] arguments)
         {
-            if (_entries.Count == 0)
-                return Fail("The statement contains no expression entries.");
-
-            for (int index = 0; index < _entries.Count && _failure is null; index++)
-            {
-                ExpressionEntry entry = _entries[index];
-                if (entry.IsOperand)
-                {
-                    BehaviorExpression operand = CompileOperand(entry);
-                    if (operand is BehaviorOpaqueExpression)
-                        return operand;
-                    PushSingle(operand);
-                    continue;
-                }
-                if (!entry.IsOperator ||
-                    !BehaviorExpressionNativeGrammar.IsKnownOperation(entry.Operation) ||
-                    !_catalog.TryGet(entry.Operation, out _))
-                    return Fail($"Expression entry {index} has an unknown representation or opcode {entry.OperationCode}.");
-
-                while (_failure is null && BehaviorExpressionNativeGrammar.ShouldReduce(_operators, entry.Operation))
-                    RunOperator();
-                if (_failure is null &&
-                    !BehaviorExpressionNativeGrammar.TryPushOperator(_operators, entry.Operation, _operandLists.Count))
-                    Fail(BehaviorExpressionNativeGrammar.OperatorStackOverflow);
-            }
-
-            while (_operators.Count > 0 && _failure is null)
-                RunOperator();
-
-            if (_failure is not null)
-                return Fail(_failure);
-            if (_operandLists.Count != 1 || _operandLists[0].Count != 1)
-                return Fail("The statement did not reduce to one expression.");
-            return _operandLists[0][0];
-        }
-
-        private BehaviorExpression CompileOperand(ExpressionEntry entry) => entry.Operand.DataType switch
-        {
-            ExpDataType.VAL_INT when entry.Operand.Value is IntOperandValue value => new BehaviorIntegerExpression(value.Value),
-            ExpDataType.VAL_FLOAT when entry.Operand.Value is FloatOperandValue value => new BehaviorFloatExpression(value.Value),
-            ExpDataType.VAL_STRING => new BehaviorStringExpression(entry.StringValue ?? string.Empty),
-            ExpDataType.VAL_FUNCTION when entry.FunctionStatement is { } statement && _support.TryGetReusableExpression(statement, out BehaviorReusableExpressionId id) => new BehaviorReusableExpressionReferenceExpression(id),
-            ExpDataType.VAL_FUNCTION => Fail("A VAL_FUNCTION operand does not resolve to a reusable expression in the support table."),
-            _ => Fail($"Unsupported operand discriminator '{entry.Operand.DataType}'.")
-        };
-
-        private void RunOperator()
-        {
-            BehaviorOperatorFrame frame = _operators.Pop();
-            switch (frame.Operation)
-            {
-                case OperationEnum.OP_NOOP:
-                    Fail("The expression contains OP_NOOP.");
-                    return;
-                case OperationEnum.OP_RIGHTPAREN:
-                    CloseRightParenthesis();
-                    return;
-                case OperationEnum.OP_LEFTPAREN:
-                    return;
-                case OperationEnum.OP_COMMA:
-                    CompileComma();
-                    return;
-                case OperationEnum.OP_SUBTRACT:
-                    CompileSubtract();
-                    return;
-                case var operation when BehaviorExpressionNativeGrammar.IsUnaryOperator(operation):
-                    CompileUnary(operation);
-                    return;
-                case var operation when BehaviorExpressionNativeGrammar.IsBinaryOperator(operation):
-                    CompileBinary(operation);
-                    return;
-                default:
-                    if (BehaviorExpressionNativeGrammar.IsFunction(frame.Operation))
-                        CompileFunction(frame);
-                    else
-                        Fail($"Unsupported expression operation '{frame.Operation}'.");
-                    return;
-            }
-        }
-
-        private void CloseRightParenthesis()
-        {
-            while (_operators.Count > 0 && _failure is null)
-            {
-                OperationEnum paired = _operators.Peek().Operation;
-                RunOperator();
-                if (BehaviorExpressionNativeGrammar.PairsWithRightParenthesis(paired))
-                    return;
-            }
-            Fail("A right parenthesis has no matching group or function.");
-        }
-
-        private void CompileBinary(OperationEnum operation)
-        {
-            if (!TryPopSingle(out BehaviorExpression right) || !TryPopSingle(out BehaviorExpression left))
-            {
-                Fail($"Binary operator '{operation}' does not have two scalar operands.");
-                return;
-            }
-            PushSingle(new BehaviorBinaryExpression(operation, left, right));
-        }
-
-        private void CompileSubtract()
-        {
-            if (!TryPopSingle(out BehaviorExpression right))
-            {
-                Fail("Subtraction or negation has no scalar operand.");
-                return;
-            }
-            if (_operandLists.Count == 0)
-            {
-                PushSingle(new BehaviorUnaryExpression(OperationEnum.OP_SUBTRACT, right));
-                return;
-            }
-            if (!TryPopSingle(out BehaviorExpression left))
-            {
-                Fail("Subtraction has an invalid left operand.");
-                return;
-            }
-            PushSingle(new BehaviorBinaryExpression(OperationEnum.OP_SUBTRACT, left, right));
-        }
-
-        private void CompileUnary(OperationEnum operation)
-        {
-            if (!TryPopSingle(out BehaviorExpression operand))
-            {
-                Fail($"Unary operator '{operation}' has no scalar operand.");
-                return;
-            }
-            PushSingle(new BehaviorUnaryExpression(operation, operand));
-        }
-
-        private void CompileComma()
-        {
-            if (!TryPopList(out List<BehaviorExpression> right) || !TryPopList(out List<BehaviorExpression> left))
-            {
-                Fail("Comma does not have two operand lists to combine.");
-                return;
-            }
-            if (left.Count + right.Count > BehaviorExpressionNativeGrammar.MaximumFunctionArguments)
-            {
-                Fail("A function argument list exceeds the engine limit of 10 values.");
-                return;
-            }
-            left.AddRange(right);
-            _operandLists.Add(left);
-        }
-
-        private void CompileFunction(BehaviorOperatorFrame frame)
-        {
-            int availableLists = _operandLists.Count - frame.OperandDepth;
-            if (availableLists is < 0 or > 1)
-            {
-                Fail($"Function '{frame.Operation}' has an invalid operand-list boundary.");
-                return;
-            }
-            BehaviorExpression[] arguments = availableLists == 0
-                ? []
-                : TakeArguments();
-            if (BehaviorExpressionCatalog.IsStaticDvar(frame.Operation))
+            if (BehaviorExpressionCatalog.IsStaticDvar(operation))
             {
                 if (arguments.Length != 1 || arguments[0] is not BehaviorIntegerExpression index ||
-                    !_support.TryGetStaticDvar(index.Value, out BehaviorStaticDvarReference dvar))
+                    !support.TryGetStaticDvar(index.Value, out BehaviorStaticDvarReference dvar))
                 {
-                    Fail($"Static dvar function '{frame.Operation}' has no valid support-table index.");
+                    Fail($"Static dvar function '{operation}' has no valid support-table index.");
                     return;
                 }
-                PushSingle(new BehaviorStaticDvarExpression(frame.Operation, dvar));
+                PushSingle(new BehaviorStaticDvarExpression(operation, dvar));
                 return;
             }
-            PushSingle(new BehaviorCallExpression(frame.Operation, arguments));
-
-            BehaviorExpression[] TakeArguments()
-            {
-                List<BehaviorExpression> values = _operandLists[^1];
-                _operandLists.RemoveAt(_operandLists.Count - 1);
-                return values.ToArray();
-            }
+            PushSingle(new BehaviorCallExpression(operation, arguments));
         }
 
-        private bool TryPopSingle(out BehaviorExpression expression)
+        protected override BehaviorOpaqueExpression Invalid(string message)
         {
-            expression = null!;
-            if (!TryPopList(out List<BehaviorExpression> values) || values.Count != 1)
-                return false;
-            expression = values[0];
-            return true;
-        }
-
-        private bool TryPopList(out List<BehaviorExpression> values)
-        {
-            if (_operandLists.Count == 0)
-            {
-                values = null!;
-                return false;
-            }
-            values = _operandLists[^1];
-            _operandLists.RemoveAt(_operandLists.Count - 1);
-            return true;
-        }
-
-        private void PushSingle(BehaviorExpression expression)
-        {
-            if (_operandLists.Count == BehaviorExpressionNativeGrammar.MaximumStackDepth)
-            {
-                Fail("Expression contains more operands than the engine stack accepts.");
-                return;
-            }
-
-            _operandLists.Add([expression]);
-        }
-
-        private BehaviorOpaqueExpression Fail(string message)
-        {
-            if (_failure is null)
-            {
-                _failure = message;
-                _diagnostics.Add(new(
-                    BehaviorExpressionDiagnosticCode.UnsupportedRawStatement,
-                    BehaviorExpressionDiagnosticSeverity.Warning,
-                    message));
-            }
-
-            return new BehaviorOpaqueExpression(_failure);
+            diagnostics.Add(new(
+                BehaviorExpressionDiagnosticCode.UnsupportedRawStatement,
+                BehaviorExpressionDiagnosticSeverity.Warning,
+                message));
+            return new BehaviorOpaqueExpression(message);
         }
     }
 

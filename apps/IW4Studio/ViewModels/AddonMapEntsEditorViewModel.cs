@@ -8,9 +8,7 @@ namespace IW4.Studio.Desktop.ViewModels;
 internal sealed class AddonMapEntsEditorViewModel : ObservableObject, IAssetEditorStagingState
 {
     private readonly AssetEditorSession _session;
-    private readonly List<(AddonMapEntsDraft Draft, int Index)> _undo = [];
-    private AddonMapEntsDraft _baseline;
-    private AddonMapEntsDraft _working;
+    private readonly StagedDraftHistory<AddonMapEntsDraft, int> _history;
     private string? _message;
     private Action? _confirm;
     private string? _template;
@@ -19,20 +17,19 @@ internal sealed class AddonMapEntsEditorViewModel : ObservableObject, IAssetEdit
     internal AddonMapEntsEditorViewModel(AssetEditorSession session)
     {
         _session = session;
-        _baseline = session.OpenDraft<AddonMapEntsDraft>();
-        _working = _baseline.Clone();
+        _history = new(session, static draft => draft.Clone(), static (a, b) => a.Matches(b));
         Rebuild();
         SelectedIndex = Objects.FirstOrDefault(o => o.Kind == "start")?.Index
             ?? Objects.FirstOrDefault(o => o.Scene != null)?.Index ?? (Objects.Count == 0 ? -1 : 0);
     }
 
     internal event Action? Changed;
-    public bool HasUnappliedChanges => !_working.Matches(_baseline);
-    internal string Heading => _working.Name ?? _session.Entry.OriginalName ?? "Mission scene";
-    internal bool IsEditable => _session.CanEdit && _working.ParseError is null;
-    internal string Status => _working.ParseError ?? _message ?? (!IsEditable ? "Read only" :
+    public bool HasUnappliedChanges => _history.HasChanges;
+    internal string Heading => _history.Working.Name ?? _session.Entry.OriginalName ?? "Mission scene";
+    internal bool IsEditable => _session.CanEdit && _history.Working.ParseError is null;
+    internal string Status => _history.Working.ParseError ?? _message ?? (!IsEditable ? "Read only" :
         HasUnappliedChanges ? "Unapplied changes" : _session.HasUnsavedChanges ? "Applied to workspace" : "Up to date");
-    internal bool CanUndo => IsEditable && _undo.Count > 0;
+    internal bool CanUndo => IsEditable && _history.CanUndo;
     internal bool CanApply => IsEditable && HasUnappliedChanges;
     internal bool NeedsConfirmation => _confirm is not null;
     internal string? ConfirmationAction { get; private set; }
@@ -59,7 +56,7 @@ internal sealed class AddonMapEntsEditorViewModel : ObservableObject, IAssetEdit
 
     private void Rebuild()
     {
-        var triggers = _working.Trigger;
+        var triggers = _history.Working.Trigger;
         var cache = new Dictionary<int, IReadOnlyList<AddonEntitySceneOutline>>();
         IReadOnlyList<AddonEntitySceneOutline> Outlines(int model)
         {
@@ -67,7 +64,7 @@ internal sealed class AddonMapEntsEditorViewModel : ObservableObject, IAssetEdit
                 cache[model] = shapes = AddonEntitySceneGeometry.Outlines(triggers, model);
             return shapes;
         }
-        Objects = _working.Rows.Select((row, i) => new MissionObject(i, row, triggers, IsEditable, _working.CanResizeTrigger, Outlines)).ToArray();
+        Objects = _history.Working.Rows.Select((row, i) => new MissionObject(i, row, triggers, IsEditable, _history.Working.CanResizeTrigger, Outlines)).ToArray();
         SceneObjects = Objects.Select(o => o.Scene).OfType<AddonEntitySceneObject>().ToArray();
     }
 
@@ -266,18 +263,16 @@ internal sealed class AddonMapEntsEditorViewModel : ObservableObject, IAssetEdit
     private void Change(Action<AddonMapEntsDraft> change)
     {
         if (!IsEditable) return;
-        var candidate = _working.Clone();
+        var candidate = _history.Working.Clone();
         var previousIndex = SelectedIndex;
         ClearMode();
         try
         {
             change(candidate);
             _message = null;
-            if (!_working.Matches(candidate))
+            if (!_history.Working.Matches(candidate))
             {
-                _undo.Add((_working, previousIndex));
-                if (_undo.Count > 32) _undo.RemoveAt(0);
-                _working = candidate;
+                _history.Record(candidate, previousIndex);
                 Rebuild();
             }
         }
@@ -290,8 +285,7 @@ internal sealed class AddonMapEntsEditorViewModel : ObservableObject, IAssetEdit
     {
         if (!CanUndo) return;
         ClearMode();
-        (_working, SelectedIndex) = _undo[^1];
-        _undo.RemoveAt(_undo.Count - 1);
+        SelectedIndex = _history.Undo();
         Rebuild();
         _message = null;
         RefreshWorkspace();
@@ -303,9 +297,8 @@ internal sealed class AddonMapEntsEditorViewModel : ObservableObject, IAssetEdit
         ClearMode();
         try
         {
-            var current = _session.ApplyAndRead<AddonMapEntsDraft>(d => d.ApplyEdits(_baseline, _working));
-            if (_session.Validation.HasErrors) _message = string.Join(" ", _session.Validation.Issues.Select(i => i.Message));
-            else Load(current);
+            _history.Apply(static (draft, baseline, working) => draft.ApplyEdits(baseline, working));
+            SyncLoaded();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or InvalidDataException)
         { _message = ex.Message; }
@@ -314,20 +307,13 @@ internal sealed class AddonMapEntsEditorViewModel : ObservableObject, IAssetEdit
 
     internal void RefreshWorkspace()
     {
-        if (!HasUnappliedChanges)
-        {
-            var current = _session.OpenDraft<AddonMapEntsDraft>();
-            if (!_baseline.Matches(current)) Load(current);
-        }
+        if (_history.Refresh()) SyncLoaded();
         Notify();
     }
 
-    private void Load(AddonMapEntsDraft current)
+    private void SyncLoaded()
     {
         ClearMode();
-        _baseline = current;
-        _working = current.Clone();
-        _undo.Clear();
         _message = null;
         Rebuild();
         SelectedIndex = Objects.Count == 0 ? -1 : Math.Clamp(SelectedIndex, 0, Objects.Count - 1);

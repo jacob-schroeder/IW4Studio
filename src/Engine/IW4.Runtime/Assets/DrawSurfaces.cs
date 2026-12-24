@@ -122,7 +122,4 @@ public static class MaterialPostLoadProcessor
         if (depth == null || (material.StateFlags & MaterialStateFlags.Decal) != 0) return MaterialPrepassType.None;
         return (depth.Flags & MaterialTechniqueFlags.ZPrepass) == 0 ? MaterialPrepassType.Alpha : MaterialPrepassType.Standard;
     }
-
-    internal static MaterialShaderAsset? GetShader(MaterialPassAsset pass, MaterialShaderKind kind, MaterialGraphResolver resolver) =>
-        kind == MaterialShaderKind.Vertex ? pass.VertexShader : pass.PixelShader;
 }

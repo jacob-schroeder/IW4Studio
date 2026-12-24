@@ -128,15 +128,8 @@ internal static class Iw3Ps3MapConverter
             soundNames, sharedSoundNames, mapSounds, token);
         definitions.AddRange(audio.Assets);
         Iw3Ps3MaterialRoutingCompiler.Apply(definitions, prefix, bootstrapDirectory);
-        var bootstrapMaterials = new MaterialSourceCompiler(bootstrapDirectory);
-        var bootstrapModels = new ModelSourceCompiler(bootstrapDirectory, bootstrapMaterials);
-        foreach (string name in FactionRules.XModelNames(options.Factions, Ps3MapStartupAssets.XModelNames))
-        {
-            token.ThrowIfCancellationRequested();
-            bootstrapModels.LoadModel(name);
-        }
-        foreach (string name in FactionRules.MaterialNames(options.Factions, Ps3MapStartupAssets.FactionMaterialNames))
-            bootstrapMaterials.LoadMaterial(name);
+        var (bootstrapMaterials, bootstrapModels) = LoadFactionAssets(
+            bootstrapDirectory, options.Factions, token);
         bool hasNativeTurret = definitions.OfType<MapEntsAsset>().Any(entities =>
             D3dbspAssetLinker.ReadNamedEntityModelNames(entities.EntityStringBytes.ToArray())
                 .Contains(EntityRules.NativeTurretModel, StringComparer.OrdinalIgnoreCase));
@@ -224,6 +217,21 @@ internal static class Iw3Ps3MapConverter
     {
         byte[] content = Encoding.UTF8.GetBytes(text + '\0');
         return new RawFileAsset { Name = name, Len = content.Length - 1, Buffer = content };
+    }
+
+    internal static (MaterialSourceCompiler Materials, ModelSourceCompiler Models) LoadFactionAssets(
+        string bootstrapDirectory, FactionProfile factions, CancellationToken token)
+    {
+        var materials = new MaterialSourceCompiler(bootstrapDirectory);
+        var models = new ModelSourceCompiler(bootstrapDirectory, materials);
+        foreach (string name in FactionRules.XModelNames(factions, Ps3MapStartupAssets.XModelNames))
+        {
+            token.ThrowIfCancellationRequested();
+            models.LoadModel(name);
+        }
+        foreach (string name in FactionRules.MaterialNames(factions, Ps3MapStartupAssets.FactionMaterialNames))
+            materials.LoadMaterial(name);
+        return (materials, models);
     }
 
     internal static void AddNativeTurret(List<BaseAsset> definitions, string bootstrapDirectory,

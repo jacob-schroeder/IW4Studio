@@ -1,3 +1,4 @@
+using IW4.Game.Assets;
 using IW4.Game.Assets.Image;
 using IW4.Game.Assets.LightDef;
 using IW4.Game.Assets.Material;
@@ -129,26 +130,8 @@ public sealed partial class RenderAssetLookup
     public bool TryResolveCanonicalLightDef(
         string name,
         long expectedPoolRevision,
-        [NotNullWhen(true)] out LightDefAsset? lightDef)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        if (expectedPoolRevision < 0)
-            throw new ArgumentOutOfRangeException(nameof(expectedPoolRevision));
-
-        XAssetPool? pool = _assetPool;
-        if (pool is null || pool.Revision != expectedPoolRevision ||
-            !pool.TryResolve(XAssetType.LightDef, name, out lightDef) ||
-            lightDef is null ||
-            lightDef.RuntimeAddress?.AssetPoolAddress is not { } address ||
-            address.AssetType != XAssetType.LightDef ||
-            pool.Revision != expectedPoolRevision)
-        {
-            lightDef = null;
-            return false;
-        }
-
-        return true;
-    }
+        [NotNullWhen(true)] out LightDefAsset? lightDef) =>
+        TryResolveCanonical(XAssetType.LightDef, name, expectedPoolRevision, out lightDef);
 
     /// <summary>
     /// Resolves a renderer-global Material identity against one exact active
@@ -158,26 +141,8 @@ public sealed partial class RenderAssetLookup
     public bool TryResolveCanonicalMaterial(
         string name,
         long expectedPoolRevision,
-        [NotNullWhen(true)] out MaterialAsset? material)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        if (expectedPoolRevision < 0)
-            throw new ArgumentOutOfRangeException(nameof(expectedPoolRevision));
-
-        XAssetPool? pool = _assetPool;
-        if (pool is null || pool.Revision != expectedPoolRevision ||
-            !pool.TryResolve(XAssetType.Material, name, out material) ||
-            material is null ||
-            material.RuntimeAddress?.AssetPoolAddress is not { } address ||
-            address.AssetType != XAssetType.Material ||
-            pool.Revision != expectedPoolRevision)
-        {
-            material = null;
-            return false;
-        }
-
-        return true;
-    }
+        [NotNullWhen(true)] out MaterialAsset? material) =>
+        TryResolveCanonical(XAssetType.Material, name, expectedPoolRevision, out material);
 
     /// <summary>
     /// Resolves an exact canonical RawFile provider at one active pool
@@ -187,7 +152,15 @@ public sealed partial class RenderAssetLookup
     public bool TryResolveCanonicalRawFile(
         string name,
         long expectedPoolRevision,
-        [NotNullWhen(true)] out RawFileAsset? rawFile)
+        [NotNullWhen(true)] out RawFileAsset? rawFile) =>
+        TryResolveCanonical(XAssetType.RawFile, name, expectedPoolRevision, out rawFile);
+
+    private bool TryResolveCanonical<TAsset>(
+        XAssetType type,
+        string name,
+        long expectedPoolRevision,
+        [NotNullWhen(true)] out TAsset? asset)
+        where TAsset : BaseAsset
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (expectedPoolRevision < 0)
@@ -195,13 +168,12 @@ public sealed partial class RenderAssetLookup
 
         XAssetPool? pool = _assetPool;
         if (pool is null || pool.Revision != expectedPoolRevision ||
-            !pool.TryResolve(XAssetType.RawFile, name, out rawFile) ||
-            rawFile is null ||
-            rawFile.RuntimeAddress?.AssetPoolAddress is not { } address ||
-            address.AssetType != XAssetType.RawFile ||
+            !pool.TryResolve(type, name, out asset) ||
+            asset?.RuntimeAddress?.AssetPoolAddress is not { } address ||
+            address.AssetType != type ||
             pool.Revision != expectedPoolRevision)
         {
-            rawFile = null;
+            asset = null;
             return false;
         }
 

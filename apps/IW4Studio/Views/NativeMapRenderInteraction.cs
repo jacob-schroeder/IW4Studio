@@ -181,18 +181,11 @@ internal sealed class NativeMapRenderInteraction : IDisposable
             Camera,
             _mouse.Position,
             viewport,
+            out _selectedPick,
             includeUntexturedGeometry: false,
             includeCollision: false);
-        if (MapRenderPicker.TryPick(
-                _scene,
-                Camera,
-                _mouse.Position,
-                viewport,
-                includeUntexturedGeometry: false,
-                includeCollision: false,
-                out MapRenderPickHit hit))
+        if (_selectedPick is { } hit)
         {
-            _selectedPick = hit;
             _selectedNeighborCandidates = MapRenderPicker.FindNearbyCandidates(
                 _scene,
                 hit.Position,
@@ -202,7 +195,6 @@ internal sealed class NativeMapRenderInteraction : IDisposable
             return;
         }
 
-        _selectedPick = null;
         _selectedNeighborCandidates = [];
         _lastPickMiss = true;
     }

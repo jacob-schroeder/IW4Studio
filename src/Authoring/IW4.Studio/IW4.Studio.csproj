@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <InternalsVisibleTo Include="IW4.Studio.Tests" />
     <ProjectReference Include="..\IW4.AI\IW4.AI.csproj" />
     <ProjectReference Include="..\IW4.Formats\IW4.Formats.csproj" />
     <ProjectReference Include="..\..\Engine\IW4.Game\IW4.Game.csproj" />

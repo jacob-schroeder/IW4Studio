@@ -452,7 +452,7 @@ internal sealed class LinkAssetFreezeContext
                     fieldPath);
             }
 
-            return FreshStorage(
+            return LinkStorageTarget.CreateFresh(
                 sourceTemplate,
                 block,
                 alignment,
@@ -629,7 +629,7 @@ internal sealed class LinkAssetFreezeContext
             sourceTemplate.Length);
         Func<LinkStorageSymbol, int, IEnumerable<LinkOperation>>? candidateOperations =
             BindAuthoredOperations(operations, importedView);
-        LinkStorageTarget candidate = FreshStorage(
+        LinkStorageTarget candidate = LinkStorageTarget.CreateFresh(
             sourceTemplate,
             block,
             alignment,
@@ -784,7 +784,7 @@ internal sealed class LinkAssetFreezeContext
                     KeyFor(resolver, captured.Symbol.Occurrence),
                     out _)))
         {
-            return FreshStorage(
+            return LinkStorageTarget.CreateFresh(
                 sourceTemplate,
                 block,
                 alignment,
@@ -801,7 +801,7 @@ internal sealed class LinkAssetFreezeContext
         if (!scope.IsAuthoredDetached)
             return imported;
 
-        LinkStorageTarget candidate = FreshStorage(
+        LinkStorageTarget candidate = LinkStorageTarget.CreateFresh(
             sourceTemplate,
             block,
             alignment,
@@ -842,7 +842,7 @@ internal sealed class LinkAssetFreezeContext
                 $"{canonical.View.Storage.Definition.Block}, not {block}.");
         }
 
-        LinkStorageTarget candidate = FreshStorage(
+        LinkStorageTarget candidate = LinkStorageTarget.CreateFresh(
             sourceTemplate,
             block,
             alignment,
@@ -1348,24 +1348,6 @@ internal sealed class LinkAssetFreezeContext
                 "An import resolver returned no data-free identity scope."),
             occurrence);
 
-    private static LinkStorageTarget FreshStorage(
-        ReadOnlySpan<byte> sourceTemplate,
-        XFileBlockType block,
-        int alignment,
-        Func<LinkStorageSymbol, int, IEnumerable<LinkOperation>>? operations,
-        string fieldPath)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(fieldPath);
-        LinkStorageSymbol storage = LinkStorageSymbol.SourceBytes(
-            block,
-            sourceTemplate,
-            alignment,
-            symbol => operations?.Invoke(symbol, 0) ?? []);
-        return new LinkStorageTarget(
-            LinkStorageView.Whole(storage),
-            CanMaterializeRoot: true);
-    }
-
     private void EnsureOpen()
     {
         if (_completed)
@@ -1459,7 +1441,7 @@ internal sealed class LinkAssetFreezeContext
             var operations = new List<(LinkOperation Operation, int? CellOffset)>();
             foreach (LinkOperation operation in _operations ?? Enumerable.Empty<LinkOperation>())
             {
-                if (!TryGetCell(operation, out LinkStorageCell cell))
+                if (!TryGetOperationCell(operation, out LinkStorageCell cell))
                 {
                     if (!whole)
                         return false;
@@ -1467,7 +1449,7 @@ internal sealed class LinkAssetFreezeContext
                     continue;
                 }
                 if (!ReferenceEquals(cell.Owner, Symbol) ||
-                    !TryGetCellWidth(operation, out int cellWidth))
+                    !TryGetOperationCellWidth(operation, out int cellWidth))
                 {
                     return false;
                 }
@@ -1550,8 +1532,8 @@ internal sealed class LinkAssetFreezeContext
             var inRange = new List<LinkOperation>();
             foreach (LinkOperation operation in existing)
             {
-                if (!TryGetCell(operation, out LinkStorageCell cell) ||
-                    !TryGetCellWidth(operation, out int cellWidth))
+                if (!TryGetOperationCell(operation, out LinkStorageCell cell) ||
+                    !TryGetOperationCellWidth(operation, out int cellWidth))
                 {
                     return false;
                 }
@@ -1611,7 +1593,7 @@ internal sealed class LinkAssetFreezeContext
 
         private void MergeOperation(LinkOperation operation, string fieldPath)
         {
-            if (TryGetCell(operation, out LinkStorageCell cell))
+            if (TryGetOperationCell(operation, out LinkStorageCell cell))
             {
                 if (!ReferenceEquals(cell.Owner, Symbol))
                     throw new InvalidDataException($"{fieldPath} operation belongs to different storage.");
@@ -1698,55 +1680,6 @@ internal sealed class LinkAssetFreezeContext
             int end = checked(addend + length);
             return length == 0 || _writtenRanges.Any(range =>
                 range.Start <= addend && range.End >= end);
-        }
-
-        private static bool TryGetCell(
-            LinkOperation operation,
-            out LinkStorageCell cell)
-        {
-            switch (operation)
-            {
-                case DirectStorageLinkOperation value:
-                    cell = value.Cell;
-                    return true;
-                case PresenceStorageLinkOperation value:
-                    cell = value.Cell;
-                    return true;
-                case XStringLinkOperation value:
-                    cell = value.Cell;
-                    return true;
-                case ProviderLinkOperation value:
-                    cell = value.Cell;
-                    return true;
-                case AliasCellStorageLinkOperation value:
-                    cell = value.Cell;
-                    return true;
-                case ScriptStringLinkOperation value:
-                    cell = value.Cell;
-                    return true;
-                default:
-                    cell = default;
-                    return false;
-            }
-        }
-
-        private static bool TryGetCellWidth(
-            LinkOperation operation,
-            out int width)
-        {
-            if (operation is ScriptStringLinkOperation)
-            {
-                width = sizeof(ushort);
-                return true;
-            }
-            if (TryGetCell(operation, out _))
-            {
-                width = sizeof(int);
-                return true;
-            }
-
-            width = 0;
-            return false;
         }
 
         internal static bool Equivalent(
@@ -2020,28 +1953,36 @@ internal sealed class LinkAssetFreezeScope
             ? FreezeStorageRange(pointer, sourceTemplate, block, alignment, operations, fieldPath)
             : FreezeStorage(pointer, sourceTemplate, block, alignment, operations, fieldPath);
 
+    [MemberNotNullWhen(true, nameof(_resolver))]
+    private bool TryResolveStoragePointer(
+        XPointerReference pointer,
+        string fieldPath,
+        [NotNullWhen(true)] out PointerRelocation? relocation)
+    {
+        relocation = null;
+        if (pointer.CellAddress is null)
+            return false;
+        if (_resolver is null)
+        {
+            if (!IsAuthoredDetached)
+                throw new NotSupportedException(
+                    $"{fieldPath} retains an imported pointer cell but has no capture resolver.");
+            return false;
+        }
+
+        relocation = _resolver.ResolvePointer(_importedDefinition, pointer, fieldPath);
+        return true;
+    }
+
     public void ValidateReusedStorage(
         XPointerReference pointer,
         LinkStorageSymbol reused,
         string fieldPath)
     {
         ArgumentNullException.ThrowIfNull(reused);
-        if (_resolver is null)
-        {
-            if (!IsAuthoredDetached && pointer.CellAddress is not null)
-            {
-                throw new NotSupportedException(
-                    $"{fieldPath} retains an imported pointer cell but has no capture resolver.");
-            }
-            return;
-        }
-        if (pointer.CellAddress is null)
+        if (!TryResolveStoragePointer(pointer, fieldPath, out var relocation))
             return;
 
-        PointerRelocation relocation = _resolver.ResolvePointer(
-            _importedDefinition,
-            pointer,
-            fieldPath);
         switch (relocation.Target)
         {
             case AllocationReference captured:
@@ -2093,20 +2034,8 @@ internal sealed class LinkAssetFreezeScope
         bool allowCapturedEndBoundary = false)
     {
         SymbolReference? capturedTarget = null;
-        if (_resolver is null)
+        if (TryResolveStoragePointer(pointer, fieldPath, out var relocation))
         {
-            if (!IsAuthoredDetached && pointer.CellAddress is not null)
-            {
-                throw new NotSupportedException(
-                    $"{fieldPath} retains an imported pointer cell but has no capture resolver.");
-            }
-        }
-        else if (pointer.CellAddress is not null)
-        {
-            PointerRelocation relocation = _resolver.ResolvePointer(
-                _importedDefinition,
-                pointer,
-                fieldPath);
             if (relocation.Target is null)
             {
                 throw new InvalidDataException(
@@ -2138,35 +2067,9 @@ internal sealed class LinkAssetFreezeScope
         bool allowStandaloneDetach,
         string fieldPath)
     {
-        if (_resolver is null)
-        {
-            if (!IsAuthoredDetached && pointer.CellAddress is not null)
-            {
-                throw new NotSupportedException(
-                    $"{fieldPath} retains an imported pointer cell but has no capture resolver.");
-            }
+        if (!TryResolveStoragePointer(pointer, fieldPath, out var relocation))
+            return LinkStorageTarget.CreateFresh(sourceTemplate, block, alignment, operations, fieldPath);
 
-            return FreshStorage(
-                sourceTemplate,
-                block,
-                alignment,
-                operations,
-                fieldPath);
-        }
-        if (pointer.CellAddress is null)
-        {
-            return FreshStorage(
-                sourceTemplate,
-                block,
-                alignment,
-                operations,
-                fieldPath);
-        }
-
-        PointerRelocation relocation = _resolver.ResolvePointer(
-            _importedDefinition,
-            pointer,
-            fieldPath);
         if (relocation.Target is not AllocationReference captured)
         {
             if (relocation.Target is null)
@@ -2250,34 +2153,9 @@ internal sealed class LinkAssetFreezeScope
     {
         if (sourceTemplate.Length == 0)
             throw new ArgumentException("Semantic storage cannot be empty.", nameof(sourceTemplate));
-        if (_resolver is null)
-        {
-            if (!IsAuthoredDetached && pointer.CellAddress is not null)
-            {
-                throw new NotSupportedException(
-                    $"{fieldPath} retains an imported pointer cell but has no capture resolver.");
-            }
-            return FreshStorage(
-                sourceTemplate,
-                block,
-                alignment,
-                operations,
-                fieldPath);
-        }
-        if (pointer.CellAddress is null)
-        {
-            return FreshStorage(
-                sourceTemplate,
-                block,
-                alignment,
-                operations,
-                fieldPath);
-        }
+        if (!TryResolveStoragePointer(pointer, fieldPath, out var relocation))
+            return LinkStorageTarget.CreateFresh(sourceTemplate, block, alignment, operations, fieldPath);
 
-        PointerRelocation relocation = _resolver.ResolvePointer(
-            _importedDefinition,
-            pointer,
-            fieldPath);
         IReadOnlyList<AllocationReference> range =
             _resolver.ResolveDirectStorageRange(
                 relocation,
@@ -2317,37 +2195,12 @@ internal sealed class LinkAssetFreezeScope
         Func<LinkStorageSymbol, int, IEnumerable<LinkOperation>>? operations,
         string fieldPath)
     {
-        if (_resolver is null)
+        if (!TryResolveStoragePointer(pointer, fieldPath, out var relocation))
         {
-            if (!IsAuthoredDetached && pointer.CellAddress is not null)
-            {
-                throw new NotSupportedException(
-                    $"{fieldPath} retains an imported pointer cell but has no capture resolver.");
-            }
-
-            LinkStorageTarget fresh = FreshStorage(
-                sourceTemplate,
-                block,
-                alignment,
-                operations,
-                fieldPath);
-            return new LinkAliasCellSymbol(fresh.View);
-        }
-        if (pointer.CellAddress is null)
-        {
-            LinkStorageTarget fresh = FreshStorage(
-                sourceTemplate,
-                block,
-                alignment,
-                operations,
-                fieldPath);
+            var fresh = LinkStorageTarget.CreateFresh(sourceTemplate, block, alignment, operations, fieldPath);
             return new LinkAliasCellSymbol(fresh.View);
         }
 
-        PointerRelocation relocation = _resolver.ResolvePointer(
-            _importedDefinition,
-            pointer,
-            fieldPath);
         AliasCellSymbol alias = _resolver.ResolveAliasCell(relocation, fieldPath);
         if (_resolver.ResolveAliasCellValue(alias, fieldPath) is not
             AllocationReference capturedStorage)
@@ -2419,8 +2272,14 @@ internal sealed class LinkAssetFreezeScope
             bytes,
             fieldPath);
     }
+}
 
-    private static LinkStorageTarget FreshStorage(
+internal readonly record struct LinkStorageTarget(
+    LinkStorageView View,
+    bool CanMaterializeRoot,
+    LinkStorageSymbol? StandaloneValue = null)
+{
+    internal static LinkStorageTarget CreateFresh(
         ReadOnlySpan<byte> sourceTemplate,
         XFileBlockType block,
         int alignment,
@@ -2438,8 +2297,3 @@ internal sealed class LinkAssetFreezeScope
             CanMaterializeRoot: true);
     }
 }
-
-internal readonly record struct LinkStorageTarget(
-    LinkStorageView View,
-    bool CanMaterializeRoot,
-    LinkStorageSymbol? StandaloneValue = null);

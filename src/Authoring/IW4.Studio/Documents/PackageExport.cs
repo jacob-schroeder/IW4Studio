@@ -97,23 +97,20 @@ public sealed partial class FastFileEditingSession
         return entry.Definition ?? throw new InvalidDataException("A selected asset row has no semantic definition.");
     }
 
-    BaseAsset? ResolveAssetPackageDefinition(AssetKey key, WorkspaceAssetCatalogEntry? selection = null, bool preferTarget = true)
-        => ResolveAssetPackageAsset(key, selection, preferTarget).Definition;
-
-    LoadedXZone? ResolveAssetPackageOwner(AssetKey key, WorkspaceAssetCatalogEntry? selection = null, bool preferTarget = true)
-        => ResolveAssetPackageAsset(key, selection, preferTarget).Owner;
-
     // Resolve through the link request's provider authority. An explicit row
     // selection can choose its exact physical provider instead.
     (BaseAsset? Definition, LoadedXZone? Owner) ResolveAssetPackageAsset(
         AssetKey key, WorkspaceAssetCatalogEntry? selection, bool preferTarget)
     {
+        (BaseAsset? Definition, LoadedXZone? Owner) TargetProvider() =>
+            PhysicalDefinitions().GetValueOrDefault(key)?
+                .FirstOrDefault(source => ReferenceEquals(Workspace.LoadedZone, source.Owner)) ?? default;
+
         (BaseAsset, LoadedXZone?) Local(WorkspaceAssetCatalogEntry row, bool explicitRow)
         {
             var value = CurrentPackageDefinitionForRow(row);
             var source = _packageDefinitionOwners.GetValueOrDefault(key) ?? OwnerFor(row.Definition ?? value, key);
-            if (explicitRow && source == null && !Workspace.IsBlank &&
-                PhysicalDefinitions().GetValueOrDefault(key)?.Any(source => ReferenceEquals(Workspace.LoadedZone, source.Owner)) == true)
+            if (explicitRow && source == null && !Workspace.IsBlank && TargetProvider().Definition != null)
                 source = Workspace.LoadedZone;
             return (value, source);
         }
@@ -141,11 +138,8 @@ public sealed partial class FastFileEditingSession
         bool Full(LinkAssetProvider provider) => !provider.IsReferencePlaceholder && key == provider.Key;
         if (preferTarget && !_maskedTargetBaseProviderKeys.Contains(key)
             && _revision.LinkRequest.Assets.Providers.Any(Full) && _targetBaseAssets.Providers.Any(Full)
-            && PhysicalDefinitions().TryGetValue(key, out var choices))
-        {
-            var pair = choices.FirstOrDefault(source => ReferenceEquals(Workspace.LoadedZone, source.Owner));
-            if (pair.Definition != null) return pair;
-        }
+            && TargetProvider() is { Definition: not null } target)
+            return target;
         if (selection?.Definition is {} known && !IsReferenceProvider(known))
             return (known, OwnerFor(known, key));
         return PhysicalDefinitions().GetValueOrDefault(key)?.FirstOrDefault(source => !IsReferenceProvider(source.Definition))
@@ -245,10 +239,8 @@ public sealed partial class FastFileEditingSession
         {
             chosen.Add(key, (value, owner));
             if ((owner ?? target) is {} origin) zones.Add(origin);
-            if (menu == null) Own(Id(), key, value);
-            else roots.Add(new(Id(), XAssetType.Menu, LinkRootIntent.Owned, key, value.SerializedAssetName, null));
-            pending.Enqueue((key, menu == null ? value.SerializedAssetType : XAssetType.Menu,
-                menu == null ? "Selected asset" : "Selected Menu"));
+            Own(Id(), key, value);
+            pending.Enqueue((key, value.SerializedAssetType, menu == null ? "Selected asset" : "Selected Menu"));
         }
 
         if (menu != null)

@@ -231,16 +231,8 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
             var operations = new List<LinkOperation>();
 
             // Native Load_MenuDef children order is not field order.
-            AddDirect(
-                operations,
-                root,
-                0x2ec,
-                FreezeOptionalNode(
-                    definition.ExpressionData.Untyped,
-                    definition.ExpressionDataValue,
-                    FreezeSupportingData,
-                    "Menu.ExpressionData"),
-                "Menu.ExpressionData");
+            AddOptionalNode(operations, root, 0x2ec, definition.ExpressionData.Untyped,
+                definition.ExpressionDataValue, FreezeSupportingData, "Menu.ExpressionData");
             operations.Add(XString(
                 root,
                 0x00,
@@ -260,47 +252,30 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                 definition.FontPointer.Untyped,
                 definition.Font,
                 "Menu.Font");
-            AddDirect(operations, root, 0xe4,
-                FreezeOptionalNode(definition.OnOpen.Untyped, definition.OnOpenSet,
-                    FreezeEventSet, "Menu.OnOpen"), "Menu.OnOpen");
-            AddDirect(operations, root, 0xec,
-                FreezeOptionalNode(definition.OnClose.Untyped, definition.OnCloseSet,
-                    FreezeEventSet, "Menu.OnClose"), "Menu.OnClose");
-            AddDirect(operations, root, 0xe8,
-                FreezeOptionalNode(definition.OnCloseRequest.Untyped,
-                    definition.OnCloseRequestSet, FreezeEventSet,
-                    "Menu.OnCloseRequest"), "Menu.OnCloseRequest");
-            AddDirect(operations, root, 0xf0,
-                FreezeOptionalNode(definition.OnEsc.Untyped, definition.OnEscSet,
-                    FreezeEventSet, "Menu.OnEsc"), "Menu.OnEsc");
-            AddDirect(operations, root, 0xf4,
-                FreezeOptionalNode(definition.ExecKeys.Untyped,
-                    definition.ExecKeyHandler, FreezeKeyHandler,
-                    "Menu.ExecKeys"), "Menu.ExecKeys");
-            AddDirect(operations, root, 0xf8,
-                FreezeOptionalNode(definition.VisibleExpression.Untyped,
-                    definition.VisibleStatement, FreezeStatement,
-                    "Menu.VisibleExpression"), "Menu.VisibleExpression");
+            AddOptionalNode(operations, root, 0xe4,
+                definition.OnOpen.Untyped, definition.OnOpenSet, FreezeEventSet, "Menu.OnOpen");
+            AddOptionalNode(operations, root, 0xec,
+                definition.OnClose.Untyped, definition.OnCloseSet, FreezeEventSet, "Menu.OnClose");
+            AddOptionalNode(operations, root, 0xe8, definition.OnCloseRequest.Untyped,
+                definition.OnCloseRequestSet, FreezeEventSet, "Menu.OnCloseRequest");
+            AddOptionalNode(operations, root, 0xf0,
+                definition.OnEsc.Untyped, definition.OnEscSet, FreezeEventSet, "Menu.OnEsc");
+            AddOptionalNode(operations, root, 0xf4,
+                definition.ExecKeys.Untyped, definition.ExecKeyHandler, FreezeKeyHandler, "Menu.ExecKeys");
+            AddOptionalNode(operations, root, 0xf8, definition.VisibleExpression.Untyped,
+                definition.VisibleStatement, FreezeStatement, "Menu.VisibleExpression");
             AddXString(operations, root, 0xfc, definition.AllowedBinding.Untyped,
                 definition.AllowedBindingString, "Menu.AllowedBinding");
             AddXString(operations, root, 0x100, definition.SoundName.Untyped,
                 definition.SoundNameString, "Menu.SoundName");
-            AddDirect(operations, root, 0x118,
-                FreezeOptionalNode(definition.RectXExpression.Untyped,
-                    definition.RectXStatement, FreezeStatement,
-                    "Menu.RectXExpression"), "Menu.RectXExpression");
-            AddDirect(operations, root, 0x11c,
-                FreezeOptionalNode(definition.RectYExpression.Untyped,
-                    definition.RectYStatement, FreezeStatement,
-                    "Menu.RectYExpression"), "Menu.RectYExpression");
-            AddDirect(operations, root, 0x120,
-                FreezeOptionalNode(definition.RectWExpression.Untyped,
-                    definition.RectWStatement, FreezeStatement,
-                    "Menu.RectWExpression"), "Menu.RectWExpression");
-            AddDirect(operations, root, 0x124,
-                FreezeOptionalNode(definition.RectHExpression.Untyped,
-                    definition.RectHStatement, FreezeStatement,
-                    "Menu.RectHExpression"), "Menu.RectHExpression");
+            AddOptionalNode(operations, root, 0x118, definition.RectXExpression.Untyped,
+                definition.RectXStatement, FreezeStatement, "Menu.RectXExpression");
+            AddOptionalNode(operations, root, 0x11c, definition.RectYExpression.Untyped,
+                definition.RectYStatement, FreezeStatement, "Menu.RectYExpression");
+            AddOptionalNode(operations, root, 0x120, definition.RectWExpression.Untyped,
+                definition.RectWStatement, FreezeStatement, "Menu.RectWExpression");
+            AddOptionalNode(operations, root, 0x124, definition.RectHExpression.Untyped,
+                definition.RectHStatement, FreezeStatement, "Menu.RectHExpression");
             AddDirect(operations, root, 0x128,
                 FreezeItemTable(
                     definition.ItemsPointer.Untyped,
@@ -378,48 +353,28 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                         $"{fieldPath}.Window");
                     AddXString(operations, storage, 0x12c, item.Text.Untyped,
                         item.TextString, $"{fieldPath}.Text");
-                    AddDirect(operations, storage, 0x138,
-                        FreezeOptionalNode(item.MouseEnterText.Untyped,
-                            item.MouseEnterTextSet, FreezeEventSet,
-                            $"{fieldPath}.MouseEnterText"),
-                        $"{fieldPath}.MouseEnterText");
-                    AddDirect(operations, storage, 0x13c,
-                        FreezeOptionalNode(item.MouseExitText.Untyped,
-                            item.MouseExitTextSet, FreezeEventSet,
-                            $"{fieldPath}.MouseExitText"),
-                        $"{fieldPath}.MouseExitText");
-                    AddDirect(operations, storage, 0x140,
-                        FreezeOptionalNode(item.MouseEnter.Untyped, item.MouseEnterSet,
-                            FreezeEventSet, $"{fieldPath}.MouseEnter"),
-                        $"{fieldPath}.MouseEnter");
-                    AddDirect(operations, storage, 0x144,
-                        FreezeOptionalNode(item.MouseExit.Untyped, item.MouseExitSet,
-                            FreezeEventSet, $"{fieldPath}.MouseExit"),
-                        $"{fieldPath}.MouseExit");
-                    AddDirect(operations, storage, 0x148,
-                        FreezeOptionalNode(item.Action.Untyped, item.ActionSet,
-                            FreezeEventSet, $"{fieldPath}.Action"),
-                        $"{fieldPath}.Action");
-                    AddDirect(operations, storage, 0x14c,
-                        FreezeOptionalNode(item.Accept.Untyped, item.AcceptSet,
-                            FreezeEventSet, $"{fieldPath}.Accept"),
-                        $"{fieldPath}.Accept");
-                    AddDirect(operations, storage, 0x150,
-                        FreezeOptionalNode(item.OnFocus.Untyped, item.OnFocusSet,
-                            FreezeEventSet, $"{fieldPath}.OnFocus"),
-                        $"{fieldPath}.OnFocus");
-                    AddDirect(operations, storage, 0x154,
-                        FreezeOptionalNode(item.LeaveFocus.Untyped, item.LeaveFocusSet,
-                            FreezeEventSet, $"{fieldPath}.LeaveFocus"),
-                        $"{fieldPath}.LeaveFocus");
+                    AddOptionalNode(operations, storage, 0x138, item.MouseEnterText.Untyped,
+                        item.MouseEnterTextSet, FreezeEventSet, $"{fieldPath}.MouseEnterText");
+                    AddOptionalNode(operations, storage, 0x13c, item.MouseExitText.Untyped,
+                        item.MouseExitTextSet, FreezeEventSet, $"{fieldPath}.MouseExitText");
+                    AddOptionalNode(operations, storage, 0x140,
+                        item.MouseEnter.Untyped, item.MouseEnterSet, FreezeEventSet, $"{fieldPath}.MouseEnter");
+                    AddOptionalNode(operations, storage, 0x144,
+                        item.MouseExit.Untyped, item.MouseExitSet, FreezeEventSet, $"{fieldPath}.MouseExit");
+                    AddOptionalNode(operations, storage, 0x148,
+                        item.Action.Untyped, item.ActionSet, FreezeEventSet, $"{fieldPath}.Action");
+                    AddOptionalNode(operations, storage, 0x14c,
+                        item.Accept.Untyped, item.AcceptSet, FreezeEventSet, $"{fieldPath}.Accept");
+                    AddOptionalNode(operations, storage, 0x150,
+                        item.OnFocus.Untyped, item.OnFocusSet, FreezeEventSet, $"{fieldPath}.OnFocus");
+                    AddOptionalNode(operations, storage, 0x154,
+                        item.LeaveFocus.Untyped, item.LeaveFocusSet, FreezeEventSet, $"{fieldPath}.LeaveFocus");
                     AddXString(operations, storage, 0x158, item.Dvar.Untyped,
                         item.DvarString, $"{fieldPath}.Dvar");
                     AddXString(operations, storage, 0x15c, item.DvarTest.Untyped,
                         item.DvarTestString, $"{fieldPath}.DvarTest");
-                    AddDirect(operations, storage, 0x160,
-                        FreezeOptionalNode(item.OnKey.Untyped, item.OnKeyHandler,
-                            FreezeKeyHandler, $"{fieldPath}.OnKey"),
-                        $"{fieldPath}.OnKey");
+                    AddOptionalNode(operations, storage, 0x160,
+                        item.OnKey.Untyped, item.OnKeyHandler, FreezeKeyHandler, $"{fieldPath}.OnKey");
                     AddXString(operations, storage, 0x164, item.EnableDvar.Untyped,
                         item.EnableDvarString, $"{fieldPath}.EnableDvar");
                     AddDependency(operations, storage, 0x16c,
@@ -437,26 +392,14 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                             item.LoadedFloatExpressions,
                             $"{fieldPath}.FloatExpressions"),
                         $"{fieldPath}.FloatExpressions");
-                    AddDirect(operations, storage, 0x194,
-                        FreezeOptionalNode(item.VisibleExpression.Untyped,
-                            item.VisibleStatement, FreezeStatement,
-                            $"{fieldPath}.VisibleExpression"),
-                        $"{fieldPath}.VisibleExpression");
-                    AddDirect(operations, storage, 0x198,
-                        FreezeOptionalNode(item.DisabledExpression.Untyped,
-                            item.DisabledStatement, FreezeStatement,
-                            $"{fieldPath}.DisabledExpression"),
-                        $"{fieldPath}.DisabledExpression");
-                    AddDirect(operations, storage, 0x19c,
-                        FreezeOptionalNode(item.TextExpression.Untyped,
-                            item.TextStatement, FreezeStatement,
-                            $"{fieldPath}.TextExpression"),
-                        $"{fieldPath}.TextExpression");
-                    AddDirect(operations, storage, 0x1a0,
-                        FreezeOptionalNode(item.MaterialExpression.Untyped,
-                            item.MaterialStatement, FreezeStatement,
-                            $"{fieldPath}.MaterialExpression"),
-                        $"{fieldPath}.MaterialExpression");
+                    AddOptionalNode(operations, storage, 0x194, item.VisibleExpression.Untyped,
+                        item.VisibleStatement, FreezeStatement, $"{fieldPath}.VisibleExpression");
+                    AddOptionalNode(operations, storage, 0x198, item.DisabledExpression.Untyped,
+                        item.DisabledStatement, FreezeStatement, $"{fieldPath}.DisabledExpression");
+                    AddOptionalNode(operations, storage, 0x19c, item.TextExpression.Untyped,
+                        item.TextStatement, FreezeStatement, $"{fieldPath}.TextExpression");
+                    AddOptionalNode(operations, storage, 0x1a0, item.MaterialExpression.Untyped,
+                        item.MaterialStatement, FreezeStatement, $"{fieldPath}.MaterialExpression");
 
                 },
                 fieldPath);
@@ -536,24 +479,16 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                         case MenuEventHandlerType.ConditionalScript:
                             if (value.EventData.ConditionalScript is not { } conditional)
                                 throw new InvalidDataException($"{fieldPath} is missing its conditional-script union arm.");
-                            AddDirect(operations, storage, 0,
-                                FreezeOptionalNode(
-                                    conditional.ConditionalScriptPointer.Untyped,
-                                    value.ConditionalScript,
-                                    FreezeConditional,
-                                    $"{fieldPath}.Conditional"),
-                                $"{fieldPath}.Conditional");
+                            AddOptionalNode(operations, storage, 0,
+                                conditional.ConditionalScriptPointer.Untyped, value.ConditionalScript,
+                                FreezeConditional, $"{fieldPath}.Conditional");
                             break;
                         case MenuEventHandlerType.ElseScript:
                             if (value.EventData.ElseScript is not { } elseScript)
                                 throw new InvalidDataException($"{fieldPath} is missing its else-script union arm.");
-                            AddDirect(operations, storage, 0,
-                                FreezeOptionalNode(
-                                    elseScript.EventHandlerSetPointer.Untyped,
-                                    value.ElseScriptSet,
-                                    FreezeEventSet,
-                                    $"{fieldPath}.Else"),
-                                $"{fieldPath}.Else");
+                            AddOptionalNode(operations, storage, 0,
+                                elseScript.EventHandlerSetPointer.Untyped, value.ElseScriptSet,
+                                FreezeEventSet, $"{fieldPath}.Else");
                             break;
                         case MenuEventHandlerType.SetLocalVarBool:
                         case MenuEventHandlerType.SetLocalVarInt:
@@ -561,13 +496,8 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                         case MenuEventHandlerType.SetLocalVarString:
                             if (value.EventData.SetLocalVarData is not { } local)
                                 throw new InvalidDataException($"{fieldPath} is missing its set-local-variable union arm.");
-                            AddDirect(operations, storage, 0,
-                                FreezeOptionalNode(
-                                    local.SetLocalVarDataPointer.Untyped,
-                                    value.SetLocalVarData,
-                                    FreezeSetLocalVar,
-                                    $"{fieldPath}.SetLocalVar"),
-                                $"{fieldPath}.SetLocalVar");
+                            AddOptionalNode(operations, storage, 0, local.SetLocalVarDataPointer.Untyped,
+                                value.SetLocalVarData, FreezeSetLocalVar, $"{fieldPath}.SetLocalVar");
                             break;
                     }
 
@@ -589,16 +519,10 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                 (storage, operations) =>
                 {
                     // Native order is expression first, then handler set.
-                    AddDirect(operations, storage, 0x04,
-                        FreezeOptionalNode(value.EventExpression.Untyped,
-                            value.EventStatement, FreezeStatement,
-                            $"{fieldPath}.Expression"),
-                        $"{fieldPath}.Expression");
-                    AddDirect(operations, storage, 0x00,
-                        FreezeOptionalNode(value.EventHandlerSet.Untyped,
-                            value.EventHandlers, FreezeEventSet,
-                            $"{fieldPath}.Handlers"),
-                        $"{fieldPath}.Handlers");
+                    AddOptionalNode(operations, storage, 0x04, value.EventExpression.Untyped,
+                        value.EventStatement, FreezeStatement, $"{fieldPath}.Expression");
+                    AddOptionalNode(operations, storage, 0x00, value.EventHandlerSet.Untyped,
+                        value.EventHandlers, FreezeEventSet, $"{fieldPath}.Handlers");
                 },
                 fieldPath);
         }
@@ -618,11 +542,8 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                 {
                     AddXString(operations, storage, 0, value.LocalVarName.Untyped,
                         value.LocalVarNameString, $"{fieldPath}.Name");
-                    AddDirect(operations, storage, 4,
-                        FreezeOptionalNode(value.Expression.Untyped,
-                            value.ExpressionStatement, FreezeStatement,
-                            $"{fieldPath}.Expression"),
-                        $"{fieldPath}.Expression");
+                    AddOptionalNode(operations, storage, 4, value.Expression.Untyped,
+                        value.ExpressionStatement, FreezeStatement, $"{fieldPath}.Expression");
                 },
                 fieldPath);
         }
@@ -643,14 +564,10 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                 writer.Complete(),
                 (storage, operations) =>
                 {
-                    AddDirect(operations, storage, 4,
-                        FreezeOptionalNode(value.Action.Untyped, value.ActionSet,
-                            FreezeEventSet, $"{fieldPath}.Action"),
-                        $"{fieldPath}.Action");
-                    AddDirect(operations, storage, 8,
-                        FreezeOptionalNode(value.Next.Untyped, value.NextHandler,
-                            FreezeKeyHandler, $"{fieldPath}.Next"),
-                        $"{fieldPath}.Next");
+                    AddOptionalNode(operations, storage, 4,
+                        value.Action.Untyped, value.ActionSet, FreezeEventSet, $"{fieldPath}.Action");
+                    AddOptionalNode(operations, storage, 8,
+                        value.Next.Untyped, value.NextHandler, FreezeKeyHandler, $"{fieldPath}.Next");
                 },
                 fieldPath);
         }
@@ -685,11 +602,8 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                             value.LoadedEntries,
                             $"{fieldPath}.Entries"),
                         $"{fieldPath}.Entries");
-                    AddDirect(operations, storage, 8,
-                        FreezeOptionalNode(value.SupportingData.Untyped,
-                            value.SupportingDataValue, FreezeSupportingData,
-                            $"{fieldPath}.SupportingData"),
-                        $"{fieldPath}.SupportingData");
+                    AddOptionalNode(operations, storage, 8, value.SupportingData.Untyped,
+                        value.SupportingDataValue, FreezeSupportingData, $"{fieldPath}.SupportingData");
                 },
                 fieldPath);
         }
@@ -849,11 +763,8 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                 writer.Complete(),
                 (storage, operations) =>
                 {
-                    AddDirect(operations, storage, 0x134,
-                        FreezeOptionalNode(value.DoubleClick.Untyped,
-                            value.DoubleClickSet, FreezeEventSet,
-                            $"{fieldPath}.DoubleClick"),
-                        $"{fieldPath}.DoubleClick");
+                    AddOptionalNode(operations, storage, 0x134, value.DoubleClick.Untyped,
+                        value.DoubleClickSet, FreezeEventSet, $"{fieldPath}.DoubleClick");
                     AddDependency(operations, storage, 0x154,
                         FreezeProviderDependency(
                             value.SelectIcon.Untyped,
@@ -957,10 +868,13 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                 fieldPath);
         }
 
-        private LinkStorageSymbol? FreezeItemTable(
+        private LinkStorageSymbol? FreezeReferenceTable<T>(
             XPointerReference pointer,
-            IReadOnlyList<ItemDefReference> values,
-            string fieldPath)
+            IReadOnlyList<T> values,
+            string fieldPath,
+            Func<T, int> ordinal,
+            Action<ICollection<LinkOperation>, LinkStorageSymbol, int, T, string> addRow)
+            where T : class
         {
             ArgumentNullException.ThrowIfNull(values);
             if (values.Count == 0 && pointer.Type == PointerType.Null)
@@ -975,59 +889,36 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                 {
                     for (int index = 0; index < values.Count; index++)
                     {
-                        ItemDefReference row = values[index] ?? throw new InvalidDataException(
-                            $"{fieldPath}[{index}] cannot be null.");
-                        if (row.Index != index)
-                            throw new InvalidDataException($"{fieldPath}[{index}] retains ordinal {row.Index}.");
-                        ItemDefAsset item = row.Item ?? throw new InvalidDataException(
-                            $"{fieldPath}[{index}] must retain its required ItemDef.");
-                        operations.Add(Direct(table, checked(index * sizeof(int)),
-                            FreezeItem(
-                                row.Pointer.Untyped,
-                                item,
-                                $"{fieldPath}[{index}]"),
-                            $"{fieldPath}[{index}]"));
+                        string path = $"{fieldPath}[{index}]";
+                        T row = values[index] ?? throw new InvalidDataException($"{path} cannot be null.");
+                        int retainedIndex = ordinal(row);
+                        if (retainedIndex != index)
+                            throw new InvalidDataException($"{path} retains ordinal {retainedIndex}.");
+                        addRow(operations, table, checked(index * sizeof(int)), row, path);
                     }
                 },
                 fieldPath);
         }
 
+        private LinkStorageSymbol? FreezeItemTable(
+            XPointerReference pointer,
+            IReadOnlyList<ItemDefReference> values,
+            string fieldPath) =>
+            FreezeReferenceTable(pointer, values, fieldPath, static row => row.Index,
+                (operations, table, offset, row, path) =>
+                {
+                    ItemDefAsset item = row.Item ?? throw new InvalidDataException(
+                        $"{path} must retain its required ItemDef.");
+                    operations.Add(Direct(table, offset, FreezeItem(row.Pointer.Untyped, item, path), path));
+                });
+
         private LinkStorageSymbol? FreezeEventHandlerTable(
             XPointerReference pointer,
             IReadOnlyList<MenuEventHandlerReference> values,
-            string fieldPath)
-        {
-            ArgumentNullException.ThrowIfNull(values);
-            if (values.Count == 0 && pointer.Type == PointerType.Null)
-                return null;
-            if (TryGetFrozenStorage(values, pointer, fieldPath, out LinkStorageSymbol? existing))
-                return existing;
-            return FreezeDirectStorage(
-                pointer,
-                values,
-                new byte[checked(values.Count * sizeof(int))],
-                (table, operations) =>
-                {
-                    for (int index = 0; index < values.Count; index++)
-                    {
-                        MenuEventHandlerReference row = values[index] ??
-                            throw new InvalidDataException($"{fieldPath}[{index}] cannot be null.");
-                        if (row.Index != index)
-                            throw new InvalidDataException($"{fieldPath}[{index}] retains ordinal {row.Index}.");
-                        LinkStorageSymbol? handler = FreezeOptionalNode(
-                            row.Pointer.Untyped,
-                            row.Handler,
-                            FreezeEventHandler,
-                            $"{fieldPath}[{index}]");
-                        if (handler is not null)
-                        {
-                            operations.Add(Direct(table, checked(index * sizeof(int)),
-                                handler, $"{fieldPath}[{index}]"));
-                        }
-                    }
-                },
-                fieldPath);
-        }
+            string fieldPath) =>
+            FreezeReferenceTable(pointer, values, fieldPath, static row => row.Index,
+                (operations, table, offset, row, path) => AddOptionalNode(operations, table, offset,
+                    row.Pointer.Untyped, row.Handler, FreezeEventHandler, path));
 
         private LinkStorageSymbol? FreezeExpressionEntries(
             XPointerReference pointer,
@@ -1096,13 +987,9 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                         else if (entry.Operand.DataType == ExpDataType.VAL_FUNCTION)
                         {
                             var operand = (FunctionOperandValue)entry.Operand.Value;
-                            AddDirect(operations, table, pointerOffset,
-                                FreezeOptionalNode(
-                                    operand.StatementPointer.Untyped,
-                                    entry.FunctionStatement,
-                                    FreezeStatement,
-                                    $"{fieldPath}[{index}].Function"),
-                                $"{fieldPath}[{index}].Function");
+                            AddOptionalNode(operations, table, pointerOffset,
+                                operand.StatementPointer.Untyped, entry.FunctionStatement,
+                                FreezeStatement, $"{fieldPath}[{index}].Function");
                         }
                     }
                 },
@@ -1112,94 +999,26 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
         private LinkStorageSymbol? FreezeStatementReferenceTable(
             XPointerReference pointer,
             IReadOnlyList<StatementReference> values,
-            string fieldPath)
-        {
-            ArgumentNullException.ThrowIfNull(values);
-            if (values.Count == 0 && pointer.Type == PointerType.Null)
-                return null;
-            if (TryGetFrozenStorage(values, pointer, fieldPath, out LinkStorageSymbol? existing))
-                return existing;
-            return FreezeDirectStorage(
-                pointer,
-                values,
-                new byte[checked(values.Count * sizeof(int))],
-                (table, operations) =>
-                {
-                    for (int index = 0; index < values.Count; index++)
-                    {
-                        StatementReference row = values[index] ?? throw new InvalidDataException(
-                            $"{fieldPath}[{index}] cannot be null.");
-                        if (row.Index != index)
-                            throw new InvalidDataException($"{fieldPath}[{index}] retains ordinal {row.Index}.");
-                        AddDirect(operations, table, checked(index * sizeof(int)),
-                            FreezeOptionalNode(row.Pointer.Untyped, row.Statement,
-                                FreezeStatement, $"{fieldPath}[{index}]"),
-                            $"{fieldPath}[{index}]");
-                    }
-                },
-                fieldPath);
-        }
+            string fieldPath) =>
+            FreezeReferenceTable(pointer, values, fieldPath, static row => row.Index,
+                (operations, table, offset, row, path) => AddOptionalNode(operations, table, offset,
+                    row.Pointer.Untyped, row.Statement, FreezeStatement, path));
 
         private LinkStorageSymbol? FreezeStaticDvarReferenceTable(
             XPointerReference pointer,
             IReadOnlyList<StaticDvarReference> values,
-            string fieldPath)
-        {
-            ArgumentNullException.ThrowIfNull(values);
-            if (values.Count == 0 && pointer.Type == PointerType.Null)
-                return null;
-            if (TryGetFrozenStorage(values, pointer, fieldPath, out LinkStorageSymbol? existing))
-                return existing;
-            return FreezeDirectStorage(
-                pointer,
-                values,
-                new byte[checked(values.Count * sizeof(int))],
-                (table, operations) =>
-                {
-                    for (int index = 0; index < values.Count; index++)
-                    {
-                        StaticDvarReference row = values[index] ?? throw new InvalidDataException(
-                            $"{fieldPath}[{index}] cannot be null.");
-                        if (row.Index != index)
-                            throw new InvalidDataException($"{fieldPath}[{index}] retains ordinal {row.Index}.");
-                        AddDirect(operations, table, checked(index * sizeof(int)),
-                            FreezeOptionalNode(row.Pointer.Untyped, row.StaticDvar,
-                                FreezeStaticDvar, $"{fieldPath}[{index}]"),
-                            $"{fieldPath}[{index}]");
-                    }
-                },
-                fieldPath);
-        }
+            string fieldPath) =>
+            FreezeReferenceTable(pointer, values, fieldPath, static row => row.Index,
+                (operations, table, offset, row, path) => AddOptionalNode(operations, table, offset,
+                    row.Pointer.Untyped, row.StaticDvar, FreezeStaticDvar, path));
 
         private LinkStorageSymbol? FreezeXStringReferenceTable(
             XPointerReference pointer,
             IReadOnlyList<IW4.Game.Assets.Menu.XStringReference> values,
-            string fieldPath)
-        {
-            ArgumentNullException.ThrowIfNull(values);
-            if (values.Count == 0 && pointer.Type == PointerType.Null)
-                return null;
-            if (TryGetFrozenStorage(values, pointer, fieldPath, out LinkStorageSymbol? existing))
-                return existing;
-            return FreezeDirectStorage(
-                pointer,
-                values,
-                new byte[checked(values.Count * sizeof(int))],
-                (table, operations) =>
-                {
-                    for (int index = 0; index < values.Count; index++)
-                    {
-                        IW4.Game.Assets.Menu.XStringReference row = values[index] ??
-                            throw new InvalidDataException(
-                            $"{fieldPath}[{index}] cannot be null.");
-                        if (row.Index != index)
-                            throw new InvalidDataException($"{fieldPath}[{index}] retains ordinal {row.Index}.");
-                        AddXString(operations, table, checked(index * sizeof(int)),
-                            row.Pointer.Untyped, row.Value, $"{fieldPath}[{index}]");
-                    }
-                },
-                fieldPath);
-        }
+            string fieldPath) =>
+            FreezeReferenceTable(pointer, values, fieldPath, static row => row.Index,
+                (operations, table, offset, row, path) =>
+                    AddXString(operations, table, offset, row.Pointer.Untyped, row.Value, path));
 
         private LinkStorageSymbol? FreezeFloatExpressionTable(
             XPointerReference pointer,
@@ -1231,11 +1050,9 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                     for (int index = 0; index < values.Count; index++)
                     {
                         ItemFloatExpression value = values[index];
-                        AddDirect(operations, table,
-                            checked(index * ItemFloatExpression.SerializedSize + 4),
-                            FreezeOptionalNode(value.Expression.Untyped, value.Statement,
-                                FreezeStatement, $"{fieldPath}[{index}].Statement"),
-                            $"{fieldPath}[{index}].Statement");
+                        AddOptionalNode(operations, table, checked(index * ItemFloatExpression.SerializedSize + 4),
+                            value.Expression.Untyped, value.Statement,
+                            FreezeStatement, $"{fieldPath}[{index}].Statement");
                     }
                 },
                 fieldPath);
@@ -1252,27 +1069,18 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
             {
                 case EditFieldItemDefData data:
                     RequireItemType(item.Type, IsEditFieldType(item.Type), fieldPath, "EditField");
-                    AddDirect(operations, owner, pointerOffset,
-                        FreezeOptionalNode(data.EditFieldPointer.Untyped,
-                            item.EditField, FreezeEditField,
-                            $"{fieldPath}.EditField"),
-                        $"{fieldPath}.EditField");
+                    AddOptionalNode(operations, owner, pointerOffset,
+                        data.EditFieldPointer.Untyped, item.EditField, FreezeEditField, $"{fieldPath}.EditField");
                     break;
                 case ListBoxItemDefData data:
                     RequireItemType(item.Type, item.Type == ItemDefType.ListBox, fieldPath, "ListBox");
-                    AddDirect(operations, owner, pointerOffset,
-                        FreezeOptionalNode(data.ListBoxPointer.Untyped,
-                            item.ListBox, FreezeListBox,
-                            $"{fieldPath}.ListBox"),
-                        $"{fieldPath}.ListBox");
+                    AddOptionalNode(operations, owner, pointerOffset,
+                        data.ListBoxPointer.Untyped, item.ListBox, FreezeListBox, $"{fieldPath}.ListBox");
                     break;
                 case MultiItemDefData data:
                     RequireItemType(item.Type, item.Type == ItemDefType.Multi, fieldPath, "Multi");
-                    AddDirect(operations, owner, pointerOffset,
-                        FreezeOptionalNode(data.MultiPointer.Untyped,
-                            item.Multi, FreezeMulti,
-                            $"{fieldPath}.Multi"),
-                        $"{fieldPath}.Multi");
+                    AddOptionalNode(operations, owner, pointerOffset,
+                        data.MultiPointer.Untyped, item.Multi, FreezeMulti, $"{fieldPath}.Multi");
                     break;
                 case DvarEnumItemDefData data:
                     RequireItemType(item.Type, item.Type == ItemDefType.DvarEnum, fieldPath, "DvarEnum");
@@ -1283,19 +1091,13 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                     break;
                 case NewsTickerItemDefData data:
                     RequireItemType(item.Type, item.Type == ItemDefType.NewsTicker, fieldPath, "NewsTicker");
-                    AddDirect(operations, owner, pointerOffset,
-                        FreezeOptionalNode(data.NewsTickerPointer.Untyped,
-                            item.NewsTicker, FreezeNewsTicker,
-                            $"{fieldPath}.NewsTicker"),
-                        $"{fieldPath}.NewsTicker");
+                    AddOptionalNode(operations, owner, pointerOffset, data.NewsTickerPointer.Untyped,
+                        item.NewsTicker, FreezeNewsTicker, $"{fieldPath}.NewsTicker");
                     break;
                 case TextScrollItemDefData data:
                     RequireItemType(item.Type, item.Type == ItemDefType.TextScroll, fieldPath, "TextScroll");
-                    AddDirect(operations, owner, pointerOffset,
-                        FreezeOptionalNode(data.TextScrollPointer.Untyped,
-                            item.TextScroll, FreezeTextScroll,
-                            $"{fieldPath}.TextScroll"),
-                        $"{fieldPath}.TextScroll");
+                    AddOptionalNode(operations, owner, pointerOffset, data.TextScrollPointer.Untyped,
+                        item.TextScroll, FreezeTextScroll, $"{fieldPath}.TextScroll");
                     break;
                 case NoItemDefData:
                     if (IsTypedItemData(item.Type))
@@ -1404,7 +1206,10 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                     allowExternalReference: _freeze.IsAuthoredDetached));
         }
 
-        private LinkStorageSymbol? FreezeOptionalNode<T>(
+        private void AddOptionalNode<T>(
+            ICollection<LinkOperation> operations,
+            LinkStorageSymbol owner,
+            int pointerOffset,
             XPointerReference pointer,
             T? value,
             Func<XPointerReference, T, string, LinkStorageSymbol> freeze,
@@ -1418,9 +1223,11 @@ internal sealed class MenuLinkPlan : AssetLinkPlan
                     throw new InvalidDataException(
                         $"{fieldPath} has a retained direct pointer but no semantic child.");
                 }
-                return null;
+                return;
             }
-            return freeze(pointer, value, fieldPath);
+
+            LinkStorageSymbol child = freeze(pointer, value, fieldPath);
+            operations.Add(Direct(owner, pointerOffset, child, fieldPath));
         }
 
         private static void AddDirect(

@@ -15,176 +15,44 @@ public static class MapRenderPicker
     private const int DefaultCandidateSearchCount = 96;
     private const float UvAreaEpsilon = 0.000001f;
 
-    public static bool TryPick(
-        MapRenderScene scene,
-        RenderCamera camera,
-        Vector2 screenPosition,
-        Vector2 viewportSize,
-        bool includeUntexturedGeometry,
-        bool includeCollision,
-        out MapRenderPickHit hit)
-    {
-        hit = default;
-        if (viewportSize.X <= 0 || viewportSize.Y <= 0)
-            return false;
-
-        if (!TryMakeRay(camera, screenPosition, viewportSize, out Vector3 origin, out Vector3 direction))
-            return false;
-
-        float bestDistance = float.PositiveInfinity;
-        foreach (MapRenderTexturedBatch batch in scene.TexturedBatches)
-        {
-            MapRenderPickMaterialInfo materialInfo = ToMaterialInfo(batch);
-            foreach (MapRenderPickRange range in batch.PickRanges)
-                PickRange(batch.Vertices, batch.Indices, MapRenderScene.TexturedVertexFloatCount, range, materialInfo, origin, direction, ref bestDistance, ref hit);
-        }
-        foreach (MapRenderInstancedTexturedBatch batch in scene.InstancedTexturedBatches)
-        {
-            MapRenderPickMaterialInfo materialInfo = ToMaterialInfo(batch);
-            foreach (MapRenderStaticModelInstance instance in batch.Instances)
-                PickInstanced(batch.Vertices, batch.Indices, MapRenderScene.TexturedVertexFloatCount, instance, materialInfo, origin, direction, ref bestDistance, ref hit);
-        }
-
-        // ponytail: linear scan keeps source identity simple; add a grid/BVH only if click latency is measurable.
-        if (includeUntexturedGeometry)
-        {
-            foreach (MapRenderPickRange range in scene.FallbackSolidPickRanges)
-                PickRange(scene.FallbackSolidVertices, scene.FallbackSolidIndices, MapRenderScene.VertexFloatCount, range, null, origin, direction, ref bestDistance, ref hit);
-
-            foreach (MapRenderPickRange range in scene.SolidPickRanges)
-                PickRange(scene.SolidVertices, scene.SolidIndices, MapRenderScene.VertexFloatCount, range, null, origin, direction, ref bestDistance, ref hit);
-
-            foreach (MapRenderInstancedSolidBatch batch in scene.InstancedSolidBatches)
-            {
-                foreach (MapRenderStaticModelInstance instance in batch.Instances)
-                    PickInstanced(batch.Vertices, batch.Indices, MapRenderScene.VertexFloatCount, instance, null, origin, direction, ref bestDistance, ref hit);
-            }
-        }
-
-        if (includeCollision)
-        {
-            foreach (MapRenderPickTriangle triangle in scene.CollisionPickTriangles)
-            {
-                if (TryHitTriangle(origin, direction, triangle.P0, triangle.P1, triangle.P2, out float distance) &&
-                    distance < bestDistance)
-                {
-                    bestDistance = distance;
-                    hit = ToHit(triangle, distance, origin + direction * distance);
-                }
-            }
-        }
-
-        return float.IsFinite(bestDistance);
-    }
-
     public static IReadOnlyList<MapRenderPickCandidate> PickCandidates(
         MapRenderScene scene,
         RenderCamera camera,
         Vector2 screenPosition,
         Vector2 viewportSize,
+        out MapRenderPickHit? nearestHit,
         bool includeUntexturedGeometry = true,
         bool includeCollision = false,
         int maxCount = DefaultCandidateCount,
         int nearestSearchCount = DefaultCandidateSearchCount)
     {
-        if (viewportSize.X <= 0 || viewportSize.Y <= 0 || maxCount <= 0)
+        nearestHit = null;
+        if (viewportSize.X <= 0 || viewportSize.Y <= 0)
             return [];
 
         if (!TryMakeRay(camera, screenPosition, viewportSize, out Vector3 origin, out Vector3 direction))
             return [];
 
-        var candidates = new List<MapRenderPickCandidate>();
+        // Ranking favors material priority. Selection keeps the first hit at the nearest distance.
+        var candidates = maxCount > 0 ? new List<MapRenderPickCandidate>() : null;
+        float nearestDistance = float.PositiveInfinity;
+        MapRenderPickHit nearest = default;
         foreach (MapRenderTexturedBatch batch in scene.TexturedBatches)
-        {
-            MapRenderPickMaterialInfo materialInfo = ToMaterialInfo(batch);
-            foreach (MapRenderPickRange range in batch.PickRanges)
-            {
-                if (TryPickRange(
-                        batch.Vertices,
-                        batch.Indices,
-                        MapRenderScene.TexturedVertexFloatCount,
-                        range,
-                        materialInfo,
-                        origin,
-                        direction,
-                        out MapRenderPickHit hit))
-                {
-                    candidates.Add(ToCandidate(hit, MapRenderPickCandidateLayer.Textured));
-                }
-            }
-        }
+            PickRanges(batch.Vertices, batch.Indices, MapRenderScene.TexturedVertexFloatCount,
+                batch.PickRanges, ToMaterialInfo(batch), MapRenderPickCandidateLayer.Textured);
         foreach (MapRenderInstancedTexturedBatch batch in scene.InstancedTexturedBatches)
-        {
-            MapRenderPickMaterialInfo materialInfo = ToMaterialInfo(batch);
-            foreach (MapRenderStaticModelInstance instance in batch.Instances)
-            {
-                if (TryPickInstanced(
-                        batch.Vertices,
-                        batch.Indices,
-                        MapRenderScene.TexturedVertexFloatCount,
-                        instance,
-                        materialInfo,
-                        origin,
-                        direction,
-                        out MapRenderPickHit hit))
-                {
-                    candidates.Add(ToCandidate(hit, MapRenderPickCandidateLayer.Textured));
-                }
-            }
-        }
+            PickInstances(batch.Vertices, batch.Indices, MapRenderScene.TexturedVertexFloatCount,
+                batch.Instances, ToMaterialInfo(batch), MapRenderPickCandidateLayer.Textured);
 
         if (includeUntexturedGeometry)
         {
-            foreach (MapRenderPickRange range in scene.FallbackSolidPickRanges)
-            {
-                if (TryPickRange(
-                        scene.FallbackSolidVertices,
-                        scene.FallbackSolidIndices,
-                        MapRenderScene.VertexFloatCount,
-                        range,
-                        null,
-                        origin,
-                        direction,
-                        out MapRenderPickHit hit))
-                {
-                    candidates.Add(ToCandidate(hit, MapRenderPickCandidateLayer.FallbackSolid));
-                }
-            }
-
-            foreach (MapRenderPickRange range in scene.SolidPickRanges)
-            {
-                if (TryPickRange(
-                        scene.SolidVertices,
-                        scene.SolidIndices,
-                        MapRenderScene.VertexFloatCount,
-                        range,
-                        null,
-                        origin,
-                        direction,
-                        out MapRenderPickHit hit))
-                {
-                    candidates.Add(ToCandidate(hit, MapRenderPickCandidateLayer.UntexturedSolid));
-                }
-            }
-
+            PickRanges(scene.FallbackSolidVertices, scene.FallbackSolidIndices, MapRenderScene.VertexFloatCount,
+                scene.FallbackSolidPickRanges, null, MapRenderPickCandidateLayer.FallbackSolid);
+            PickRanges(scene.SolidVertices, scene.SolidIndices, MapRenderScene.VertexFloatCount,
+                scene.SolidPickRanges, null, MapRenderPickCandidateLayer.UntexturedSolid);
             foreach (MapRenderInstancedSolidBatch batch in scene.InstancedSolidBatches)
-            {
-                foreach (MapRenderStaticModelInstance instance in batch.Instances)
-                {
-                    if (TryPickInstanced(
-                            batch.Vertices,
-                            batch.Indices,
-                            MapRenderScene.VertexFloatCount,
-                            instance,
-                            null,
-                            origin,
-                            direction,
-                            out MapRenderPickHit hit))
-                    {
-                        candidates.Add(ToCandidate(hit, MapRenderPickCandidateLayer.UntexturedSolid));
-                    }
-                }
-            }
+                PickInstances(batch.Vertices, batch.Indices, MapRenderScene.VertexFloatCount,
+                    batch.Instances, null, MapRenderPickCandidateLayer.UntexturedSolid);
         }
 
         if (includeCollision)
@@ -192,11 +60,45 @@ public static class MapRenderPicker
             foreach (MapRenderPickTriangle triangle in scene.CollisionPickTriangles)
             {
                 if (TryHitTriangle(origin, direction, triangle.P0, triangle.P1, triangle.P2, out float distance))
-                    candidates.Add(ToCandidate(ToHit(triangle, distance, origin + direction * distance), MapRenderPickCandidateLayer.Collision));
+                    AddHit(ToHit(triangle, distance, origin + direction * distance), MapRenderPickCandidateLayer.Collision);
             }
         }
 
-        return RankCandidates(candidates, maxCount, nearestSearchCount);
+        if (float.IsFinite(nearestDistance))
+            nearestHit = nearest;
+        return candidates is null ? [] : RankCandidates(candidates, maxCount, nearestSearchCount);
+
+        void PickRanges(float[] vertices, uint[] indices, int stride,
+            IReadOnlyList<MapRenderPickRange> ranges, MapRenderPickMaterialInfo? material, MapRenderPickCandidateLayer layer)
+        {
+            foreach (MapRenderPickRange range in ranges)
+            {
+                if (TryPickRange(vertices, indices, stride, range, material, origin, direction,
+                        ref nearestDistance, ref nearest, out MapRenderPickHit hit))
+                    candidates?.Add(ToCandidate(hit, layer));
+            }
+        }
+
+        void PickInstances(float[] vertices, uint[] indices, int stride,
+            IReadOnlyList<MapRenderStaticModelInstance> instances, MapRenderPickMaterialInfo? material,
+            MapRenderPickCandidateLayer layer)
+        {
+            foreach (MapRenderStaticModelInstance instance in instances)
+            {
+                if (TryPickInstanced(vertices, indices, stride, instance, material, origin, direction, out MapRenderPickHit hit))
+                    AddHit(hit, layer);
+            }
+        }
+
+        void AddHit(MapRenderPickHit hit, MapRenderPickCandidateLayer layer)
+        {
+            if (hit.Distance < nearestDistance)
+            {
+                nearestDistance = hit.Distance;
+                nearest = hit;
+            }
+            candidates?.Add(ToCandidate(hit, layer));
+        }
     }
 
     public static IReadOnlyList<MapRenderPickCandidate> FindNearbyCandidates(
@@ -353,7 +255,7 @@ public static class MapRenderPicker
         return true;
     }
 
-    private static void PickRange(
+    private static bool TryPickRange(
         float[] vertices,
         uint[] indices,
         int vertexFloatCount,
@@ -361,9 +263,12 @@ public static class MapRenderPicker
         MapRenderPickMaterialInfo? materialInfo,
         Vector3 origin,
         Vector3 direction,
-        ref float bestDistance,
-        ref MapRenderPickHit hit)
+        ref float nearestDistance,
+        ref MapRenderPickHit nearest,
+        out MapRenderPickHit hit)
     {
+        hit = default;
+        float bestDistance = float.PositiveInfinity;
         int endIndex = Math.Min(indices.Length, range.FirstIndex + range.IndexCount);
         for (int index = range.FirstIndex; index + 2 < endIndex; index += 3)
         {
@@ -388,34 +293,13 @@ public static class MapRenderPicker
                 materialInfo,
                 texCoords,
                 range.AuthoredMaterialName);
-        }
-    }
 
-    private static void PickInstanced(
-        float[] vertices,
-        uint[] indices,
-        int vertexFloatCount,
-        MapRenderStaticModelInstance instance,
-        MapRenderPickMaterialInfo? materialInfo,
-        Vector3 origin,
-        Vector3 direction,
-        ref float bestDistance,
-        ref MapRenderPickHit hit)
-    {
-        if (TryPickInstanced(
-                vertices,
-                indices,
-                vertexFloatCount,
-                instance,
-                materialInfo,
-                origin,
-                direction,
-                out MapRenderPickHit candidate) &&
-            candidate.Distance < bestDistance)
-        {
-            bestDistance = candidate.Distance;
-            hit = candidate;
+            // Preserve the scene-wide triangle comparison even for non-finite ranges.
+            if (distance >= nearestDistance) continue;
+            nearestDistance = distance;
+            nearest = hit;
         }
+        return float.IsFinite(bestDistance);
     }
 
     private static bool TryPickInstanced(
@@ -501,22 +385,6 @@ public static class MapRenderPicker
             Vector4.Dot(instance.TransformRow0, position),
             Vector4.Dot(instance.TransformRow1, position),
             Vector4.Dot(instance.TransformRow2, position));
-    }
-
-    private static bool TryPickRange(
-        float[] vertices,
-        uint[] indices,
-        int vertexFloatCount,
-        MapRenderPickRange range,
-        MapRenderPickMaterialInfo? materialInfo,
-        Vector3 origin,
-        Vector3 direction,
-        out MapRenderPickHit hit)
-    {
-        hit = default;
-        float bestDistance = float.PositiveInfinity;
-        PickRange(vertices, indices, vertexFloatCount, range, materialInfo, origin, direction, ref bestDistance, ref hit);
-        return float.IsFinite(bestDistance);
     }
 
     private static bool TryFindClosestRange(

@@ -9,9 +9,9 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
 {
     private readonly AssetEditorSession _session;
     private readonly IReadOnlyList<XModelSurfsUsage> _usages;
-    private readonly List<XModelSurfsDraft> _undo = [], _redo = [];
+    private readonly GestureEditHistory<XModelSurfsDraft> _history = new(48);
     private XModelSurfsDraft _baseline, _working;
-    private XModelSurfsDraft? _gesture, _donor;
+    private XModelSurfsDraft? _donor;
     private IReadOnlyList<XModelSurfsUsage> _donorUsages = [];
     private string? _message;
 
@@ -61,9 +61,9 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
     public XModelSurfsViewportTool Tool { get; private set; } = XModelSurfsViewportTool.Move;
     public bool Wireframe { get; private set; }
     public bool HasUnappliedChanges => !_working.Matches(_baseline);
-    public bool CanUndo => _gesture is null && _undo.Count != 0;
-    public bool CanRedo => _gesture is null && _redo.Count != 0;
-    public bool CanApply => IsEditable && _gesture is null && HasUnappliedChanges;
+    public bool CanUndo => _history.CanUndo;
+    public bool CanRedo => _history.CanRedo;
+    public bool CanApply => IsEditable && _history.Gesture is null && HasUnappliedChanges;
     public bool CanTransform => IsEditable && SelectedIndex >= 0 && _working.Surfaces[SelectedIndex].CanEdit;
     public string Status => _message ?? (!IsEditable ? "Read only" : HasUnappliedChanges ? "Unapplied changes" :
         _session.HasUnsavedChanges ? "Applied to workspace" : "Up to date");
@@ -77,14 +77,14 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
     public string DonorName { get; private set; }
     public int DonorIndex { get; private set; } = -1;
     public IReadOnlyList<string> DonorLabels { get; private set; } = [];
-    public bool CanPreview => IsEditable && _gesture is null && DonorIndex >= 0 &&
+    public bool CanPreview => IsEditable && _history.Gesture is null && DonorIndex >= 0 &&
         (SelectedIndex < 0 || _donor is not null || SelectedIndex != DonorIndex);
     public string SurfaceInfo => SelectedIndex < 0 ? "" :
         $"{Scene[SelectedIndex].Positions.Count:N0} vertices  -  {Scene[SelectedIndex].TriangleIndices.Count / 3:N0} triangles";
 
     public void SelectSurface(int index)
     {
-        if (_gesture is not null || index < 0 || index >= Scene.Count || index == SelectedIndex) return;
+        if (_history.Gesture is not null || index < 0 || index >= Scene.Count || index == SelectedIndex) return;
         SelectedIndex = index;
         ChooseDonorIndex();
         _message = null;
@@ -93,7 +93,7 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
 
     public void SetTool(XModelSurfsViewportTool tool)
     {
-        if (_gesture is not null || !CanTransform) return;
+        if (_history.Gesture is not null || !CanTransform) return;
         Tool = tool;
         Notify();
     }
@@ -107,7 +107,7 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
 
     public void SetDonor(string name)
     {
-        if (!IsEditable || _gesture is not null) return;
+        if (!IsEditable || _history.Gesture is not null) return;
         if (StringComparer.OrdinalIgnoreCase.Equals(name, Name))
         {
             _donor = null;
@@ -132,7 +132,7 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
 
     public void SelectDonorSurface(int index)
     {
-        if (index < 0 || index >= DonorLabels.Count || _gesture is not null) return;
+        if (index < 0 || index >= DonorLabels.Count || _history.Gesture is not null) return;
         DonorIndex = index;
         _message = null;
         Notify();
@@ -160,7 +160,7 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
 
     public void SetExactValue(bool size, int axis, float value)
     {
-        if (!CanTransform || _gesture is not null || axis is < 0 or > 2) return;
+        if (!CanTransform || _history.Gesture is not null || axis is < 0 or > 2) return;
         if (!float.IsFinite(value)) { Report("Enter a finite number."); return; }
         var surface = Scene[SelectedIndex];
         var position = surface.Position;
@@ -195,22 +195,22 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
         switch (edit.Phase)
         {
             case XModelSurfsViewportPhase.Begin:
-                _gesture ??= _working.Clone();
+                _history.Gesture ??= _working.Clone();
                 break;
-            case XModelSurfsViewportPhase.Update when _gesture is { } start:
+            case XModelSurfsViewportPhase.Update when _history.Gesture is { } start:
                 _working = start.Clone();
                 try { SetTransform(edit.Index, edit.Position, edit.Size); _message = null; }
                 catch (Exception e) when (IsEditError(e)) { _working = start.Clone(); _message = e.Message; }
                 RefreshGeometry(false);
                 break;
-            case XModelSurfsViewportPhase.Commit when _gesture is { } before:
-                _gesture = null;
+            case XModelSurfsViewportPhase.Commit when _history.Gesture is { } before:
+                _history.Gesture = null;
                 Record(before);
                 RefreshGeometry(false);
                 break;
-            case XModelSurfsViewportPhase.Cancel when _gesture is { } previous:
+            case XModelSurfsViewportPhase.Cancel when _history.Gesture is { } previous:
                 _working = previous;
-                _gesture = null;
+                _history.Gesture = null;
                 _message = null;
                 RefreshGeometry(false);
                 break;
@@ -222,26 +222,31 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
         if (!CanApply) return;
         try
         {
-            var validation = _session.ValidateCandidate(_working);
-            if (validation.HasErrors) { Report(string.Join(" ", validation.Issues.Select(issue => issue.Message))); return; }
             _baseline = _session.ApplyAndRead<XModelSurfsDraft>(current => current.ApplyEdits(_baseline, _working));
             _working = _baseline.Clone();
-            _undo.Clear();
-            _redo.Clear();
+            _history.Clear();
             _message = null;
         }
         catch (Exception e) when (IsEditError(e)) { _message = e.Message; }
         RefreshGeometry();
     }
 
-    public void Undo() => Restore(_undo, _redo);
-    public void Redo() => Restore(_redo, _undo);
+    public void Undo()
+    {
+        if (CanUndo) Restore(_history.Undo(_working));
+    }
+
+    public void Redo()
+    {
+        if (CanRedo) Restore(_history.Redo(_working));
+    }
+
     public void Report(string message) { _message = message; Notify(); }
     internal void RefreshSessionState() => Notify();
 
     private void Edit(Action mutation)
     {
-        if (!IsEditable || _gesture is not null) return;
+        if (!IsEditable || _history.Gesture is not null) return;
         var previous = _working.Clone();
         try { mutation(); _message = null; Record(previous); }
         catch (Exception e) when (IsEditError(e)) { _working = previous; _message = e.Message; }
@@ -257,17 +262,12 @@ public sealed class XModelSurfsEditorViewModel : ObservableObject, IAssetEditorS
             _message = problem;
             return;
         }
-        _undo.Add(previous);
-        if (_undo.Count > 48) _undo.RemoveAt(0);
-        _redo.Clear();
+        _history.Record(previous);
     }
 
-    private void Restore(List<XModelSurfsDraft> from, List<XModelSurfsDraft> to)
+    private void Restore(XModelSurfsDraft previous)
     {
-        if (from.Count == 0 || _gesture is not null) return;
-        to.Add(_working);
-        _working = from[^1];
-        from.RemoveAt(from.Count - 1);
+        _working = previous;
         _message = null;
         RefreshGeometry();
     }

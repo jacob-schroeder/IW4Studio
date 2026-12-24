@@ -8,9 +8,8 @@ namespace IW4.Studio.Desktop.ViewModels;
 public sealed class SndCurveEditorViewModel : ObservableObject, IAssetEditorStagingState
 {
     private readonly AssetEditorSession _session;
-    private readonly List<EditState> _undo = [], _redo = [];
+    private readonly GestureEditHistory<EditState> _history = new(64);
     private SndCurveDraft _baseline, _working;
-    private EditState? _gesture;
     private string? _message;
     private sealed record EditState(SndCurveDraft Curve, int Selection);
 
@@ -41,18 +40,18 @@ public sealed class SndCurveEditorViewModel : ObservableObject, IAssetEditorStag
     public bool CanEdit => _session.CanEdit && HasPreview;
     public bool CanRecover => _session.CanEdit && !HasPreview;
     public bool IsInteriorPoint => SelectedIndex > 0 && SelectedIndex < Points.Count - 1;
-    public bool CanAdd => CanEdit && _gesture is null && Points.Count < IW4.Game.Assets.Sound.SndCurve.MaxKnotCount;
-    public bool CanRemove => CanEdit && _gesture is null && IsInteriorPoint;
+    public bool CanAdd => CanEdit && _history.Gesture is null && Points.Count < IW4.Game.Assets.Sound.SndCurve.MaxKnotCount;
+    public bool CanRemove => CanEdit && _history.Gesture is null && IsInteriorPoint;
     public bool HasUnappliedChanges => !_working.Matches(_baseline);
-    public bool CanApply => CanEdit && _gesture is null && HasUnappliedChanges;
-    public bool CanUndo => _gesture is null && _undo.Count > 0;
-    public bool CanRedo => _gesture is null && _redo.Count > 0;
+    public bool CanApply => CanEdit && _history.Gesture is null && HasUnappliedChanges;
+    public bool CanUndo => _history.CanUndo;
+    public bool CanRedo => _history.CanRedo;
     public string Status => _message ?? _working.EditBlocker ?? (!_session.CanEdit ? "Read only" :
         HasUnappliedChanges ? "Unapplied changes" : _session.HasUnsavedChanges ? "Applied to workspace" : "Up to date");
 
     public void SelectPoint(int index)
     {
-        if (index < 0 || index >= Points.Count || SelectedIndex == index || _gesture is not null) return;
+        if (index < 0 || index >= Points.Count || SelectedIndex == index || _history.Gesture is not null) return;
         SelectedIndex = index;
         Notify();
     }
@@ -88,7 +87,7 @@ public sealed class SndCurveEditorViewModel : ObservableObject, IAssetEditorStag
 
     public void SetPoint(float distance, float volume)
     {
-        if (!CanEdit || _gesture is not null || SelectedIndex < 0) return;
+        if (!CanEdit || _history.Gesture is not null || SelectedIndex < 0) return;
         Edit(() => _working.MoveKnot(SelectedIndex, distance, volume));
     }
 
@@ -98,23 +97,23 @@ public sealed class SndCurveEditorViewModel : ObservableObject, IAssetEditorStag
         switch (edit.Phase)
         {
             case SndCurveGraphEditPhase.Begin:
-                if (_gesture is not null) return;
+                if (_history.Gesture is not null) return;
                 SelectedIndex = edit.Index;
-                _gesture = Capture();
+                _history.Gesture = Capture();
                 _message = null;
                 break;
-            case SndCurveGraphEditPhase.Update when _gesture is not null:
+            case SndCurveGraphEditPhase.Update when _history.Gesture is not null:
                 try { _working.MoveKnot(edit.Index, edit.Knot.X, edit.Knot.Y); _message = null; }
                 catch (Exception e) when (IsEditError(e)) { _message = e.Message; }
                 break;
-            case SndCurveGraphEditPhase.Commit when _gesture is { } start:
+            case SndCurveGraphEditPhase.Commit when _history.Gesture is { } start:
                 Record(start);
-                _gesture = null;
+                _history.Gesture = null;
                 break;
-            case SndCurveGraphEditPhase.Cancel when _gesture is { } start:
+            case SndCurveGraphEditPhase.Cancel when _history.Gesture is { } start:
                 _working = start.Curve;
                 SelectedIndex = start.Selection;
-                _gesture = null;
+                _history.Gesture = null;
                 _message = null;
                 break;
             default: return;
@@ -122,8 +121,15 @@ public sealed class SndCurveEditorViewModel : ObservableObject, IAssetEditorStag
         RefreshPoints();
     }
 
-    public void Undo() => Restore(_undo, _redo);
-    public void Redo() => Restore(_redo, _undo);
+    public void Undo()
+    {
+        if (CanUndo) Restore(_history.Undo(Capture()));
+    }
+
+    public void Redo()
+    {
+        if (CanRedo) Restore(_history.Redo(Capture()));
+    }
 
     public void Apply()
     {
@@ -132,8 +138,7 @@ public sealed class SndCurveEditorViewModel : ObservableObject, IAssetEditorStag
         {
             _baseline = _session.ApplyAndRead<SndCurveDraft>(current => current.ApplyEdits(_baseline, _working));
             _working = _baseline.Clone();
-            _undo.Clear();
-            _redo.Clear();
+            _history.Clear();
             _message = null;
         }
         catch (Exception e) when (IsEditError(e)) { _message = e.Message; }
@@ -160,17 +165,11 @@ public sealed class SndCurveEditorViewModel : ObservableObject, IAssetEditorStag
     private void Record(EditState previous)
     {
         if (_working.Matches(previous.Curve)) return;
-        _undo.Add(previous);
-        if (_undo.Count > 64) _undo.RemoveAt(0);
-        _redo.Clear();
+        _history.Record(previous);
     }
 
-    private void Restore(List<EditState> from, List<EditState> to)
+    private void Restore(EditState previous)
     {
-        if (from.Count == 0 || _gesture is not null) return;
-        to.Add(Capture());
-        var previous = from[^1];
-        from.RemoveAt(from.Count - 1);
         _working = previous.Curve;
         SelectedIndex = previous.Selection;
         _message = null;

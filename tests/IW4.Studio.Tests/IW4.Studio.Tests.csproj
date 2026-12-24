@@ -8,6 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\apps\IW4Studio\IW4.Studio.Desktop.csproj" AdditionalProperties="InstallMacApp=false" />
+    <ProjectReference Include="..\..\apps\IW4.Radiant.Desktop\IW4.Radiant.Desktop.csproj" AdditionalProperties="InstallMacApp=false" />
+    <ProjectReference Include="..\..\src\Rendering\IW4.Render\IW4.Render.csproj" />
+    <ProjectReference Include="..\..\tools\MapConverter\MapConverter.csproj" />
     <ProjectReference Include="..\..\src\Authoring\IW4.Studio\IW4.Studio.csproj" />
     <ProjectReference Include="..\..\src\Engine\IW4.Game\IW4.Game.csproj" />
     <ProjectReference Include="..\..\src\Authoring\IW4.Linker\IW4.Linker.csproj" />

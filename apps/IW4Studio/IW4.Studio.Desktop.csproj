@@ -34,6 +34,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="IW4.Studio.Tests" />
     <Compile Include="../Shared/Rendering/GpuPreviewBitmap.cs" Link="Rendering/GpuPreviewBitmap.cs" />
     <ProjectReference Include="..\..\tools\MapConverter\MapConverter.csproj" />
     <ProjectReference Include="..\..\src\Authoring\IW4.Formats\IW4.Formats.csproj" />

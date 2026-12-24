@@ -92,6 +92,35 @@ module internal TechniqueRules =
             invalid $"Expected {setName} technique set."
         set
 
+    let private resolveNativeShader (materialName: string) (prefix: string) (family: string) (directory: string)
+        (definitions: MaterialShaderAsset array)
+        (cache: System.Collections.Generic.Dictionary<MaterialShaderKind * string, MaterialShaderAsset>)
+        (kind: MaterialShaderKind) (placeholder: MaterialShaderAsset) =
+        let fail message = invalid $"Material '{materialName}': {message}"
+        if isNull placeholder || placeholder.Kind <> kind || isNull placeholder.Name then
+            fail $"Native {family} shader reference is incomplete."
+        let key = kind, placeholder.Name
+        match cache.TryGetValue key with
+        | true, shader -> shader
+        | _ ->
+            let matches =
+                definitions
+                |> Array.filter (fun shader -> not (isNull shader) && shader.Kind = kind && shader.Name = placeholder.Name)
+            if matches.Length <> 1 || isNull matches[0].Data ||
+               matches[0].DataSize <> uint32 matches[0].Data.Length ||
+               isNull matches[0].LoadDefTail ||
+               matches[0].LoadDefTail.Length <> MaterialShaderAsset.GetLoadDefTailSize kind then
+                fail $"Native {family} shader '{placeholder.Name}' is missing or incomplete."
+            let original = matches[0]
+            let shader =
+                MaterialShaderAsset(
+                    Kind = kind, NamePointer = Unchecked.defaultof<_>,
+                    Name = prefix + directory + original.Name,
+                    DataPointer = Unchecked.defaultof<_>, DataSize = original.DataSize,
+                    LoadDefTail = Array.copy original.LoadDefTail, Data = Array.copy original.Data)
+            cache.Add(key, shader)
+            shader
+
     let GrassShadow (prefix: string, material: MaterialAsset, nativePixel: byte[]) : MaterialTechniqueSetAsset =
         let set = requireSet prefix material "m/mtl_lightdrygrass" "m_ambient_t0c0"
         if material.StateBitsEntries.Count <= 2 || material.StateBitsEntries[2].StateBitsIndex <> 0uy ||
@@ -253,32 +282,9 @@ module internal TechniqueRules =
            sourceWords[0] <> sourceStateWord || sourceWords[1] <> 0xe0040048u then
             fail "Source local-light state words differ."
 
-        let nativeShaderDefinitions = nativeShaders.ToArray()
         let shaderCache = System.Collections.Generic.Dictionary<MaterialShaderKind * string, MaterialShaderAsset>()
-        let resolveShader (kind: MaterialShaderKind) (placeholder: MaterialShaderAsset) =
-            if isNull placeholder || placeholder.Kind <> kind || isNull placeholder.Name then
-                fail "Native local-light shader reference is incomplete."
-            let key = kind, placeholder.Name
-            match shaderCache.TryGetValue key with
-            | true, shader -> shader
-            | _ ->
-                let matches =
-                    nativeShaderDefinitions
-                    |> Array.filter (fun shader -> not (isNull shader) && shader.Kind = kind && shader.Name = placeholder.Name)
-                if matches.Length <> 1 || isNull matches[0].Data ||
-                   matches[0].DataSize <> uint32 matches[0].Data.Length ||
-                   isNull matches[0].LoadDefTail ||
-                   matches[0].LoadDefTail.Length <> MaterialShaderAsset.GetLoadDefTailSize kind then
-                    fail $"Native local-light shader '{placeholder.Name}' is missing or incomplete."
-                let original = matches[0]
-                let shader =
-                    MaterialShaderAsset(
-                        Kind = kind, NamePointer = Unchecked.defaultof<_>,
-                        Name = prefix + "iw4_local_light/" + original.Name,
-                        DataPointer = Unchecked.defaultof<_>, DataSize = original.DataSize,
-                        LoadDefTail = Array.copy original.LoadDefTail, Data = Array.copy original.Data)
-                shaderCache.Add(key, shader)
-                shader
+        let resolveShader =
+            resolveNativeShader materialName prefix "local-light" "iw4_local_light/" (nativeShaders.ToArray()) shaderCache
 
         let bindings (pass: MaterialPassAsset) =
             pass.Args
@@ -445,32 +451,9 @@ module internal TechniqueRules =
         if material.StateBits.Count = int Byte.MaxValue then
             fail "No state-table row remains for the native sun-shadow state."
 
-        let nativeShaderDefinitions = nativeShaders.ToArray()
         let shaderCache = System.Collections.Generic.Dictionary<MaterialShaderKind * string, MaterialShaderAsset>()
-        let resolveShader (kind: MaterialShaderKind) (placeholder: MaterialShaderAsset) =
-            if isNull placeholder || placeholder.Kind <> kind || isNull placeholder.Name then
-                fail "Native sun-shadow shader reference is incomplete."
-            let key = kind, placeholder.Name
-            match shaderCache.TryGetValue key with
-            | true, shader -> shader
-            | _ ->
-                let matches =
-                    nativeShaderDefinitions
-                    |> Array.filter (fun shader -> not (isNull shader) && shader.Kind = kind && shader.Name = placeholder.Name)
-                if matches.Length <> 1 || isNull matches[0].Data ||
-                   matches[0].DataSize <> uint32 matches[0].Data.Length ||
-                   isNull matches[0].LoadDefTail ||
-                   matches[0].LoadDefTail.Length <> MaterialShaderAsset.GetLoadDefTailSize kind then
-                    fail $"Native sun-shadow shader '{placeholder.Name}' is missing or incomplete."
-                let original = matches[0]
-                let shader =
-                    MaterialShaderAsset(
-                        Kind = kind, NamePointer = Unchecked.defaultof<_>,
-                        Name = prefix + "iw4_sun_shadow/" + original.Name,
-                        DataPointer = Unchecked.defaultof<_>, DataSize = original.DataSize,
-                        LoadDefTail = Array.copy original.LoadDefTail, Data = Array.copy original.Data)
-                shaderCache.Add(key, shader)
-                shader
+        let resolveShader =
+            resolveNativeShader materialName prefix "sun-shadow" "iw4_sun_shadow/" (nativeShaders.ToArray()) shaderCache
 
         let slots = sourceSet.TechniqueSlots.ToArray()
         // Shadow coverage can select the ordinary sun route even for the same

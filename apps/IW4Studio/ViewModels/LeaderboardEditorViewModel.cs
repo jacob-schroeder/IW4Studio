@@ -8,35 +8,32 @@ namespace IW4.Studio.Desktop.ViewModels;
 internal sealed class LeaderboardEditorViewModel : ObservableObject, IAssetEditorStagingState
 {
     private readonly AssetEditorSession _session;
-    private readonly List<(LeaderboardDraft Draft, int Selection)> _undo = [];
-    private LeaderboardDraft _baseline;
-    private LeaderboardDraft _working;
+    private readonly StagedDraftHistory<LeaderboardDraft, int> _history;
     private string? _message;
 
     internal LeaderboardEditorViewModel(AssetEditorSession session)
     {
         _session = session;
-        _baseline = session.OpenDraft<LeaderboardDraft>();
-        _working = _baseline.Clone();
-        Columns = _working.Rows;
+        _history = new(session, static draft => draft.Clone(), static (a, b) => a.Matches(b));
+        Columns = _history.Working.Rows;
         SelectedIndex = Enumerable.Range(0, Columns.Count).FirstOrDefault(
             i => !Columns[i].Hidden && !string.IsNullOrEmpty(Columns[i].StatName), Columns.Count > 0 ? 0 : -1);
     }
 
     internal event Action? Changed;
-    internal string Heading => _working.Name ?? _session.Entry.OriginalName ?? "Leaderboard";
+    internal string Heading => _history.Working.Name ?? _session.Entry.OriginalName ?? "Leaderboard";
     internal string Status => _message ?? (!IsEditable ? "Read only" : HasUnappliedChanges ? "Unapplied changes" :
         _session.HasUnsavedChanges ? "Applied to workspace" : "Up to date");
-    public bool HasUnappliedChanges => !_working.Matches(_baseline);
+    public bool HasUnappliedChanges => _history.HasChanges;
     internal bool IsEditable => _session.CanEdit;
-    internal bool CanUndo => IsEditable && _undo.Count > 0;
+    internal bool CanUndo => IsEditable && _history.CanUndo;
     internal bool CanApply => IsEditable && HasUnappliedChanges;
     internal IReadOnlyList<LbColumnDef> Columns { get; private set; }
     internal int SelectedIndex { get; private set; }
     internal LbColumnDef? SelectedColumn => SelectedIndex < 0 ? null : Columns[SelectedIndex];
-    internal int BoardId => _working.BoardId;
-    internal int XpColumnId => _working.XpColumnId;
-    internal int PrestigeColumnId => _working.PrestigeColumnId;
+    internal int BoardId => _history.Working.BoardId;
+    internal int XpColumnId => _history.Working.XpColumnId;
+    internal int PrestigeColumnId => _history.Working.PrestigeColumnId;
     internal IReadOnlyList<LeaderboardStatChoice> SourceChoices => LeaderboardSamples.Sources(SelectedColumn?.StatName);
     internal IReadOnlyList<LeaderboardRoleChoice> RoleChoices
     {
@@ -113,17 +110,15 @@ internal sealed class LeaderboardEditorViewModel : ObservableObject, IAssetEdito
     private void Edit(Action<LeaderboardDraft> change)
     {
         if (!IsEditable) return;
-        var candidate = _working.Clone();
+        var candidate = _history.Working.Clone();
         int previousSelection = SelectedIndex;
         try
         {
             change(candidate);
             _message = null;
-            if (!_working.Matches(candidate))
+            if (!_history.Working.Matches(candidate))
             {
-                _undo.Add((_working, previousSelection));
-                if (_undo.Count > 32) _undo.RemoveAt(0);
-                _working = candidate;
+                _history.Record(candidate, previousSelection);
                 Columns = candidate.Rows;
             }
         }
@@ -138,9 +133,8 @@ internal sealed class LeaderboardEditorViewModel : ObservableObject, IAssetEdito
     internal void Undo()
     {
         if (!CanUndo) return;
-        (_working, SelectedIndex) = _undo[^1];
-        _undo.RemoveAt(_undo.Count - 1);
-        Columns = _working.Rows;
+        SelectedIndex = _history.Undo();
+        Columns = _history.Working.Rows;
         _message = null;
         RefreshWorkspace();
     }
@@ -150,11 +144,8 @@ internal sealed class LeaderboardEditorViewModel : ObservableObject, IAssetEdito
         if (!CanApply) return;
         try
         {
-            var current = _session.ApplyAndRead<LeaderboardDraft>(draft => draft.ApplyEdits(_baseline, _working));
-            if (_session.Validation.HasErrors)
-                _message = string.Join(" ", _session.Validation.Issues.Select(issue => issue.Message));
-            else
-                Load(current);
+            _history.Apply(static (draft, baseline, working) => draft.ApplyEdits(baseline, working));
+            SyncLoaded();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or InvalidDataException)
         {
@@ -165,21 +156,14 @@ internal sealed class LeaderboardEditorViewModel : ObservableObject, IAssetEdito
 
     internal void RefreshWorkspace()
     {
-        if (!HasUnappliedChanges)
-        {
-            var current = _session.OpenDraft<LeaderboardDraft>();
-            if (!_baseline.Matches(current)) Load(current);
-        }
+        if (_history.Refresh()) SyncLoaded();
         Notify();
     }
 
-    private void Load(LeaderboardDraft current)
+    private void SyncLoaded()
     {
-        _baseline = current;
-        _working = current.Clone();
-        Columns = _working.Rows;
+        Columns = _history.Working.Rows;
         SelectedIndex = Columns.Count == 0 ? -1 : Math.Clamp(SelectedIndex, 0, Columns.Count - 1);
-        _undo.Clear();
         _message = null;
     }
 

@@ -66,337 +66,66 @@ internal sealed class ClipMapLinkPlan : AssetLinkPlan
 
     private LinkStorageSymbol CreateRoot(
         ClipMapAsset definition,
-        FrozenStorage storage)
-    {
-        var writer = new LinkTemplateWriter(ClipMapAsset.SerializedSize);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.SerializedIsInUse ?? definition.IsInUse);
-        writer.WriteInt32(definition.PlaneCount);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.NumStaticModels);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.NumMaterials);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.NumBrushSides);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.NumBrushEdges);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.NumNodes);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.NumLeafs);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.LeafBrushNodesCount);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.NumLeafBrushes);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.NumLeafSurfaces);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.VertCount);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.TriCount);
-        writer.Skip(2 * sizeof(int));
-        writer.WriteInt32(definition.BorderCount);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.PartitionCount);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.AabbTreeCount);
-        writer.Skip(sizeof(int));
-        writer.WriteInt32(definition.NumSubModels);
-        writer.Skip(sizeof(int));
-        writer.WriteUInt16(definition.NumBrushes);
-        writer.WriteUInt16(definition.Pad8ETo8F);
-        writer.Skip(4 * sizeof(int));
-        writer.WriteUInt16(definition.SModelNodeCount);
-        writer.WriteUInt16(definition.PadA2ToA3);
-        writer.Skip(sizeof(int));
-        writer.WriteUInt16(definition.DynEntCount[(int)DynEntityDrawType.Model]);
-        writer.WriteUInt16(definition.DynEntCount[(int)DynEntityDrawType.Brush]);
-        writer.Skip(8 * sizeof(int));
-        writer.WriteUInt32(definition.Checksum);
-        if (definition.PadD0ToFF.Count == 0)
-            writer.Skip(0x30);
-        else
-            writer.WriteBytes(definition.PadD0ToFF.ToArray());
-
-        return LinkStorageSymbol.SourceBytes(
+        FrozenStorage storage) =>
+        LinkStorageSymbol.SourceBytes(
             XFileBlockType.TEMP,
-            writer.Complete(),
+            BuildScalarRoot(definition),
             alignment: 4,
             root => CreateRootOperations(root, storage));
-    }
 
     private IEnumerable<LinkOperation> CreateRootOperations(
         LinkStorageSymbol root,
         FrozenStorage storage)
     {
-        yield return NameOperation(root, 0x00);
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x0c,
-            storage.Planes,
-            "ClipMap.Planes"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x14,
-            storage.StaticModels,
-            "ClipMap.StaticModelList"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x1c,
-            storage.Materials,
-            "ClipMap.Materials"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x24,
-            storage.BrushSides,
-            "ClipMap.BrushSides"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x2c,
-            storage.BrushEdges,
-            "ClipMap.BrushEdges"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x34,
-            storage.Nodes,
-            "ClipMap.Nodes"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x3c,
-            storage.Leafs,
-            "ClipMap.Leafs"))
-        {
-            yield return operation;
-        }
+        var operations = new List<LinkOperation> { NameOperation(root, 0x00) };
+        AddDirect(0x0c, storage.Planes, "ClipMap.Planes");
+        AddDirect(0x14, storage.StaticModels, "ClipMap.StaticModelList");
+        AddDirect(0x1c, storage.Materials, "ClipMap.Materials");
+        AddDirect(0x24, storage.BrushSides, "ClipMap.BrushSides");
+        AddDirect(0x2c, storage.BrushEdges, "ClipMap.BrushEdges");
+        AddDirect(0x34, storage.Nodes, "ClipMap.Nodes");
+        AddDirect(0x3c, storage.Leafs, "ClipMap.Leafs");
 
         // Native Load_clipMap_t visits leafBrushes before leafBrushNodes even
         // though their root cells occur in the opposite field order.
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x4c,
-            storage.LeafBrushes,
-            "ClipMap.LeafBrushes"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x44,
-            storage.LeafBrushNodes,
-            "ClipMap.LeafBrushNodes"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x54,
-            storage.LeafSurfaces,
-            "ClipMap.LeafSurfaces"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x5c,
-            storage.Verts,
-            "ClipMap.Verts"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x64,
-            storage.TriIndices,
-            "ClipMap.TriIndices"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x68,
-            storage.TriEdgeIsWalkable,
-            "ClipMap.TriEdgeIsWalkable"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x70,
-            storage.Borders,
-            "ClipMap.Borders"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x78,
-            storage.Partitions,
-            "ClipMap.Partitions"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x80,
-            storage.AabbTrees,
-            "ClipMap.AabbTrees"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x88,
-            storage.CModels,
-            "ClipMap.CModels"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x90,
-            storage.Brushes,
-            "ClipMap.Brushes"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x94,
-            storage.BrushBounds,
-            "ClipMap.BrushBounds"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0x98,
-            storage.BrushContents,
-            "ClipMap.BrushContents"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0xa4,
-            storage.SModelNodes,
-            "ClipMap.SModelNodes"))
-        {
-            yield return operation;
-        }
+        AddDirect(0x4c, storage.LeafBrushes, "ClipMap.LeafBrushes");
+        AddDirect(0x44, storage.LeafBrushNodes, "ClipMap.LeafBrushNodes");
+        AddDirect(0x54, storage.LeafSurfaces, "ClipMap.LeafSurfaces");
+        AddDirect(0x5c, storage.Verts, "ClipMap.Verts");
+        AddDirect(0x64, storage.TriIndices, "ClipMap.TriIndices");
+        AddDirect(0x68, storage.TriEdgeIsWalkable, "ClipMap.TriEdgeIsWalkable");
+        AddDirect(0x70, storage.Borders, "ClipMap.Borders");
+        AddDirect(0x78, storage.Partitions, "ClipMap.Partitions");
+        AddDirect(0x80, storage.AabbTrees, "ClipMap.AabbTrees");
+        AddDirect(0x88, storage.CModels, "ClipMap.CModels");
+        AddDirect(0x90, storage.Brushes, "ClipMap.Brushes");
+        AddDirect(0x94, storage.BrushBounds, "ClipMap.BrushBounds");
+        AddDirect(0x98, storage.BrushContents, "ClipMap.BrushContents");
+        AddDirect(0xa4, storage.SModelNodes, "ClipMap.SModelNodes");
         if (storage.MapEnts is { } mapEnts)
-            yield return ProviderOperation(root, 0x9c, mapEnts);
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0xac,
-            storage.DynEntDefinitions[(int)DynEntityDrawType.Model],
-            "ClipMap.DynEntDefList[0]"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in DirectIfPresent(
-            root,
-            0xb0,
-            storage.DynEntDefinitions[(int)DynEntityDrawType.Brush],
-            "ClipMap.DynEntDefList[1]"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in PresenceIfPresent(
-            root,
-            0xb4,
-            storage.DynEntPoses[(int)DynEntityDrawType.Model],
-            "ClipMap.DynEntPoseList[0]"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in PresenceIfPresent(
-            root,
-            0xb8,
-            storage.DynEntPoses[(int)DynEntityDrawType.Brush],
-            "ClipMap.DynEntPoseList[1]"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in PresenceIfPresent(
-            root,
-            0xbc,
-            storage.DynEntClients[(int)DynEntityDrawType.Model],
-            "ClipMap.DynEntClientList[0]"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in PresenceIfPresent(
-            root,
-            0xc0,
-            storage.DynEntClients[(int)DynEntityDrawType.Brush],
-            "ClipMap.DynEntClientList[1]"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in PresenceIfPresent(
-            root,
-            0xc4,
-            storage.DynEntCollisions[(int)DynEntityDrawType.Model],
-            "ClipMap.DynEntCollList[0]"))
-        {
-            yield return operation;
-        }
-        foreach (LinkOperation operation in PresenceIfPresent(
-            root,
-            0xc8,
-            storage.DynEntCollisions[(int)DynEntityDrawType.Brush],
-            "ClipMap.DynEntCollList[1]"))
-        {
-            yield return operation;
-        }
-    }
+            operations.Add(ProviderOperation(root, 0x9c, mapEnts));
+        AddDirect(0xac, storage.DynEntDefinitions[(int)DynEntityDrawType.Model], "ClipMap.DynEntDefList[0]");
+        AddDirect(0xb0, storage.DynEntDefinitions[(int)DynEntityDrawType.Brush], "ClipMap.DynEntDefList[1]");
+        AddPresence(0xb4, storage.DynEntPoses[(int)DynEntityDrawType.Model], "ClipMap.DynEntPoseList[0]");
+        AddPresence(0xb8, storage.DynEntPoses[(int)DynEntityDrawType.Brush], "ClipMap.DynEntPoseList[1]");
+        AddPresence(0xbc, storage.DynEntClients[(int)DynEntityDrawType.Model], "ClipMap.DynEntClientList[0]");
+        AddPresence(0xc0, storage.DynEntClients[(int)DynEntityDrawType.Brush], "ClipMap.DynEntClientList[1]");
+        AddPresence(0xc4, storage.DynEntCollisions[(int)DynEntityDrawType.Model], "ClipMap.DynEntCollList[0]");
+        AddPresence(0xc8, storage.DynEntCollisions[(int)DynEntityDrawType.Brush], "ClipMap.DynEntCollList[1]");
+        return operations;
 
-    private static IEnumerable<LinkOperation> DirectIfPresent(
-        LinkStorageSymbol owner,
-        int offset,
-        LinkStorageTarget? target,
-        string fieldPath)
-    {
-        if (target is { } value)
+        void AddDirect(int offset, LinkStorageTarget? target, string fieldPath)
         {
-            yield return new DirectStorageLinkOperation(
-                new LinkStorageCell(owner, offset),
-                value.View,
-                value.CanMaterializeRoot,
-                fieldPath);
+            if (target is { } value)
+                operations.Add(new DirectStorageLinkOperation(
+                    new LinkStorageCell(root, offset), value.View, value.CanMaterializeRoot, fieldPath));
         }
-    }
 
-    private static IEnumerable<LinkOperation> PresenceIfPresent(
-        LinkStorageSymbol owner,
-        int offset,
-        LinkStorageSymbol? target,
-        string fieldPath)
-    {
-        if (target is not null)
+        void AddPresence(int offset, LinkStorageSymbol? target, string fieldPath)
         {
-            yield return new PresenceStorageLinkOperation(
-                new LinkStorageCell(owner, offset),
-                LinkStorageView.Whole(target),
-                fieldPath);
+            if (target is not null)
+                operations.Add(new PresenceStorageLinkOperation(
+                    new LinkStorageCell(root, offset), LinkStorageView.Whole(target), fieldPath));
         }
     }
 
@@ -1733,7 +1462,7 @@ internal sealed class ClipMapLinkPlan : AssetLinkPlan
             value.DynEntPoseList.Any(list => list.Count != 0) ||
             value.DynEntClientList.Any(list => list.Count != 0) ||
             value.DynEntCollList.Any(list => list.Count != 0);
-        byte[] root = BuildReferenceScalarRoot(value);
+        byte[] root = BuildScalarRoot(value);
         if (hasPointer || hasPayload || root.Any(item => item != 0))
         {
             throw new InvalidDataException(
@@ -1741,7 +1470,7 @@ internal sealed class ClipMapLinkPlan : AssetLinkPlan
         }
     }
 
-    private static byte[] BuildReferenceScalarRoot(ClipMapAsset value)
+    private static byte[] BuildScalarRoot(ClipMapAsset value)
     {
         var writer = new LinkTemplateWriter(ClipMapAsset.SerializedSize);
         writer.Skip(sizeof(int));

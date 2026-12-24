@@ -131,13 +131,5 @@ internal static class WorldVertexLayout
             (isDefaultRow || vertexLayerStride != 0);
     }
 
-    internal static byte GetRowByte(int backendRow, byte rowOffset)
-    {
-        if (!HasBackendRow(backendRow) || rowOffset >= SourceTableRowSize)
-            return 0;
-
-        return SourceRows[backendRow][rowOffset];
-    }
-
     private static byte[] Row(string hex) => Convert.FromHexString(hex);
 }

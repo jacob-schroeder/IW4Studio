@@ -9,16 +9,13 @@ namespace IW4.Studio.Desktop.ViewModels;
 internal sealed class ImpactFxEditorViewModel : ObservableObject, IAssetEditorStagingState
 {
     private readonly AssetEditorSession _session;
-    private readonly List<(ImpactFxDraft Draft, int Row, int Slot)> _undo = [];
-    private ImpactFxDraft _baseline;
-    private ImpactFxDraft _working;
+    private readonly StagedDraftHistory<ImpactFxDraft, (int Row, int Slot)> _history;
     private string? _message;
 
     internal ImpactFxEditorViewModel(AssetEditorSession session)
     {
         _session = session;
-        _baseline = session.OpenDraft<ImpactFxDraft>();
-        _working = _baseline.Clone();
+        _history = new(session, static draft => draft.Clone(), static (a, b) => a.Matches(b));
         SelectPreview();
     }
 
@@ -27,18 +24,18 @@ internal sealed class ImpactFxEditorViewModel : ObservableObject, IAssetEditorSt
         _session.Entry.AssetType, _session.Entry.OriginalName ?? string.Empty);
     internal int Row { get; private set; }
     internal int Slot { get; private set; } = (int)MaterialSurfaceType.Metal;
-    internal int RowCount => _working.RowCount;
+    internal int RowCount => _history.Working.RowCount;
     internal const int SlotCount = FxImpactEntry.SurfaceEffectCount + FxImpactEntry.FleshEffectCount;
     internal bool IsEditable => _session.CanEdit;
-    internal bool CanUndo => _undo.Count > 0;
+    internal bool CanUndo => _history.CanUndo;
     internal bool CanApply => IsEditable && HasUnappliedChanges;
-    public bool HasUnappliedChanges => !_working.Matches(_baseline);
+    public bool HasUnappliedChanges => _history.HasChanges;
     internal FxEffectDefAsset? PreviewEffect { get; private set; }
-    internal string? EffectName => _working.GetEffect(Row, Slot)?.Name?.TrimStart(',');
+    internal string? EffectName => _history.Working.GetEffect(Row, Slot)?.Name?.TrimStart(',');
     internal string Status => _message ?? (!IsEditable ? "Read only" : HasUnappliedChanges ? "Unapplied changes" :
         _session.HasUnsavedChanges ? "Applied to workspace" : "Up to date");
 
-    internal bool IsAssigned(int slot) => _working.IsAssigned(Row, slot);
+    internal bool IsAssigned(int slot) => _history.Working.IsAssigned(Row, slot);
 
     internal void Select(int row, int slot)
     {
@@ -69,10 +66,9 @@ internal sealed class ImpactFxEditorViewModel : ObservableObject, IAssetEditorSt
 
     private void Edit(FxEffectDefAsset? effect)
     {
-        var previous = _working.Clone();
-        if (!_working.SetEffect(Row, Slot, effect)) return;
-        _undo.Add((previous, Row, Slot));
-        if (_undo.Count > 32) _undo.RemoveAt(0);
+        var candidate = _history.Working.Clone();
+        if (!candidate.SetEffect(Row, Slot, effect)) return;
+        _history.Record(candidate, (Row, Slot));
         _message = null;
         SelectPreview();
         Notify();
@@ -81,8 +77,7 @@ internal sealed class ImpactFxEditorViewModel : ObservableObject, IAssetEditorSt
     internal void Undo()
     {
         if (!CanUndo) return;
-        (_working, Row, Slot) = _undo[^1];
-        _undo.RemoveAt(_undo.Count - 1);
+        (Row, Slot) = _history.Undo();
         _message = null;
         RefreshWorkspace();
     }
@@ -92,18 +87,8 @@ internal sealed class ImpactFxEditorViewModel : ObservableObject, IAssetEditorSt
         if (!CanApply) return;
         try
         {
-            var current = _session.ApplyAndRead<ImpactFxDraft>(draft => draft.ApplyEdits(_baseline, _working));
-            if (_session.Validation.HasErrors)
-            {
-                _message = string.Join(" ", _session.Validation.Issues.Select(issue => issue.Message));
-            }
-            else
-            {
-                _baseline = current;
-                _working = current.Clone();
-                _undo.Clear();
-                _message = null;
-            }
+            _history.Apply(static (draft, baseline, working) => draft.ApplyEdits(baseline, working));
+            _message = null;
         }
         catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or ArgumentException)
         {
@@ -115,24 +100,14 @@ internal sealed class ImpactFxEditorViewModel : ObservableObject, IAssetEditorSt
 
     internal void RefreshWorkspace()
     {
-        if (!HasUnappliedChanges)
-        {
-            var current = _session.OpenDraft<ImpactFxDraft>();
-            if (!_baseline.Matches(current))
-            {
-                _undo.Clear();
-                _baseline = current;
-                _working = current.Clone();
-                _message = null;
-            }
-        }
+        if (_history.Refresh()) _message = null;
         SelectPreview();
         Notify();
     }
 
     private void SelectPreview()
     {
-        var stored = _working.GetEffect(Row, Slot);
+        var stored = _history.Working.GetEffect(Row, Slot);
         if (stored?.Name is { Length: > 0 } name && _session.TryResolveImpactEffect(name, out var resolved))
             PreviewEffect = resolved;
         else

@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="IW4.Studio.Tests" />
     <ProjectReference Include="..\ShaderConvert\ShaderConvert.csproj" />
     <ProjectReference Include="..\MapConverter.IW3\MapConverter.IW3.fsproj" />
     <ProjectReference Include="..\..\src\Authoring\IW4.Formats\IW4.Formats.csproj" />

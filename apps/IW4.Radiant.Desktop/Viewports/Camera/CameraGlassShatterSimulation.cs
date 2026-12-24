@@ -9,16 +9,8 @@ namespace IW4.Radiant.Desktop.Viewports.Camera;
 // Editor-only preview. Shards and their owners never enter the authored map.
 internal sealed class CameraGlassShatterSimulation : IDisposable
 {
-    private static readonly ObjectLayer StaticLayer = 0, MovingLayer = 1;
-    private const float Gravity = 800;
     private const int MaximumPanes = 16;
-    private readonly ObjectLayerPairFilterTable _pairFilter;
-    private readonly BroadPhaseLayerInterfaceTable _broadPhase;
-    private readonly ObjectVsBroadPhaseLayerFilterTable _broadPhaseFilter;
-    private readonly PhysicsSystem _physics;
-    private readonly JobSystemThreadPool _jobs;
-    private readonly List<Shape> _shapes;
-    private readonly List<BodyID> _bodyIds;
+    private readonly CameraRigidBodyWorld _world;
     private readonly List<ShardBody> _shards;
     private readonly Dictionary<MapEntity, Matrix4x4> _drawTransforms = new(ReferenceEqualityComparer.Instance);
     private bool _disposed;
@@ -36,18 +28,10 @@ internal sealed class CameraGlassShatterSimulation : IDisposable
         internal Quaternion Rotation { get; set; } = Quaternion.Identity;
     }
 
-    private CameraGlassShatterSimulation(ObjectLayerPairFilterTable pairFilter,
-        BroadPhaseLayerInterfaceTable broadPhase, ObjectVsBroadPhaseLayerFilterTable broadPhaseFilter,
-        PhysicsSystem physics, JobSystemThreadPool jobs, List<Shape> shapes, List<BodyID> bodyIds,
-        List<ShardBody> shards, MapBrush[] sources, PreparedShard[] prepared)
+    private CameraGlassShatterSimulation(CameraRigidBodyWorld world, List<ShardBody> shards,
+        MapBrush[] sources, PreparedShard[] prepared)
     {
-        _pairFilter = pairFilter;
-        _broadPhase = broadPhase;
-        _broadPhaseFilter = broadPhaseFilter;
-        _physics = physics;
-        _jobs = jobs;
-        _shapes = shapes;
-        _bodyIds = bodyIds;
+        _world = world;
         _shards = shards;
         Sources = sources.ToHashSet<MapBrush>(ReferenceEqualityComparer.Instance);
         Fragments = prepared.ToDictionary<PreparedShard, MapBrush, MapEntity>(shard => shard.Brush, shard => shard.Owner,
@@ -59,7 +43,7 @@ internal sealed class CameraGlassShatterSimulation : IDisposable
     internal IReadOnlyDictionary<MapBrush, MapEntity> Fragments { get; }
     internal IReadOnlyDictionary<MapEntity, Matrix4x4> DrawTransforms => _drawTransforms;
     internal int ShardCount => _shards.Count;
-    internal bool AllSleeping => _shards.All(shard => !_physics.BodyInterface.IsActive(shard.Id));
+    internal bool AllSleeping => _shards.All(shard => !_world.Physics.BodyInterface.IsActive(shard.Id));
 
     internal static bool CanStart(EditorSession session)
     {
@@ -176,86 +160,59 @@ internal sealed class CameraGlassShatterSimulation : IDisposable
         {
             throw new InvalidOperationException("The Jolt native library is unavailable for Shatter.", exception);
         }
-        ObjectLayerPairFilterTable? pairFilter = null;
-        BroadPhaseLayerInterfaceTable? broadPhase = null;
-        ObjectVsBroadPhaseLayerFilterTable? broadPhaseFilter = null;
-        PhysicsSystem? physics = null;
-        JobSystemThreadPool? jobs = null;
-        var shapes = new List<Shape>();
-        var ids = new List<BodyID>();
+        CameraRigidBodyWorld? world = null;
         var bodies = new List<ShardBody>();
         try
         {
-            pairFilter = new ObjectLayerPairFilterTable(2);
-            pairFilter.EnableCollision(StaticLayer, MovingLayer);
-            pairFilter.EnableCollision(MovingLayer, MovingLayer);
-            broadPhase = new BroadPhaseLayerInterfaceTable(2, 2);
-            broadPhase.MapObjectToBroadPhaseLayer(StaticLayer, 0);
-            broadPhase.MapObjectToBroadPhaseLayer(MovingLayer, 1);
-            broadPhaseFilter = new ObjectVsBroadPhaseLayerFilterTable(broadPhase, 2, pairFilter, 2);
-            physics = new PhysicsSystem(new PhysicsSystemSettings
-            {
-                MaxBodies = Math.Max(1024, prepared.StaticBrushes.Length + prepared.Shards.Length + 16),
-                ObjectLayerPairFilter = pairFilter,
-                BroadPhaseLayerInterface = broadPhase,
-                ObjectVsBroadPhaseLayerFilter = broadPhaseFilter
-            });
-            physics.Gravity = -Vector3.UnitZ * Gravity;
-            jobs = new JobSystemThreadPool();
+            world = CameraRigidBodyWorld.Create(
+                Math.Max(1024, prepared.StaticBrushes.Length + prepared.Shards.Length + 16));
             foreach (Vector3[] points in prepared.StaticBrushes)
             {
                 token.ThrowIfCancellationRequested();
                 using var settings = new ConvexHullShapeSettings(points);
                 Shape shape = settings.Create();
-                shapes.Add(shape);
-                AddBody(shape, Vector3.Zero, MotionType.Static, StaticLayer, Activation.DontActivate);
+                world.TrackShape(shape);
+                AddBody(shape, Vector3.Zero, MotionType.Static,
+                    CameraRigidBodyWorld.StaticLayer, Activation.DontActivate);
             }
             if (prepared.TerrainTriangles.Length > 0)
             {
                 token.ThrowIfCancellationRequested();
                 using var settings = new MeshShapeSettings(prepared.TerrainVertices, prepared.TerrainTriangles);
                 Shape shape = settings.Create();
-                shapes.Add(shape);
-                AddBody(shape, Vector3.Zero, MotionType.Static, StaticLayer, Activation.DontActivate);
+                world.TrackShape(shape);
+                AddBody(shape, Vector3.Zero, MotionType.Static,
+                    CameraRigidBodyWorld.StaticLayer, Activation.DontActivate);
             }
             foreach (PreparedShard shard in prepared.Shards)
             {
                 token.ThrowIfCancellationRequested();
                 using var settings = new ConvexHullShapeSettings(shard.LocalPoints);
                 Shape shape = settings.Create();
-                shapes.Add(shape);
-                BodyID id = AddBody(shape, shard.Center, MotionType.Dynamic, MovingLayer, Activation.Activate);
-                physics.BodyInterface.SetPositionRotationAndVelocity(id, shard.Center,
+                world.TrackShape(shape);
+                BodyID id = AddBody(shape, shard.Center, MotionType.Dynamic,
+                    CameraRigidBodyWorld.MovingLayer, Activation.Activate);
+                world.Physics.BodyInterface.SetPositionRotationAndVelocity(id, shard.Center,
                     Quaternion.Identity, shard.InitialVelocity, Vector3.Zero);
                 bodies.Add(new ShardBody(shard.Owner, id, shard.Center));
             }
             token.ThrowIfCancellationRequested();
-            physics.OptimizeBroadPhase();
-            return new CameraGlassShatterSimulation(pairFilter, broadPhase, broadPhaseFilter,
-                physics, jobs, shapes, ids, bodies, prepared.Sources, prepared.Shards);
+            world.Physics.OptimizeBroadPhase();
+            return new CameraGlassShatterSimulation(world, bodies, prepared.Sources, prepared.Shards);
 
             BodyID AddBody(Shape shape, Vector3 position, MotionType motion,
                 ObjectLayer layer, Activation activation)
             {
                 using var settings = new BodyCreationSettings(shape, position, Quaternion.Identity, motion, layer);
-                BodyID id = physics.BodyInterface.CreateAndAddBody(settings, activation);
+                BodyID id = world.Physics.BodyInterface.CreateAndAddBody(settings, activation);
                 if (id.IsInvalid) throw new InvalidOperationException("Jolt could not allocate a shatter body.");
-                ids.Add(id);
+                world.TrackBody(id);
                 return id;
             }
         }
         catch
         {
-            if (physics is not null)
-            {
-                foreach (BodyID id in ids) physics.BodyInterface.RemoveAndDestroyBody(id);
-                physics.Dispose();
-            }
-            jobs?.Dispose();
-            foreach (Shape shape in shapes) shape.Dispose();
-            broadPhaseFilter?.Dispose();
-            broadPhase?.Dispose();
-            pairFilter?.Dispose();
+            world?.Dispose();
             throw;
         }
     }
@@ -263,7 +220,7 @@ internal sealed class CameraGlassShatterSimulation : IDisposable
     internal void Step(float seconds)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(CameraGlassShatterSimulation));
-        PhysicsUpdateError error = _physics.Update(seconds, 1, _jobs);
+        PhysicsUpdateError error = _world.Physics.Update(seconds, 1, _world.Jobs);
         if (error != PhysicsUpdateError.None)
             throw new InvalidOperationException($"Jolt shatter update failed: {error}.");
     }
@@ -273,8 +230,8 @@ internal sealed class CameraGlassShatterSimulation : IDisposable
         bool changed = false;
         foreach (ShardBody shard in _shards)
         {
-            Vector3 center = _physics.BodyInterface.GetPosition(shard.Id);
-            Quaternion rotation = _physics.BodyInterface.GetRotation(shard.Id);
+            Vector3 center = _world.Physics.BodyInterface.GetPosition(shard.Id);
+            Quaternion rotation = _world.Physics.BodyInterface.GetRotation(shard.Id);
             if (!Finite(center) || !Finite(rotation))
                 throw new InvalidOperationException("Shatter preview produced a non-finite transform.");
             if (Vector3.DistanceSquared(center, shard.Center) <= 0.000001f &&
@@ -292,13 +249,7 @@ internal sealed class CameraGlassShatterSimulation : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        foreach (BodyID id in _bodyIds) _physics.BodyInterface.RemoveAndDestroyBody(id);
-        _physics.Dispose();
-        _jobs.Dispose();
-        foreach (Shape shape in _shapes) shape.Dispose();
-        _broadPhaseFilter.Dispose();
-        _broadPhase.Dispose();
-        _pairFilter.Dispose();
+        _world.Dispose();
     }
 
     private static bool Finite(Vector3 value) =>

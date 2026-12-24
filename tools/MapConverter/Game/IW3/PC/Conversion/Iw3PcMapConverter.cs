@@ -872,15 +872,8 @@ internal static class Iw3PcMapConverter
             bool hasNativeTurret = modelReferences.NamedEntityModelNames
                 .Contains(EntityRules.NativeTurretModel, StringComparer.OrdinalIgnoreCase);
             string nativeDirectory = Path.Combine(AppContext.BaseDirectory, "bootstrap", "ps3");
-            var nativeMaterials = new MaterialSourceCompiler(nativeDirectory);
-            var nativeModels = new ModelSourceCompiler(nativeDirectory, nativeMaterials);
-            foreach (string name in FactionRules.XModelNames(options.Factions, Ps3MapStartupAssets.XModelNames))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                nativeModels.LoadModel(name);
-            }
-            foreach (string name in FactionRules.MaterialNames(options.Factions, Ps3MapStartupAssets.FactionMaterialNames))
-                nativeMaterials.LoadMaterial(name);
+            var (nativeMaterials, nativeModels) = Iw3Ps3MapConverter.LoadFactionAssets(
+                nativeDirectory, options.Factions, cancellationToken);
             var nativeDefinitions = new List<BaseAsset>();
             if (hasNativeTurret)
                 Iw3Ps3MapConverter.AddNativeTurret(nativeDefinitions, nativeDirectory,
