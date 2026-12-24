@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
 using System.Text;
 using IW4.Game.IO;
 using IW4.Game.Zone;
@@ -32,6 +34,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     Block Current => blocks[(int)CurrentBlock];
 
     internal ZoneObjectCaptureBridge? CaptureBridge { get; set; }
+    internal bool ShareBlockPayloads { get; set; }
     public XZoneMemory? ZoneMemory { get; private set; }
     public bool IsReleased => ZoneMemory is { IsReleased: true };
     public XFileBlockType CurrentBlock { get; private set; } = XFileBlockType.TEMP;
@@ -175,6 +178,35 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
 
     public ReadOnlyMemory<byte> LoadMemory(FastFileCursor cursor, int byteCount, out XBlockAddress address) =>
         Transfer(cursor, byteCount, false, out address, out _);
+
+    // Only for leaf data that is never patched. TEMP is reused and RUNTIME can change
+    // after registration. Captured zones already retain the original serialized bytes.
+    internal ReadOnlyMemory<byte> LoadPayload(FastFileCursor cursor, int byteCount, bool retain = true)
+    {
+        var source = LoadMemory(cursor, byteCount, out var address);
+        return retain ? RetainPayload(source, address) : source;
+    }
+
+    private ReadOnlyMemory<byte> RetainPayload(ReadOnlyMemory<byte> source, XBlockAddress address)
+    {
+        if (source.IsEmpty) return ReadOnlyMemory<byte>.Empty;
+        if (CaptureBridge != null || address.BlockType is XFileBlockType.RUNTIME or XFileBlockType.VIRTUAL)
+            return source;
+        if (ShareBlockPayloads && address.BlockType is XFileBlockType.LARGE or XFileBlockType.PHYSICAL)
+            return Lookup(address.BlockType).Data.AsMemory(address.Offset, source.Length);
+        return source.ToArray();
+    }
+
+    internal IReadOnlyList<byte> RetainBytes(ReadOnlyMemory<byte> source, XBlockAddress address) =>
+        ReadOnlyBytes(RetainPayload(source, address));
+
+    internal static IReadOnlyList<byte> ReadOnlyBytes(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.IsEmpty) return [];
+        return MemoryMarshal.TryGetArray(bytes, out var segment)
+            ? new ReadOnlyCollection<byte>(segment)
+            : Array.AsReadOnly(bytes.ToArray());
+    }
 
     ReadOnlyMemory<byte> Transfer(FastFileCursor cursor, int byteCount, bool copy,
         out XBlockAddress address, out byte[]? array)

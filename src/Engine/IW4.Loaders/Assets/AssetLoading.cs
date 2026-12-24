@@ -31,14 +31,14 @@ internal static class AssetData
     internal static XPointer<T> Direct<T>(this FastFileCursor root, DbLoadExecutionContext db) where T : class =>
         db.PointerReader.ReadPointer<T>(root, XPointerResolutionMode.Direct);
 
-    internal static byte[] InlineBytes(DbLoadExecutionContext db, FastFileCursor input,
-        XPointerReference field, int size, int alignment, out XBlockAddress start)
+    internal static ReadOnlyMemory<byte> InlineBytes(DbLoadExecutionContext db, FastFileCursor input,
+        XPointerReference field, int size, int alignment, out XBlockAddress start, bool retain = false)
     {
         XBlockAddress? insert = null;
         if (field.Type == PointerType.Insert)
             insert = db.Blocks.AllocateInsertPointerCell();
         start = db.PointerReader.PatchInlinePointerCell(field, alignment);
-        var data = db.Blocks.Load(input, size);
+        var data = db.Blocks.LoadPayload(input, size, retain);
         if (insert is { } destination)
             db.Blocks.WriteInt32(destination, XPointerCodec.Encode(start));
         return data;

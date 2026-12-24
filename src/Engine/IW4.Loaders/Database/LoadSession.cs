@@ -16,11 +16,12 @@ using static IW4.Game.Zone.XZoneFlags;
 
 namespace IW4.Loaders.Database;
 
-// This loader result keeps decoded bytes, semantic assets, and diagnostics beside the engine-shaped XZone.
+// The context owns the decoded bytes. Studio releases them for dependencies after loading.
 public sealed record LoadedXZone(string SourceName, XZone Zone, DbLoadContext Context, DbHeader Header,
     XFile XFile, XAssetListSnapshot XAssetList, IReadOnlyList<XAssetLoadResult> LoadedAssets,
-    ReadOnlyMemory<byte> DecodedZone, IReadOnlyList<string> Warnings, ZoneObjectObservation? Observation)
+    IReadOnlyList<string> Warnings, ZoneObjectObservation? Observation)
 {
+    public ReadOnlyMemory<byte> DecodedZone => Context.DecodedZoneBytes.GetValueOrDefault();
     public ReadOnlySpan<byte> ZoneBytes => DecodedZone.Span;
     public IGfxImagePayloadResolver ImagePayloadResolver { get; init; } = UnavailableGfxImagePayloadResolver.Instance;
     public ISoundPayloadResolver SoundPayloadResolver { get; init; } = UnavailableSoundPayloadResolver.Instance;
@@ -123,14 +124,18 @@ public sealed class DbLoadSession : IDisposable
             (file, handle, context) => loader.DB_LoadXZone(file, handle, context, flags, unknown48, Runtime));
     }
 
-    public LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo) => DB_LoadXZone(path, zoneInfo, true);
+    public LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo) =>
+        DB_LoadXZone(path, zoneInfo, captureZoneObject: true, shareBlockPayloads: false);
 
-    internal LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo, bool captureZoneObject)
+    internal LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo, bool captureZoneObject, bool shareBlockPayloads)
     {
         ValidatePath(path);
         ArgumentException.ThrowIfNullOrWhiteSpace(zoneInfo.Name);
-        return FromDisk(path, zoneInfo.Name, captureZoneObject,
-            (file, handle, context) => loader.DB_LoadXZone(file, handle, zoneInfo, context, Runtime));
+        return FromDisk(path, zoneInfo.Name, captureZoneObject, (file, handle, context) =>
+        {
+            context.Blocks.ShareBlockPayloads = shareBlockPayloads;
+            return loader.DB_LoadXZone(file, handle, zoneInfo, context, Runtime);
+        });
     }
 
     void ValidatePath(string path)

@@ -198,6 +198,6 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
 
         var trace = context.ZoneObjectCapture == null ? null : context.FreezeZoneObjectObservation();
         return new(context.CurrentFastFileSourceName, zone, context, loadState.Header, layout, rows,
-            assets.ToList().AsReadOnly(), tape, context.Diagnostics.Warnings, trace);
+            assets, context.Diagnostics.Warnings, trace);
     }
 }

@@ -60,7 +60,8 @@ public sealed class GscWorkspaceIndexService
             RuntimeWorkspaceCapture runtimeCapture =
                 GetRuntimeCapture(assetPoolRevision, cancellationToken);
             AppliedAssetDefinitionsCapture appliedCapture =
-                _editingSession.CaptureAppliedAssets(CapturedAssetTypes);
+                _editingSession.CaptureAppliedAssets(CapturedAssetTypes,
+                    static name => IsScriptAssetName(name) || IsAnimationTreeAssetName(name));
             if (appliedCapture.Revision != editingSessionRevision)
             {
                 throw new InvalidOperationException(
@@ -93,18 +94,6 @@ public sealed class GscWorkspaceIndexService
             return captured;
         }
     }
-
-    /// <summary>
-    /// Warms the immutable base snapshot for the current runtime-pool and
-    /// editing-session revisions on a worker thread. The normal snapshot cache
-    /// serializes concurrent captures; editor-buffer documents remain
-    /// demand-driven.
-    /// </summary>
-    public Task<GscWorkspaceSnapshot> WarmBaseSnapshotAsync(
-        CancellationToken cancellationToken = default) =>
-        Task.Run(
-            () => GetSnapshot(cancellationToken),
-            cancellationToken);
 
     internal IReadOnlyCollection<string> GetArgumentNames(
         Iw4GscArgumentKind kind,

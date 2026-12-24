@@ -34,38 +34,38 @@ internal static class XModelPayloadReader
     internal static Vec3 ReadVec3(FastFileCursor cursor) =>
         new() { X = cursor.ReadSingle(), Y = cursor.ReadSingle(), Z = cursor.ReadSingle() };
 
-    internal static void RequireExactByteCount(IReadOnlyList<byte> bytes, int count, int stride, string rowName)
+    internal static void RequireExactByteCount(ReadOnlyMemory<byte> bytes, int count, int stride, string rowName)
     {
         int size = checked(stride * count);
-        if (size != bytes.Count)
-            throw new InvalidDataException($"{rowName} array expected 0x{size:X} byte(s), got 0x{bytes.Count:X}.");
+        if (size != bytes.Length)
+            throw new InvalidDataException($"{rowName} array expected 0x{size:X} byte(s), got 0x{bytes.Length:X}.");
     }
 
-    internal static IReadOnlyList<byte> ReadRawBytes(FastFileCursor cursor, XPointerReference pointer,
-        int byteCount, int alignment, DbLoadExecutionContext context, out XBlockAddress? runtimeAddress)
+    internal static ReadOnlyMemory<byte> ReadRawBytes(FastFileCursor cursor, XPointerReference pointer,
+        int byteCount, int alignment, DbLoadExecutionContext context, out XBlockAddress? runtimeAddress, bool retain = false)
     {
         if (byteCount < 0) throw new InvalidDataException($"Invalid negative byte count {byteCount}.");
         runtimeAddress = null;
-        if (pointer.Type == PointerType.Null) return [];
+        if (pointer.Type == PointerType.Null) return default;
         var reader = context.PointerReader;
         if (reader.HasInlinePayload(pointer))
         {
             runtimeAddress = reader.PatchInlinePointerCell(pointer, alignment);
-            return context.Blocks.Load(cursor, byteCount);
+            return context.Blocks.LoadPayload(cursor, byteCount, retain);
         }
         reader.ValidateOffsetPointerRange<byte[]>(pointer, byteCount, "byte[]");
         runtimeAddress = pointer.PackedAddress;
-        return runtimeAddress is { } address ? context.Blocks.ReadBytes(address, byteCount) : [];
+        return runtimeAddress is { } address ? context.Blocks.ReadBytes(address, byteCount) : ReadOnlyMemory<byte>.Empty;
     }
 
     internal static IReadOnlyList<ushort> ReadUInt16Array(FastFileCursor cursor, XPointerReference pointer,
         int count, DbLoadExecutionContext context, out XBlockAddress? runtimeAddress) =>
         ReadUInt16Values(ReadRawBytes(cursor, pointer, checked(2 * count), 2, context, out runtimeAddress));
 
-    internal static IReadOnlyList<ushort> ReadUInt16Values(IReadOnlyList<byte> bytes)
+    internal static IReadOnlyList<ushort> ReadUInt16Values(ReadOnlyMemory<byte> bytes)
     {
-        var source = new FastFileCursor(bytes as byte[] ?? bytes.ToArray());
-        var data = new ushort[bytes.Count / 2];
+        var source = new FastFileCursor(bytes);
+        var data = new ushort[bytes.Length / 2];
         for (int index = 0; index < data.Length; ++index) data[index] = source.ReadUInt16();
         return data;
     }
@@ -116,15 +116,15 @@ public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel
 
         using var large = new AssetBlock(context);
         int parts = Math.Max(0, bones - roots);
-        IReadOnlyList<byte> Payload(XPointerReference pointer, int size, int alignment = 1) =>
-            ReadRawBytes(cursor, pointer, size, alignment, context, out _);
+        IReadOnlyList<byte> Payload(XPointerReference pointer, int size) =>
+            DbStreamState.ReadOnlyBytes(ReadRawBytes(cursor, pointer, size, 1, context, out _, retain: true));
         T[] Rows<T>(XPointerReference pointer, int length, int stride, Func<FastFileCursor, T> decode, int align = 4)
         {
-            var data = Payload(pointer, checked(length * stride), align);
-            if (data.Count == 0) return [];
+            var data = ReadRawBytes(cursor, pointer, checked(length * stride), align, context, out _);
+            if (data.IsEmpty) return [];
             RequireExactByteCount(data, length, stride, typeof(T).Name);
             var rows = new T[length];
-            var stream = new FastFileCursor(data as byte[] ?? data.ToArray());
+            var stream = new FastFileCursor(data);
             for (int i = 0; i < length; ++i)
             {
                 rows[i] = decode(stream);
@@ -237,7 +237,7 @@ public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel
     {
         if (count < 0) throw new InvalidDataException($"Invalid negative ScriptString array count {count}.");
         var data = ReadRawBytes(source, pointer, checked(2 * count), 2, db, out var runtime);
-        if (data.Count == 0) return [];
+        if (data.IsEmpty) return [];
         if (runtime is not { } start)
             throw new InvalidDataException("XModel.BoneNames has no materialized destination address.");
 
@@ -245,7 +245,7 @@ public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel
         if (pointer.Type == PointerType.Offset && db.TryGetMaterializedView<ScriptStringReference[]>(start, view, out var known)
             && known != null) return known;
 
-        var input = new FastFileCursor(data.ToArray(), start);
+        var input = new FastFileCursor(data, start);
         var resolved = new ScriptStringReference[count];
         for (int i = 0; i < count; ++i)
         {

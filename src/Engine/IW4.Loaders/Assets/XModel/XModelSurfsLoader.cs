@@ -96,13 +96,13 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
         }
 
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] surfaceBytes = context.Blocks.Load(cursor, checked(count * XSurfaceSize), out XBlockAddress arrayAddress);
+        var surfaceBytes = context.Blocks.LoadMemory(cursor, checked(count * XSurfaceSize), out XBlockAddress arrayAddress);
         var surfaces = new XSurface[count];
 
         for (int i = 0; i < count; i++)
         {
             int offset = i * XSurfaceSize;
-            var surfaceCursor = new FastFileCursor(surfaceBytes.AsSpan(offset, XSurfaceSize).ToArray(), arrayAddress with { Offset = arrayAddress.Offset + offset });
+            var surfaceCursor = new FastFileCursor(surfaceBytes.Slice(offset, XSurfaceSize), arrayAddress.Add(offset));
             surfaces[i] = ReadXSurfaceChildren(cursor, surfaceCursor, context);
         }
 
@@ -142,10 +142,16 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
         int blendCount = blend0 + (blend1 * 3) + (blend2 * 5) + (blend3 * 7);
 
         IReadOnlyList<ushort> vertsBlend = ReadUInt16Array(cursor, vertsBlendPointer.Untyped, blendCount, context, out XBlockAddress? vertsBlendAddress);
-        IReadOnlyList<byte> verts0 = ReadSurfaceStreamBytes(cursor, verts0Pointer.Untyped, checked(vertCount * 0x10), alignment: 16, pushPhysical: (streamFlags & XSurfaceStreamFlags.Verts0InLarge) == 0, context, out _);
-        IReadOnlyList<byte> verts1 = ReadSurfaceStreamBytes(cursor, verts1Pointer.Untyped, checked(vertCount * 0x10), alignment: 16, pushPhysical: (streamFlags & XSurfaceStreamFlags.Verts1InLarge) == 0, context, out _);
+        var verts0 = Stream(verts0Pointer.Untyped, checked(vertCount * 0x10), XSurfaceStreamFlags.Verts0InLarge, retain: true);
+        var verts1 = Stream(verts1Pointer.Untyped, checked(vertCount * 0x10), XSurfaceStreamFlags.Verts1InLarge, retain: true);
         IReadOnlyList<XRigidVertList> vertList = ReadRigidVertListArray(cursor, vertListPointer.Untyped, vertListCount, context);
-        IReadOnlyList<ushort> triIndices = ReadSurfaceStreamUshorts(cursor, triIndicesPointer.Untyped, checked(triCount * 3), alignment: 16, pushPhysical: (streamFlags & XSurfaceStreamFlags.TriIndicesInLarge) == 0, context, out _);
+        var triIndices = Stream(triIndicesPointer.Untyped, checked(triCount * 3 * sizeof(ushort)), XSurfaceStreamFlags.TriIndicesInLarge, retain: false);
+
+        ReadOnlyMemory<byte> Stream(XPointerReference pointer, int size, XSurfaceStreamFlags inLarge, bool retain)
+        {
+            using var block = new AssetBlock(context, (streamFlags & inLarge) == 0 ? XFileBlockType.PHYSICAL : XFileBlockType.LARGE);
+            return ReadRawBytes(cursor, pointer, size, 16, context, out _, retain);
+        }
 
         return new XSurface
         {
@@ -156,7 +162,7 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
             VertCount = vertCount,
             TriCount = triCount,
             TriIndicesPointer = triIndicesPointer,
-            TriIndices = triIndices,
+            TriIndices = ReadUInt16Values(triIndices),
             VertexInfo = new XSurfaceVertexInfo
             {
                 Blend0 = blend0,
@@ -168,10 +174,10 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
                 VertsBlend = vertsBlend
             },
             Verts0Pointer = verts0Pointer,
-            Verts0 = verts0,
+            Verts0 = DbStreamState.ReadOnlyBytes(verts0),
             Vb0 = vb0,
             Verts1Pointer = verts1Pointer,
-            Verts1 = verts1,
+            Verts1 = DbStreamState.ReadOnlyBytes(verts1),
             Vb1 = vb1,
             VertListCount = vertListCount,
             VertListPointer = vertListPointer,
@@ -214,12 +220,12 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
         }
 
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] listBytes = context.Blocks.Load(cursor, checked(count * XRigidVertListSize), out XBlockAddress listAddress);
+        var listBytes = context.Blocks.LoadMemory(cursor, checked(count * XRigidVertListSize), out XBlockAddress listAddress);
         var lists = new XRigidVertList[count];
         for (int i = 0; i < count; i++)
         {
             int offset = i * XRigidVertListSize;
-            var listCursor = new FastFileCursor(listBytes.AsSpan(offset, XRigidVertListSize).ToArray(), listAddress with { Offset = listAddress.Offset + offset });
+            var listCursor = new FastFileCursor(listBytes.Slice(offset, XRigidVertListSize), listAddress.Add(offset));
             ushort boneOffset = listCursor.ReadUInt16();
             ushort vertCount = listCursor.ReadUInt16();
             ushort triOffset = listCursor.ReadUInt16();
@@ -285,52 +291,6 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
         };
     }
 
-    private IReadOnlyList<byte> ReadSurfaceStreamBytes(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int byteCount,
-        int alignment,
-        bool pushPhysical,
-        DbLoadExecutionContext context,
-        out XBlockAddress? runtimeAddress)
-    {
-        if (!pushPhysical)
-        {
-            return ReadRawBytes(cursor, pointer, byteCount, alignment, context, out runtimeAddress);
-        }
-
-        context.Blocks.Push(XFileBlockType.PHYSICAL);
-        try
-        {
-            return ReadRawBytes(cursor, pointer, byteCount, alignment, context, out runtimeAddress);
-        }
-        finally
-        {
-            context.Blocks.Pop();
-        }
-    }
-
-    private IReadOnlyList<ushort> ReadSurfaceStreamUshorts(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int alignment,
-        bool pushPhysical,
-        DbLoadExecutionContext context,
-        out XBlockAddress? runtimeAddress)
-    {
-        IReadOnlyList<byte> bytes = ReadSurfaceStreamBytes(
-            cursor,
-            pointer,
-            checked(count * sizeof(ushort)),
-            alignment,
-            pushPhysical,
-            context,
-            out runtimeAddress);
-
-        return ReadUInt16Values(bytes);
-    }
-
     private static IReadOnlyList<XSurfaceCollisionNode> ReadCollisionNodeArray(
         FastFileCursor cursor,
         XPointerReference pointer,
@@ -338,8 +298,8 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
         DbLoadExecutionContext context,
         out XBlockAddress? runtimeAddress)
     {
-        IReadOnlyList<byte> bytes = ReadRawBytes(cursor, pointer, checked(count * XSurfaceCollisionNode.SerializedSize), alignment: 16, context, out runtimeAddress);
-        if (bytes.Count == 0)
+        var bytes = ReadRawBytes(cursor, pointer, checked(count * XSurfaceCollisionNode.SerializedSize), alignment: 16, context, out runtimeAddress);
+        if (bytes.IsEmpty)
             return [];
 
         RequireExactByteCount(bytes, count, XSurfaceCollisionNode.SerializedSize, nameof(XSurfaceCollisionNode));
@@ -350,9 +310,9 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
         return values;
     }
 
-    private static XSurfaceCollisionNode ReadXSurfaceCollisionNode(IReadOnlyList<byte> bytes, int offset)
+    private static XSurfaceCollisionNode ReadXSurfaceCollisionNode(ReadOnlyMemory<byte> bytes, int offset)
     {
-        var cursor = new FastFileCursor(bytes.Skip(offset).Take(XSurfaceCollisionNode.SerializedSize).ToArray());
+        var cursor = new FastFileCursor(bytes.Slice(offset, XSurfaceCollisionNode.SerializedSize));
         var aabb = new XSurfaceCollisionAabb(
             cursor.ReadUInt16(),
             cursor.ReadUInt16(),

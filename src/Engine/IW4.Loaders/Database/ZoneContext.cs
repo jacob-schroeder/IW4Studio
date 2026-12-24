@@ -37,7 +37,7 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
 
     public uint SelectedLanguageMask { get; set; }
     public DbHeader? Header { get; set; }
-    public ReadOnlyMemory<byte>? DecodedZoneBytes { get; set; }
+    public ReadOnlyMemory<byte>? DecodedZoneBytes { get; internal set; }
     internal bool CaptureZoneObject { get; set; } = true;
     internal ZoneObjectCaptureBridge? ZoneObjectCapture { get; private set; }
     public string CurrentFastFileSourceName { get; set; } = "<current fastfile>";
@@ -64,8 +64,13 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
         Blocks.CaptureBridge = ZoneObjectCapture = new(decodedTape, layout);
     }
 
-    internal ZoneObjectObservation FreezeZoneObjectObservation() =>
-        (ZoneObjectCapture ?? throw new InvalidOperationException("Zone object capture was not initialized.")).Freeze();
+    internal ZoneObjectObservation FreezeZoneObjectObservation()
+    {
+        var capture = ZoneObjectCapture ?? throw new InvalidOperationException("Zone object capture was not initialized.");
+        var observation = capture.Freeze();
+        Blocks.CaptureBridge = ZoneObjectCapture = null;
+        return observation;
+    }
 
     internal XAssetRowMaterializationScope BeginAssetRowMaterialization(XAssetListEntrySnapshot row, int sourceStartOffset)
     {

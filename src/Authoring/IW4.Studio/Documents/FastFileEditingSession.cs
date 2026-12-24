@@ -804,7 +804,8 @@ public sealed partial class FastFileEditingSession : IDisposable
     }
 
     public AppliedAssetDefinitionsCapture CaptureAppliedAssets(
-        IEnumerable<XAssetType> assetTypes)
+        IEnumerable<XAssetType> assetTypes,
+        Func<string, bool>? includeName = null)
     {
         HashSet<XAssetType> requested = ValidateCapturedAssetTypes(assetTypes);
 
@@ -814,6 +815,7 @@ public sealed partial class FastFileEditingSession : IDisposable
             AppliedAssetDefinition[] definitions = Document.Rows
                 .Where(entry => entry.TargetRowIdentity is not null &&
                     requested.Contains(entry.AssetType) &&
+                    (includeName is null || entry.OriginalName is { } name && includeName(name)) &&
                     _drafts.ContainsKey(entry.TargetRowIdentity.Value))
                 .Select(entry =>
                 {

@@ -56,18 +56,18 @@ namespace IW4.Loaders.Assets.RawFile
             int length = packed == 0 ? checked(plain + 1) : packed;
             using var data = new AssetBlock(context);
             var text = context.PointerReader.LoadXString(cursor, key);
-            byte[]? contents = null;
+            ReadOnlyMemory<byte>? contents = null;
             if (bytes.Raw != 0)
             {
                 var cell = bytes.CellAddress ?? throw new InvalidDataException("RawFile buffer pointer has no destination cell.");
                 var blocks = context.Blocks;
                 blocks.WriteInt32(cell, XPointerCodec.Encode(blocks.CurrentAddress));
-                contents = blocks.Load(cursor, length);
+                contents = blocks.LoadPayload(cursor, length);
             }
             return new()
             {
                 RuntimeAddress = rootAddress, Offset = start, NamePointer = key, Name = text,
-                CompressedLen = packed, Len = plain, BufferPointer = bytes, Buffer = contents
+                CompressedLen = packed, Len = plain, BufferPointer = bytes, BufferMemory = contents
             };
         }
     }

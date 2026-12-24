@@ -30,6 +30,9 @@ internal sealed class LinkStorageSymbol
     private static LinkStorageSymbol Owned(BlockId block, int alignment, byte[] bytes) =>
         new(new(block, bytes.Length, alignment, Mode.SourceBytes, bytes));
 
+    internal static LinkStorageSymbol TakeOwnership(BlockId block, byte[] bytes, int alignment) =>
+        Owned(block, alignment, bytes).Populate(null);
+
     internal static LinkStorageSymbol CreateSourceBytes(BlockId block, ReadOnlySpan<byte> sourceTemplate,
         int alignment) => Owned(block, alignment, sourceTemplate.ToArray());
 
@@ -52,7 +55,7 @@ internal sealed class LinkStorageSymbol
 
     public static LinkStorageSymbol CString(ReadOnlySpan<byte> bytes) => SourceBytes(BlockId.LARGE, bytes, 1);
     public static LinkStorageSymbol CString(string value, string fieldPath) =>
-        Owned(BlockId.LARGE, 1, EncodeCString(value, fieldPath)).Populate(null);
+        TakeOwnership(BlockId.LARGE, EncodeCString(value, fieldPath), 1);
 
     internal static byte[] EncodeCString(string value, string fieldPath)
     {

@@ -13,22 +13,23 @@ public enum RawFilePayloadMode
 /// <summary>Detached mutable RawFile state; byte accessors never expose its backing array.</summary>
 public sealed class RawFileDraft
 {
-    private byte[] _serializedPayload;
+    private ReadOnlyMemory<byte> _serializedPayload;
 
     public RawFileDraft(RawFileAsset asset)
     {
         ArgumentNullException.ThrowIfNull(asset);
         OriginalName = asset.Name ?? throw new InvalidDataException(
             "RawFile has no name.");
-        Mode = asset.CompressedLen != 0
-            ? RawFilePayloadMode.CompressedPayload
-            : RawFileContentClassifier.Classify(OriginalName, Content(asset)).IsTextual
-                ? RawFilePayloadMode.UncompressedText
-                : RawFilePayloadMode.UncompressedBinary;
-        HasBuffer = asset.Buffer is not null;
+        var payload = asset.CaptureBuffer();
+        HasBuffer = payload.HasValue;
         CompressedLength = asset.CompressedLen;
         UncompressedLength = asset.Len;
-        _serializedPayload = asset.Buffer?.ToArray() ?? [];
+        _serializedPayload = payload.GetValueOrDefault();
+        Mode = CompressedLength != 0
+            ? RawFilePayloadMode.CompressedPayload
+            : RawFileContentClassifier.Classify(OriginalName, UncompressedContent).IsTextual
+                ? RawFilePayloadMode.UncompressedText
+                : RawFilePayloadMode.UncompressedBinary;
     }
 
     private RawFileDraft(RawFileDraft source)
@@ -38,7 +39,7 @@ public sealed class RawFileDraft
         HasBuffer = source.HasBuffer;
         CompressedLength = source.CompressedLength;
         UncompressedLength = source.UncompressedLength;
-        _serializedPayload = source._serializedPayload.ToArray();
+        _serializedPayload = source._serializedPayload;
     }
 
     public string OriginalName { get; }
@@ -46,17 +47,16 @@ public sealed class RawFileDraft
     public bool HasBuffer { get; private set; }
     public int CompressedLength { get; private set; }
     public int UncompressedLength { get; private set; }
-    internal byte[] GetSerializedPayloadCopy() => _serializedPayload.ToArray();
-    private byte[] GetContentCopy() => Mode == RawFilePayloadMode.CompressedPayload
-        ? _serializedPayload.ToArray()
-        : Content(this);
+    internal ReadOnlySpan<byte> SerializedPayload => _serializedPayload.Span;
+    private ReadOnlySpan<byte> UncompressedContent =>
+        SerializedPayload[..Math.Clamp(UncompressedLength, 0, _serializedPayload.Length)];
 
     public byte[] GetLogicalContentCopy() =>
         Mode == RawFilePayloadMode.CompressedPayload
             ? RawFileContentCodec.DecodeCompressed(
-                _serializedPayload,
+                SerializedPayload,
                 UncompressedLength)
-            : GetContentCopy();
+            : UncompressedContent.ToArray();
 
     public RawFileContentClassification GetContentClassification() =>
         RawFileContentClassifier.Classify(OriginalName, GetLogicalContentCopy());
@@ -95,24 +95,10 @@ public sealed class RawFileDraft
         HasBuffer = true;
         CompressedLength = 0;
         UncompressedLength = content.Length;
-        _serializedPayload = new byte[checked(content.Length + 1)];
-        content.CopyTo(_serializedPayload);
+        var replacement = new byte[checked(content.Length + 1)];
+        content.CopyTo(replacement);
+        _serializedPayload = replacement;
     }
-
-    private static byte[] Content(RawFileAsset asset) =>
-        TolerantUncompressedContent(asset.Buffer, asset.Len);
-
-    private static byte[] Content(RawFileDraft draft) =>
-        TolerantUncompressedContent(
-            draft.HasBuffer ? draft._serializedPayload : null,
-            draft.UncompressedLength);
-
-    private static byte[] TolerantUncompressedContent(
-        byte[]? serializedPayload,
-        int declaredContentLength) => serializedPayload is null
-            ? []
-            : serializedPayload.Take(
-                Math.Min(declaredContentLength, serializedPayload.Length)).ToArray();
 }
 
 public sealed class RawFileReadOnlySnapshot

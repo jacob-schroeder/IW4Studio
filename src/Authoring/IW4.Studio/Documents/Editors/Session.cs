@@ -40,9 +40,8 @@ public sealed partial class AssetEditorSession : AssetEditorSurface
         (_adapter, _session, Mode) = (adapter, session, mode);
         if (!CanEdit)
         {
-            var original = adapter.CreateDraft(definition);
-            _readOnlyDraft = adapter.CloneDraft(original);
-            Validation = new(adapter.Validate(original));
+            _readOnlyDraft = adapter.CreateDraft(definition);
+            Validation = new(adapter.Validate(_readOnlyDraft));
             return;
         }
         (_rowIdentity, _providerIdentity) = (entry.TargetRowIdentity, entry.DependencyIdentity);

@@ -151,5 +151,5 @@ internal sealed class RawFileAdapter : AssetAuthoringAdapter<RawFileAsset, RawFi
     public override bool SemanticallyEquals(RawFileDraft left, RawFileDraft right) =>
         (left.OriginalName, left.Mode, left.HasBuffer, left.CompressedLength, left.UncompressedLength) ==
         (right.OriginalName, right.Mode, right.HasBuffer, right.CompressedLength, right.UncompressedLength)
-        && left.GetSerializedPayloadCopy().AsSpan().SequenceEqual(right.GetSerializedPayloadCopy());
+        && left.SerializedPayload.SequenceEqual(right.SerializedPayload);
 }

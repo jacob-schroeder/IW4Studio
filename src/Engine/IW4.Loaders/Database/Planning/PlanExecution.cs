@@ -26,6 +26,11 @@ public static class DbLoadPlanExecutor
             if (cursor == scoped.Count) break;
             var work = group.Requests.Take(scoped.Count - cursor).ToList();
             cursor += work.Count;
+            // The history retains semantic assets even after a later batch frees their zone.
+            // A small payload in a retired zone must not keep the entire block alive.
+            var laterFreeFlags = XZoneFlags.None;
+            for (int i = cursor; i < scoped.Count; i++)
+                laterFreeFlags |= scoped[i].ZoneInfo.FreeFlags;
             var checkpoint = session.LoadHistoryCount;
             using var batch = session.Runtime.BeginBatchTransaction();
             try
@@ -39,7 +44,9 @@ public static class DbLoadPlanExecutor
                 {
                     if (!(row.IsLoad && row.FileExists)) continue;
                     var info = new XZoneInfo(row.ZoneInfo.Name, row.ZoneInfo.AllocFlags, XZoneFlags.None);
-                    var result = session.DB_LoadXZone(row.FastFilePath!, info, captureTargetZoneObject && row.IsTarget);
+                    var result = session.DB_LoadXZone(row.FastFilePath!, info,
+                        captureZoneObject: captureTargetZoneObject && row.IsTarget,
+                        shareBlockPayloads: !row.IsTarget && (info.AllocFlags & laterFreeFlags) == 0);
                     zones.Add(result);
                     onZoneLoaded?.Invoke(row, result);
                     if (row.IsTarget) target = result;
@@ -101,7 +108,8 @@ public static class DbDefaultZoneDependencyLoader
             (request.ZoneInfo.FreeFlags != XZoneFlags.None || request.IsLoad && request.FileExists));
         var run = DbLoadPlanExecutor.Execute(plan, session, (request, zone) =>
         {
-            if (notify && request.IsTarget) onTargetLoaded(zone);
+            if (!request.IsTarget) zone.Context.DecodedZoneBytes = null;
+            else if (notify) onTargetLoaded(zone);
         });
 
         if (rows.Count(request => request.IsLoad && request.FileExists) != run.LoadedZones.Count)

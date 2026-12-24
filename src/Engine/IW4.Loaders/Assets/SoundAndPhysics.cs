@@ -49,26 +49,26 @@ namespace IW4.Loaders.Assets.Sound
                 RuntimeAddress = expectedRootAddress, Offset = start, NamePointer = key, Name = name,
                 DurationMilliseconds = duration, ChannelCount = channels, SampleRate = rate,
                 InitialSkipSamples = skip, EndTrimSamples = trim, SeekTableCount = count,
-                SeekTablePointer = seek, SeekTable = index, PhysicalDataByteCount = size,
-                PhysicalDataPointer = samples, PhysicalData = payload
+                SeekTablePointer = seek, SeekTableMemory = index, PhysicalDataByteCount = size,
+                PhysicalDataPointer = samples, PhysicalDataMemory = payload
             };
         }
 
-        static byte[]? Bytes(DbLoadExecutionContext db, FastFileCursor input, XPointerReference pointer,
+        static ReadOnlyMemory<byte>? Bytes(DbLoadExecutionContext db, FastFileCursor input, XPointerReference pointer,
             int size, int alignment, string label)
         {
             if (size < 0) throw new InvalidDataException($"{label} has invalid negative byte count {size}.");
             switch (pointer.Type)
             {
                 case PointerType.Offset when pointer.PackedAddress == db.Blocks.CurrentAddress:
-                    return db.Blocks.Load(input, size);
+                    return db.Blocks.LoadPayload(input, size);
                 case PointerType.Offset when size > 0:
                     db.PointerReader.ValidateOffsetPointerRange<byte[]>(pointer, size, label);
                     return null;
                 case PointerType.Offset or PointerType.Null:
                     return null;
                 case PointerType.Inline or PointerType.Insert:
-                    return AssetData.InlineBytes(db, input, pointer, size, alignment, out _);
+                    return AssetData.InlineBytes(db, input, pointer, size, alignment, out _, retain: true);
                 default:
                     throw AssetData.Unsupported(pointer, label);
             }

@@ -68,12 +68,12 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
                 DeltaPart = data.Delta(delta.Untyped),
                 PackedDataStreams = new()
                 {
-                    QuantizedBytes = data.Raw(bytePointer.Untyped, byteCount, 1, "XAnimParts.DataByte"),
+                    QuantizedBytes = data.Bytes(bytePointer.Untyped, byteCount, "XAnimParts.DataByte"),
                     QuantizedShorts = data.Series(shortPointer.Untyped, shortCount, 2, "XAnimParts.DataShort", Signed),
                     QuantizedInts = data.Series(intPointer.Untyped, intCount, 4, "XAnimParts.DataInt", static src => src.ReadInt32()),
                     RandomizedQuantizedShorts = data.Series(randomShortPointer.Untyped, randomShortCount, 2,
                         "XAnimParts.RandomDataShort", Signed),
-                    RandomizedQuantizedBytes = data.Raw(randomBytePointer.Untyped, randomByteCount, 1,
+                    RandomizedQuantizedBytes = data.Bytes(randomBytePointer.Untyped, randomByteCount,
                         "XAnimParts.RandomDataByte"),
                     RandomizedQuantizedInts = data.Series(randomIntPointer.Untyped, randomIntCount, 4,
                         "XAnimParts.RandomDataInt", static src => src.ReadInt32())
@@ -89,7 +89,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
     static XQuat Rotation(FastFileCursor src) => new(Signed(src), Signed(src), Signed(src), Signed(src));
     static Vec3 Vector(FastFileCursor src) => new(src.ReadSingle(), src.ReadSingle(), src.ReadSingle());
 
-    static T[] Decode<T>(byte[] bytes, int count, Func<FastFileCursor, T> read)
+    static T[] Decode<T>(ReadOnlyMemory<byte> bytes, int count, Func<FastFileCursor, T> read)
     {
         var items = new T[count];
         var src = new FastFileCursor(bytes);
@@ -117,12 +117,15 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             }
         }
 
-        public byte[] Raw(XPointerReference pointer, int length, int alignment, string label)
+        public IReadOnlyList<byte> Bytes(XPointerReference pointer, int length, string label) =>
+            DbStreamState.ReadOnlyBytes(Raw(pointer, length, 1, label, retain: true));
+
+        ReadOnlyMemory<byte> Raw(XPointerReference pointer, int length, int alignment, string label, bool retain = false)
         {
             if (length < 0) throw new InvalidDataException($"Invalid negative byte count {length} for {label}.");
-            if (pointer.Type == PointerType.Null) return [];
+            if (pointer.Type == PointerType.Null) return default;
             Patch(pointer, length, alignment, label);
-            return db.Blocks.Load(input, length);
+            return db.Blocks.LoadPayload(input, length, retain);
         }
 
         public T[] Series<T>(XPointerReference pointer, int count, int stride, string field, Func<FastFileCursor, T> read) =>
@@ -133,7 +136,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             if (count == 0 || pointer.Type == PointerType.Null) return [];
             bool eventName = stride == 8;
             var start = Patch(pointer, stride * count, eventName ? 4 : 2, eventName ? "XAnimNotifyInfo[]" : "XAnimParts.Names");
-            var src = new FastFileCursor(db.Blocks.Load(input, count * stride), start);
+            var src = new FastFileCursor(db.Blocks.LoadMemory(input, count * stride, out _), start);
             var result = new T[count];
             for (int index = 0; index < count; index++)
             {
@@ -147,7 +150,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             return result;
         }
 
-        ushort[] Indices(byte[] bytes, int count) => Width == 1
+        ushort[] Indices(ReadOnlyMemory<byte> bytes, int count) => Width == 1
             ? Decode(bytes, count, static row => (ushort)row.ReadByte())
             : Decode(bytes, count, static row => row.ReadUInt16());
 
@@ -159,7 +162,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
 
         XAnimDynamicFrames Dynamic(int count)
         {
-            var raw = db.Blocks.Load(input, checked(count * Width));
+            var raw = db.Blocks.LoadMemory(input, checked(count * Width), out _);
             return new() { FrameIndices = Indices(raw, count), EncodedByteCount = raw.Length };
         }
 

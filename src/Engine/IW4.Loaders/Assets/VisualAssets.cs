@@ -54,7 +54,7 @@ namespace IW4.Loaders.Assets.Image
 
             using var data = new AssetBlock(context);
             var name = context.PointerReader.LoadXString(cursor, key);
-            byte[] bytes = [];
+            ReadOnlyMemory<byte> bytes = default;
             // GfxImage +0x28 is a presence field. Every nonzero value owns pixel bytes, even
             // if it resembles a packed pointer.
             if (pixels.Raw != 0)
@@ -68,7 +68,7 @@ namespace IW4.Loaders.Assets.Image
                 var blocks = context.Blocks;
                 blocks.AlignCurrent(128);
                 blocks.WriteInt32(cell, XPointerCodec.Encode(blocks.CurrentAddress));
-                bytes = blocks.Load(cursor, size);
+                bytes = blocks.LoadPayload(cursor, size);
             }
             return new()
             {
@@ -79,7 +79,7 @@ namespace IW4.Loaders.Assets.Image
                 RenderTargetPitch = pitch, PixelsOffset = offset, MapType = map, TextureSemantic = semantic,
                 Category = (ImageCategory)category, UseSrgbReads = srgb, CardMemory = card,
                 BaseWidth = baseWidth, BaseHeight = baseHeight, BaseDepth = baseDepth, BaseLevelCount = baseLevels,
-                Cached = (GfxImageCached)cache, PayloadPointer = pixels, PayloadBytes = bytes,
+                Cached = (GfxImageCached)cache, PayloadPointer = pixels, PayloadBytes = DbStreamState.ReadOnlyBytes(bytes),
                 PayloadByteCount = bytes.Length, StreamData = parts, StreamImageIndex = index, StreamEntries = streams
             };
         }

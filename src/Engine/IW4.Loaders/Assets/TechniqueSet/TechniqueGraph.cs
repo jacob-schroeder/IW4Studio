@@ -92,7 +92,7 @@ internal sealed class MaterialShaderAssetLoader(MaterialShaderKind kind)
             case PointerType.Null: return null;
             case PointerType.Insert:
             case PointerType.Inline:
-                return AssetData.InlineBytes(db, source, code, length, 16, out _);
+                return AssetData.InlineBytes(db, source, code, length, 16, out _).ToArray();
             case PointerType.Offset:
                 var reader = db.PointerReader;
                 reader.ValidateOffsetPointerRange<MaterialShaderBytecode>(code, length, AssetName + "Bytecode");

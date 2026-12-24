@@ -20,7 +20,8 @@ public static class RawFileContentCodec
                 $"RawFile '{assetName}' has negative serialized length metadata.");
         }
 
-        byte[] payload = rawFile.Buffer?.ToArray() ?? [];
+        var buffer = rawFile.BufferMemory;
+        var payload = buffer.GetValueOrDefault().Span;
         if (rawFile.CompressedLen != 0)
         {
             if (payload.Length != rawFile.CompressedLen)
@@ -32,7 +33,7 @@ public static class RawFileContentCodec
             return DecodeCompressed(payload, rawFile.Len);
         }
 
-        if (rawFile.Buffer is null)
+        if (!buffer.HasValue)
         {
             if (rawFile.Len != 0)
             {
@@ -61,7 +62,7 @@ public static class RawFileContentCodec
                 $"Uncompressed RawFile '{assetName}' must contain exactly len + 1 bytes ending in a terminal null.");
         }
 
-        return payload[..rawFile.Len];
+        return payload[..rawFile.Len].ToArray();
     }
 
     public static byte[] DecodeCompressed(ReadOnlySpan<byte> payload, int declaredUncompressedLength)

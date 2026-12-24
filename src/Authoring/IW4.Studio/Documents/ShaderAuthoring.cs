@@ -6,6 +6,7 @@ namespace IW4.Studio.Documents;
 
 public sealed class ShaderDraft
 {
+    // The baseline is detached once; replacement bytes are private and never edited in place.
     private readonly MaterialShaderAsset _baseline;
     private readonly byte[]? _replacement;
 
@@ -29,7 +30,7 @@ public sealed class ShaderDraft
     internal object Revision { get; }
 
     internal ShaderDraft Clone() =>
-        new(Copy(_baseline, null), _replacement?.ToArray(), Revision);
+        new(_baseline, _replacement, Revision);
 
     internal ShaderDraft WithNewRevision() =>
         new(_baseline, _replacement, new object());

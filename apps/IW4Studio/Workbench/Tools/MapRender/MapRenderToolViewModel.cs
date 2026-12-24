@@ -18,6 +18,7 @@ public sealed class MapRenderToolViewModel : ObservableObject, IDisposable
     private const string LevelBriefingMaterialName = "$levelbriefing";
 
     private readonly CancellationTokenSource _previewCancellation = new();
+    private FastFileWorkspace? _previewWorkspace;
     private Bitmap? _levelBriefingPreview;
     private bool _disposed;
 
@@ -30,6 +31,13 @@ public sealed class MapRenderToolViewModel : ObservableObject, IDisposable
         CanLaunch = true;
         DocumentName = Path.GetFileName(workspace.Document.Request.Path);
         ZoneName = workspace.LoadedZone.Zone.Name;
+        _previewWorkspace = workspace;
+    }
+
+    internal void EnsureLevelBriefingPreview()
+    {
+        if (_previewWorkspace is not { } workspace) return;
+        _previewWorkspace = null;
         LevelBriefingPreviewSource? previewSource = FindLevelBriefingPreviewSource(workspace);
         if (previewSource is not null)
             _ = LoadLevelBriefingPreviewAsync(previewSource);
@@ -74,6 +82,7 @@ public sealed class MapRenderToolViewModel : ObservableObject, IDisposable
             return;
 
         _disposed = true;
+        _previewWorkspace = null;
         _previewCancellation.Cancel();
         _previewCancellation.Dispose();
         LevelBriefingPreview = null;

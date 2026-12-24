@@ -195,6 +195,6 @@ public sealed class XAssetDispatcher
                 context.EndAssetRowMaterialization(scope);
             }
         }
-        return output;
+        return output.AsReadOnly();
     }
 }
