@@ -62,7 +62,8 @@ jobs:
             runtime: win-x64
             asset: iw4radiant-win_x64.zip
           - platform: macos_arm64
-            runner: macos-15
+            # Cross-publish for Apple silicon to avoid hosted ARM64 runner shortages.
+            runner: macos-15-intel
             runtime: osx-arm64
             asset: iw4radiant-macos_arm64.tar.gz
           - platform: linux_x64
