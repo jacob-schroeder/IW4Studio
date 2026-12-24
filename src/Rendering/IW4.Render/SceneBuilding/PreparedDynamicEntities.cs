@@ -1,13 +1,16 @@
 using System.Numerics;
+using IW4.Formats.Codecs.D3dbsp;
 using IW4.Game.Assets.ColMap;
 using IW4.Game.Assets.ComWorld;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Assets.XModel;
+using IW4.Game.Zone;
 using IW4.Render.Geometry;
 using IW4.Render.Geometry.XModel;
 using IW4.Render.Lighting;
 using IW4.Render.Scheduling.Shadows;
 using IW4.Render.Transforms;
+using IW4.Runtime.Assets;
 
 namespace IW4.Render.SceneBuilding;
 
@@ -24,32 +27,57 @@ internal sealed class PreparedDynamicEntities
     internal IReadOnlyList<MapRenderDynamicEntity> Entities => _entities;
     internal IReadOnlyDictionary<int, List<int>> Brushes => _brushes;
     internal List<PreparedModelSource?> Models { get; } = [];
-    internal byte[] LightingTiles { get; }
+    internal PinnedModelLightingTiles LightingTiles { get; }
 
-    internal PreparedDynamicEntities(ClipMapAsset clip, MapRenderWorldSceneSource source, MapRenderStageSun? stages)
+    internal PreparedDynamicEntities(ClipMapAsset clip, MapRenderWorldSceneSource source,
+        XAssetPool assets, IReadOnlyList<D3dbspModelPlacement> destructibles,
+        MapRenderStageSun? stages)
     {
         _world = source.World;
         _lights = source.SceneLights.Source?.ComWorld.PrimaryLights ?? [];
-        int modelCount = clip.DynEntDefList[(int)DynEntityDrawType.Model].Count;
-        LightingTiles = new byte[Math.Min(modelCount, ModelLightingAtlasLayout.DynamicEntryCapacity) *
-            ModelLightingAtlasLayout.TileByteCount];
+        int modelCount = clip.DynEntDefList.Count > (int)DynEntityDrawType.Model
+            ? clip.DynEntDefList[(int)DynEntityDrawType.Model].Count
+            : 0;
+        LightingTiles = new PinnedModelLightingTiles(modelCount + destructibles.Count, ModelLightingAtlasLayout.EntryCapacity);
         Span<byte> blended = stackalloc byte[GfxLightGridColors.SerializedSize];
 
-        for (int type = 0; type < Math.Min(clip.DynEntDefList.Count, (int)DynEntityDrawType.Count); type++)
+        AddDefinitions(clip, (int)DynEntityDrawType.Model, stages, blended);
+        // Draw batches index the model prefix of Entities. Keep brushes after every model.
+        foreach (var placement in destructibles)
         {
-            var definitions = clip.DynEntDefList[type];
-            for (int id = 0; id < definitions.Count; id++)
-            {
-                if (!TryGetPlacement(clip, type, id, out var placement))
-                    continue;
-
-                DynEntityDef definition = definitions[id];
-                if (type == (int)DynEntityDrawType.Brush)
-                    AddBrush(definition.BrushModel, placement);
-                else if (definition.XModel is { } model)
-                    AddModel(model, placement, stages, blended);
-            }
+            if (assets.TryResolve(XAssetType.XModel, placement.ModelName, out XModelAsset? model) && model is not null)
+                AddModel(model, ToPlacement(placement), stages, blended);
         }
+        AddDefinitions(clip, (int)DynEntityDrawType.Brush, stages, blended);
+    }
+
+    private void AddDefinitions(ClipMapAsset clip, int type, MapRenderStageSun? stages, Span<byte> blended)
+    {
+        if (type >= clip.DynEntDefList.Count)
+            return;
+
+        var definitions = clip.DynEntDefList[type];
+        for (int id = 0; id < definitions.Count; id++)
+        {
+            if (!TryGetPlacement(clip, type, id, out var placement))
+                continue;
+
+            DynEntityDef definition = definitions[id];
+            if (type == (int)DynEntityDrawType.Brush)
+                AddBrush(definition.BrushModel, placement);
+            else if (definition.XModel is { } model)
+                AddModel(model, placement, stages, blended);
+        }
+    }
+
+    private static StaticModelPlacement ToPlacement(D3dbspModelPlacement placement)
+    {
+        static Vector3 Vector(IW4.Game.Math.Vec3 value) => new(value.X, value.Y, value.Z);
+
+        return new StaticModelPlacement(Vector(placement.Origin),
+            Vector(placement.Axis[0]) * placement.Scale,
+            Vector(placement.Axis[1]) * placement.Scale,
+            Vector(placement.Axis[2]) * placement.Scale);
     }
 
     private void AddModel(XModelAsset model, StaticModelPlacement placement, MapRenderStageSun? stages, Span<byte> blended)
@@ -72,13 +100,8 @@ internal sealed class PreparedDynamicEntities
         int index = Models.Count;
         Vector4 ambient = Vector4.Zero;
         Vector4 coordinates = Vector4.Zero;
-        if (index < ModelLightingAtlasLayout.DynamicEntryCapacity)
-        {
-            ambient = MapRenderStaticModelLightingAtlasBuilder.SampleGridTile(
-                _world.LightGrid, placement.Origin, nearest, blended, LightingTiles, index);
-            coordinates = ModelLightingAtlasLayout.EntryCoordinates(
-                ModelLightingAtlasLayout.StaticEntryCapacity + index);
-        }
+        if (index < LightingTiles.Count)
+            ambient = LightingTiles.Sample(_world.LightGrid, placement.Origin, nearest, blended, index, out coordinates);
 
         Models.Add(new PreparedModelSource(placement, model, lods, primary,
             NearestProbe(_world.WorldDraw.ReflectionProbeOrigins, entity.GameBounds.Center), ambient, coordinates, null));

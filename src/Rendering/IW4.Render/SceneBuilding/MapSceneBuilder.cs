@@ -1,4 +1,5 @@
 using IW4.Render.Techniques;
+using IW4.Formats.Codecs.D3dbsp;
 using System.Numerics;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Assets.Image;
@@ -182,11 +183,14 @@ public sealed partial class MapSceneBuilder
         var stageSun = input.ClipMap?.MapEnts is { Stages.Count: > 0 } entities
             ? new MapRenderStageSun(entities)
             : null;
+        var (brushOrigins, destructibles) = D3dbspMapEntsCodec.DecodeSceneModels(
+            input.GfxMap is null ? null : input.ClipMap?.MapEnts);
         PreparedDynamicEntities? dynamicEntities = null;
         if (input.ClipMap is { } dynamicClip && worldSourceBuildResult.Source is { } dynamicSource &&
-            dynamicClip.DynEntDefList.Any(list => list.Count != 0))
+            (destructibles.Count != 0 || dynamicClip.DynEntDefList.Any(list => list.Count != 0)))
         {
-            dynamicEntities = new PreparedDynamicEntities(dynamicClip, dynamicSource, stageSun);
+            dynamicEntities = new PreparedDynamicEntities(dynamicClip, dynamicSource,
+                input.AssetSource.AssetPool, destructibles, stageSun);
         }
         MapRenderStaticModelLightingAtlas? staticModelLightingAtlas =
             input.GfxMap is { } lightingWorld
@@ -732,7 +736,7 @@ public sealed partial class MapSceneBuilder
             WorldSurfacePlacement?[] worldSurfacePlacements =
                 CreateWorldSurfacePlacements(
                     gfxMap,
-                    input.ClipMap?.MapEnts,
+                    brushOrigins,
                     dynamicEntities,
                     out int staticWorldSurfaceCount);
             int[] renderableWorldSurfaceIndices = Enumerable.Range(
@@ -2763,6 +2767,7 @@ public sealed partial class MapSceneBuilder
         MapFxScene? mapFx = input.GfxMap is { } fxWorld
             ? MapFxSceneBuilder.Build(fxWorld, input.ClipMap, input.AssetSource, input.ImagePayloadResolver, lookup, outdoor,
                 worldSourceBuildResult.Source?.AssetPoolRevisionAtConstruction ?? input.AssetSource.AssetPool.Revision,
+                dynamicEntities?.LightingTiles.FirstEntry ?? ModelLightingAtlasLayout.StaticEntryCapacity,
                 probe => CreateWorldReflectionProbeSamplerBinding(
                     worldTextureBindings.ResolveWorldRuntimeTexture(fxWorld,
                         new MapRenderWorldRuntimeTextureIdentity(MapRenderWorldRuntimeTextureKind.ReflectionProbe, probe)),

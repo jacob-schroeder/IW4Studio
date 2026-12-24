@@ -481,17 +481,27 @@ internal static class D3dbspMapEntsCodec
         return index;
     }
 
-    public static IReadOnlyDictionary<int, Vector3> DecodeBrushModelOrigins(
-        MapEntsAsset mapEnts)
+    internal static (IReadOnlyDictionary<int, Vector3> BrushOrigins, IReadOnlyList<D3dbspModelPlacement> Destructibles)
+        DecodeSceneModels(MapEntsAsset? mapEnts)
     {
-        ArgumentNullException.ThrowIfNull(mapEnts);
+        if (mapEnts is null)
+            return (ReadOnlyDictionary<int, Vector3>.Empty, []);
+
         var (_, entities) = ReadRetainedEntityPayload(mapEnts);
         var origins = new Dictionary<int, Vector3>();
+        var destructibles = new List<D3dbspModelPlacement>();
         foreach (ParsedEntity entity in entities)
         {
-            if (!entity.TryGetValue("model", out string modelReference) ||
-                !modelReference.StartsWith('*'))
+            if (!entity.TryGetValue("model", out string modelReference))
+                continue;
+
+            if (!modelReference.StartsWith('*'))
             {
+                // Stock MP uses script_model for both destructible props and vehicles.
+                // Game-mode props and animated models have separate spawn rules.
+                if (entity.HasClassname("script_model") && HasNamedModel(entity) &&
+                    entity.TryGetValue("destructible_type", out string type) && !string.IsNullOrWhiteSpace(type))
+                    destructibles.Add(ReadModelPlacement(entity, isScriptModel: true));
                 continue;
             }
 
@@ -508,7 +518,7 @@ internal static class D3dbspMapEntsCodec
             origins.Add(modelIndex, new Vector3(origin.X, origin.Y, origin.Z));
         }
 
-        return new ReadOnlyDictionary<int, Vector3>(origins);
+        return (new ReadOnlyDictionary<int, Vector3>(origins), destructibles);
     }
 
     internal static int ParseMapTriggerReference(string value)
@@ -1152,6 +1162,34 @@ internal static class D3dbspMapEntsCodec
         return (retained, ParseEntities(retained));
     }
 
+    private static D3dbspModelPlacement ReadModelPlacement(ParsedEntity entity, bool isScriptModel)
+    {
+        string modelName = NormalizeModelName(entity.GetRequiredValue("model"));
+        string classname = isScriptModel ? "script_model" : "misc_model";
+        Vec3 origin = ParseVec3(entity.GetRequiredValue("origin"), $"{classname} origin");
+        Vec3 angles = entity.TryGetValue("angles", out string authoredAngles)
+            ? ParseVec3(authoredAngles, $"{classname} angles")
+            : default;
+        float yaw = entity.TryGetValue("angle", out string authoredYaw)
+            ? ParseSingle(authoredYaw, $"{classname} angle")
+            : 0f;
+        Vec3 renderAngles = yaw == 0f ? angles : new Vec3 { Y = yaw };
+        var axis = AnglesToAxis(renderAngles);
+        if (!isScriptModel && yaw != 0f)
+        {
+            RequireEquivalentAxes(AnglesToAxis(angles), axis,
+                "misc_model 'angle' and 'angles' keys produce different collision and render transforms");
+        }
+
+        float scale = entity.TryGetValue("modelscale", out string authoredScale)
+            ? ParseSingle(authoredScale, $"{classname} modelscale")
+            : 1f;
+        if (scale <= 0f)
+            throw new InvalidDataException($"The {classname} modelscale {FormatFloat(scale)} must be positive.");
+
+        return new D3dbspModelPlacement(modelName, origin, renderAngles, axis, scale);
+    }
+
     public static IReadOnlyList<D3dbspStaticModelEntity> DecodeStaticModels(
         ReadOnlySpan<byte> source,
         int defaultSunPrimaryLightIndex,
@@ -1170,36 +1208,7 @@ internal static class D3dbspMapEntsCodec
         foreach (ParsedEntity entity in SelectStaticModelEntities(entities, staticScriptModelNames))
         {
             bool isScriptModel = entity.HasClassname("script_model");
-            string modelName = NormalizeModelName(entity.GetRequiredValue("model"));
-            Vec3 origin = ParseVec3(entity.GetRequiredValue("origin"), "misc_model origin");
-            Vec3 collisionAngles = entity.TryGetValue("angles", out string authoredAngles)
-                ? ParseVec3(authoredAngles, "misc_model angles")
-                : new Vec3();
-            float authoredAngle = entity.TryGetValue("angle", out string authoredYaw)
-                ? ParseSingle(authoredYaw, "misc_model angle")
-                : 0.0f;
-            Vec3 renderAngles = authoredAngle == 0.0f
-                ? collisionAngles
-                : new Vec3 { Y = authoredAngle };
-            IReadOnlyList<Vec3> collisionAxis = AnglesToAxis(collisionAngles);
-            IReadOnlyList<Vec3> renderAxis = AnglesToAxis(renderAngles);
-            if (!isScriptModel)
-            {
-                RequireEquivalentAxes(
-                    collisionAxis,
-                    renderAxis,
-                    "misc_model 'angle' and 'angles' keys produce different collision and render transforms");
-            }
-
-            float scale = entity.TryGetValue("modelscale", out string authoredScale)
-                ? ParseSingle(authoredScale, "misc_model modelscale")
-                : 1.0f;
-            if (scale <= 0.0f)
-            {
-                throw new InvalidDataException(
-                    $"The misc_model modelscale {FormatFloat(scale)} must be positive.");
-            }
-
+            var (modelName, origin, renderAngles, renderAxis, scale) = ReadModelPlacement(entity, isScriptModel);
             // Script-entity spawn flags are not misc_model shadow flags.
             int spawnFlags = !isScriptModel && entity.TryGetValue("spawnflags", out string authoredSpawnFlags)
                 ? ParseInt32(authoredSpawnFlags, "misc_model spawnflags")

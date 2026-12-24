@@ -47,18 +47,11 @@ internal sealed unsafe class MapLightingAtlas
         }
 
         byte[] physical = (byte[])atlas.RgbaBytes.Clone();
-        // Dynamic entities can fill the whole dynamic range. Pin emitter tiles
-        // immediately below that range, outside the recyclable static cache.
-        int capacity = StaticEntryCapacity - (scene.MapFx?.LightingTiles.Length / TileByteCount ?? 0);
-        CopyTiles(scene.DynamicEntities?.LightingTiles, StaticEntryCapacity);
-        CopyTiles(scene.MapFx?.LightingTiles, capacity);
-
-        void CopyTiles(ReadOnlySpan<byte> tiles, int entry)
-        {
-            for (int offset = 0; offset < tiles.Length; offset += TileByteCount)
-                MapRenderStaticModelLightingAtlas.CopyTileToPhysicalAtlas(
-                    tiles.Slice(offset, TileByteCount), entry++, physical);
-        }
+        var dynamicTiles = scene.DynamicEntities?.LightingTiles;
+        var fxTiles = scene.MapFx?.LightingTiles;
+        dynamicTiles?.CopyTo(physical);
+        fxTiles?.CopyTo(physical);
+        int capacity = fxTiles?.FirstEntry ?? dynamicTiles?.FirstEntry ?? StaticEntryCapacity;
 
         _image = resources.Image(Width, Height, TextureFormat.Rgba8Unorm, 1,
             TextureUsage.TextureBinding | TextureUsage.CopyDst, depth: Depth, dimension: TextureDimension.Dimension3D);

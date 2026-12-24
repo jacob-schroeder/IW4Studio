@@ -165,7 +165,6 @@ internal abstract class RsxFragmentInstructionWriter(
             RsxFragmentOpcode.Reciprocal => $"rsxFragmentSplat(1.0{floatSuffix} / ({s0}).x)",
             RsxFragmentOpcode.ReciprocalSquareRoot => $"rsxFragmentSplat(1.0{floatSuffix} / sqrt(abs(({s0}).x)))",
             RsxFragmentOpcode.ExponentBase2 => $"rsxFragmentSplat(exp2(({s0}).x))",
-            RsxFragmentOpcode.LogarithmBase2 => $"rsxFragmentSplat(log2(({s0}).x))",
             RsxFragmentOpcode.SetTrue => $"{vectorType}(1.0{floatSuffix})",
             RsxFragmentOpcode.SetFalse => _zero,
             RsxFragmentOpcode.Cosine => $"rsxFragmentSplat(cos(({s0}).x))",

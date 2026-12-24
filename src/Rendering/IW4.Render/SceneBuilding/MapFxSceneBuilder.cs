@@ -33,7 +33,7 @@ internal static class MapFxSceneBuilder
 
     internal static MapFxScene? Build(GfxWorldAsset world, ClipMapAsset? clipMap, RenderAssetSource source,
         IGfxImagePayloadResolver images, RenderAssetLookup lookup, OutdoorLookup? outdoor, long revision,
-        Func<byte, MapRenderWorldMaterialSamplerBinding> resolveProbe)
+        int lightingLimit, Func<byte, MapRenderWorldMaterialSamplerBinding> resolveProbe)
     {
         string? mapIdentity = world.Name;
         string name = mapIdentity?.Replace('\\', '/').Split('/').LastOrDefault() ?? string.Empty;
@@ -200,7 +200,7 @@ internal static class MapFxSceneBuilder
             }
         }
         lit.UnionWith(reflective);
-        byte[] tiles = PrepareLighting(world, placements, lit, reflective, resolveProbe, diagnostics);
+        var tiles = PrepareLighting(world, placements, lit, reflective, lightingLimit, resolveProbe, diagnostics);
         FxCollisionWorld? collision = null;
         if (definitions.Values.Any(item => item.Preview.NeedsCollision))
         {
@@ -213,13 +213,13 @@ internal static class MapFxSceneBuilder
             placements.ToArray(), collision, materials, lit, tiles, diagnostics.ToArray());
     }
 
-    private static byte[] PrepareLighting(GfxWorldAsset world, List<MapFxPlacement> placements,
-        HashSet<string> lit, HashSet<string> reflective,
+    private static PinnedModelLightingTiles PrepareLighting(GfxWorldAsset world, List<MapFxPlacement> placements,
+        HashSet<string> lit, HashSet<string> reflective, int lightingLimit,
         Func<byte, MapRenderWorldMaterialSamplerBinding> resolveProbe, List<string> diagnostics)
     {
-        if (lit.Count == 0) return [];
-        int count = placements.Count(placement => lit.Overlaps(placement.Definition.Materials));
-        var tiles = new byte[Math.Min(count, StaticEntryCapacity - 1) * TileByteCount];
+        int count = lit.Count == 0 ? 0 : placements.Count(placement => lit.Overlaps(placement.Definition.Materials));
+        var tiles = new PinnedModelLightingTiles(count, lightingLimit);
+        if (count == 0) return tiles;
         var probes = new Dictionary<byte, MapRenderWorldMaterialSamplerBinding>();
         Span<byte> blended = stackalloc byte[GfxLightGridColors.SerializedSize];
         int index = 0;
@@ -227,7 +227,7 @@ internal static class MapFxSceneBuilder
         {
             MapFxPlacement placement = placements[i];
             if (!lit.Overlaps(placement.Definition.Materials)) continue;
-            if (index == tiles.Length / TileByteCount)
+            if (index == tiles.Count)
             {
                 diagnostics.Add($"FX placement {placement.SourceIndex} exceeds the model lighting atlas capacity.");
                 continue;
@@ -241,9 +241,7 @@ internal static class MapFxSceneBuilder
                     probes.Add(probe, reflection = resolveProbe(probe));
             }
             // Map playback samples the light grid at the emitter, as for the spawn color.
-            Vector4 ambient = MapRenderStaticModelLightingAtlasBuilder.SampleGridTile(
-                world.LightGrid, placement.Origin, 0, blended, tiles, index);
-            Vector4 coordinates = EntryCoordinates(StaticEntryCapacity - tiles.Length / TileByteCount + index++);
+            Vector4 ambient = tiles.Sample(world.LightGrid, placement.Origin, 0, blended, index++, out var coordinates);
             placements[i] = placement with { Lighting = new MapFxLighting(coordinates, ambient, reflection) };
         }
         return tiles;

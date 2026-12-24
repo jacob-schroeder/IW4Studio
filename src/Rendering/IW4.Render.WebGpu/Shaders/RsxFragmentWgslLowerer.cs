@@ -223,6 +223,9 @@ internal sealed class RsxFragmentWgslLowerer()
         }
         return instruction.OpcodeType switch
         {
+            // At normal incidence the half-precision Fresnel base 1 - abs(N.V) can
+            // round to zero or below. Keep LG2 finite using the smallest normal f32.
+            RsxFragmentOpcode.LogarithmBase2 => $"rsxFragmentSplat(log2(max(({s0}).x, 0x1p-126f)))",
             RsxFragmentOpcode.SetLessThan => $"rsxFragmentBool4({s0} < {s1})",
             RsxFragmentOpcode.SetGreaterThanOrEqual => $"rsxFragmentBool4({s0} >= {s1})",
             RsxFragmentOpcode.SetLessThanOrEqual => $"rsxFragmentBool4({s0} <= {s1})",

@@ -1,8 +1,6 @@
-using IW4.Formats.Codecs.D3dbsp;
 using System.Buffers;
 using System.Numerics;
 using IW4.Game.Assets.GfxMap;
-using IW4.Game.Assets.MapEnts;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Render.Geometry;
 using IW4.Render.Shaders;
@@ -23,7 +21,7 @@ public sealed partial class MapSceneBuilder
     private static WorldSurfacePlacement?[]
         CreateWorldSurfacePlacements(
             GfxWorldAsset world,
-            MapEntsAsset? mapEnts,
+            IReadOnlyDictionary<int, Vector3> brushModelOrigins,
             PreparedDynamicEntities? dynamicEntities,
             out int staticSurfaceCount)
     {
@@ -67,12 +65,6 @@ public sealed partial class MapSceneBuilder
             placements[surfaceIndex] = staticPlacement;
         }
 
-        if (mapEnts is null && dynamicEntities is not { Brushes.Count: > 0 })
-            return placements;
-
-        IReadOnlyDictionary<int, Vector3> brushModelOrigins = mapEnts is null
-            ? new Dictionary<int, Vector3>()
-            : D3dbspMapEntsCodec.DecodeBrushModelOrigins(mapEnts);
         if (dynamicEntities is { Brushes.Count: > 0 })
             brushModelOrigins = dynamicEntities.IncludeBrushOrigins(brushModelOrigins);
 
