@@ -206,7 +206,7 @@ public sealed class FastFileDocument
         var zone = source.LoadResult;
         Lazy<LinkAssetPool> assets = preparedAssets is null ? new(() => zone.PrepareTargetProviders(providers)) : new(preparedAssets);
         InitialLinkRequest = new(assets, zone.FreezeLinkRoots(), zone.Header.LanguageMask, zone.Header.SelectedLanguageMask,
-            zone.Context.ZoneScriptStrings.UnreferencedValues, zone.DecodedZone.Length);
+            zone.Context.ZoneScriptStrings.UnreferencedValues);
         InitialHeaderMetadata = DbHeaderAuthoringMetadata.FromHeader(zone.Header);
 
         var byKey = new Dictionary<AssetKey, int>();

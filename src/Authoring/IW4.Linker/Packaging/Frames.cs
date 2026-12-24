@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using IW4.Game.Database;
+using IW4.Loaders.Database;
 
 namespace IW4.Linker.Packaging;
 
@@ -41,10 +42,22 @@ internal static class PackedStreamEncoder
     public static PackedStream Encode(IReadOnlyList<ReadOnlyMemory<byte>> segments, int logicalLength, int terminatorCount,
         CompressionLevel compressionLevel)
     {
+        using var data = new MemoryStream();
+        var offsets = new PackedStreamPage[PageCount(logicalLength)];
+        Write(data, segments, logicalLength, terminatorCount, compressionLevel, offsets);
+        return new(data.GetBuffer().AsMemory(0, checked((int)data.Length)), offsets);
+    }
+
+    private static int PageCount(int length) => (int)((length + (long)LogicalPageSize - 1) / LogicalPageSize);
+
+    internal static void Write(Stream data, IReadOnlyList<ReadOnlyMemory<byte>> segments, int logicalLength,
+        int terminatorCount, CompressionLevel compressionLevel, PackedStreamPage[]? offsets = null,
+        LoadedXZone? original = null, Stream? source = null, CancellationToken cancellationToken = default)
+    {
         if (terminatorCount < 1)
             throw new ArgumentOutOfRangeException(nameof(terminatorCount));
 
-        int total = (int)((logicalLength + (long)LogicalPageSize - 1) / LogicalPageSize);
+        int total = PageCount(logicalLength);
         int workers = Environment.ProcessorCount;
         if (workers > 2) workers--;
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = workers };
@@ -81,33 +94,50 @@ internal static class PackedStreamEncoder
         }
 
         var failures = new ExceptionDispatchInfo?[width];
-        var offsets = new PackedStreamPage[total];
-        using var data = new MemoryStream();
+        // Each worker slot owns its compressed output until the ordered write below.
+        var buffers = new MemoryStream[width];
+        for (int i = 0; i < width; i++) buffers[i] = new MemoryStream(LogicalPageSize);
+        var work = new int[width];
         for (int start = 0; start < total; start += width)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int length = Math.Min(total - start, width);
+            int pending = 0;
             for (int i = 0; i < length; i++)
-                frames[i] = TakePage(i, Math.Min(LogicalPageSize, logicalLength - (start + i) * LogicalPageSize));
-
-            void Prepare(int i)
             {
+                int offset = (start + i) * LogicalPageSize;
+                var page = TakePage(i, Math.Min(LogicalPageSize, logicalLength - offset));
+                var buffer = buffers[i];
+                int matched = 0;
+                if (original is not null && source is not null)
+                {
+                    try { matched = original.ReadMatchingPackedFrame(source, offset, page.Span, buffer.GetBuffer()); }
+                    catch (IOException) { source = null; } // The captured zone remains sufficient for a full rewrite.
+                }
+                if (matched == 0) work[pending++] = i;
+                frames[i] = matched > 0 ? buffer.GetBuffer().AsMemory(0, matched) : page;
+            }
+
+            void Prepare(int job)
+            {
+                int i = work[job];
                 try
                 {
-                    frames[i] = Compress(frames[i], compressionLevel);
+                    frames[i] = Compress(frames[i], compressionLevel, buffers[i]);
                 }
                 catch (Exception error)
                 {
                     failures[i] = ExceptionDispatchInfo.Capture(error);
                 }
             }
-            if (length > 1) Parallel.For(0, length, parallel, Prepare);
-            else Prepare(0);
+            if (pending > 1) Parallel.For(0, pending, parallel, Prepare);
+            else if (pending == 1) Prepare(0);
 
             for (int i = 0; i < length; i++)
             {
                 failures[i]?.Throw();
                 int size = frames[i].Length;
-                offsets[start + i] = new(checked((int)data.Position), 2 + size);
+                if (offsets is not null) offsets[start + i] = new(checked((int)data.Position), 2 + size);
                 // A full raw page is represented by a zero length word.
                 data.WriteByte(unchecked((byte)(size >> 8)));
                 data.WriteByte(unchecked((byte)size));
@@ -115,12 +145,11 @@ internal static class PackedStreamEncoder
             }
         }
         while (terminatorCount-- > 0) data.Write([0, 1]);
-        return new(data.GetBuffer().AsMemory(0, checked((int)data.Length)), offsets);
     }
 
-    private static ReadOnlyMemory<byte> Compress(ReadOnlyMemory<byte> page, CompressionLevel level)
+    private static ReadOnlyMemory<byte> Compress(ReadOnlyMemory<byte> page, CompressionLevel level, MemoryStream stream)
     {
-        using var stream = new MemoryStream();
+        stream.SetLength(0);
         using (var compressor = new ZLibStream(stream, level, true))
             compressor.Write(page.Span);
         var frame = stream.GetBuffer().AsMemory(0, checked((int)stream.Length));

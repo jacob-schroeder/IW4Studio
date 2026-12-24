@@ -38,6 +38,7 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
     public uint SelectedLanguageMask { get; set; }
     public DbHeader? Header { get; set; }
     public ReadOnlyMemory<byte>? DecodedZoneBytes { get; internal set; }
+    internal Dictionary<int, (int Offset, int Length, byte[] Digest)> PackedFrames { get; } = [];
     internal bool CaptureZoneObject { get; set; } = true;
     internal ZoneObjectCaptureBridge? ZoneObjectCapture { get; private set; }
     public string CurrentFastFileSourceName { get; set; } = "<current fastfile>";

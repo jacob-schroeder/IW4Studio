@@ -23,13 +23,13 @@ internal sealed class MaterialShaderLinkPlan : AssetLinkPlan
             MaterialShaderKind.Pixel => "MaterialPixelShader",
             _ => throw new InvalidDataException($"Unsupported material shader kind {kind}.")
         };
-        byte[] tail = definition.LoadDefTail?.ToArray()
+        byte[] tail = definition.LoadDefTail
             ?? throw new InvalidDataException($"{label} load-definition tail cannot be null.");
         int size = MaterialShaderAsset.GetLoadDefTailSize(kind);
         if (size != tail.Length)
             throw new InvalidDataException($"{label} requires exactly {size} trailing program byte(s).");
 
-        var code = definition.DataMemory?.ToArray();
+        var code = definition.DataMemory;
         bool hasPointer = definition.DataPointer.Type != PointerType.Null;
         string name = originalSerializedName;
         if (name.StartsWith(','))
@@ -47,10 +47,10 @@ internal sealed class MaterialShaderLinkPlan : AssetLinkPlan
         string path = label + ".Bytecode";
         LinkAliasCellSymbol? alias = null;
         LinkStorageSymbol? reservation = null;
-        if (code != null)
+        if (code is { } bytecode)
         {
-            reservation = MaterialShaderVertexReservation.Create(kind, code, path);
-            alias = freeze.FreezeAliasCellStorage(definition.DataPointer.Untyped, code, XFileBlockType.TEMP, 16, null, path);
+            reservation = MaterialShaderVertexReservation.Create(kind, bytecode.Span, path);
+            alias = freeze.FreezeAliasCellStorage(definition.DataPointer.Untyped, bytecode.Span, XFileBlockType.TEMP, 16, null, path);
         }
         var header = new LinkTemplateWriter(MaterialShaderAsset.GetSerializedSize(kind));
         header.Skip(8);

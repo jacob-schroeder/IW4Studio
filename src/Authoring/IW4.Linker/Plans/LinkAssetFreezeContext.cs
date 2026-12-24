@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using IW4.Game.Assets;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
+using IW4.Linker.Capture;
 using IW4.Linker.Contracts;
 
 namespace IW4.Linker.Plans;
@@ -463,7 +464,8 @@ internal sealed class LinkAssetFreezeContext
         {
             imported = _catalog.TryGetStorage(key, out LinkStorageSymbol? existing)
                 ? new ImportedStorage(existing, fieldPath)
-                : new ImportedStorage(captured.Symbol, fieldPath);
+                : new ImportedStorage(captured.Symbol,
+                    (resolver as ZoneObjectImport)?.CapturedSourceBytes(captured.Symbol), fieldPath);
             _storage.Add(key, imported);
             _importedStorageBySymbol.TryAdd(imported.Symbol, imported);
         }
@@ -734,7 +736,8 @@ internal sealed class LinkAssetFreezeContext
             {
                 imported = _catalog.TryGetStorage(key, out LinkStorageSymbol? existing)
                     ? new ImportedStorage(existing, fieldPath)
-                    : new ImportedStorage(captured.Symbol, fieldPath);
+                    : new ImportedStorage(captured.Symbol,
+                        (resolver as ZoneObjectImport)?.CapturedSourceBytes(captured.Symbol), fieldPath);
                 _storage.Add(key, imported);
                 _importedStorageBySymbol.TryAdd(imported.Symbol, imported);
             }
@@ -1375,13 +1378,14 @@ internal sealed class LinkAssetFreezeContext
 
     private sealed class ImportedStorage
     {
-        private readonly byte[] _bytes;
+        private ReadOnlyMemory<byte> _sourceBytes;
+        private byte[]? _ownedBytes;
         private readonly List<WrittenRange> _writtenRanges = [];
-        private readonly List<LinkOperation> _operations = [];
-        private readonly Dictionary<int, LinkOperation> _operationsByCell = [];
+        private List<LinkOperation>? _operations;
+        private Dictionary<int, LinkOperation>? _operationsByCell;
         private readonly bool _isFrozen;
 
-        public ImportedStorage(AllocationSymbol captured, string fieldPath)
+        public ImportedStorage(AllocationSymbol captured, ReadOnlyMemory<byte>? capturedSource, string fieldPath)
         {
             ArgumentNullException.ThrowIfNull(captured);
             AllocationEvent allocation = captured.Allocation;
@@ -1393,7 +1397,10 @@ internal sealed class LinkAssetFreezeContext
                     $"{fieldPath} captured {allocation.Kind} storage cannot provide source bytes.");
             }
 
-            _bytes = new byte[allocation.Length];
+            if (capturedSource is { } source && source.Length == allocation.Length)
+                _sourceBytes = source;
+            else
+                _ownedBytes = new byte[allocation.Length];
             Symbol = LinkStorageSymbol.CreatePendingSourceBytes(
                 allocation.DestinationBlock,
                 allocation.Length,
@@ -1411,12 +1418,13 @@ internal sealed class LinkAssetFreezeContext
             }
 
             Symbol = frozen;
-            _bytes = frozen.Definition.SourceTemplate.ToArray();
+            _sourceBytes = frozen.Definition.SourceTemplate;
             _isFrozen = true;
         }
 
         public LinkStorageSymbol Symbol { get; }
         public bool IsNew => !_isFrozen;
+        private ReadOnlySpan<byte> Bytes => _ownedBytes is { } owned ? owned : _sourceBytes.Span;
 
         public bool ViewMatches(
             int addend,
@@ -1437,19 +1445,19 @@ internal sealed class LinkAssetFreezeContext
             int length = definition.ByteLength;
             if (definition.Kind != LinkMaterializationKind.SourceBytes ||
                 addend < 0 ||
-                addend > _bytes.Length - length)
+                addend > Bytes.Length - length)
             {
                 return false;
             }
             if (!IsRangeWritten(addend, length) ||
-                !_bytes.AsSpan(addend, length)
+                !Bytes.Slice(addend, length)
                     .SequenceEqual(definition.SourceTemplate.Span))
                 return false;
 
             int end = checked(addend + length);
-            bool whole = addend == 0 && length == _bytes.Length;
+            bool whole = addend == 0 && length == Bytes.Length;
             var operations = new List<(LinkOperation Operation, int? CellOffset)>();
-            foreach (LinkOperation operation in _operations)
+            foreach (LinkOperation operation in _operations ?? Enumerable.Empty<LinkOperation>())
             {
                 if (!TryGetCell(operation, out LinkStorageCell cell))
                 {
@@ -1515,8 +1523,8 @@ internal sealed class LinkAssetFreezeContext
                 throw new InvalidOperationException(
                     "Only frozen imported storage can be compared for authored copy-on-write.");
             }
-            if (addend < 0 || addend > _bytes.Length - sourceTemplate.Length ||
-                !_bytes.AsSpan(addend, sourceTemplate.Length).SequenceEqual(sourceTemplate))
+            if (addend < 0 || addend > Bytes.Length - sourceTemplate.Length ||
+                !Bytes.Slice(addend, sourceTemplate.Length).SequenceEqual(sourceTemplate))
             {
                 return false;
             }
@@ -1526,7 +1534,7 @@ internal sealed class LinkAssetFreezeContext
                     $"{fieldPath} produced a null link operation."))
                 .ToArray();
             IReadOnlyList<LinkOperation> existing = Symbol.Definition.Operations;
-            if (addend == 0 && sourceTemplate.Length == _bytes.Length)
+            if (addend == 0 && sourceTemplate.Length == Bytes.Length)
             {
                 if (existing.Count != candidate.Length)
                     return false;
@@ -1607,7 +1615,8 @@ internal sealed class LinkAssetFreezeContext
             {
                 if (!ReferenceEquals(cell.Owner, Symbol))
                     throw new InvalidDataException($"{fieldPath} operation belongs to different storage.");
-                if (_operationsByCell.TryGetValue(cell.Offset, out LinkOperation? existing))
+                var byCell = _operationsByCell ??= [];
+                if (byCell.TryGetValue(cell.Offset, out LinkOperation? existing))
                 {
                     if (!Equivalent(existing, operation))
                     {
@@ -1617,14 +1626,14 @@ internal sealed class LinkAssetFreezeContext
                     return;
                 }
 
-                _operationsByCell.Add(cell.Offset, operation);
-                _operations.Add(operation);
+                byCell.Add(cell.Offset, operation);
+                (_operations ??= []).Add(operation);
                 return;
             }
 
-            if (_operations.Any(existing => Equivalent(existing, operation)))
+            if (_operations?.Any(existing => Equivalent(existing, operation)) == true)
                 return;
-            _operations.Add(operation);
+            (_operations ??= []).Add(operation);
         }
 
         private void ContributeBytes(
@@ -1632,7 +1641,7 @@ internal sealed class LinkAssetFreezeContext
             ReadOnlySpan<byte> sourceTemplate,
             string fieldPath)
         {
-            if (addend < 0 || addend > _bytes.Length - sourceTemplate.Length)
+            if (addend < 0 || addend > Bytes.Length - sourceTemplate.Length)
                 throw new InvalidDataException($"{fieldPath} lies outside captured storage.");
             if (sourceTemplate.Length == 0)
                 return;
@@ -1648,7 +1657,7 @@ internal sealed class LinkAssetFreezeContext
                 int overlapStart = Math.Max(addend, range.Start);
                 int overlapEnd = Math.Min(end, range.End);
                 int overlapLength = overlapEnd - overlapStart;
-                if (!_bytes.AsSpan(overlapStart, overlapLength).SequenceEqual(
+                if (!Bytes.Slice(overlapStart, overlapLength).SequenceEqual(
                         sourceTemplate.Slice(overlapStart - addend, overlapLength)))
                 {
                     throw new InvalidDataException(
@@ -1656,7 +1665,13 @@ internal sealed class LinkAssetFreezeContext
                 }
             }
 
-            sourceTemplate.CopyTo(_bytes.AsSpan(addend, sourceTemplate.Length));
+            if (_ownedBytes is null && !_sourceBytes.Span.Slice(addend, sourceTemplate.Length).SequenceEqual(sourceTemplate))
+            {
+                _ownedBytes = _sourceBytes.ToArray();
+                _sourceBytes = default;
+            }
+            if (_ownedBytes is { } owned)
+                sourceTemplate.CopyTo(owned.AsSpan(addend, sourceTemplate.Length));
 
             int insertionIndex = 0;
             while (insertionIndex < _writtenRanges.Count &&
@@ -1839,7 +1854,10 @@ internal sealed class LinkAssetFreezeContext
                     $"Captured storage is missing semantic byte coverage at +0x{missing:X}.");
             }
 
-            Symbol.FreezeSourceBytes(_bytes, _operations);
+            ReadOnlyMemory<byte> source = _ownedBytes is { } owned ? owned : _sourceBytes;
+            if (_ownedBytes is null && _operations is { Count: > 0 })
+                source = _sourceBytes.ToArray();
+            Symbol.FreezeSourceBytes(source, _operations ?? Enumerable.Empty<LinkOperation>());
         }
 
         private int FirstMissingByte()
@@ -1851,7 +1869,7 @@ internal sealed class LinkAssetFreezeContext
                     return covered;
                 covered = Math.Max(covered, range.End);
             }
-            return covered == _bytes.Length ? -1 : covered;
+            return covered == Bytes.Length ? -1 : covered;
         }
 
         private readonly record struct WrittenRange(int Start, int End);

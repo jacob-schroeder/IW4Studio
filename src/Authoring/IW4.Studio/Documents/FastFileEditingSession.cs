@@ -28,6 +28,7 @@ namespace IW4.Studio.Documents;
 /// </summary>
 public sealed partial class FastFileEditingSession : IDisposable
 {
+    private static readonly TimeSpan LinkPreparationDelay = TimeSpan.FromSeconds(1);
     private readonly object _gate = new();
     private bool _requiresDependencyRootOrder;
     private LinkAssetPool? _targetBaseAssetsValue;
@@ -85,6 +86,9 @@ public sealed partial class FastFileEditingSession : IDisposable
     // withdraw only its own prior auxiliaries.
     private readonly Dictionary<TargetZoneRowIdentity, Dictionary<AssetKey, IW4.Game.Assets.BaseAsset>> _compiledAuxiliaryProviders = [];
     private readonly CancellationTokenSource _cancellation = new();
+    private CancellationTokenSource? _linkPreparationDelay;
+    private Task? _linkPreparationTask;
+    private bool _linkPreparationStarted;
     private AssetChangeSet _changeSet = new([]);
     private DbHeaderAuthoringMetadata _savedHeaderMetadata;
     private uint _savedLanguageMask;
@@ -2672,12 +2676,15 @@ public sealed partial class FastFileEditingSession : IDisposable
     public void Dispose()
     {
         DirectoryInfo? snapshot;
+        Task? linkPreparation;
         lock (_gate)
         {
             if (_disposed)
                 return;
 
             _disposed = true;
+            _linkPreparationDelay?.Cancel();
+            linkPreparation = _linkPreparationStarted ? _linkPreparationTask : null;
             foreach (var package in _packageZones)
                 package.Dispose();
             _packageZones.Clear();
@@ -2694,12 +2701,20 @@ public sealed partial class FastFileEditingSession : IDisposable
         {
             try
             {
-                Workspace.DisposeEditingSession(this);
+                linkPreparation?.GetAwaiter().GetResult();
             }
             finally
             {
-                _cancellation.Dispose();
-                if (snapshot is { Exists: true }) snapshot.Delete(recursive: true);
+                try
+                {
+                    Workspace.DisposeEditingSession(this);
+                }
+                finally
+                {
+                    _linkPreparationDelay?.Dispose();
+                    _cancellation.Dispose();
+                    if (snapshot is { Exists: true }) snapshot.Delete(recursive: true);
+                }
             }
         }
     }
@@ -2747,8 +2762,7 @@ public sealed partial class FastFileEditingSession : IDisposable
             roots,
             previous.LanguageMask,
             previous.SelectedLanguageMask,
-            previous.ScriptStrings,
-            previous.DecodedByteCapacityHint);
+            previous.ScriptStrings);
         if (validateRootOrder)
             _ = ZoneLinker.ProjectDependencyRootOrder(request);
         var revision = new FastFileSaveRevision(
@@ -2875,8 +2889,7 @@ public sealed partial class FastFileEditingSession : IDisposable
         ZoneLinkRequest previous = _revision.LinkRequest;
         var request = new ZoneLinkRequest(
             new Lazy<LinkAssetPool>(() => original.Assets.WithHighestPrecedencePool(edits)),
-            previous.Roots, previous.LanguageMask, previous.SelectedLanguageMask, previous.ScriptStrings,
-            previous.DecodedByteCapacityHint);
+            previous.Roots, previous.LanguageMask, previous.SelectedLanguageMask, previous.ScriptStrings);
         _revision = new FastFileSaveRevision(checked(_revision.Revision + 1), _revision.HeaderMetadata, request);
         _detachedEdits = edits;
     }
@@ -3003,6 +3016,53 @@ public sealed partial class FastFileEditingSession : IDisposable
         _changeSet = new AssetChangeSet(
             modified.Concat(added).Concat(addedReferences).Concat(promotedReferences),
             _providerDrafts.Values.Count(state => state.IsChanged) + _changedPackageProviders.Count);
+        ScheduleLinkPreparation();
+    }
+
+    private void ScheduleLinkPreparation()
+    {
+        // Called under _gate after applied state changes. A running freeze cannot
+        // be cancelled, but every save joins the same immutable original pool.
+        if (_linkPreparationStarted)
+            return;
+
+        _linkPreparationDelay?.Cancel();
+        _linkPreparationDelay?.Dispose();
+        _linkPreparationDelay = null;
+        _linkPreparationTask = null;
+        if (_changeSet.IsEmpty || Workspace.IsBlank ||
+            Workspace.InitialLinkRequest.AreAssetsPrepared)
+            return;
+
+        var delay = new CancellationTokenSource();
+        _linkPreparationDelay = delay;
+        _linkPreparationTask = PrepareLinkPoolAfterDelayAsync(delay.Token);
+    }
+
+    private async Task PrepareLinkPoolAfterDelayAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(LinkPreparationDelay, cancellationToken).ConfigureAwait(false);
+            lock (_gate)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_disposed || _changeSet.IsEmpty ||
+                    Workspace.InitialLinkRequest.AreAssetsPrepared)
+                    return;
+                _linkPreparationStarted = true;
+            }
+
+            _ = Workspace.InitialLinkRequest.Assets;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            // Lazy retains the failure so an attempted save reports the cause.
+        }
     }
 
     private bool HasPendingHeaderPropertiesChangeCore() =>

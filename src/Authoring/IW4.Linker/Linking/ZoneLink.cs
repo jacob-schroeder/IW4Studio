@@ -12,19 +12,38 @@ public sealed record ZoneScriptStringRow(int Index, string? Text, int AssetUseCo
 // Linking returns a complete decoded zone or errors without a partial result.
 public sealed class ZoneLinkResult
 {
-    public bool Succeeded { get; }
-    public ReadOnlyMemory<byte>? DecodedBytes { get; }
+    private readonly Lazy<ReadOnlyMemory<byte>>? decoded;
+    internal IReadOnlyList<ReadOnlyMemory<byte>> Segments { get; private set; }
+    public bool Succeeded => decoded is not null;
+    public ReadOnlyMemory<byte>? DecodedBytes => decoded?.Value;
+
+    // Only consumers that request a contiguous decoded zone pay for one.
+    private ReadOnlyMemory<byte> Flatten()
+    {
+        var segments = Segments;
+        if (segments.Count == 1) return segments[0];
+        var result = new byte[segments.Sum(segment => segment.Length)];
+        int offset = 0;
+        foreach (var segment in segments)
+        {
+            segment.Span.CopyTo(result.AsSpan(offset));
+            offset += segment.Length;
+        }
+        Segments = [result];
+        return result;
+    }
+
     public XFile? XFile { get; }
     public uint LanguageMask { get; }
     public uint SelectedLanguageMask { get; }
     public IReadOnlyList<DbHeaderImageStreamLanguageTable> ImageStreamLanguageTables { get; }
     public IReadOnlyList<string> Errors { get; }
 
-    private ZoneLinkResult(byte[]? bytes, XFile? file, uint languages, uint selected,
+    private ZoneLinkResult(IReadOnlyList<ReadOnlyMemory<byte>>? segments, XFile? file, uint languages, uint selected,
         IEnumerable<DbHeaderImageStreamLanguageTable> imageStreamLanguageTables, string[] messages)
     {
-        Succeeded = bytes != null;
-        DecodedBytes = bytes != null ? new ReadOnlyMemory<byte>(bytes) : null;
+        Segments = segments ?? [];
+        if (segments is not null) decoded = new(Flatten);
         (XFile, LanguageMask, SelectedLanguageMask) = (file, languages, selected);
         ImageStreamLanguageTables = Array.AsReadOnly(imageStreamLanguageTables.Select(table => table == null
             ? throw new ArgumentException("Image-stream language tables cannot contain null.", nameof(imageStreamLanguageTables))
@@ -33,7 +52,7 @@ public sealed class ZoneLinkResult
     }
 
     internal static ZoneLinkResult Failure(string message) => new(null, null, 0, 0, [], [message]);
-    internal static ZoneLinkResult Success(byte[] decodedBytes, XFile xfile, uint languageMask,
+    internal static ZoneLinkResult Success(IReadOnlyList<ReadOnlyMemory<byte>> decodedBytes, XFile xfile, uint languageMask,
         uint selectedLanguageMask, IEnumerable<DbHeaderImageStreamLanguageTable> imageStreamLanguageTables)
         => new(decodedBytes, xfile, languageMask, selectedLanguageMask, imageStreamLanguageTables, []);
 }
@@ -223,8 +242,7 @@ public sealed class ZoneLinker
         }
 
         internal ZoneLinkRequest WithOrder(List<LinkRoot> list) => Roots.SequenceEqual(list) ? Input :
-            new(Input.Assets, list, Input.LanguageMask, Input.SelectedLanguageMask, Input.ScriptStrings,
-                Input.DecodedByteCapacityHint);
+            new(Input.Assets, list, Input.LanguageMask, Input.SelectedLanguageMask, Input.ScriptStrings);
 
         internal void Schedule(bool project)
         {
@@ -407,7 +425,7 @@ public sealed class ZoneLinker
     {
         const XFileBlockType large = XFileBlockType.LARGE;
         var request = graph.Input;
-        var writer = new ZoneEmissionWriter(request.DecodedByteCapacityHint);
+        var writer = new ZoneEmissionWriter();
         if (writer.ReserveSource(XFile.SerializedSize) != 0)
             throw new InvalidOperationException("XFile header was not emitted at source offset zero.");
 
@@ -436,7 +454,7 @@ public sealed class ZoneLinker
         if (count > 0)
         {
             var table = writer.Allocate(large, checked(8 * count), 4);
-            int source = writer.SourceLength;
+            int source = writer.PatchPosition;
             foreach (var root in request.Roots)
             {
                 writer.WriteInt32((int)root.SerializedType);

@@ -201,16 +201,23 @@ public sealed class TransactionalSaveAsService
             Report(SaveAsStage.Linking, $"Canonically linking semantic revision {revision.Revision}.");
             var link = linker.Link(revision.LinkRequest);
             messages.AddRange(link.Errors);
-            if (!link.Succeeded || link.DecodedBytes is not { } zone) return null;
+            if (!link.Succeeded) return null;
 
-            Report(SaveAsStage.Packaging, "Packaging the linked zone.");
-            var packed = packager.PackageGreenfield(zone, link.LanguageMask, link.SelectedLanguageMask,
-                link.ImageStreamLanguageTables, headerMetadata: header);
-            foreach (var error in packed.Errors) messages.Add($"{error.Code}: {error.Message}");
-            if (!packed.Succeeded || packed.Bytes is not { } data) return null;
+            Report(SaveAsStage.Packaging, "Streaming the linked zone into staging.");
+            var workspace = session.Workspace;
+            using var source = workspace.IsBlank ? null : OpenFrameSource(workspace.SourcePath);
+            return fs.WriteTemporaryFile(directory, name, output =>
+            {
+                packager.WriteLinkedZone(output, link, header, source is null ? null : workspace.LoadedZone, source, token);
+                Report(SaveAsStage.WritingTemporary, "Finalizing the staged fastfile candidate.");
+            });
+        }
 
-            Report(SaveAsStage.WritingTemporary, "Writing and flushing the staged fastfile candidate.");
-            return fs.WriteTemporaryFile(directory, name, data.Span);
+        private static FileStream? OpenFrameSource(string path)
+        {
+            // The open revision is self-contained even if the original file is gone.
+            try { return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
         }
 
         private string? Save(ZoneLinker linker, FastFilePackager packager, string path)

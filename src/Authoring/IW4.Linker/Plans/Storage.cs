@@ -47,7 +47,7 @@ internal sealed class LinkStorageSymbol
 
     internal void FreezeOperations(IEnumerable<LinkOperation> operations) => Definition.FreezeOperations(operations);
 
-    internal void FreezeSourceBytes(byte[] sourceTemplate, IEnumerable<LinkOperation> operations)
+    internal void FreezeSourceBytes(ReadOnlyMemory<byte> sourceTemplate, IEnumerable<LinkOperation> operations)
     {
         Definition.FreezeSourceTemplate(sourceTemplate);
         FreezeOperations(operations);
@@ -75,20 +75,22 @@ internal sealed class LinkStorageSymbol
 
 internal sealed class LinkStorageDefinition
 {
-    private byte[]? data;
+    private ReadOnlyMemory<byte>? data;
     private IReadOnlyList<LinkOperation>? steps;
 
     public BlockId Block { get; }
     public int ByteLength { get; }
     public int Alignment { get; }
     public Mode Kind { get; }
-    public ReadOnlyMemory<byte> SourceTemplate => data is null && Kind == Mode.SourceBytes
-        ? throw new InvalidOperationException("Link storage source bytes have not been frozen.") : data;
+    public ReadOnlyMemory<byte> SourceTemplate => data is { } source ? source :
+        Kind == Mode.SourceBytes
+            ? throw new InvalidOperationException("Link storage source bytes have not been frozen.")
+            : default;
     public IReadOnlyList<LinkOperation> Operations => steps ??
         throw new InvalidOperationException("Link storage operations have not been frozen.");
 
     internal LinkStorageDefinition(BlockId block, int byteLength, int alignment, Mode kind,
-        byte[]? sourceTemplate, bool pendingSourceTemplate = false)
+        ReadOnlyMemory<byte>? sourceTemplate, bool pendingSourceTemplate = false)
     {
         if (!Enum.IsDefined(block)) throw new ArgumentOutOfRangeException(nameof(block));
         if (byteLength < 0) throw new ArgumentOutOfRangeException(nameof(byteLength));
@@ -119,9 +121,8 @@ internal sealed class LinkStorageDefinition
         (Block, ByteLength, Alignment, Kind, data) = (block, byteLength, alignment, kind, sourceTemplate);
     }
 
-    internal void FreezeSourceTemplate(byte[] sourceTemplate)
+    internal void FreezeSourceTemplate(ReadOnlyMemory<byte> sourceTemplate)
     {
-        ArgumentNullException.ThrowIfNull(sourceTemplate);
         if (Kind != Mode.SourceBytes) throw new InvalidOperationException("Only source-backed storage owns a source template.");
         if (data != null) throw new InvalidOperationException("Link storage source bytes were frozen more than once.");
         if (ByteLength != sourceTemplate.Length) throw new InvalidDataException("Frozen source byte count does not match its physical allocation.");

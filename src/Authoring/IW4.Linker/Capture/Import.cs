@@ -95,6 +95,18 @@ public sealed class ZoneObjectImport : ILinkAssetImportResolver
 
     public ZoneObjectFile ObjectFile { get; }
     public LinkAssetImportIdentityScope IdentityScope { get; }
+
+    // The observation owns the finished decoded tape; offsets identify exact
+    // source allocation occurrences, including allocations in reused TEMP space.
+    internal ReadOnlyMemory<byte>? CapturedSourceBytes(AllocationSymbol symbol)
+    {
+        AllocationEvent allocation = symbol.Allocation;
+        if (allocation.DecodedOffset is not int start || start < 0 ||
+            allocation.Length > ObjectFile.DecodedTape.Length - start)
+            return null;
+        return ObjectFile.DecodedTape.Slice(start, allocation.Length);
+    }
+
     private readonly Dictionary<BaseAsset, LocalAssetProviderSymbol> roots = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<AllocationSymbol, Node> graph = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<AliasCellSymbol, PointerRelocationCandidates> writes = new(ReferenceEqualityComparer.Instance);

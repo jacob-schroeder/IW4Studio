@@ -128,7 +128,8 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
         CheckArguments(file, sysFile, context);
         var input = DbPackedStreamReader.OpenInput(sysFile);
         var header = headers.Read(input, context);
-        ReadOnlyMemory<byte> tape = compression.ReadZoneMemory(input, header.FileSize, context.Diagnostics);
+        ReadOnlyMemory<byte> tape = compression.ReadZoneMemory(input, header.FileSize, context.Diagnostics,
+            context.CaptureZoneObject ? context : null);
         context.DecodedZoneBytes = tape;
         var decoded = new FastFileCursor(tape, decodedTapeBaseOffset: 0);
         var layout = layouts.Read(decoded);

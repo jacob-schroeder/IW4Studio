@@ -10,7 +10,7 @@ public interface ITransactionalSaveFileSystem
     bool DirectoryExists(string path);
     bool FileExists(string path);
     TransactionalSaveDirectory CreateTemporarySiblingDirectory(string destinationPath);
-    TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, ReadOnlySpan<byte> bytes);
+    TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, Action<Stream> write);
     TransactionalSaveFile WriteTemporaryCopy(TransactionalSaveDirectory directory, string fileName, string sourcePath);
     void CommitTemporaryFile(TransactionalSaveFile temporaryFile, string destinationPath, bool overwrite);
     void RollbackFile(TransactionalSaveFile file);
@@ -156,14 +156,35 @@ public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         using var input = new FileStream(ResolveExistingFilePath(sourcePath), FileMode.Open, FileAccess.Read,
             Sharing, Buffer, FileOptions.SequentialScan);
-        return WriteStaged(directory, fileName, default, input);
+        return WriteStaged(directory, fileName, writer =>
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] buffer = new byte[Buffer];
+            int count;
+            while ((count = input.Read(buffer)) > 0)
+            {
+                hash.AppendData(buffer, 0, count);
+                writer.Write(buffer, 0, count);
+            }
+            return hash.GetHashAndReset();
+        });
     }
 
-    public TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, ReadOnlySpan<byte> bytes) =>
-        WriteStaged(directory, fileName, bytes, null);
+    public TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, Action<Stream> write)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        return WriteStaged(directory, fileName, writer =>
+        {
+            write(writer);
+            // A streamed package patches its size fields after the last frame.
+            // Hash the final file through the exclusive handle before releasing it.
+            writer.Position = 0;
+            return SHA256.HashData(writer);
+        });
+    }
 
     private static TransactionalSaveFile WriteStaged(TransactionalSaveDirectory directory, string fileName,
-        ReadOnlySpan<byte> bytes, Stream? input)
+        Func<Stream, byte[]> writeAndHash)
     {
         ArgumentNullException.ThrowIfNull(directory);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
@@ -171,7 +192,7 @@ public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem
             throw new ArgumentException("A staged file name cannot contain a directory.", nameof(fileName));
         Guard(fileName);
         var target = Path.Combine(directory.Path, fileName);
-        var writer = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, Buffer, FileOptions.WriteThrough);
+        var writer = new FileStream(target, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, Buffer, FileOptions.SequentialScan);
         FileStream? reader = null;
         try
         {
@@ -179,24 +200,8 @@ public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem
             long length;
             using (writer)
             {
-                if (input is null)
-                {
-                    digest = SHA256.HashData(bytes);
-                    writer.Write(bytes);
-                }
-                else
-                {
-                    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                    byte[] buffer = new byte[Buffer];
-                    int count;
-                    while ((count = input.Read(buffer)) > 0)
-                    {
-                        hash.AppendData(buffer, 0, count);
-                        writer.Write(buffer, 0, count);
-                    }
-                    digest = hash.GetHashAndReset();
-                }
-                length = writer.Position;
+                digest = writeAndHash(writer);
+                length = writer.Length;
                 writer.Flush(true);
             }
             reader = new(target, FileMode.Open, FileAccess.Read, Sharing, Buffer, FileOptions.None);

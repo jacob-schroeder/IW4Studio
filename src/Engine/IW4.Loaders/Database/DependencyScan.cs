@@ -37,7 +37,7 @@ internal sealed class DependencyScan(SysFileHandle file, DependencyPayloadSource
         int offset = cursor.Offset;
         var bytes = ReadFrame(cursor, declaredSize, context.Diagnostics, end);
         if (bytes.IsEmpty) return false;
-        int count = DecodeFrame(bytes, decoded, decoder, offset, context.Diagnostics, out uint checksum);
+        int count = DecodeFrame(bytes, decoded, decoder, offset, context.Diagnostics, out uint checksum, out _);
         start = end;
         end = checked(start + count);
         source.Index(start, count, offset + sizeof(ushort), bytes.Length, checksum);

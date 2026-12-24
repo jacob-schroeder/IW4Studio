@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using IW4.Game.Zone;
 using System.IO.Compression;
 using IW4.Loaders.Compression;
@@ -62,7 +63,8 @@ public sealed class DbPackedStreamReader
     internal ReadOnlyMemory<byte> ReadZoneMemory(
         FastFileCursor cursor,
         uint declaredFileSize,
-        LoadDiagnostics diagnostics)
+        LoadDiagnostics diagnostics,
+        DbLoadContext? capture = null)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);
         var output = new ArrayBufferWriter<byte>();
@@ -79,7 +81,12 @@ public sealed class DbPackedStreamReader
                 ReserveDecodedLength(output, cursor.Length);
             }
             int length = DecodeFrame(compressed, output.GetSpan(FullBlockSize), decoder, frameOffset,
-                diagnostics, out _);
+                diagnostics, out _, out bool valid);
+            // Short frames may occur anywhere. Only a verified whole page at
+            // its exact decoded offset can replace a canonical output page.
+            if (capture is not null && valid && length == FullBlockSize && output.WrittenCount % FullBlockSize == 0)
+                capture.PackedFrames.Add(output.WrittenCount,
+                    (frameOffset + sizeof(ushort), compressed.Length, SHA256.HashData(compressed)));
             output.Advance(length);
         }
         return output.FreeCapacity > FullBlockSize ? output.WrittenSpan.ToArray() : output.WrittenMemory;
@@ -133,12 +140,13 @@ public sealed class DbPackedStreamReader
     }
 
     internal static int DecodeFrame(ReadOnlySpan<byte> compressed, Span<byte> output,
-        DeflateDecoder decoder, int frameOffset, LoadDiagnostics diagnostics, out uint calculatedAdler)
+        DeflateDecoder decoder, int frameOffset, LoadDiagnostics diagnostics, out uint calculatedAdler, out bool valid)
     {
         if (compressed.Length == FullBlockSize)
         {
             compressed.CopyTo(output);
             calculatedAdler = Deflate.Checksum(compressed);
+            valid = true;
             return FullBlockSize;
         }
 
@@ -146,7 +154,8 @@ public sealed class DbPackedStreamReader
         {
             int length = Deflate.DecompressPs3HeaderlessZlib(compressed, output, decoder,
                 out uint storedAdler, out calculatedAdler);
-            if (calculatedAdler != storedAdler)
+            valid = calculatedAdler == storedAdler;
+            if (!valid)
                 diagnostics.Warn(
                     $"Compressed PS3 packed-zone frame at 0x{frameOffset:X} has an Adler-32 mismatch: " +
                     $"stored 0x{storedAdler:X8}, calculated 0x{calculatedAdler:X8}; " +

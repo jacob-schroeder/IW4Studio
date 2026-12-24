@@ -1,4 +1,3 @@
-using System.Text;
 using IW4.Game.Assets.MapEnts;
 using IW4.Game.Math;
 using IW4.Game.Zone;
@@ -20,8 +19,16 @@ internal static class MapEntsPlanStorage
             throw Error("NumEntityChars must equal the semantic entity-byte count.");
         if (entityBytes.Count > 0x4000000)
             throw Error("EntityStringBytes exceeds the native bounded size.");
-        if (entityText != null && entityText != Encoding.Latin1.GetString(entityBytes.ToArray()).TrimEnd('\0'))
-            throw Error("EntityString does not match EntityStringBytes.");
+        if (entityText != null)
+        {
+            int length = entityBytes.Count;
+            while (length > 0 && entityBytes[length - 1] == 0) length--;
+            if (entityText.Length != length)
+                throw Error("EntityString does not match EntityStringBytes.");
+            for (int i = 0; i < length; i++)
+                if (entityText[i] != entityBytes[i])
+                    throw Error("EntityString does not match EntityStringBytes.");
+        }
 
         if (trigger == null) throw Missing("Trigger");
         var models = trigger.Models ?? throw Missing("Trigger.Models");
@@ -53,14 +60,14 @@ internal static class MapEntsPlanStorage
         trigger.Models.Count == 0 && trigger.Hulls.Count == 0 && trigger.Slabs.Count == 0;
 
     public static LinkStorageSymbol? CreateBytes(IReadOnlyList<byte> values, int alignment) =>
-        values.Count != 0 ? LinkStorageSymbol.SourceBytes(XFileBlockType.LARGE, values.ToArray(), alignment) : null;
+        values.Count != 0 ? LinkStorageSymbol.TakeOwnership(XFileBlockType.LARGE, values.ToArray(), alignment) : null;
 
     static LinkStorageSymbol? Table<T>(IReadOnlyList<T> rows, int stride, Action<LinkTemplateWriter,T> put)
     {
         if (rows.Count == 0) return null;
         var writer = new LinkTemplateWriter(checked(stride * rows.Count));
         foreach (var row in rows) put(writer, row);
-        return LinkStorageSymbol.SourceBytes(XFileBlockType.LARGE, writer.Complete(), 4);
+        return LinkStorageSymbol.TakeOwnership(XFileBlockType.LARGE, writer.Complete(), 4);
     }
 
     public static LinkStorageSymbol? CreateModels(IReadOnlyList<TriggerModel> values) =>

@@ -24,6 +24,23 @@ public sealed record LoadedXZone(string SourceName, XZone Zone, DbLoadContext Co
 {
     public ReadOnlyMemory<byte> DecodedZone => Context.DecodedZoneBytes.GetValueOrDefault();
     public ReadOnlyMemory<byte> SourceSha256 { get; init; }
+
+    // A source can be replaced between opening and saving. Verify the bytes
+    // actually read into the encoder's buffer before reusing any frame.
+    public int ReadMatchingPackedFrame(Stream source, int decodedOffset, ReadOnlySpan<byte> page, Span<byte> destination)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (page.Length != DbPackedStreamReader.FullBlockSize ||
+            !Context.PackedFrames.TryGetValue(decodedOffset, out var frame) ||
+            !page.SequenceEqual(ZoneBytes.Slice(decodedOffset, page.Length)))
+            return 0;
+        var bytes = destination[..frame.Length];
+        source.Position = frame.Offset;
+        source.ReadExactly(bytes);
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(bytes, digest);
+        return digest.SequenceEqual(frame.Digest) ? frame.Length : 0;
+    }
     public ReadOnlySpan<byte> ZoneBytes => DecodedZone.Span;
     public IGfxImagePayloadResolver ImagePayloadResolver { get; init; } = UnavailableGfxImagePayloadResolver.Instance;
     public ISoundPayloadResolver SoundPayloadResolver { get; init; } = UnavailableSoundPayloadResolver.Instance;
