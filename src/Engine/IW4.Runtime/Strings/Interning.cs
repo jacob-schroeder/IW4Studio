@@ -73,7 +73,7 @@ public sealed class ScriptStringTable
     private readonly Dictionary<ushort, ScriptStringTableEntry> slots = [];
     private readonly Dictionary<string, ScriptStringTableEntry> texts = new(StringComparer.Ordinal);
     private readonly Dictionary<DbZoneHandle, HashSet<ushort>> claims = [];
-    private readonly Dictionary<ushort, HashSet<DbZoneHandle>> owners = [];
+    private readonly Dictionary<ushort, int> ownerCounts = [];
     private readonly HashSet<ushort> permanent = [];
     private int next = 1;
     private ScriptStringTableTransaction? active;
@@ -119,18 +119,14 @@ public sealed class ScriptStringTable
         if (owner.IsNone) throw new ArgumentOutOfRangeException(nameof(owner));
     }
 
-    private static void Register<K,V>(Dictionary<K, HashSet<V>> map, K key, V value) where K : notnull
-    {
-        if (!map.TryGetValue(key, out var set)) map[key] = set = [];
-        set.Add(value);
-    }
+    private void AddOwner(ushort id) => ownerCounts[id] = ownerCounts.GetValueOrDefault(id) + 1;
 
     public ScriptStringTableEntry Intern(string text, ScriptStringUser user, DbZoneHandle owner)
     {
         Check(owner);
         var item = Acquire(text, user);
-        Register(claims, owner, item.Handle.Value);
-        Register(owners, item.Handle.Value, owner);
+        if (!claims.TryGetValue(owner, out var handles)) claims[owner] = handles = [];
+        if (handles.Add(item.Handle.Value)) AddOwner(item.Handle.Value);
         return item;
     }
 
@@ -148,12 +144,8 @@ public sealed class ScriptStringTable
         if (!claims.Remove(owner, out var ids)) return;
         foreach (var id in ids)
         {
-            if (owners.TryGetValue(id, out var zones))
-            {
-                zones.Remove(owner);
-                if (zones.Count != 0) continue;
-                owners.Remove(id);
-            }
+            if (--ownerCounts[id] != 0) continue;
+            ownerCounts.Remove(id);
 
             if (permanent.Contains(id) || !slots.TryGetValue(id, out var value)) continue;
             var users = value.Users & ~ScriptStringUser.XZone;
@@ -166,12 +158,10 @@ public sealed class ScriptStringTable
         }
     }
 
+    // Entries are immutable. Rebuild the reverse indexes only if a load or retirement rolls back.
     internal ScriptStringTableState CaptureState() => new(
-        new Dictionary<string, ScriptStringTableEntry>(texts, StringComparer.Ordinal),
-        new Dictionary<ushort, ScriptStringTableEntry>(slots),
-        claims.ToDictionary(pair => pair.Key, pair => new HashSet<ushort>(pair.Value)),
-        owners.ToDictionary(pair => pair.Key, pair => new HashSet<DbZoneHandle>(pair.Value)),
-        new HashSet<ushort>(permanent), next);
+        slots.Values.ToArray(), claims.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray()),
+        permanent.ToArray(), next);
 
     internal void RestoreState(ScriptStringTableState state)
     {
@@ -179,12 +169,14 @@ public sealed class ScriptStringTable
         slots.Clear();
         texts.Clear();
         claims.Clear();
-        owners.Clear();
+        ownerCounts.Clear();
         permanent.Clear();
-        foreach (var pair in state.EntriesByHandle) slots.Add(pair.Key, pair.Value);
-        foreach (var pair in state.EntriesByText) texts.Add(pair.Key, pair.Value);
-        foreach (var pair in state.HandlesByZone) claims.Add(pair.Key, new(pair.Value));
-        foreach (var pair in state.ZonesByHandle) owners.Add(pair.Key, new(pair.Value));
+        foreach (var entry in state.Entries) Store(entry);
+        foreach (var (zone, handles) in state.HandlesByZone)
+        {
+            claims.Add(zone, new(handles));
+            foreach (var id in handles) AddOwner(id);
+        }
         permanent.UnionWith(state.PersistentHandles);
         next = state.NextHandle;
     }

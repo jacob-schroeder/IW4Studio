@@ -10,6 +10,7 @@ using IW4.Loaders.Assets.Material;
 using IW4.Loaders.Assets.Physics;
 using IW4.Loaders.Database;
 using IW4.Runtime.Database;
+using static System.Buffers.Binary.BinaryPrimitives;
 using Bounds = IW4.Game.Math.Bounds;
 using Vec3 = IW4.Game.Math.Vec3;
 using PhysCollmapAsset = IW4.Game.Assets.Physics.PhysCollmapAsset;
@@ -183,11 +184,10 @@ public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel
         {
             if (!db.TryGetCanonicalXModelSurfsEntry(owner, out var entry))
                 throw new InvalidDataException($"XModelSurfs '{owner.Name}' has no canonical XAsset-pool entry.");
-            var canonical = new FastFileCursor(entry.HeaderBytes);
-            canonical.Skip(4);
-            runtime = canonical.ReadInt32();
-            canonical.Skip(4);
-            mask = Mask(canonical);
+            ReadOnlySpan<byte> canonical = entry.HeaderBytes.Span;
+            runtime = ReadInt32BigEndian(canonical[4..]);
+            for (int wordIndex = 0; wordIndex < mask.Length; ++wordIndex)
+                mask[wordIndex] = ReadUInt32BigEndian(canonical[(12 + 4 * wordIndex)..]);
             for (int wordIndex = 0; wordIndex < mask.Length; ++wordIndex)
                 db.Blocks.WriteInt32(address.Add(12 + 4 * wordIndex), unchecked((int)mask[wordIndex]));
             db.Blocks.WriteInt32(cell, runtime);

@@ -145,6 +145,12 @@ public sealed class MaterialTechniqueStateCache
         }
 
         var owner = new Owner(passes.AsReadOnly());
+        const int stateOffset = 0x44;
+        Span<byte> headerIds = stackalloc byte[2 * MaterialAsset.TechniqueSlotCount];
+        Span<byte> nativeIds = stackalloc byte[2 * MaterialAsset.TechniqueSlotCount];
+        entry.HeaderBytes.Span.Slice(stateOffset, headerIds.Length).CopyTo(headerIds);
+        entry.NativePoolCopyBytes.Span.Slice(stateOffset, nativeIds.Length).CopyTo(nativeIds);
+        bool hasInlineStateIds = false;
         foreach (var pass in passes)
         {
             ushort id = Locate(owner, pass);
@@ -152,21 +158,21 @@ public sealed class MaterialTechniqueStateCache
             int relative = 2 * pass.TechniqueSlot;
             if (pass.PassIndex == 0)
             {
-                int inline = 0x44 + relative;
-                WriteUInt16BigEndian(entry.HeaderBytes.AsSpan(inline, 2), id);
-                if (entry.HeaderBytes != entry.NativePoolCopyBytes)
-                    WriteUInt16BigEndian(entry.NativePoolCopyBytes.AsSpan(inline, 2), id);
+                WriteUInt16BigEndian(headerIds[relative..], id);
+                WriteUInt16BigEndian(nativeIds[relative..], id);
+                hasInlineStateIds = true;
             }
             else
             {
                 var blocks = entry.SourceBlocks ??
                     throw new InvalidDataException($"Material '{entry.Name}' has no source block state for its second-pass technique-state table.");
-                int raw = ReadInt32BigEndian(entry.HeaderBytes.AsSpan(0x90));
+                int raw = ReadInt32BigEndian(entry.HeaderBytes.Span[0x90..]);
                 if (!XPointerCodec.TryDecodeBlockAddress(raw, out XBlockAddress pointer))
                     throw new InvalidDataException($"Material '{entry.Name}' has a two-pass technique but +0x90 is not a materialized runtime table pointer (0x{unchecked((uint)raw):X8}).");
                 blocks.WriteUInt16(pointer.Add(relative), id);
             }
         }
+        if (hasInlineStateIds) assetPool.WriteCanonicalHeader(entry.Address, stateOffset, headerIds, nativeIds);
     }
 
     internal MaterialTechniqueStateCacheState CaptureState() => new(table[..], Count);

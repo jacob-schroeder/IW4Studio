@@ -1,7 +1,11 @@
+using System.Runtime.InteropServices;
+using IW4.Game.Assets.Material;
 using IW4.Game.Assets.Localize;
+using IW4.Game.ScriptStrings;
 using IW4.Game.Zone;
 using IW4.Linker.Contracts;
 using IW4.Loaders.Database;
+using IW4.Runtime.Assets;
 using Xunit;
 using static IW4.Game.Zone.XZoneFlags;
 
@@ -107,6 +111,45 @@ public sealed class ZoneLifecycleTests
     }
 
     [Fact]
+    public void Rolling_back_multiple_retirements_restores_provider_order_and_shared_string_claims()
+    {
+        using var session = new DbLoadSession();
+        var common = Load(session, "common", DB_ZONE_COMMON, "shared", Entry("HUD/Title", "first"));
+        var ui = Load(session, "ui", DB_ZONE_UI, "shared", Entry("hud/title", "second"));
+        var map = Load(session, "map", DB_ZONE_GAME, "shared", Entry("hud/title", "third"));
+        var runtime = session.Runtime;
+        var pool = session.AssetPool;
+        var address = Assert.Single(pool.Slots).Address;
+        Assert.True(runtime.ScriptStrings.TryGetHandle("shared", out var shared));
+        var originalClaims = runtime.ScriptStrings.GetZoneClaims(ui.Context.ZoneOwner);
+        Assert.Contains(shared, originalClaims);
+        Assert.Equal(shared, runtime.ScriptStrings.Intern("shared", ScriptStringUser.XZone, ui.Context.ZoneOwner).Handle);
+        Assert.Equal(originalClaims, runtime.ScriptStrings.GetZoneClaims(ui.Context.ZoneOwner));
+        using (runtime.BeginBatchTransaction())
+        {
+            runtime.DB_FreeXZones(DB_ZONE_COMMON | DB_ZONE_UI);
+            Assert.Equal(map.Context.ZoneOwner, Assert.Single(pool.Slots).ActiveProvider.Owner);
+            Assert.Empty(runtime.ScriptStrings.GetZoneClaims(ui.Context.ZoneOwner));
+            Assert.False(common.Zone.Memory.IsReleased);
+        }
+
+        var restored = Assert.Single(pool.Slots);
+        Assert.Equal(address, restored.Address);
+        Assert.Equal(new[] { common.Context.ZoneOwner, ui.Context.ZoneOwner, map.Context.ZoneOwner },
+            restored.Providers.Select(provider => provider.Owner));
+        Assert.True(pool.TryResolve<LocalizeAsset>(XAssetType.Localize, @"hud\title", out var winner));
+        Assert.Equal("first", winner?.Value);
+        Assert.Contains(shared, runtime.ScriptStrings.GetZoneClaims(ui.Context.ZoneOwner));
+        runtime.DB_FreeXZones(DB_ZONE_GAME | DB_ZONE_COMMON);
+        Assert.True(runtime.ScriptStrings.TryResolve(shared, out var text));
+        Assert.Equal("shared", text);
+        Assert.Equal(ui.Context.ZoneOwner, Assert.Single(pool.Slots).ActiveProvider.Owner);
+        runtime.ScriptStrings.Intern("shared", ScriptStringUser.XZone, ui.Context.ZoneOwner);
+        runtime.DB_FreeXZones(DB_ZONE_UI);
+        Assert.False(runtime.ScriptStrings.TryResolve(shared, out _));
+    }
+
+    [Fact]
     public void Aborted_pool_transaction_restores_both_asset_address_and_allocator_state()
     {
         using var session = new DbLoadSession();
@@ -130,6 +173,49 @@ public sealed class ZoneLifecycleTests
         retry.Commit();
         Assert.Equal(address, committed.Address);
         Assert.Equal(address, asset.RuntimeAddress?.AssetPoolAddress);
+    }
+
+    [Fact]
+    public void Canonical_header_write_preserves_provider_native_window_prior_entry_and_rollback_snapshot()
+    {
+        var pool = new XAssetPool();
+        var material = new MaterialAsset
+        {
+            Info = new MaterialInfo { Name = "material/copy-on-write", SortKey = MaterialSortKey.Opaque }
+        };
+        var staging = new XBlockAddress(XFileBlockType.TEMP, 0);
+        byte[] sourceHeader = new byte[MaterialAsset.SerializedSize];
+        byte[] sourceWindow = new byte[MaterialAsset.SerializedSize];
+        sourceWindow[8] = 0x7f;
+        var before = pool.DB_AddXAsset(XAssetType.Material, material.Info.Name!, material, staging,
+            sourceHeader, out _, nativePoolCopyBytes: sourceWindow);
+        var provider = Assert.Single(pool.Slots).ActiveProvider;
+
+        Assert.True(MemoryMarshal.TryGetArray(provider.HeaderBytes, out var providerHeader));
+        Assert.True(MemoryMarshal.TryGetArray(before.HeaderBytes, out var priorHeader));
+        Assert.Same(providerHeader.Array, priorHeader.Array);
+        Assert.True(MemoryMarshal.TryGetArray(provider.NativePoolCopyBytes, out var providerWindow));
+        Assert.True(MemoryMarshal.TryGetArray(before.NativePoolCopyBytes, out var priorWindow));
+        Assert.Same(providerWindow.Array, priorWindow.Array);
+
+        using (pool.BeginTransaction())
+        {
+            MaterialPostLoadProcessor.RebuildDrawSurfs(pool);
+            var changed = Assert.Single(pool.Entries);
+            Assert.NotEqual(before.HeaderBytes.ToArray(), changed.HeaderBytes.ToArray());
+            Assert.Equal(sourceHeader, provider.HeaderBytes.ToArray());
+            Assert.Equal(sourceHeader, before.HeaderBytes.ToArray());
+            Assert.Equal(sourceWindow, changed.NativePoolCopyBytes.ToArray());
+            Assert.Equal(sourceWindow, provider.NativePoolCopyBytes.ToArray());
+        }
+
+        var restored = Assert.Single(pool.Entries);
+        Assert.Equal(before.HeaderBytes.ToArray(), restored.HeaderBytes.ToArray());
+        Assert.Equal(sourceWindow, restored.NativePoolCopyBytes.ToArray());
+        sourceHeader[0] = 1;
+        sourceWindow[0] = 2;
+        Assert.Equal(0, provider.HeaderBytes.Span[0]);
+        Assert.Equal(0, provider.NativePoolCopyBytes.Span[0]);
     }
 
     private static LocalizeAsset Entry(string name, string value) => new() { Name = name, Value = value };

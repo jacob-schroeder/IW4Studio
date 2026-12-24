@@ -335,10 +335,12 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     public ushort ReadUInt16(XBlockAddress address) => BinaryPrimitives.ReadUInt16BigEndian(View(address, 2, "UInt16"));
     public byte ReadByte(XBlockAddress address) => View(address, 1, "byte")[0];
 
-    public byte[] ReadBytes(XBlockAddress address, int byteCount)
+    public byte[] ReadBytes(XBlockAddress address, int byteCount) => ReadSpan(address, byteCount).ToArray();
+
+    internal ReadOnlySpan<byte> ReadSpan(XBlockAddress address, int byteCount)
     {
         if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
-        return View(address, byteCount)[..byteCount].ToArray();
+        return View(address, byteCount)[..byteCount];
     }
 
     public string ReadCString(XBlockAddress address)

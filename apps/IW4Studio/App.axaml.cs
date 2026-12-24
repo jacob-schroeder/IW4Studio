@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
-using Avalonia.Threading;
 using IW4.Studio.Desktop.Editors.Sound;
 using IW4.Studio.Desktop.Lifecycle;
 using IW4.Studio.Desktop.Persistence;
@@ -111,12 +110,12 @@ public sealed partial class App : Application
 
     private void ScheduleWorkspaceReclamation(EditorWindow editor)
     {
-        // Let the opening stack unwind and give the first frame and pending input priority.
-        editor.RequestAnimationFrame(_ => Dispatcher.UIThread.Post(() =>
+        // Let the opening stack unwind, then reclaim load buffers before drawing the editor.
+        editor.RequestAnimationFrame(_ =>
         {
             if (editor.IsVisible && ReferenceEquals(_desktop?.MainWindow, editor))
                 LoadMemoryReclaimer.ReclaimIfNeeded(checkLargeObjectHeap: true);
-        }, DispatcherPriority.ApplicationIdle));
+        });
     }
 
     private void ReturnToWelcome(EditorWindow editorWindow)

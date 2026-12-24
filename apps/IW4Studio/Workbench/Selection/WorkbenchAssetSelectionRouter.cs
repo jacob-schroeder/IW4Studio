@@ -23,15 +23,10 @@ public sealed class WorkbenchAssetSelectionRouter
 {
     private readonly WorkspaceAssetCatalog _catalog;
     private readonly TargetZoneDocument? _targetDocument;
-    private readonly IReadOnlyDictionary<TargetZoneRowIdentity, WorkspaceAssetCatalogEntry>
-        _targetRows;
-    private readonly IReadOnlyDictionary<WorkspaceDependencyAssetIdentity, WorkspaceAssetCatalogEntry> _dependencies;
-    private readonly IReadOnlyDictionary<long, WorkspaceAssetCatalogEntry[]>
-        _entriesByProvider;
-    private readonly IReadOnlyDictionary<(XAssetType Type, string Name), WorkspaceAssetCatalogEntry[]>
-        _entriesByCanonicalIdentity;
-    private readonly IReadOnlyDictionary<string, WorkspaceAssetCatalogEntry[]>
-        _d3dbspEntriesByName;
+    private readonly Lazy<Dictionary<WorkspaceDependencyAssetIdentity, WorkspaceAssetCatalogEntry>> _dependencies;
+    private readonly Lazy<PoolSelectionIndex<long>> _entriesByProvider;
+    private readonly Lazy<(PoolSelectionIndex<(XAssetType Type, string Name)> Canonical,
+        PoolSelectionIndex<string> D3dbsp)> _fallbackIndexes;
 
     public WorkbenchAssetSelectionRouter(
         WorkspaceAssetCatalog catalog,
@@ -52,36 +47,10 @@ public sealed class WorkbenchAssetSelectionRouter
         }
 
         _targetDocument = targetDocument;
-        _targetRows = catalog.TargetEntries
-            .Where(entry => entry.TargetRowIdentity is not null)
-            .ToDictionary(entry => entry.TargetRowIdentity!.Value);
-        _dependencies = catalog.DependencyEntries.ToDictionary(entry =>
-            entry.DependencyIdentity ?? throw new InvalidDataException("Dependency entry has no provider identity."));
-        _entriesByProvider = catalog.Entries
-            .Where(entry => entry.ResolvedProvider is not null)
-            .GroupBy(entry => entry.ResolvedProvider!.ProviderId)
-            .ToDictionary(
-                group => group.Key,
-                group => OrderCandidates(group).ToArray());
-        _entriesByCanonicalIdentity = catalog.Entries
-            .Where(entry => !string.IsNullOrWhiteSpace(entry.NormalizedName))
-            .GroupBy(entry => (
-                CanonicalType(entry.AssetType),
-                entry.NormalizedName!))
-            .ToDictionary(
-                group => group.Key,
-                group => OrderCandidates(group).ToArray());
-        _d3dbspEntriesByName = catalog.Entries
-            .Where(entry =>
-                D3dbspAssetTypeFacts.IsMultiplayerType(entry.AssetType) &&
-                D3dbspAssetTypeFacts.IsD3dbspName(
-                    entry.OriginalName ?? entry.NormalizedName) &&
-                !string.IsNullOrWhiteSpace(entry.NormalizedName))
-            .GroupBy(entry => entry.NormalizedName!, StringComparer.Ordinal)
-            .ToDictionary(
-                group => group.Key,
-                group => OrderCandidates(group).ToArray(),
-                StringComparer.Ordinal);
+        _dependencies = new(() => catalog.DependencyEntries.ToDictionary(entry =>
+            entry.DependencyIdentity ?? throw new InvalidDataException("Dependency entry has no provider identity.")));
+        _entriesByProvider = new(CreateProviderIndex);
+        _fallbackIndexes = new(CreateFallbackIndexes);
     }
 
     public WorkbenchAssetSelectionRoute Resolve(
@@ -90,22 +59,15 @@ public sealed class WorkbenchAssetSelectionRouter
         ArgumentNullException.ThrowIfNull(selection);
         if (selection.Identity.TargetRowIdentity is { } targetIdentity)
         {
-            WorkspaceAssetCatalogEntry? targetEntry = null;
-            bool found = _targetDocument?.TryGetRow(
-                    targetIdentity,
-                    out targetEntry) ??
-                _targetRows.TryGetValue(targetIdentity, out targetEntry);
-            return found
-                ? new WorkbenchAssetSelectionRoute(
-                    targetEntry!,
-                    OpensCatalogEditor: true,
-                    UnavailableReason: null)
+            var targetEntry = FindTarget(targetIdentity);
+            return targetEntry is not null
+                ? new WorkbenchAssetSelectionRoute(targetEntry, true, null)
                 : Unavailable("This entry is no longer in the open fastfile.");
         }
 
         if (selection.Identity.DependencyIdentity is { } dependency)
         {
-            return _dependencies.TryGetValue(dependency, out var dependencyEntry)
+            return _dependencies.Value.TryGetValue(dependency, out var dependencyEntry)
                 ? new WorkbenchAssetSelectionRoute(dependencyEntry, true, null)
                 : Unavailable("This dependency is unavailable in the current workspace.");
         }
@@ -121,37 +83,16 @@ public sealed class WorkbenchAssetSelectionRouter
         }
 
         WorkspaceAssetCatalogEntry? entry = null;
-        if (selection.ProviderId is { } providerId &&
-            !providerId.IsNone &&
-            _entriesByProvider.TryGetValue(
-                providerId.Value,
-                out WorkspaceAssetCatalogEntry[]? providerEntries))
-        {
-            entry = ChooseForPoolSelection(providerEntries, selection);
-        }
+        if (selection.ProviderId is { } providerId && !providerId.IsNone)
+            entry = _entriesByProvider.Value.Find(providerId.Value, selection.AssetType);
 
         if (entry is null)
         {
-            WorkspaceAssetCatalogEntry[] candidates;
-            if (IsD3dbspSelection(selection) &&
-                _d3dbspEntriesByName.TryGetValue(
-                    selection.NormalizedName,
-                    out WorkspaceAssetCatalogEntry[]? d3dbspEntries))
-            {
-                candidates = d3dbspEntries;
-            }
-            else
-            {
-                _entriesByCanonicalIdentity.TryGetValue(
-                    (
-                        CanonicalType(selection.AssetType),
-                        selection.NormalizedName
-                    ),
-                    out WorkspaceAssetCatalogEntry[]? canonicalEntries);
-                candidates = canonicalEntries ?? [];
-            }
-
-            entry = ChooseForPoolSelection(candidates, selection);
+            var fallback = _fallbackIndexes.Value;
+            if (IsD3dbspSelection(selection))
+                entry = fallback.D3dbsp.Find(selection.NormalizedName, selection.AssetType);
+            entry ??= fallback.Canonical.Find(
+                (CanonicalType(selection.AssetType), selection.NormalizedName), selection.AssetType);
         }
 
         if (entry is null)
@@ -169,30 +110,40 @@ public sealed class WorkbenchAssetSelectionRouter
     private static WorkbenchAssetSelectionRoute Unavailable(string reason) =>
         new(null, OpensCatalogEditor: false, reason);
 
-    private static WorkspaceAssetCatalogEntry? ChooseForPoolSelection(
-        IReadOnlyList<WorkspaceAssetCatalogEntry> candidates,
-        WorkbenchAssetSelection selection) =>
-        candidates
-            .OrderBy(entry =>
-                entry.AssetType == selection.AssetType ? 0 : 1)
-            .ThenBy(entry =>
-                entry.Access == WorkspaceAssetAccess.ReadOnly ? 0 : 1)
-            .ThenBy(entry =>
-                entry.Origin == WorkspaceAssetOrigin.DependencyOnly ? 0 : 1)
-            .ThenBy(entry =>
-                entry.TargetRowIdentity?.SerializedIndex ?? int.MaxValue)
-            .FirstOrDefault();
+    private WorkspaceAssetCatalogEntry? FindTarget(TargetZoneRowIdentity identity)
+    {
+        if (_targetDocument is not null)
+            return _targetDocument.TryGetRow(identity, out var row) ? row : null;
+        // Frozen catalog rows follow the serialized root order.
+        if (identity.SerializedIndex >= _catalog.TargetEntries.Count) return null;
+        var entry = _catalog.TargetEntries[identity.SerializedIndex];
+        return entry.TargetRowIdentity == identity ? entry : null;
+    }
 
-    private static IEnumerable<WorkspaceAssetCatalogEntry> OrderCandidates(
-        IEnumerable<WorkspaceAssetCatalogEntry> entries) =>
-        entries
-            .OrderBy(entry =>
-                entry.Access == WorkspaceAssetAccess.ReadOnly ? 0 : 1)
-            .ThenBy(entry =>
-                entry.Origin == WorkspaceAssetOrigin.DependencyOnly ? 0 : 1)
-            .ThenBy(entry =>
-                entry.TargetRowIdentity?.SerializedIndex ?? int.MaxValue)
-            .ThenBy(entry => entry.AssetType);
+    private PoolSelectionIndex<long> CreateProviderIndex()
+    {
+        var providers = new PoolSelectionIndex<long>();
+        foreach (var entry in _catalog.Entries)
+            if (entry.ResolvedProvider is { } provider)
+                providers.Add(provider.ProviderId, entry);
+        return providers;
+    }
+
+    private (PoolSelectionIndex<(XAssetType Type, string Name)> Canonical,
+        PoolSelectionIndex<string> D3dbsp) CreateFallbackIndexes()
+    {
+        var canonical = new PoolSelectionIndex<(XAssetType, string)>();
+        var d3dbsp = new PoolSelectionIndex<string>();
+        foreach (var candidate in _catalog.Entries)
+        {
+            if (string.IsNullOrWhiteSpace(candidate.NormalizedName)) continue;
+            canonical.Add((CanonicalType(candidate.AssetType), candidate.NormalizedName), candidate);
+            if (D3dbspAssetTypeFacts.IsMultiplayerType(candidate.AssetType) &&
+                D3dbspAssetTypeFacts.IsD3dbspName(candidate.OriginalName ?? candidate.NormalizedName))
+                d3dbsp.Add(candidate.NormalizedName, candidate);
+        }
+        return (canonical, d3dbsp);
+    }
 
     private static XAssetType CanonicalType(XAssetType type) =>
         XAssetTypeRuntimeMetadataCatalog.TryGet(

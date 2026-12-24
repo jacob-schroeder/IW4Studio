@@ -40,7 +40,7 @@ public partial class DbLoadExecutionContext
             throw new InvalidOperationException($"{serializedType} requires a dedicated DB_AddXAsset implementation because its native pool copy is 0x{spec.NativePoolCopySize:X} bytes while its serialized root is 0x{spec.SerializedRootSize:X} bytes.");
 
         var start = asset.StagingAddress ?? throw MissingStaging(serializedType.ToString());
-        var root = Blocks.ReadBytes(start, spec.SerializedRootSize);
+        var root = Blocks.ReadSpan(start, spec.SerializedRootSize);
         var result = RegisterAsset(serializedType, spec.CanonicalType, name, asset, start, root,
             providerRegistration, out _, Blocks);
         return result.Asset as TAsset ?? throw new InvalidDataException(
@@ -51,7 +51,7 @@ public partial class DbLoadExecutionContext
         ProviderRegistrationOccurrence source, out bool added, string? label = null)
     {
         var start = asset.StagingAddress ?? throw MissingStaging(label ?? type.ToString());
-        var bytes = Blocks.ReadBytes(start, size);
+        var bytes = Blocks.ReadSpan(start, size);
         return RegisterAsset(type, type, asset.SerializedAssetName, asset, start, bytes, source, out added, Blocks);
     }
 
@@ -125,7 +125,7 @@ public partial class DbLoadExecutionContext
     public WeaponAsset DB_AddXAsset(WeaponAsset weapon, ProviderRegistrationOccurrence providerRegistration)
     {
         var address = Staging(weapon, "Weapon");
-        var root = Blocks.ReadBytes(address, WeaponAsset.SerializedSize);
+        var root = Blocks.ReadSpan(address, WeaponAsset.SerializedSize);
         if (address.BlockType != XFileBlockType.TEMP)
             throw new InvalidDataException($"Weapon staging address {address} is not in the TEMP block.");
         var memory = Blocks.ZoneMemory ?? throw new InvalidOperationException("Cannot snapshot a Weapon pool copy before DB_InitStreams.");
@@ -176,6 +176,8 @@ public partial class DbLoadExecutionContext
             throw new InvalidDataException($"Canonical XModel '{result.Name}' declares {levels} LODs but exposes {result.Lods.Count}; maximum is 4.");
 
         ushort total = 0;
+        Span<byte> modelHeader = stackalloc byte[XModelAsset.SerializedSize];
+        entry.HeaderBytes.Span.CopyTo(modelHeader);
         for (int i = 0; i < levels; i++)
         {
             var lod = result.Lods[i];
@@ -185,7 +187,7 @@ public partial class DbLoadExecutionContext
                 pool.AssetType != XAssetType.XModelSurfs || pool.HeaderBytes.Length != XModelSurfsAsset.SerializedSize)
                 throw new InvalidDataException($"Canonical XModel '{result.Name}' LOD {i} does not reference a complete type-3 XModelSurfs header.");
 
-            ReadOnlySpan<byte> header = pool.HeaderBytes;
+            ReadOnlySpan<byte> header = pool.HeaderBytes.Span;
             var pointer = ReadInt32BigEndian(header[4..]);
             var count = ReadUInt16BigEndian(header[8..]);
             var masks = new uint[6];
@@ -196,22 +198,17 @@ public partial class DbLoadExecutionContext
             lod.ApplyCanonicalSurfaceFixup(count, start, masks,
                 new XPointer<byte[]>(pointer, XPointerResolutionMode.Direct, lod.SurfsRuntimePointer.CellAddress));
 
-            var patch = entry.HeaderBytes.AsSpan(0x40 + i * XModelLodInfo.SerializedSize);
+            var patch = modelHeader[(0x40 + i * XModelLodInfo.SerializedSize)..];
             WriteUInt16BigEndian(patch[4..], count);
             WriteUInt16BigEndian(patch[6..], start);
             header.Slice(12, 24).CopyTo(patch[12..]);
             WriteInt32BigEndian(patch[36..], pointer);
-            if (!ReferenceEquals(entry.HeaderBytes, entry.NativePoolCopyBytes))
-            {
-                var native = entry.NativePoolCopyBytes.AsSpan(0x40 + i * XModelLodInfo.SerializedSize);
-                patch.Slice(4, 4).CopyTo(native[4..]);
-                patch.Slice(12, 28).CopyTo(native[12..]);
-            }
         }
         if (total > byte.MaxValue)
             throw new InvalidDataException($"Canonical XModel '{result.Name}' has {total} LOD surfaces; XModel +0x06 is one byte.");
         result.ApplyCanonicalSurfaceCount((byte)total);
-        entry.NativePoolCopyBytes[6] = entry.HeaderBytes[6] = (byte)total;
+        modelHeader[6] = (byte)total;
+        AssetLoadSessionCore.AssetPool.WriteCanonicalHeader(entry.Address, 0, modelHeader, modelHeader);
         return result;
     }
 }

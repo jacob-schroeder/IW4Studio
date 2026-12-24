@@ -33,13 +33,20 @@ public static class DbLoadPlanExecutor
             for (int i = cursor; i < scoped.Count; i++)
                 laterFreeFlags |= scoped[i].ZoneInfo.FreeFlags;
             var checkpoint = session.LoadHistoryCount;
-            using var batch = session.Runtime.BeginBatchTransaction();
+            // DB_FreeXZones already owns rollback and finalization for a standalone release.
+            // A mixed batch must keep its snapshot until the last load succeeds.
+            bool singleRelease = work is [{ IsLoad: false, ZoneInfo.FreeFlags: not XZoneFlags.None }]
+                && !session.Runtime.HasActiveBatchTransaction;
+            using var batch = singleRelease ? null : session.Runtime.BeginBatchTransaction();
+            var freed = XZoneFlags.None;
             try
             {
                 foreach (var row in work)
                 {
                     var flags = row.ZoneInfo.FreeFlags;
-                    if (flags != XZoneFlags.None) session.Runtime.DB_FreeXZones(flags);
+                    if (flags == XZoneFlags.None) continue;
+                    session.Runtime.DB_FreeXZones(flags);
+                    freed |= flags;
                 }
                 foreach (var row in work)
                 {
@@ -53,12 +60,25 @@ public static class DbLoadPlanExecutor
                     onZoneLoaded?.Invoke(row, result);
                     if (row.IsTarget) target = result;
                 }
-                batch.Commit();
+                batch?.Commit();
             }
             catch
             {
                 session.RollbackLoadHistory(checkpoint);
                 throw;
+            }
+
+            // Only discard UI rows after retirement commits. Retired preload rows still
+            // supply the map briefing, and a target always keeps its authoring input.
+            if (deferDependencyPayloads && (freed & XZoneFlags.DB_ZONE_UI) != 0)
+            {
+                for (int i = 0; i < zones.Count; i++)
+                {
+                    var zone = zones[i];
+                    if (zone.Zone.Flags == XZoneFlags.DB_ZONE_UI && zone.Zone.Memory.IsReleased &&
+                        !ReferenceEquals(zone, target) && zone.LoadedAssets.Count != 0)
+                        zones[i] = session.ReleaseRetiredAssets(zone);
+                }
             }
         }
         return new(zones.AsReadOnly(), target ??
@@ -130,10 +150,6 @@ public static class DbDefaultZoneDependencyLoader
                 var zone = run.LoadedZones[results.Count];
                 bool isTarget = ReferenceEquals(zone, run.Target);
                 bool isActive = active.Contains(zone.Context.ZoneOwner);
-                // Retired preload rows still supply the map briefing. UI zones only need
-                // their history, diagnostics and streamed-image index after retirement.
-                if (!isTarget && !isActive && zone.Zone.Flags == XZoneFlags.DB_ZONE_UI)
-                    zone = session.ReleaseRetiredAssets(zone);
                 results.Add(new(zone, path, isTarget, isActive));
             }
             else if (!row.MissingIsNonFatal)

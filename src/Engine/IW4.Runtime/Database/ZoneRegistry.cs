@@ -141,7 +141,7 @@ public sealed class DbRuntime
 
     void RefreshBindings()
     {
-        var entries = AssetPool.Entries;
+        var entries = AssetPool.CaptureBindingEntries();
         MaterialPostLoadProcessor.RebuildDrawSurfs(AssetPool, entries);
         foreach (var entry in entries)
             if (entry is { AssetType: XAssetType.GfxMap, Asset: GfxWorldAsset map, SourceBlocks: { } source })
@@ -357,7 +357,7 @@ public sealed class DbRuntime
         try
         {
             work.Check(removed);
-            RetireProviders(removed, pool, work.Lifecycle);
+            RetireProviders(removed, work.Lifecycle);
             RefreshBindings();
             foreach (var item in removed)
             {
@@ -389,18 +389,21 @@ public sealed class DbRuntime
         }
     }
 
-    void RetireProviders(DbLoadedXZone[] removed, XAssetPoolState snapshot,
-        XAssetRuntimeLifecycleTransaction effects)
+    void RetireProviders(DbLoadedXZone[] removed, XAssetRuntimeLifecycleTransaction effects)
     {
-        // Restoring installs mutable slots, so planning needs its own copy.
-        var preview = new XAssetPool();
-        preview.RestoreState(snapshot);
-        preview.RestoreState(preview.CaptureState());
+        // Planning is read-only. Only subsequent zones need to see prior promotions.
+        XAssetPool? preview = null;
+        if (removed.Length > 1)
+        {
+            preview = new XAssetPool();
+            preview.RestoreState(AssetPool.CaptureState());
+        }
 
         List<XAssetProviderRetirementPlan> plans = [];
         List<XAssetSlotChange> changes = [];
-        foreach (var item in removed)
+        for (int i = 0; i < removed.Length; i++)
         {
+            var item = removed[i];
             var zone = item.Zone;
             if (!ReferenceEquals(zone.Memory, item.Context.Blocks.ZoneMemory) || zone.Memory.IsReleased)
                 throw new InvalidOperationException($"XZone '{zone.Name}' no longer owns a live matching DB stream allocation.");
@@ -408,12 +411,11 @@ public sealed class DbRuntime
             if (!ScriptStrings.GetZoneClaims(item.Handle).ToHashSet().SetEquals(owned.ScriptStrings))
                 throw new InvalidOperationException($"XZone '{zone.Name}' script-string ownership ledger does not match the global claim table.");
 
-            var step = preview.PlanProviderRetirement(item.Handle);
+            var step = (preview ?? AssetPool).PlanProviderRetirement(item.Handle);
             var ids = step.Changes.SelectMany(change => change.RemovedProviders).Select(provider => provider.Id).ToHashSet();
             if (!ids.SetEquals(owned.AssetProviders))
                 throw new InvalidOperationException($"XZone '{zone.Name}' asset-provider ownership ledger does not match the canonical pool.");
-            XAssetRetirementPlanner.Build(step.Changes);
-            preview.ApplyProviderRetirement(step);
+            if (i + 1 < removed.Length) preview?.ApplyProviderRetirement(step);
             plans.Add(step);
             changes.AddRange(step.Changes);
         }
@@ -443,10 +445,6 @@ public sealed class DbRuntime
         }
 
         foreach (var step in plans) AssetPool.ApplyProviderRetirement(step, replacements);
-        var retiring = removed.Select(zone => zone.Handle).ToHashSet();
-        foreach (var slot in AssetPool.Slots)
-            foreach (var provider in slot.Providers)
-                if (retiring.Contains(provider.Owner))
-                    throw new InvalidOperationException($"Provider {provider.Id} still references retiring zone {provider.Owner}.");
+        AssetPool.VerifyRetirement(removed.Select(zone => zone.Handle).ToHashSet());
     }
 }

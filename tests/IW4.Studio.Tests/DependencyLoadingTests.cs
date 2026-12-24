@@ -13,6 +13,7 @@ using IW4.Linker.Capture;
 using IW4.Linker.Contracts;
 using IW4.Linker.Packaging;
 using IW4.Loaders.Database;
+using IW4.Loaders.Database.Planning;
 using IW4.Studio.Documents;
 using Xunit;
 
@@ -57,6 +58,30 @@ public sealed class DependencyLoadingTests : IDisposable
         File.WriteAllBytes(saved, AssetPackageFixture.FastFile(workspace.InitialLinkRequest));
         using var reopened = service.Open(new(saved, Isolated.Instance));
         Assert.Equal("preload", reopened.GetSingleTargetAsset<LocalizeAsset>()?.Value);
+    }
+
+    [Fact]
+    public void Committed_ui_retirement_releases_both_history_views_before_the_map_is_published()
+    {
+        WriteMapWithSharedPreloadTitle();
+        WriteZone("ui_mp.ff", [Localize("ui/title", "menu")]);
+        var plan = new DefaultMpZoneLoadPlanner(new DbZoneCatalog(_directory.FullName))
+            .Build(Path("mp_dependency.ff"), DbZonePlanScope.StableRuntime);
+        using var session = new DbLoadSession();
+        LoadedXZone? retired = null;
+        var result = DbLoadPlanExecutor.Execute(plan, session, (request, _) =>
+        {
+            if (!request.IsTarget) return;
+            retired = Assert.Single(session.LoadHistory, zone => zone.Zone.Name == "ui_mp");
+            Assert.True(retired.Zone.Memory.IsReleased);
+            Assert.Empty(retired.LoadedAssets);
+            Assert.Single(retired.XAssetList.Assets);
+        }, deferDependencyPayloads: true);
+
+        Assert.Same(retired, Assert.Single(result.LoadedZones, zone => zone.Zone.Name == "ui_mp"));
+        var preload = Assert.Single(result.LoadedZones, zone => zone.Zone.Name == "mp_dependency_load");
+        Assert.True(preload.Zone.Memory.IsReleased);
+        Assert.Single(preload.LoadedAssets);
     }
 
     [Fact]
@@ -184,7 +209,7 @@ public sealed class DependencyLoadingTests : IDisposable
             WriteZone("common_mp.ff", []);
             var header = Assert.Single(zone.Context.AssetPool.Slots, slot => slot.Name == "large.bin")
                 .ActiveProvider.HeaderBytes;
-            var address = XPointerCodec.Decode(BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(12)));
+            var address = XPointerCodec.Decode(BinaryPrimitives.ReadInt32BigEndian(header.Span[12..]));
             Assert.Equal(content[65_530..65_550], zone.Context.Blocks.ReadBytes(address.Add(65_530), 20));
             Assert.Equal(content[^8..], zone.Context.Blocks.ReadBytes(address.Add(content.Length - 8), 16)[..8]);
             Assert.Equal(content, buffer.ToArray());
