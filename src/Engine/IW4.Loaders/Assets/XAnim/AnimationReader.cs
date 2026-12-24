@@ -68,12 +68,12 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
                 DeltaPart = data.Delta(delta.Untyped),
                 PackedDataStreams = new()
                 {
-                    QuantizedBytes = data.Raw(bytePointer.Untyped, byteCount, 1, "XAnimParts.DataByte"),
+                    QuantizedBytes = data.Bytes(bytePointer.Untyped, byteCount, "XAnimParts.DataByte"),
                     QuantizedShorts = data.Series(shortPointer.Untyped, shortCount, 2, "XAnimParts.DataShort", Signed),
                     QuantizedInts = data.Series(intPointer.Untyped, intCount, 4, "XAnimParts.DataInt", static src => src.ReadInt32()),
                     RandomizedQuantizedShorts = data.Series(randomShortPointer.Untyped, randomShortCount, 2,
                         "XAnimParts.RandomDataShort", Signed),
-                    RandomizedQuantizedBytes = data.Raw(randomBytePointer.Untyped, randomByteCount, 1,
+                    RandomizedQuantizedBytes = data.Bytes(randomBytePointer.Untyped, randomByteCount,
                         "XAnimParts.RandomDataByte"),
                     RandomizedQuantizedInts = data.Series(randomIntPointer.Untyped, randomIntCount, 4,
                         "XAnimParts.RandomDataInt", static src => src.ReadInt32())
@@ -88,14 +88,6 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
     static XQuat2 Pair(FastFileCursor src) => new(Signed(src), Signed(src));
     static XQuat Rotation(FastFileCursor src) => new(Signed(src), Signed(src), Signed(src), Signed(src));
     static Vec3 Vector(FastFileCursor src) => new(src.ReadSingle(), src.ReadSingle(), src.ReadSingle());
-
-    static T[] Decode<T>(byte[] bytes, int count, Func<FastFileCursor, T> read)
-    {
-        var items = new T[count];
-        var src = new FastFileCursor(bytes);
-        for (int index = 0; index < count; ++index) items[index] = read(src);
-        return items;
-    }
 
     ref struct Payload(FastFileCursor cursor, DbLoadExecutionContext context)
     {
@@ -117,23 +109,26 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             }
         }
 
-        public byte[] Raw(XPointerReference pointer, int length, int alignment, string label)
+        public IReadOnlyList<byte> Bytes(XPointerReference pointer, int length, string label) =>
+            DbStreamState.ReadOnlyBytes(Raw(pointer, length, 1, label, retain: true));
+
+        ReadOnlyMemory<byte> Raw(XPointerReference pointer, int length, int alignment, string label, bool retain = false)
         {
             if (length < 0) throw new InvalidDataException($"Invalid negative byte count {length} for {label}.");
-            if (pointer.Type == PointerType.Null) return [];
+            if (pointer.Type == PointerType.Null) return default;
             Patch(pointer, length, alignment, label);
-            return db.Blocks.Load(input, length);
+            return db.Blocks.LoadPayload(input, length, retain);
         }
 
-        public T[] Series<T>(XPointerReference pointer, int count, int stride, string field, Func<FastFileCursor, T> read) =>
-            Decode(Raw(pointer, checked(count * stride), stride, field), count, read);
+        public IReadOnlyList<T> Series<T>(XPointerReference pointer, int count, int stride, string field, Func<FastFileCursor, T> read) =>
+            DependencyArray<T>.Read(Raw(pointer, checked(count * stride), stride, field), count, read);
 
         public T[] Strings<T>(XPointerReference pointer, byte count, int stride, Func<ScriptStringReference, FastFileCursor, T> make)
         {
             if (count == 0 || pointer.Type == PointerType.Null) return [];
             bool eventName = stride == 8;
             var start = Patch(pointer, stride * count, eventName ? 4 : 2, eventName ? "XAnimNotifyInfo[]" : "XAnimParts.Names");
-            var src = new FastFileCursor(db.Blocks.Load(input, count * stride), start);
+            var src = new FastFileCursor(db.Blocks.LoadMemory(input, count * stride, out _), start);
             var result = new T[count];
             for (int index = 0; index < count; index++)
             {
@@ -147,9 +142,9 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             return result;
         }
 
-        ushort[] Indices(byte[] bytes, int count) => Width == 1
-            ? Decode(bytes, count, static row => (ushort)row.ReadByte())
-            : Decode(bytes, count, static row => row.ReadUInt16());
+        IReadOnlyList<ushort> Indices(ReadOnlyMemory<byte> bytes, int count) => Width == 1
+            ? DependencyArray<ushort>.Read(bytes, count, static row => row.ReadByte())
+            : DependencyArray<ushort>.Read(bytes, count, static row => row.ReadUInt16());
 
         public XAnimFrameIndexStream Times(XPointerReference pointer, int count)
         {
@@ -159,7 +154,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
 
         XAnimDynamicFrames Dynamic(int count)
         {
-            var raw = db.Blocks.Load(input, checked(count * Width));
+            var raw = db.Blocks.LoadPayload(input, checked(count * Width), retain: false);
             return new() { FrameIndices = Indices(raw, count), EncodedByteCount = raw.Length };
         }
 
@@ -212,10 +207,10 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             XAnimTransFramePayload payload = bytes.Length == 0 ? new EmptyXAnimTransFramePayload() :
                 small == 0 ? new LargeXAnimTransFramePayload
                 {
-                    Frames = Decode(bytes, count, static row => new LargeXAnimTransFrame(Signed(row), Signed(row), Signed(row)))
+                    Frames = DependencyArray<LargeXAnimTransFrame>.Read(bytes, count, static row => new(Signed(row), Signed(row), Signed(row)))
                 } : new SmallXAnimTransFramePayload
                 {
-                    Frames = Decode(bytes, count, static row => new SmallXAnimTransFrame(row.ReadByte(), row.ReadByte(), row.ReadByte()))
+                    Frames = DependencyArray<SmallXAnimTransFrame>.Read(bytes, count, static row => new(row.ReadByte(), row.ReadByte(), row.ReadByte()))
                 };
             return new()
             {
@@ -224,11 +219,11 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             };
         }
 
-        (XPointer<T[]>, XAnimDynamicFrames, T[]) Keys<T>(int count, int stride, string field, Func<FastFileCursor,T> read)
+        (XPointer<T[]>, XAnimDynamicFrames, IReadOnlyList<T>) Keys<T>(int count, int stride, string field, Func<FastFileCursor,T> read)
         {
             var framesPointer = Pointer<T[]>(Inline(4));
             var times = Dynamic(count);
-            return (framesPointer, times, Decode(Raw(framesPointer.Untyped, count * stride, 4, field), count, read));
+            return (framesPointer, times, DependencyArray<T>.Read(Raw(framesPointer.Untyped, count * stride, 4, field), count, read));
         }
 
         XAnimDeltaPartQuat2? Two(XPointerReference pointer)
@@ -240,7 +235,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             return new()
             {
                 Size = size, Pad2 = pad2, Pad3 = pad3,
-                Frames = new() { FramesPointer = framesPointer, FrameCount = values.Length, DynamicFrames = times,
+                Frames = new() { FramesPointer = framesPointer, FrameCount = values.Count, DynamicFrames = times,
                     DynamicIndexByteCount = times.EncodedByteCount, Frames = values }
             };
         }
@@ -254,7 +249,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             return new()
             {
                 Size = size, Pad2 = pad2, Pad3 = pad3,
-                Frames = new() { FramesPointer = framesPointer, FrameCount = values.Length, DynamicFrames = times,
+                Frames = new() { FramesPointer = framesPointer, FrameCount = values.Count, DynamicFrames = times,
                     DynamicIndexByteCount = times.EncodedByteCount, Frames = values }
             };
         }

@@ -77,13 +77,37 @@ public sealed class XZoneMemoryBlock(XFileBlockType type, byte[] data, XZoneMemo
     public XFileBlockType Type { get; } = type >= XFileBlockType.TEMP && type < XFileBlockType.COUNT
         ? type : throw new ArgumentOutOfRangeException(nameof(type));
     private byte[] allocation = data ?? throw new ArgumentNullException(nameof(data));
-    public byte[] Data => allocation;
-    public uint Size => checked((uint)allocation.Length);
+    private volatile SparseZoneBlock? sparse;
+    internal SparseZoneBlock? Sparse => sparse;
+    public byte[] Data
+    {
+        get
+        {
+            if (sparse is not { } storage) return allocation;
+            lock (storage)
+            {
+                if (sparse != null)
+                {
+                    allocation = storage.Materialize();
+                    sparse = null;
+                }
+                return allocation;
+            }
+        }
+    }
+    public uint Size => IsReleased ? 0 : DeclaredSize;
     public uint DeclaredSize { get; } = checked((uint)data.Length);
     public XZoneMemoryBlockRsxPlacement? RsxPlacement { get; } = rsxPlacement;
     public bool IsReleased { get; private set; }
+    internal XZoneMemoryBlock(XFileBlockType type, int size, XZoneMemoryBlockRsxPlacement? rsxPlacement)
+        : this(type, [], rsxPlacement)
+    {
+        DeclaredSize = checked((uint)size);
+        sparse = new(this);
+    }
+
     internal void Release()
     {
-        if (!IsReleased) (allocation, IsReleased) = (Array.Empty<byte>(), true);
+        if (!IsReleased) (allocation, sparse, IsReleased) = (Array.Empty<byte>(), null, true);
     }
 }

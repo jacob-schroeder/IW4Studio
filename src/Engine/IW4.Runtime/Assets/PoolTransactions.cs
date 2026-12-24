@@ -3,8 +3,7 @@ using IW4.Game.Zone;
 
 namespace IW4.Runtime.Assets;
 
-internal sealed record XAssetPoolState(Dictionary<(XAssetType Type, string Name), XAssetSlot> SlotsByIdentity,
-    Dictionary<int, XAssetSlot> SlotsByRawPointer, int NextSlot, uint NextOffset,
+internal sealed record XAssetPoolState(XAssetSlot[] Slots, int NextSlot, uint NextOffset,
     long NextProviderId, long NextRegistrationSequence, long Revision);
 
 public sealed partial class XAssetPool
@@ -12,18 +11,27 @@ public sealed partial class XAssetPool
     XAssetPoolTransaction? transaction;
     XAssetRuntimeAddressJournal? journal;
 
+    // Successful batches never need the two lookup indexes for the saved slots.
     internal XAssetPoolState CaptureState()
     {
-        var copy = pointers.ToDictionary(kv => kv.Key, kv => kv.Value.Clone());
-        var index = names.ToDictionary(kv => kv.Key, kv => copy[kv.Value.Address.RawValue], names.Comparer);
-        return new(index, copy, ordinal, cursor, nextId, sequence, Revision);
+        var slots = new XAssetSlot[pointers.Count];
+        int i = 0;
+        foreach (var slot in pointers.Values) slots[i++] = slot.Clone();
+        return new(slots, ordinal, cursor, nextId, sequence, Revision);
     }
 
     internal void RestoreState(XAssetPoolState state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        names = new(state.SlotsByIdentity, names.Comparer);
-        pointers = new(state.SlotsByRawPointer);
+        names.Clear();
+        pointers.Clear();
+        names.EnsureCapacity(state.Slots.Length);
+        pointers.EnsureCapacity(state.Slots.Length);
+        foreach (var slot in state.Slots)
+        {
+            names.Add((slot.AssetType, XAssetStableIdentity.NormalizeLookupName(slot.Name)), slot);
+            pointers.Add(slot.Address.RawValue, slot);
+        }
         (ordinal, cursor, nextId, sequence, revision) = (state.NextSlot, state.NextOffset, state.NextProviderId,
             state.NextRegistrationSequence, state.Revision);
     }

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using IW4.Game.Database;
 using IW4.Game.Database.Streaming;
 using IW4.Game.IO;
@@ -16,11 +17,30 @@ using static IW4.Game.Zone.XZoneFlags;
 
 namespace IW4.Loaders.Database;
 
-// This loader result keeps decoded bytes, semantic assets, and diagnostics beside the engine-shaped XZone.
+// Captured targets own the decoded tape. Streamed dependencies keep only their frame index.
 public sealed record LoadedXZone(string SourceName, XZone Zone, DbLoadContext Context, DbHeader Header,
     XFile XFile, XAssetListSnapshot XAssetList, IReadOnlyList<XAssetLoadResult> LoadedAssets,
-    ReadOnlyMemory<byte> DecodedZone, IReadOnlyList<string> Warnings, ZoneObjectObservation? Observation)
+    IReadOnlyList<string> Warnings, ZoneObjectObservation? Observation)
 {
+    public ReadOnlyMemory<byte> DecodedZone => Context.DecodedZoneBytes.GetValueOrDefault();
+    public ReadOnlyMemory<byte> SourceSha256 { get; init; }
+
+    // A source can be replaced between opening and saving. Verify the bytes
+    // actually read into the encoder's buffer before reusing any frame.
+    public int ReadMatchingPackedFrame(Stream source, int decodedOffset, ReadOnlySpan<byte> page, Span<byte> destination)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (page.Length != DbPackedStreamReader.FullBlockSize ||
+            !Context.PackedFrames.TryGetValue(decodedOffset, out var frame) ||
+            !page.SequenceEqual(ZoneBytes.Slice(decodedOffset, page.Length)))
+            return 0;
+        var bytes = destination[..frame.Length];
+        source.Position = frame.Offset;
+        source.ReadExactly(bytes);
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(bytes, digest);
+        return digest.SequenceEqual(frame.Digest) ? frame.Length : 0;
+    }
     public ReadOnlySpan<byte> ZoneBytes => DecodedZone.Span;
     public IGfxImagePayloadResolver ImagePayloadResolver { get; init; } = UnavailableGfxImagePayloadResolver.Instance;
     public ISoundPayloadResolver SoundPayloadResolver { get; init; } = UnavailableSoundPayloadResolver.Instance;
@@ -77,11 +97,27 @@ public sealed class DbLoadSession : IDisposable
     public IReadOnlyList<DbLoadedXZone> ActiveZones => Runtime.Zones;
     internal int LoadHistoryCount => Zones.Count;
 
+    internal LoadedXZone ReleaseRetiredAssets(LoadedXZone zone)
+    {
+        int index = history.FindIndex(item => ReferenceEquals(item, zone));
+        if (index < 0 || !zone.Zone.Memory.IsReleased || zone.Observation != null)
+            throw new InvalidOperationException("Only a retired, uncaptured dependency can release its loaded assets.");
+
+        zone.Context.ReleaseMaterializations();
+        var retired = zone with { LoadedAssets = [] };
+        history[index] = retired;
+        return retired;
+    }
+
     internal void RollbackLoadHistory(int count)
     {
         var historyCount = LoadHistoryCount;
         if (count < 0 || count > historyCount) throw new ArgumentOutOfRangeException(nameof(count));
-        if (historyCount > count) history.RemoveRange(count, historyCount - count);
+        if (historyCount > count)
+        {
+            foreach (var zone in history.Skip(count)) zone.Context.Blocks.Dependency?.Dispose();
+            history.RemoveRange(count, historyCount - count);
+        }
     }
 
     DbLoadContext Start(string source, bool capture = true)
@@ -123,14 +159,19 @@ public sealed class DbLoadSession : IDisposable
             (file, handle, context) => loader.DB_LoadXZone(file, handle, context, flags, unknown48, Runtime));
     }
 
-    public LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo) => DB_LoadXZone(path, zoneInfo, true);
+    public LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo) =>
+        DB_LoadXZone(path, zoneInfo, captureZoneObject: true, shareBlockPayloads: false);
 
-    internal LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo, bool captureZoneObject)
+    internal LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo, bool captureZoneObject, bool shareBlockPayloads,
+        bool deferPayloads = false)
     {
         ValidatePath(path);
         ArgumentException.ThrowIfNullOrWhiteSpace(zoneInfo.Name);
-        return FromDisk(path, zoneInfo.Name, captureZoneObject,
-            (file, handle, context) => loader.DB_LoadXZone(file, handle, zoneInfo, context, Runtime));
+        return FromDisk(path, zoneInfo.Name, captureZoneObject, (file, handle, context) =>
+        {
+            context.Blocks.ShareBlockPayloads = shareBlockPayloads;
+            return loader.DB_LoadXZone(file, handle, zoneInfo, context, Runtime);
+        }, deferPayloads);
     }
 
     void ValidatePath(string path)
@@ -140,11 +181,35 @@ public sealed class DbLoadSession : IDisposable
     }
 
     LoadedXZone FromDisk(string path, string logicalName, bool capture,
-        Func<DbFile, SysFileHandle, DbLoadContext, LoadedXZone> read)
+        Func<DbFile, SysFileHandle, DbLoadContext, LoadedXZone> read, bool deferPayloads = false)
     {
         var ctx = Start(Path.GetFileName(path), capture);
-        using var handle = files.Sys_OpenFile(path);
-        var zone = read(new DbFile(handle.File, Path.GetFileNameWithoutExtension(logicalName)), handle, ctx);
+        var handle = files.Sys_OpenFile(path, deferPayloads ? FileShare.Read | FileShare.Delete : FileShare.Read);
+        bool retained = false;
+        try
+        {
+            if (deferPayloads) ctx.Blocks.Dependency = new(handle);
+            var zone = read(new DbFile(handle.File, Path.GetFileNameWithoutExtension(logicalName)), handle, ctx);
+            if (capture)
+            {
+                // Fingerprint the same open file for byte-preserving saves, without retaining packed data.
+                handle.Handle.Position = 0;
+                zone = zone with { SourceSha256 = SHA256.HashData(handle.Handle) };
+            }
+            if (ctx.Blocks.Dependency is { HasPayloads: false }) ctx.Blocks.Dependency = null;
+            zone = BindExternalPayloads(zone, path);
+            Remember(zone);
+            retained = ctx.Blocks.Dependency != null;
+            return zone;
+        }
+        finally
+        {
+            if (!retained) handle.Dispose();
+        }
+    }
+
+    LoadedXZone BindExternalPayloads(LoadedXZone zone, string path)
+    {
         var images = new GfxImageStreamResolver(zone.Header, path);
         var sounds = new StreamedSoundResolver(path);
         try
@@ -155,6 +220,7 @@ public sealed class DbLoadSession : IDisposable
                 SoundPayloadResolver = new StreamedSoundPayloadResolver(sounds)
             };
             payloads.Add((images, sounds));
+            return zone;
         }
         catch
         {
@@ -162,7 +228,6 @@ public sealed class DbLoadSession : IDisposable
             images.Dispose();
             throw;
         }
-        return Remember(zone);
     }
 
     public void Dispose()
@@ -175,6 +240,7 @@ public sealed class DbLoadSession : IDisposable
         }
         finally
         {
+            foreach (var zone in history) zone.Context.Blocks.Dependency?.Dispose();
             foreach (var pair in payloads) pair.Sounds.Dispose();
             foreach (var pair in payloads) pair.Images.Dispose();
             payloads.Clear();

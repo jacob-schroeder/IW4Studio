@@ -16,8 +16,8 @@ internal sealed class XAssetCanonicalProjection
 {
     private XAssetCanonicalProjection(
         BaseAsset asset,
-        byte[] headerBytes,
-        byte[] nativePoolCopyBytes,
+        ReadOnlyMemory<byte> headerBytes,
+        ReadOnlyMemory<byte> nativePoolCopyBytes,
         int nativePoolCopyCapturedLength,
         IXAssetSourceMemory? sourceBlocks)
     {
@@ -30,9 +30,9 @@ internal sealed class XAssetCanonicalProjection
 
     public BaseAsset Asset { get; }
 
-    public byte[] HeaderBytes { get; }
+    public ReadOnlyMemory<byte> HeaderBytes { get; }
 
-    public byte[] NativePoolCopyBytes { get; }
+    public ReadOnlyMemory<byte> NativePoolCopyBytes { get; }
 
     public int NativePoolCopyCapturedLength { get; }
 
@@ -42,18 +42,42 @@ internal sealed class XAssetCanonicalProjection
         XAssetProviderContribution provider) =>
         new(
             provider.Asset,
-            (byte[])provider.HeaderBytes.Clone(),
-            (byte[])provider.NativePoolCopyBytes.Clone(),
+            provider.HeaderBytes,
+            provider.NativePoolCopyBytes,
             provider.NativePoolCopyCapturedLength,
             provider.SourceBlocks);
 
-    public XAssetCanonicalProjection Clone() =>
-        new(
-            Asset,
-            (byte[])HeaderBytes.Clone(),
-            (byte[])NativePoolCopyBytes.Clone(),
-            NativePoolCopyCapturedLength,
-            SourceBlocks);
+    public XAssetCanonicalProjection WithHeaderWrite(int offset, ReadOnlySpan<byte> bytes,
+        ReadOnlySpan<byte> nativeBytes)
+    {
+        if (offset < 0 || offset > HeaderBytes.Length - bytes.Length)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+        if (!nativeBytes.IsEmpty && (nativeBytes.Length != bytes.Length ||
+            offset > NativePoolCopyBytes.Length - nativeBytes.Length))
+            throw new ArgumentOutOfRangeException(nameof(offset));
+        bool headerChanged = !HeaderBytes.Span.Slice(offset, bytes.Length).SequenceEqual(bytes);
+        bool nativeChanged = !nativeBytes.IsEmpty &&
+            !NativePoolCopyBytes.Span.Slice(offset, nativeBytes.Length).SequenceEqual(nativeBytes);
+        if (!headerChanged && !nativeChanged) return this;
+
+        ReadOnlyMemory<byte> header = HeaderBytes;
+        ReadOnlyMemory<byte> native = NativePoolCopyBytes;
+        if (headerChanged)
+        {
+            byte[] copy = HeaderBytes.ToArray();
+            bytes.CopyTo(copy.AsSpan(offset));
+            header = copy;
+        }
+        if (nativeChanged && HeaderBytes.Equals(NativePoolCopyBytes) && bytes.SequenceEqual(nativeBytes))
+            native = header;
+        else if (nativeChanged)
+        {
+            byte[] copy = NativePoolCopyBytes.ToArray();
+            nativeBytes.CopyTo(copy.AsSpan(offset));
+            native = copy;
+        }
+        return new(Asset, header, native, NativePoolCopyCapturedLength, SourceBlocks);
+    }
 
     public XAssetCanonicalProjection KeepImageDestinationWithSourceName(
         XAssetProviderContribution source,
@@ -68,13 +92,13 @@ internal sealed class XAssetCanonicalProjection
                 "KeepDestinationWithSourceName is valid only for complete GfxImage projections.");
         }
 
-        byte[] projectedHeader = (byte[])HeaderBytes.Clone();
-        byte[] projectedPoolCopy = (byte[])NativePoolCopyBytes.Clone();
+        byte[] projectedHeader = HeaderBytes.ToArray();
+        byte[] projectedPoolCopy = NativePoolCopyBytes.ToArray();
         bool resetPixels = destination.PayloadPointer.Raw != 0;
         ApplyImageReleaseHeader(projectedHeader, resetPixels);
         ApplyImageReleaseHeader(projectedPoolCopy, resetPixels);
-        source.HeaderBytes.AsSpan(0x4c, sizeof(int)).CopyTo(projectedHeader.AsSpan(0x4c, sizeof(int)));
-        source.NativePoolCopyBytes.AsSpan(0x4c, sizeof(int)).CopyTo(
+        source.HeaderBytes.Span.Slice(0x4c, sizeof(int)).CopyTo(projectedHeader.AsSpan(0x4c, sizeof(int)));
+        source.NativePoolCopyBytes.Span.Slice(0x4c, sizeof(int)).CopyTo(
             projectedPoolCopy.AsSpan(0x4c, sizeof(int)));
 
         GfxImageAsset projectedAsset = CreateProjectedImage(

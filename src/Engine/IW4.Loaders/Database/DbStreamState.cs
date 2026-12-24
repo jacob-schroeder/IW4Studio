@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
 using System.Text;
 using IW4.Game.IO;
 using IW4.Game.Zone;
@@ -13,10 +15,16 @@ internal readonly record struct CStringMaterializationHandle(long Occurrence);
 public sealed class DbStreamState : IXZoneRuntimeMemory
 {
     // A TEMP pop rewinds Position but leaves every byte up to Length addressable.
-    sealed class Block(byte[] data)
+    sealed class Block(XZoneMemoryBlock memory)
     {
-        public readonly byte[] Data = data;
+        public XZoneMemoryBlock Memory { get; } = memory;
         public int Position, Length, Pending;
+
+        public Span<byte> Reserve(int offset, int size) => Memory.Sparse is { } sparse
+            ? sparse.Reserve(offset, size) : Memory.Data.AsSpan(offset, size);
+
+        public ReadOnlySpan<byte> View(int offset, int size) => Memory.Sparse is { } sparse
+            ? sparse.View(offset, size, Length) : Memory.Data.AsSpan(offset, Length - offset);
 
         public int TakeAlignment(int minimum = 0)
         {
@@ -32,6 +40,8 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     Block Current => blocks[(int)CurrentBlock];
 
     internal ZoneObjectCaptureBridge? CaptureBridge { get; set; }
+    internal bool ShareBlockPayloads { get; set; }
+    internal DependencyPayloadSource? Dependency { get; set; }
     public XZoneMemory? ZoneMemory { get; private set; }
     public bool IsReleased => ZoneMemory is { IsReleased: true };
     public XFileBlockType CurrentBlock { get; private set; } = XFileBlockType.TEMP;
@@ -55,7 +65,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
             if (part.Type != (XFileBlockType)i)
                 throw new InvalidDataException($"XZoneMemory block {i} is {part.Type}; DB streams require canonical XFile block order.");
             sizes[i] = checked((int)part.Size);
-            blocks[i] = new(part.Data);
+            blocks[i] = new(part);
         }
         saved.Clear();
         CurrentBlock = XFileBlockType.TEMP;
@@ -105,7 +115,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     public byte[] GetBytes(XFileBlockType block)
     {
         var part = Lookup(block);
-        return part.Data.AsSpan(0, part.Length).ToArray();
+        return part.Memory.Data.AsSpan(0, part.Length).ToArray();
     }
 
     void CheckLimit(XFileBlockType block, int length)
@@ -176,6 +186,66 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     public ReadOnlyMemory<byte> LoadMemory(FastFileCursor cursor, int byteCount, out XBlockAddress address) =>
         Transfer(cursor, byteCount, false, out address, out _);
 
+    // Only for leaf data that is never patched. TEMP is reused and RUNTIME can change
+    // after registration. Captured zones already retain the original serialized bytes.
+    internal ReadOnlyMemory<byte> LoadPayload(FastFileCursor cursor, int byteCount, bool retain = true)
+    {
+        // A range descriptor costs more than a small inline field. Keep those in the
+        // header buffer and index bulk data only, without advancing a second cursor.
+        int start = cursor.Offset;
+        if (byteCount >= 1024 && cursor.DecodedTapeOffsetAt(start) is int offset)
+        {
+            if (Current.Memory.Sparse is { } sparse)
+            {
+                var destination = CurrentAddress;
+                // A target already owns the decoded tape. A dependency keeps a file range.
+                ReadOnlyMemory<byte> payload;
+                if (Dependency is { } sourceFile)
+                {
+                    payload = sourceFile.Payload(offset, byteCount);
+                    cursor.Skip(byteCount);
+                }
+                else
+                {
+                    payload = cursor.ReadMemory(byteCount);
+                }
+                Advance(byteCount);
+                sparse.Defer(destination.Offset, payload);
+                CaptureBridge?.RecordLoad(cursor, start, byteCount, destination, Current.TakeAlignment(),
+                    ZoneMaterializationKind.StreamCopy);
+                return payload;
+            }
+            if (CurrentBlock == XFileBlockType.TEMP && Dependency is { } dependency)
+            {
+                // Shader programs also occupy a temporary staging range until the next pop.
+                LoadMemory(cursor, byteCount, out _);
+                return dependency.Payload(offset, byteCount);
+            }
+        }
+        var source = LoadMemory(cursor, byteCount, out var address);
+        return retain ? RetainPayload(source, address) : source;
+    }
+
+    private ReadOnlyMemory<byte> RetainPayload(ReadOnlyMemory<byte> source, XBlockAddress address)
+    {
+        if (source.IsEmpty) return ReadOnlyMemory<byte>.Empty;
+        // Streaming cursors already detach small reads from their reusable frame.
+        if (Dependency != null || CaptureBridge != null || address.BlockType is XFileBlockType.RUNTIME or XFileBlockType.VIRTUAL)
+            return source;
+        if (ShareBlockPayloads && address.BlockType is XFileBlockType.LARGE or XFileBlockType.PHYSICAL)
+            return Lookup(address.BlockType).Memory.Data.AsMemory(address.Offset, source.Length);
+        return source.ToArray();
+    }
+
+    internal static IReadOnlyList<byte> ReadOnlyBytes(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.IsEmpty) return [];
+        if (DependencyPayload.From(bytes) is { } payload) return payload;
+        return MemoryMarshal.TryGetArray(bytes, out var segment)
+            ? new ReadOnlyCollection<byte>(segment)
+            : Array.AsReadOnly(bytes.ToArray());
+    }
+
     ReadOnlyMemory<byte> Transfer(FastFileCursor cursor, int byteCount, bool copy,
         out XBlockAddress address, out byte[]? array)
     {
@@ -212,7 +282,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
 
     string MaterializeString(FastFileCursor cursor, int start, XBlockAddress address, out CStringMaterializationHandle? captureHandle)
     {
-        var result = cursor.ReadCString(out ReadOnlyMemory<byte> encoded);
+        var result = cursor.ReadBorrowedCString(out ReadOnlyMemory<byte> encoded);
         Write(encoded.Span);
         var id = CaptureBridge?.RecordLoad(cursor, start, encoded.Length, address, Current.TakeAlignment(1), ZoneMaterializationKind.CString);
         captureHandle = id.HasValue ? new CStringMaterializationHandle(id.Value) : null;
@@ -224,7 +294,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
         Block part = Current;
         int next = checked(part.Position + bytes.Length);
         CheckLimit(CurrentBlock, next);
-        bytes.CopyTo(part.Data.AsSpan(part.Position));
+        bytes.CopyTo(part.Reserve(part.Position, bytes.Length));
         part.Position = next;
         part.Length = Math.Max(next, part.Length);
     }
@@ -235,7 +305,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
         int next = checked(address.Offset + size);
         CheckLimit(address.BlockType, next);
         ArgumentOutOfRangeException.ThrowIfNegative(address.Offset, "value");
-        var result = part.Data.AsSpan(address.Offset, size);
+        var result = part.Reserve(address.Offset, size);
         part.Length = Math.Max(next, part.Length);
         return result;
     }
@@ -258,25 +328,36 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
         var part = Lookup(address.BlockType);
         if (address.Offset < 0 || address.Offset > part.Length - size)
             throw new InvalidDataException($"Cannot read {kind ?? $"0x{size:X} byte(s)"} at {address}; block {address.BlockType} has 0x{part.Length:X} materialized byte(s).");
-        return part.Data.AsSpan(address.Offset, part.Length - address.Offset);
+        return part.View(address.Offset, size);
     }
 
     public int ReadInt32(XBlockAddress address) => BinaryPrimitives.ReadInt32BigEndian(View(address, 4, "int32"));
     public ushort ReadUInt16(XBlockAddress address) => BinaryPrimitives.ReadUInt16BigEndian(View(address, 2, "UInt16"));
     public byte ReadByte(XBlockAddress address) => View(address, 1, "byte")[0];
 
-    public byte[] ReadBytes(XBlockAddress address, int byteCount)
+    public byte[] ReadBytes(XBlockAddress address, int byteCount) => ReadSpan(address, byteCount).ToArray();
+
+    internal ReadOnlySpan<byte> ReadSpan(XBlockAddress address, int byteCount)
     {
         if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
-        return View(address, byteCount)[..byteCount].ToArray();
+        return View(address, byteCount)[..byteCount];
     }
 
     public string ReadCString(XBlockAddress address)
     {
-        var tail = View(address, 1, "CString");
+        var tail = CStringTail(address);
         int end = tail.IndexOf((byte)0);
         return end >= 0 ? Encoding.Latin1.GetString(tail[..end])
             : throw new InvalidDataException($"Cannot read CString at {address}; no null terminator exists before materialized block data ends at 0x{address.Offset + tail.Length:X}.");
+    }
+
+    ReadOnlySpan<byte> CStringTail(XBlockAddress address)
+    {
+        var tail = View(address, 1, "CString");
+        var part = Lookup(address.BlockType);
+        int available = part.Length - address.Offset;
+        return tail.Length < available && !tail.Contains((byte)0)
+            ? part.View(address.Offset, available) : tail;
     }
 
     public void ValidateMaterializedRange(XBlockAddress address, int byteCount, string targetName, int rawPointer)
@@ -297,7 +378,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
             string range = count is int size ? $"; required range is 0x{start:X}..0x{(long)start + size:X}" : "";
             throw new InvalidDataException($"Offset pointer 0x{raw:X8} to {name} targets {address}, but block {address.BlockType} only has 0x{limit:X} materialized byte(s){range}.");
         }
-        if (!count.HasValue && !part.Data.AsSpan(start, limit - start).Contains((byte)0))
+        if (!count.HasValue && !CStringTail(address).Contains((byte)0))
             throw new InvalidDataException($"Offset pointer 0x{raw:X8} to {name} targets {address}, but no null terminator exists before the end of materialized block {address.BlockType} data at 0x{limit:X}.");
     }
 }

@@ -29,6 +29,7 @@ public sealed class ZoneLinkRequest
     public IReadOnlyList<string?> ScriptStrings { get; }
     public uint LanguageMask { get; }
     public uint SelectedLanguageMask { get; }
+    public bool AreAssetsPrepared => pool.IsValueCreated;
     internal int LanguageCount => BitOperations.PopCount(LanguageMask);
 
     public ZoneLinkRequest(LinkAssetPool assets, IEnumerable<LinkRoot> roots, uint languageMask,

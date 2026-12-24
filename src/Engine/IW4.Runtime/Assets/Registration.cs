@@ -75,10 +75,10 @@ namespace IW4.Runtime.Assets.Lifecycle
                         GfxWorld.MarkTextureInitializationPending(slotAddress);
                         break;
                     case XAssetType.ColMapMp:
-                        ClipMap.Replace(slot.ToActiveEntry().HeaderBytes);
+                        ClipMap.Replace(slot.HeaderSpan);
                         break;
                     case XAssetType.ComMap:
-                        var bytes = slot.ToActiveEntry().HeaderBytes.AsSpan();
+                        var bytes = slot.HeaderSpan;
                         if (bytes.Length < 16) throw new InvalidDataException("ComMap canonical projection is shorter than 0x10 bytes.");
                         ComWorld.Set(new ComWorldRuntimeRecord(ReadUInt32BigEndian(bytes), ReadInt32BigEndian(bytes[4..]),
                             ReadInt32BigEndian(bytes[8..]), ReadUInt32BigEndian(bytes[12..])));

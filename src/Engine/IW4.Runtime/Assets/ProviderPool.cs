@@ -49,57 +49,59 @@ public readonly record struct XAssetProviderId
 }
 
 public sealed record XAssetProviderContribution(XAssetProviderId Id, DbZoneHandle Owner, long RegistrationSequence,
-    XAssetType AssetType, string Name, BaseAsset Asset, XBlockAddress StagingAddress, byte[] HeaderBytes,
-    byte[] NativePoolCopyBytes, int NativePoolCopyCapturedLength, bool IsReferencePlaceholder, IXAssetSourceMemory? SourceBlocks);
+    XAssetType AssetType, string Name, BaseAsset Asset, XBlockAddress StagingAddress, ReadOnlyMemory<byte> HeaderBytes,
+    ReadOnlyMemory<byte> NativePoolCopyBytes, int NativePoolCopyCapturedLength, bool IsReferencePlaceholder,
+    IXAssetSourceMemory? SourceBlocks);
 
 // NativePoolCopyBytes spans the full native copy. Only the first NativePoolCopyCapturedLength
 // bytes came from staging memory.
 public sealed record XAssetPoolEntry(XAssetPoolAddress Address, XAssetType AssetType, string Name, BaseAsset Asset,
-    XBlockAddress StagingAddress, byte[] HeaderBytes, bool IsReferencePlaceholder = false, IXAssetSourceMemory? SourceBlocks = null)
+    XBlockAddress StagingAddress, ReadOnlyMemory<byte> HeaderBytes, bool IsReferencePlaceholder = false,
+    IXAssetSourceMemory? SourceBlocks = null)
 {
-    public byte[] NativePoolCopyBytes { get; init; } = HeaderBytes;
+    public ReadOnlyMemory<byte> NativePoolCopyBytes { get; init; } = HeaderBytes;
     public int NativePoolCopyCapturedLength { get; init; } = HeaderBytes.Length;
 }
 
 // A canonical identity keeps one stable slot and an ordered chain of zone-owned providers.
 public sealed class XAssetSlot
 {
-    readonly List<Provider> chain;
     XAssetCanonicalProjection head;
 
     public XAssetPoolAddress Address { get; }
     public XAssetType AssetType { get; }
     public string Name { get; }
-    public IReadOnlyList<Provider> Providers { get; }
-    public Provider ActiveProvider => Choose(chain) ??
+    public IReadOnlyList<Provider> Providers { get; private set; }
+    public Provider ActiveProvider => Choose() ??
         throw new InvalidOperationException($"XAsset slot {Address} has no providers.");
     public BaseAsset CanonicalAsset => head.Asset;
+    internal IXAssetSourceMemory? SourceBlocks => head.SourceBlocks;
+    internal ReadOnlySpan<byte> HeaderSpan => head.HeaderBytes.Span;
 
-    internal XAssetSlot(XAssetPoolAddress address, XAssetType assetType, string name,
-        IEnumerable<Provider> providers, XAssetCanonicalProjection? projection = null)
+    internal XAssetSlot(XAssetPoolAddress address, XAssetType assetType, string name, Provider provider)
     {
-        ArgumentNullException.ThrowIfNull(providers);
+        ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(name);
         (Name, Address, AssetType) = (name, address, assetType);
-        chain = [..providers];
-        if (chain.Count is 0)
-            throw new ArgumentException("An XAsset slot requires at least one provider.", nameof(providers));
-        Providers = chain.AsReadOnly();
-        head = projection ?? XAssetCanonicalProjection.FromProvider(ActiveProvider);
+        Providers = [provider];
+        head = XAssetCanonicalProjection.FromProvider(provider);
     }
 
-    internal static Provider? Choose(IEnumerable<Provider> candidates)
+    internal Provider? Choose(DbZoneHandle? excluding = null)
     {
         Provider? first = null;
-        foreach (var provider in candidates)
+        for (int i = 0; i < Providers.Count; i++)
         {
+            var provider = Providers[i];
+            if (provider.Owner == excluding) continue;
             if (!provider.IsReferencePlaceholder) return provider;
             first ??= provider;
         }
         return first;
     }
 
-    internal XAssetSlot Clone() => new(Address, AssetType, Name, chain, head.Clone());
+    // Changes replace the provider sequence or projection, so rollback can share both.
+    internal XAssetSlot Clone() => (XAssetSlot)MemberwiseClone();
 
     internal void AddProvider(Provider provider)
     {
@@ -107,22 +109,21 @@ public sealed class XAssetSlot
         if (AssetType != provider.AssetType || NormalizeLookupName(Name) != NormalizeLookupName(provider.Name))
             throw new InvalidOperationException($"Provider {provider.Id} identity {provider.AssetType} '{provider.Name}' does not match slot {AssetType} '{Name}'.");
         var before = ActiveProvider;
-        chain.Add(provider);
+        Providers = [.. Providers, provider];
         if (before.Id != ActiveProvider.Id) CopyActiveProviderToProjection();
     }
 
-    internal IReadOnlyList<Provider> RemoveProviders(DbZoneHandle owner)
+    internal void RemoveProviders(DbZoneHandle owner)
     {
         if (owner.IsNone) throw new ArgumentOutOfRangeException(nameof(owner));
-        var retired = chain.FindAll(provider => provider.Owner == owner);
-        if (retired.Count == 0) return [];
-        chain.RemoveAll(provider => provider.Owner == owner);
-        return retired.AsReadOnly();
+        Providers = [.. Providers.Where(provider => provider.Owner != owner)];
     }
 
     internal void CopyActiveProviderToProjection() => head = XAssetCanonicalProjection.FromProvider(ActiveProvider);
     internal void KeepImageDestinationWithSourceName() =>
         head = head.KeepImageDestinationWithSourceName(ActiveProvider, Address);
+    internal void WriteHeader(int offset, ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> nativeBytes) =>
+        head = head.WithHeaderWrite(offset, bytes, nativeBytes);
 
     internal XAssetPoolEntry ToActiveEntry()
     {
@@ -138,8 +139,8 @@ public sealed class XAssetSlot
 // The process-wide pool retains stable slot addresses while providers can be replaced or retired.
 public sealed partial class XAssetPool
 {
-    Dictionary<(XAssetType, string), XAssetSlot> names = new(new XAssetIdentityComparer());
-    Dictionary<int, XAssetSlot> pointers = [];
+    readonly Dictionary<(XAssetType, string), XAssetSlot> names = new(new XAssetIdentityComparer());
+    readonly Dictionary<int, XAssetSlot> pointers = [];
     uint cursor;
     int ordinal;
     long nextId = 1, sequence = 1, revision;
@@ -149,6 +150,31 @@ public sealed partial class XAssetPool
     IEnumerable<XAssetSlot> Ordered => pointers.Values.OrderBy(slot => slot.Address.Slot);
     public IReadOnlyCollection<XAssetPoolEntry> Entries => Array.AsReadOnly(Ordered.Select(slot => slot.ToActiveEntry()).ToArray());
     public IReadOnlyCollection<XAssetSlot> Slots => Array.AsReadOnly(Ordered.ToArray());
+
+    internal int CountFullProviders(XAssetType type)
+    {
+        int count = 0;
+        foreach (var slot in pointers.Values)
+        {
+            if (slot.AssetType != type) continue;
+            foreach (var provider in slot.Providers)
+                if (!provider.IsReferencePlaceholder) count++;
+        }
+        return count;
+    }
+
+    internal IReadOnlyCollection<XAssetPoolEntry> CaptureBindingEntries() =>
+        Array.AsReadOnly(pointers.Values.Where(slot => slot.AssetType is XAssetType.Material or XAssetType.GfxMap)
+            .OrderBy(slot => slot.Address.Slot)
+            .Select(slot => slot.ToActiveEntry()).ToArray());
+
+    internal void WriteCanonicalHeader(XAssetPoolAddress address, int offset, ReadOnlySpan<byte> bytes,
+        ReadOnlySpan<byte> nativeBytes = default)
+    {
+        if (!TryGetSlot(address, out var slot) || slot == null)
+            throw new InvalidDataException($"XAsset pool address {address} has no registered slot.");
+        slot.WriteHeader(offset, bytes, nativeBytes);
+    }
 
     public static bool IsReferenceName(string name) => XAssetStableIdentity.IsReferenceName(name);
     public static string CanonicalizeName(string name) => GetLookupSpelling(name);
@@ -167,7 +193,9 @@ public sealed partial class XAssetPool
         ArgumentNullException.ThrowIfNull(asset);
         string spelling = CanonicalizeName(name);
         var key = (assetType, NormalizeLookupName(spelling));
-        byte[] root = headerBytes.ToArray(), window = nativePoolCopyBytes.IsEmpty ? root : nativePoolCopyBytes.ToArray();
+        byte[] root = headerBytes.ToArray();
+        byte[] window = nativePoolCopyBytes.IsEmpty || nativePoolCopyBytes.SequenceEqual(root)
+            ? root : nativePoolCopyBytes.ToArray();
         int length = nativePoolCopyCapturedLength ?? window.Length;
         if (length < 0 || length > window.Length)
             throw new ArgumentOutOfRangeException("requestedLength", length, $"Captured native pool bytes must be within 0..0x{window.Length:X}.");
@@ -183,7 +211,7 @@ public sealed partial class XAssetPool
         asset.SetCanonicalRuntimeAddress(address);
         if (slot is null)
         {
-            slot = new(address, assetType, spelling, [incoming]);
+            slot = new(address, assetType, spelling, incoming);
             names.Add(key, slot);
             pointers.Add(address.RawValue, slot);
             cursor = checked(start + (uint)Math.Max(4, window.Length));

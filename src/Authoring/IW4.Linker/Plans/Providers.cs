@@ -289,8 +289,8 @@ internal sealed class LoadedSoundLinkPlan(
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(freeze);
-        var tableBytes = definition.SeekTable?.ToArray();
-        var sampleBytes = definition.PhysicalData?.ToArray();
+        var tableBytes = definition.SeekTableMemory;
+        var sampleBytes = definition.PhysicalDataMemory;
         int length = definition.PhysicalDataByteCount;
         if (length < 0) throw new InvalidDataException("LoadedSound physical-data byte count cannot be negative.");
         Check(sampleBytes, length, definition.PhysicalDataPointer.Type, false);
@@ -311,17 +311,17 @@ internal sealed class LoadedSoundLinkPlan(
             return ExternalAssetLinkPlan.Create(key, Kind.LoadedSound, originalSerializedName, freeze);
         }
 
-        LinkStorageTarget? seek = tableBytes == null ? null : freeze.FreezeStorage(
-            definition.SeekTablePointer.Untyped, tableBytes, XFileBlockType.LARGE, 4, operations: null, "LoadedSound.SeekTable");
-        LinkStorageTarget? audio = sampleBytes == null ? null : freeze.FreezeStorage(
-            definition.PhysicalDataPointer.Untyped, sampleBytes, XFileBlockType.PHYSICAL, 64, operations: null, "LoadedSound.PhysicalData");
+        LinkStorageTarget? seek = tableBytes is { } table ? freeze.FreezeStorage(
+            definition.SeekTablePointer.Untyped, table.Span, XFileBlockType.LARGE, 4, operations: null, "LoadedSound.SeekTable") : null;
+        LinkStorageTarget? audio = sampleBytes is { } samples ? freeze.FreezeStorage(
+            definition.PhysicalDataPointer.Untyped, samples.Span, XFileBlockType.PHYSICAL, 64, operations: null, "LoadedSound.PhysicalData") : null;
         return new LoadedSoundLinkPlan(key, originalSerializedName, freeze, body, seek, audio);
     }
 
-    static void Check(byte[]? bytes, int declared, PointerType type, bool seek)
+    static void Check(ReadOnlyMemory<byte>? bytes, int declared, PointerType type, bool seek)
     {
         string name = seek ? "seek table" : "physical payload";
-        if (bytes == null)
+        if (bytes is not { } payload)
         {
             if (type != PointerType.Null)
                 throw new NotSupportedException($"LoadedSound retains a non-null {(seek ? "seek-table" : name)} pointer without semantic bytes.");
@@ -330,9 +330,9 @@ internal sealed class LoadedSoundLinkPlan(
         }
         else
         {
-            if (seek && bytes.Length % 4 != 0)
+            if (seek && payload.Length % 4 != 0)
                 throw new InvalidDataException("LoadedSound seek-table bytes must contain whole uint32 entries.");
-            int actual = seek ? bytes.Length / 4 : bytes.Length;
+            int actual = seek ? payload.Length / 4 : payload.Length;
             if (actual != declared)
                 throw new InvalidDataException($"LoadedSound {name} contains {actual} {(seek ? "entries" : "byte(s)")}, but its root declares {declared}.");
         }

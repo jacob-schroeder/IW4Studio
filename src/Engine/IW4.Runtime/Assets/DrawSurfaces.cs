@@ -95,13 +95,18 @@ public static class MaterialPostLoadProcessor
         var graph = new MaterialGraphResolver(assetPool);
         Array.Sort(sorted, new MaterialEntryComparer(graph));
         int position = 0;
+        Span<byte> value = stackalloc byte[sizeof(ulong)];
         foreach (var item in sorted)
         {
             var material = (MaterialAsset)item.Asset;
             var surf = Encode(material, position++, graph);
             material.Info.DrawSurf = new GfxDrawSurf(surf);
             item.SourceBlocks?.WriteUInt64(item.StagingAddress.Add(8), surf);
-            if (item.HeaderBytes.Length >= 16) WriteUInt64BigEndian(item.HeaderBytes.AsSpan(8), surf);
+            if (item.HeaderBytes.Length >= 16)
+            {
+                WriteUInt64BigEndian(value, surf);
+                assetPool.WriteCanonicalHeader(item.Address, 8, value);
+            }
         }
     }
 

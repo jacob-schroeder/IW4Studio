@@ -81,7 +81,18 @@ public sealed partial class ZoneObjectCapture
     public ZoneObjectCapture(ReadOnlySpan<byte> decodedTape, XFile declaredLayout)
         : this(decodedTape.ToArray().AsMemory(), declaredLayout) { }
 
-    internal ZoneObjectCapture(ZoneObjectObservation observation) : this(observation.DecodedTape, observation.Layout) { }
+    internal ZoneObjectCapture(ZoneObjectObservation observation) : this(observation.DecodedTape, observation.Layout)
+    {
+        int allocations = 0, pointers = 0;
+        foreach (var fact in observation.Events)
+        {
+            if (fact is ZoneMaterialized) allocations++;
+            else if (fact is ZonePointerRead) pointers++;
+        }
+        regions.EnsureCapacity(allocations);
+        starts.EnsureCapacity(allocations);
+        reads.EnsureCapacity(pointers);
+    }
 
     private ZoneObjectCapture(ReadOnlyMemory<byte> data, XFile file)
     {

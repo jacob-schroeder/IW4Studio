@@ -48,19 +48,18 @@ public sealed class WorkspaceAssetCatalog
         var later = zones.SkipWhile(zone => !zone.IsTarget).Skip(1).Where(zone => zone.IsActive)
             .ToDictionary(zone => zone.LoadResult.Context.ZoneOwner, zone => Path.GetFileName(zone.PhysicalPath));
 
-        var pool = new Dictionary<AssetKey, XAssetSlot>();
+        var roots = document.InitialLinkRequest.Roots;
+        var named = roots.Where(root => root.Asset.HasValue).ToLookup(root => root.Asset!.Value);
+        var targetSlots = new Dictionary<AssetKey, XAssetSlot>(named.Count);
         foreach (var slot in slots)
         {
             var key = SlotKey(slot);
-            pool.TryAdd(key, slot);
+            if (named.Contains(key)) targetSlots.TryAdd(key, slot);
             if (!patch || slot.AssetType != XAssetType.Weapon) continue;
             // Find the definition that would win without this patch weapon.
             var next = slot.Providers.FirstOrDefault(provider => !provider.IsReferencePlaceholder && provider.Owner != zone!.Context.ZoneOwner);
             if (next != null && later.TryGetValue(next.Owner, out var file)) displaced.Add(key, file);
         }
-
-        var roots = document.InitialLinkRequest.Roots;
-        var named = roots.Where(root => root.Asset.HasValue).ToLookup(root => root.Asset!.Value);
 
         (FastFileDocument, int)? Binding(XAssetSlot slot, WorkspaceAssetProviderZone owner)
         {
@@ -83,7 +82,7 @@ public sealed class WorkspaceAssetCatalog
 
             var wire = root.OriginalSerializedName;
             var name = root.Asset?.NormalizedName;
-            var slot = root.Asset is { } key ? pool.GetValueOrDefault(key) : null;
+            var slot = root.Asset is { } key ? targetSlots.GetValueOrDefault(key) : null;
             var active = slot?.ActiveProvider;
             var owner = active == null ? null : Owner(active.Owner);
             WorkspaceAssetResolvedProvider? resolved = active is { IsReferencePlaceholder: false }
@@ -106,7 +105,7 @@ public sealed class WorkspaceAssetCatalog
         }
 
         TargetEntries = Array.AsReadOnly(roots.Select(Describe).ToArray());
-        var dependencies = new List<Entry>();
+        var dependencies = new List<Entry>(slots.Count - targetSlots.Count);
         foreach (var slot in slots)
         {
             var key = SlotKey(slot);

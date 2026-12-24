@@ -9,7 +9,8 @@ public sealed record DbZonePlanExecutionResult(IReadOnlyList<LoadedXZone> Loaded
 public static class DbLoadPlanExecutor
 {
     public static DbZonePlanExecutionResult Execute(DbZoneLoadPlan plan, DbLoadSession session,
-        Action<DbZonePlanRequest, LoadedXZone>? onZoneLoaded = null, bool captureTargetZoneObject = true)
+        Action<DbZonePlanRequest, LoadedXZone>? onZoneLoaded = null, bool captureTargetZoneObject = true,
+        bool deferDependencyPayloads = false)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(session);
@@ -26,30 +27,59 @@ public static class DbLoadPlanExecutor
             if (cursor == scoped.Count) break;
             var work = group.Requests.Take(scoped.Count - cursor).ToList();
             cursor += work.Count;
+            // The history retains semantic assets even after a later batch frees their zone.
+            // A small payload in a retired zone must not keep the entire block alive.
+            var laterFreeFlags = XZoneFlags.None;
+            for (int i = cursor; i < scoped.Count; i++)
+                laterFreeFlags |= scoped[i].ZoneInfo.FreeFlags;
             var checkpoint = session.LoadHistoryCount;
-            using var batch = session.Runtime.BeginBatchTransaction();
+            // DB_FreeXZones already owns rollback and finalization for a standalone release.
+            // A mixed batch must keep its snapshot until the last load succeeds.
+            bool singleRelease = work is [{ IsLoad: false, ZoneInfo.FreeFlags: not XZoneFlags.None }]
+                && !session.Runtime.HasActiveBatchTransaction;
+            using var batch = singleRelease ? null : session.Runtime.BeginBatchTransaction();
+            var freed = XZoneFlags.None;
             try
             {
                 foreach (var row in work)
                 {
                     var flags = row.ZoneInfo.FreeFlags;
-                    if (flags != XZoneFlags.None) session.Runtime.DB_FreeXZones(flags);
+                    if (flags == XZoneFlags.None) continue;
+                    session.Runtime.DB_FreeXZones(flags);
+                    freed |= flags;
                 }
                 foreach (var row in work)
                 {
                     if (!(row.IsLoad && row.FileExists)) continue;
                     var info = new XZoneInfo(row.ZoneInfo.Name, row.ZoneInfo.AllocFlags, XZoneFlags.None);
-                    var result = session.DB_LoadXZone(row.FastFilePath!, info, captureTargetZoneObject && row.IsTarget);
+                    bool capture = captureTargetZoneObject && row.IsTarget;
+                    var result = session.DB_LoadXZone(row.FastFilePath!, info,
+                        captureZoneObject: capture,
+                        shareBlockPayloads: !deferDependencyPayloads && !row.IsTarget && (info.AllocFlags & laterFreeFlags) == 0,
+                        deferPayloads: deferDependencyPayloads && !capture);
                     zones.Add(result);
                     onZoneLoaded?.Invoke(row, result);
                     if (row.IsTarget) target = result;
                 }
-                batch.Commit();
+                batch?.Commit();
             }
             catch
             {
                 session.RollbackLoadHistory(checkpoint);
                 throw;
+            }
+
+            // Only discard UI rows after retirement commits. Retired preload rows still
+            // supply the map briefing, and a target always keeps its authoring input.
+            if (deferDependencyPayloads && (freed & XZoneFlags.DB_ZONE_UI) != 0)
+            {
+                for (int i = 0; i < zones.Count; i++)
+                {
+                    var zone = zones[i];
+                    if (zone.Zone.Flags == XZoneFlags.DB_ZONE_UI && zone.Zone.Memory.IsReleased &&
+                        !ReferenceEquals(zone, target) && zone.LoadedAssets.Count != 0)
+                        zones[i] = session.ReleaseRetiredAssets(zone);
+                }
             }
         }
         return new(zones.AsReadOnly(), target ??
@@ -78,14 +108,14 @@ public static class DbDefaultZoneDependencyLoader
 
     public static DbDependencyLoadExecution Execute(DbLoadSession session, string targetPath,
         string profileName, string dependencyDirectory, IEnumerable<string> additionalDependencyDirectories,
-        Action<LoadedXZone> onTargetLoaded, bool onlyBeforeFurtherZoneChanges = false)
+        Action<LoadedXZone> beforeTargetChanges)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(profileName);
         ArgumentException.ThrowIfNullOrWhiteSpace(dependencyDirectory);
         ArgumentNullException.ThrowIfNull(additionalDependencyDirectories);
-        ArgumentNullException.ThrowIfNull(onTargetLoaded);
+        ArgumentNullException.ThrowIfNull(beforeTargetChanges);
 
         var files = new DbZoneCatalog(dependencyDirectory, additionalDependencyDirectories);
         const DbZonePlanScope scope = DbZonePlanScope.StableRuntime;
@@ -96,13 +126,16 @@ public static class DbDefaultZoneDependencyLoader
             _ => throw new NotSupportedException($"Studio dependency profile '{profileName}' is not available.")
         };
         var rows = plan.RequestsInScope;
-        bool notify = !onlyBeforeFurtherZoneChanges || rows.Any(request =>
+        // Later loads can replace providers, and a retired target loses its registration.
+        // Retiring just the map preload leaves the game zone's own providers intact.
+        bool freezeTarget = rows.Any(request =>
             request.Position == DbZonePlanPosition.AfterTarget &&
-            (request.ZoneInfo.FreeFlags != XZoneFlags.None || request.IsLoad && request.FileExists));
+            ((request.ZoneInfo.FreeFlags & plan.Target.ZoneInfo.AllocFlags) != 0 ||
+             request.IsLoad && request.FileExists));
         var run = DbLoadPlanExecutor.Execute(plan, session, (request, zone) =>
         {
-            if (notify && request.IsTarget) onTargetLoaded(zone);
-        });
+            if (request.IsTarget && freezeTarget) beforeTargetChanges(zone);
+        }, deferDependencyPayloads: true);
 
         if (rows.Count(request => request.IsLoad && request.FileExists) != run.LoadedZones.Count)
             throw new InvalidDataException("The dependency-plan execution did not preserve one physical source path for every loaded zone.");
@@ -116,7 +149,9 @@ public static class DbDefaultZoneDependencyLoader
             if (row.FileExists)
             {
                 var zone = run.LoadedZones[results.Count];
-                results.Add(new(zone, path, ReferenceEquals(zone, run.Target), active.Contains(zone.Context.ZoneOwner)));
+                bool isTarget = ReferenceEquals(zone, run.Target);
+                bool isActive = active.Contains(zone.Context.ZoneOwner);
+                results.Add(new(zone, path, isTarget, isActive));
             }
             else if (!row.MissingIsNonFatal)
                 throw new InvalidDataException("A completed dependency plan contains a missing required request.");
@@ -124,6 +159,16 @@ public static class DbDefaultZoneDependencyLoader
                 DbDependencyRequestLoadStatus.SkippedOptional, row.IsTarget));
         }
         return new(results.AsReadOnly(), statuses.AsReadOnly());
+    }
+
+    public static LoadedXZone LoadIsolatedCandidateForValidation(DbLoadSession session, string candidatePath)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var file = Path.GetFileName(candidatePath);
+        var zone = session.DB_LoadXZone(candidatePath, new XZoneInfo(file, XZoneFlags.DB_ZONE_DEV, XZoneFlags.None),
+            captureZoneObject: false, shareBlockPayloads: false, deferPayloads: true);
+        ValidatePs3VertexShaderCapacity(session, zone.Zone.Name);
+        return zone;
     }
 
     public static LoadedXZone LoadDefaultMpCandidateForValidation(DbLoadSession session, string targetZoneName,
@@ -137,15 +182,15 @@ public static class DbDefaultZoneDependencyLoader
         var planner = new DefaultMpZoneLoadPlanner(new(dependencyDirectory, additionalDependencyDirectories));
         var candidate = planner.BuildWithTargetOverride(targetZoneName, candidatePath, DbZonePlanScope.StableRuntime);
         return DbLoadPlanExecutor.Execute(candidate, session,
-            (_, zone) => ValidatePs3VertexShaderCapacity(session, zone.Zone.Name), false).Target;
+            (_, zone) => ValidatePs3VertexShaderCapacity(session, zone.Zone.Name),
+            captureTargetZoneObject: false, deferDependencyPayloads: true).Target;
     }
 
     public static void ValidatePs3VertexShaderCapacity(DbLoadSession session, string loadedZoneName)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentException.ThrowIfNullOrWhiteSpace(loadedZoneName);
-        int total = session.AssetPool.Slots.Sum(slot => slot.Providers.Count(provider =>
-            !provider.IsReferencePlaceholder && provider.AssetType == XAssetType.VertexShader));
+        int total = session.AssetPool.CountFullProviders(XAssetType.VertexShader);
         if (total > 1024)
             throw new InvalidDataException($"PS3 vertex-shader asset capacity was exceeded after loading zone '{loadedZoneName}': {total} full providers are resident; the limit is 1024.");
     }

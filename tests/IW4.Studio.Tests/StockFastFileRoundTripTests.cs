@@ -3,10 +3,14 @@ using IW4.Game.Assets;
 using IW4.Game.Assets.Image;
 using IW4.Game.Assets.LightDef;
 using IW4.Game.Assets.Localize;
+using IW4.Game.Assets.Sound;
+using IW4.Game.Assets.TechniqueSet;
 using IW4.Game.Assets.XAnim;
+using IW4.Game.Assets.XModel;
 using IW4.Game.Database;
 using IW4.Game.Database.Streaming;
 using IW4.Loaders.Database;
+using IW4.Loaders.Database.Planning;
 using IW4.Game.Pointers;
 using IW4.Game.ScriptStrings;
 using IW4.Game.Zone;
@@ -36,6 +40,100 @@ public sealed class StockFastFileRoundTripTests
 
     public static IEnumerable<object[]> StockFastFiles =>
         DiscoverStockFastFiles().Select(path => new object[] { path });
+
+    [Fact]
+    public void Terminal_link_output_matches_the_pool_frozen_before_preload_retirement()
+    {
+        string path = Path.Combine(StockFastFilesDirectory, "mp_terminal.ff");
+        var catalog = new DbZoneCatalog(StockFastFilesDirectory,
+            DbZoneCatalog.ResolveAdditionalDependencyDirectories(StockFastFilesDirectory));
+        var plan = new DefaultMpZoneLoadPlanner(catalog).Build(path, DbZonePlanScope.StableRuntime);
+        byte[] expected;
+        using (var session = new DbLoadSession())
+        {
+            LinkAssetPool? captured = null;
+            var result = DbLoadPlanExecutor.Execute(plan, session, (request, zone) =>
+            {
+                if (request.IsTarget) captured = session.FreezeLinkAssetPool(zone);
+            }, deferDependencyPayloads: true);
+            var target = result.Target;
+            var eager = new ZoneLinkRequest(Assert.IsType<LinkAssetPool>(captured), target.FreezeLinkRoots(),
+                target.Header.LanguageMask, target.Header.SelectedLanguageMask, target.Context.ZoneScriptStrings.UnreferencedValues);
+            var linked = new ZoneLinker().Link(eager);
+            AssertLinkSucceeded(linked, "Terminal link with pre-retirement provider snapshot");
+            expected = SHA256.HashData(GetDecodedBytes(linked).Span);
+        }
+
+        using var workspace = new FastFileDocumentService().OpenWithDefaultProfile(path);
+        var actual = new ZoneLinker().Link(workspace.InitialLinkRequest);
+        AssertLinkSucceeded(actual, "Terminal link after preload retirement");
+        Assert.Equal(expected, SHA256.HashData(GetDecodedBytes(actual).Span));
+    }
+
+    [Theory]
+    [InlineData("mp_terminal.ff", "common_mp")]
+    [InlineData("boneyard.ff", "common")]
+    public void Target_and_dependency_runtime_blocks_match_the_eager_plan(string target, string dependencyName)
+    {
+        string path = Path.Combine(StockFastFilesDirectory, target);
+        var catalog = new DbZoneCatalog(StockFastFilesDirectory,
+            DbZoneCatalog.ResolveAdditionalDependencyDirectories(StockFastFilesDirectory));
+        var plan = DefaultMpZoneLoadPlanner.SupportsTarget(path)
+            ? new DefaultMpZoneLoadPlanner(catalog).Build(path, DbZonePlanScope.StableRuntime)
+            : new DefaultSpZoneLoadPlanner(catalog).Build(path, DbZonePlanScope.StableRuntime);
+
+        static BaseAsset[] Providers(LoadedXZone zone) => zone.Context.AssetPool.Slots
+            .Select(slot => slot.ActiveProvider)
+            .Where(provider => provider.Owner == zone.Context.ZoneOwner && !provider.IsReferencePlaceholder)
+            .Select(provider => provider.Asset).ToArray();
+
+        static short[] Animation(BaseAsset[] assets) => assets.OfType<XAnimPartsAsset>()
+            .Select(asset => asset.PackedDataStreams.RandomizedQuantizedShorts)
+            .First(values => values.Count >= 1024).ToArray();
+        static ushort[] Triangles(BaseAsset[] assets) => assets.OfType<XModelSurfsAsset>()
+            .SelectMany(asset => asset.Surfaces).First(surface => surface.TriIndices.Count >= 1024)
+            .TriIndices.ToArray();
+        static byte[] Pixels(BaseAsset[] assets) => assets.OfType<GfxImageAsset>()
+            .First(image => image.PayloadByteCount >= 1024).PayloadBytes.ToArray();
+        static byte[] Shader(BaseAsset[] assets) => Assert.IsType<byte[]>(assets.OfType<MaterialShaderAsset>()
+            .First(program => program.DataSize >= 1024).Data);
+        static byte[] Samples(BaseAsset[] assets) => assets.OfType<LoadedSound>()
+            .First(sound => sound.PhysicalDataMemory is { Length: >= 1024 }).PhysicalDataMemory.GetValueOrDefault().ToArray();
+
+        short[] animation;
+        ushort[] triangles;
+        byte[] pixels, shader, samples;
+        XFileBlockType[] blocks = [XFileBlockType.LARGE, XFileBlockType.PHYSICAL];
+        var hashes = new Dictionary<XFileBlockType, (byte[] Target, byte[] Dependency)>();
+        using (var eager = new DbLoadSession())
+        {
+            var result = DbLoadPlanExecutor.Execute(plan, eager, captureTargetZoneObject: false);
+            var common = result.LoadedZones.Single(zone => zone.Zone.Name == dependencyName);
+            var providers = Providers(common);
+            animation = Animation(providers);
+            triangles = Triangles(providers);
+            pixels = Pixels(providers);
+            shader = Shader(providers);
+            samples = Samples(providers);
+            foreach (var block in blocks)
+                hashes.Add(block, (SHA256.HashData(result.Target.Zone.Memory[block].Data),
+                    SHA256.HashData(common.Zone.Memory[block].Data)));
+        }
+
+        using var workspace = new FastFileDocumentService().OpenWithDefaultProfile(path);
+        var dependency = workspace.ActiveZones.Single(zone => zone.LogicalZoneName == dependencyName).LoadResult;
+        var loaded = Providers(dependency);
+        Assert.Equal(animation, Animation(loaded));
+        Assert.Equal(triangles, Triangles(loaded));
+        Assert.Equal(pixels, Pixels(loaded));
+        Assert.Equal(shader, Shader(loaded));
+        Assert.Equal(samples, Samples(loaded));
+        foreach (var block in blocks)
+        {
+            Assert.Equal(hashes[block].Target, SHA256.HashData(workspace.LoadedZone.Zone.Memory[block].Data));
+            Assert.Equal(hashes[block].Dependency, SHA256.HashData(dependency.Zone.Memory[block].Data));
+        }
+    }
 
     [Theory]
     [MemberData(nameof(StockFastFiles), DisableDiscoveryEnumeration = true)]
@@ -181,9 +279,9 @@ public sealed class StockFastFileRoundTripTests
             ZoneLinkResult actual = new ZoneLinker().Link(candidateRequest);
             AssertLinkSucceeded(actual, $"Canonical candidate relink failed for '{sourcePath}'");
 
-            // Save As already linked sourceRequest. The loaded candidate is
-            // that first link's persisted output; this relink proves the
-            // canonical linker has reached the same semantic fixed point.
+            // A clean save must preserve the packed input. Independently relink
+            // the reopened candidate to check the canonical decoded fixed point.
+            Assert.Equal(sourceBefore.Sha256, CaptureFingerprint(destinationPath).Sha256);
             Assert.Equal(sourceRequest.LanguageMask, candidateRequest.LanguageMask);
             Assert.Equal(sourceRequest.SelectedLanguageMask, candidateRequest.SelectedLanguageMask);
             Assert.Equal(candidate.LoadedZone.Header.LanguageMask, actual.LanguageMask);
@@ -385,8 +483,10 @@ public sealed class StockFastFileRoundTripTests
         }
     }
 
-    [Fact]
-    public void Save_as_rejects_a_stale_revision_and_removes_staged_files()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Save_as_rejects_a_stale_revision_and_removes_staged_files(bool copyPreviousSave)
     {
         string temporaryDirectory = CreateTemporaryDirectory();
         try
@@ -397,6 +497,9 @@ public sealed class StockFastFileRoundTripTests
             var documentService = new FastFileDocumentService();
             using FastFileWorkspace blank = documentService.CreateBlank(1, 1);
             using var editingSession = new FastFileEditingSession(blank);
+            string previousPath = Path.Combine(temporaryDirectory, "previous.ff");
+            if (copyPreviousSave)
+                AssertSaveSucceeded(editingSession, previousPath);
             var validator = new CallbackCandidateValidator((_, _) =>
             {
                 _ = AssetAuthoringAdapterRegistry.CreateDefault().AddAsset(
@@ -419,7 +522,10 @@ public sealed class StockFastFileRoundTripTests
                 result.Diagnostics,
                 value => value.Contains("became stale", StringComparison.Ordinal));
             Assert.False(File.Exists(destinationPath));
-            Assert.Empty(Directory.EnumerateFileSystemEntries(temporaryDirectory));
+            if (copyPreviousSave)
+                Assert.Equal(previousPath, Assert.Single(Directory.EnumerateFileSystemEntries(temporaryDirectory)));
+            else
+                Assert.Empty(Directory.EnumerateFileSystemEntries(temporaryDirectory));
         }
         finally
         {

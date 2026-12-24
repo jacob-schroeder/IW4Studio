@@ -25,7 +25,7 @@ internal sealed class RawFileLinkPlan : AssetLinkPlan
     {
         LinkStorageSymbol? payloadStorage = payload is null
             ? null
-            : LinkStorageSymbol.SourceBytes(
+            : LinkStorageSymbol.TakeOwnership(
                 XFileBlockType.LARGE,
                 payload,
                 alignment: 1);
@@ -61,7 +61,7 @@ internal sealed class RawFileLinkPlan : AssetLinkPlan
             originalSerializedName,
             definition.CompressedLen,
             definition.Len,
-            definition.Buffer,
+            definition.BufferMemory,
             freeze,
             warningSink);
     }
@@ -71,7 +71,7 @@ internal sealed class RawFileLinkPlan : AssetLinkPlan
         string originalSerializedName,
         int compressedLength,
         int uncompressedLength,
-        byte[]? payload,
+        ReadOnlyMemory<byte>? payload,
         LinkAssetFreezeScope freeze,
         Action<string>? warningSink)
     {

@@ -77,6 +77,7 @@ public sealed partial class App : Application
             _desktop.MainWindow = editorWindow;
             editorWindow.Show();
             welcomeWindow.Close();
+            ScheduleWorkspaceReclamation(editorWindow);
             editorWindow = null;
         }
         catch
@@ -105,6 +106,16 @@ public sealed partial class App : Application
 
             throw;
         }
+    }
+
+    private void ScheduleWorkspaceReclamation(EditorWindow editor)
+    {
+        // Let the opening stack unwind, then reclaim load buffers before drawing the editor.
+        editor.RequestAnimationFrame(_ =>
+        {
+            if (editor.IsVisible && ReferenceEquals(_desktop?.MainWindow, editor))
+                LoadMemoryReclaimer.ReclaimIfNeeded(checkLargeObjectHeap: true);
+        });
     }
 
     private void ReturnToWelcome(EditorWindow editorWindow)

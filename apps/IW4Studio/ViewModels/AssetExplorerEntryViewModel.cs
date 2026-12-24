@@ -41,6 +41,8 @@ public readonly record struct AssetExplorerItemIdentity
 /// </summary>
 public sealed class AssetExplorerEntryViewModel
 {
+    private string? _toolTipText;
+
     public AssetExplorerEntryViewModel(
         WorkspaceAssetCatalogEntry entry,
         bool hasDesktopView)
@@ -57,24 +59,28 @@ public sealed class AssetExplorerEntryViewModel
         Access = entry.Access;
         ProviderZone = entry.ResolvedProviderZone?.LogicalZoneName
             ?? string.Empty;
-        string ownershipBadge = GetOwnershipBadge(entry.Origin);
-        string resolutionBadge = GetResolutionBadge(entry, ProviderZone);
         HasUsableEditor = hasDesktopView &&
                           entry.HasDefinition &&
                           entry.ContentSource != WorkspaceAssetContentSource.Unavailable &&
                           entry.Origin is not WorkspaceAssetOrigin.NullRow and
                               not WorkspaceAssetOrigin.OpaqueRow;
+    }
+
+    private string CreateToolTipText()
+    {
+        string ownershipBadge = GetOwnershipBadge(Origin);
+        string resolutionBadge = GetResolutionBadge(Entry, ProviderZone);
         string editorBadge = HasUsableEditor ? "EDITOR AVAILABLE" : "EDITOR UNAVAILABLE";
-        string accessBadge = entry.Access switch
+        string accessBadge = Access switch
         {
             WorkspaceAssetAccess.Editable => "EDITABLE",
             WorkspaceAssetAccess.ReadOnly => "READ ONLY",
             WorkspaceAssetAccess.ContentUnavailable => "CONTENT UNAVAILABLE",
-            _ => throw new InvalidDataException($"Unknown workspace access '{entry.Access}'.")
+            _ => throw new InvalidDataException($"Unknown workspace access '{Access}'.")
         };
-        ToolTipText = string.Join(
+        return string.Join(
             Environment.NewLine,
-            entry.OriginalName == string.Empty ? $"{Name} (empty serialized name)" : Name,
+            Entry.OriginalName == string.Empty ? $"{Name} (empty serialized name)" : Name,
             $"Type: {AssetType}",
             $"Access: {accessBadge}",
             $"Ownership: {ownershipBadge}",
@@ -110,7 +116,7 @@ public sealed class AssetExplorerEntryViewModel
 
     public bool HasUsableEditor { get; }
 
-    public string ToolTipText { get; }
+    public string ToolTipText => _toolTipText ??= CreateToolTipText();
 
     public bool IsTargetRow => Identity.TargetRowIdentity is not null;
 

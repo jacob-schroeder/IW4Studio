@@ -6,6 +6,7 @@ using IW4.Game.Pointers;
 using IW4.Game.Zone;
 using IW4.Linker.Packaging;
 using IW4.Loaders.Database;
+using IW4.Loaders.IO;
 using IW4.Runtime.Diagnostics;
 using Xunit;
 
@@ -14,6 +15,28 @@ namespace IW4.Studio.Tests;
 public sealed class FastFileBoundaryTests
 {
     private const int PageSize = 65536;
+
+    [Theory]
+    [InlineData(true, 17)]
+    [InlineData(false, 0)]
+    public void Target_input_preserves_header_and_decoded_bytes_across_short_reads(bool seekable, int prefix)
+    {
+        var payload = new byte[3 * PageSize + 37];
+        BinaryPrimitives.WriteUInt32BigEndian(payload, (uint)(payload.Length - XFile.SerializedSize));
+        new Random(836).NextBytes(payload.AsSpan(PageSize, 2 * PageSize));
+        byte[] file = Package(payload);
+        var stream = new ChunkedFastFileStream([.. new byte[prefix], .. file], seekable);
+        using var handle = new SysFileSystem().Sys_OpenFile(stream, prefix);
+        var context = new DbLoadContext();
+        var state = new DbZoneLoader().DB_InitLoadXFile(new DbFile(handle.File, "target"), handle, context);
+
+        Assert.Equal(file.Length, state.Header.SourceFileLength);
+        Assert.Equal(file[..state.Header.PackedStreamOffset], state.Header.SerializedHeaderBytes.ToArray());
+        Assert.Equal(payload, state.ZoneBytes.GetValueOrDefault().ToArray());
+        Assert.Equal(XFile.SerializedSize, state.XFileDataOffset);
+        Assert.Empty(context.Diagnostics.Warnings);
+        if (seekable) Assert.InRange(stream.LargestRequest, 1, PageSize);
+    }
 
     [Theory]
     [InlineData(0)]

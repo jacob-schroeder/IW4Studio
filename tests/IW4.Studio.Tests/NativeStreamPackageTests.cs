@@ -187,8 +187,8 @@ public sealed class NativeStreamPackageTests : IDisposable
         public bool DirectoryExists(string path) => _inner.DirectoryExists(path);
         public bool FileExists(string path) => _inner.FileExists(path);
         public TransactionalSaveDirectory CreateTemporarySiblingDirectory(string destinationPath) => _inner.CreateTemporarySiblingDirectory(destinationPath);
-        public TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, ReadOnlySpan<byte> bytes) =>
-            _inner.WriteTemporaryFile(directory, fileName, bytes);
+        public TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, Action<Stream> write) =>
+            _inner.WriteTemporaryFile(directory, fileName, write);
         public TransactionalSaveFile WriteTemporaryCopy(TransactionalSaveDirectory directory, string fileName, string sourcePath) =>
             _inner.WriteTemporaryCopy(directory, fileName, sourcePath);
         public void CommitTemporaryFile(TransactionalSaveFile temporaryFile, string destinationPath, bool overwrite)
@@ -215,8 +215,8 @@ public sealed class NativeStreamPackageTests : IDisposable
         public bool DirectoryExists(string path) => _inner.DirectoryExists(path);
         public bool FileExists(string path) => _inner.FileExists(path);
         public TransactionalSaveDirectory CreateTemporarySiblingDirectory(string destinationPath) => _inner.CreateTemporarySiblingDirectory(destinationPath);
-        public TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, ReadOnlySpan<byte> bytes) =>
-            _inner.WriteTemporaryFile(directory, fileName, bytes);
+        public TransactionalSaveFile WriteTemporaryFile(TransactionalSaveDirectory directory, string fileName, Action<Stream> write) =>
+            _inner.WriteTemporaryFile(directory, fileName, write);
         public TransactionalSaveFile WriteTemporaryCopy(TransactionalSaveDirectory directory, string fileName, string sourcePath) =>
             _inner.WriteTemporaryCopy(directory, fileName, sourcePath);
         public void CommitTemporaryFile(TransactionalSaveFile temporaryFile, string destinationPath, bool overwrite)

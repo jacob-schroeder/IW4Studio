@@ -80,21 +80,23 @@ internal sealed class MaterialGraphResolver
     public MaterialTechniqueAsset? GetTechnique(MaterialAsset material, int slotIndex)
     {
         MaterialTechniqueSetAsset? techset = GetTechniqueSet(material);
-        MaterialTechniqueSlot? slot = techset?.TechniqueSlots.FirstOrDefault(candidate => candidate.Index == slotIndex);
-        if (slot is null)
-            return null;
-
-        if (!_assetPool!.TryGetEntry(techset!, out XAssetPoolEntry? entry) ||
-            entry.SourceBlocks is not { } blocks)
-            return slot.Technique;
-
-        if (slot.Technique is { } direct)
+        if (techset is null) return null;
+        var slots = techset.TechniqueSlots;
+        for (int i = 0; i < slots.Count; i++)
         {
+            var slot = slots[i];
+            if (slot.Index != slotIndex) continue;
+            if (techset.RuntimeAddress?.AssetPoolAddress is not { } address ||
+                !_assetPool!.TryGetSlot(address, out var owner) ||
+                owner?.SourceBlocks is not { } blocks)
+                return slot.Technique;
+
+            if (slot.Technique is not { } direct)
+                return ResolveTechnique(blocks, slot);
             HydrateTechniqueShaders(direct, blocks);
             return direct;
         }
-
-        return ResolveTechnique(blocks, slot);
+        return null;
     }
 
     internal IReadOnlyList<MaterialTechniqueSlot> ResolveTechniqueSlots(
@@ -226,8 +228,9 @@ internal sealed class MaterialGraphResolver
 
     private void HydrateTechniqueShaders(MaterialTechniqueAsset technique, IXAssetSourceMemory blocks)
     {
-        foreach (MaterialPassAsset pass in technique.Passes)
+        for (int i = 0; i < technique.Passes.Count; i++)
         {
+            var pass = technique.Passes[i];
             pass.VertexShader ??= ReadShader(blocks, pass.VertexShaderPointer.Untyped, MaterialShaderKind.Vertex);
             pass.PixelShader ??= ReadShader(blocks, pass.PixelShaderPointer.Untyped, MaterialShaderKind.Pixel);
             if (pass.Args.Count == 0)

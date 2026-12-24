@@ -69,7 +69,7 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
     static Vec3 Vector(FastFileCursor cursor) => new() { X = cursor.ReadSingle(), Y = cursor.ReadSingle(), Z = cursor.ReadSingle() };
     static Bounds Box(FastFileCursor cursor) => new() { MidPoint = Vector(cursor), HalfSize = Vector(cursor) };
 
-    readonly record struct Slice(byte[] Bytes, XBlockAddress Address, int Count)
+    readonly record struct Slice(ReadOnlyMemory<byte> Bytes, XBlockAddress Address, int Count)
     {
         public T[] Rows<T>(Func<FastFileCursor,int,T> read, string? addressedType = null)
         {
@@ -81,6 +81,8 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
         }
         public ushort[] Shorts() => Rows(static (row, _) => row.ReadUInt16());
         public uint[] Words() => Rows(static (row, _) => row.ReadUInt32());
+        public IReadOnlyList<T> PayloadRows<T>(Func<FastFileCursor, T> read) =>
+            DependencyArray<T>.Read(Bytes, Count, read);
     }
 
     sealed class Reader(FastFileCursor input, DbLoadExecutionContext db, GfxWorldLoader? owner = null)
@@ -91,19 +93,21 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
         MaterialAsset? Material(XPointer<MaterialAsset> pointer) => owner!.materials.LoadFromPointer(input, pointer.Untyped, db);
 
         // The PS3 GfxWorld body establishes inline loading for these child arrays. Reject packed offsets here.
-        Slice Inline(XPointerReference pointer, int count, int stride, string field, int alignment)
+        Slice Inline(XPointerReference pointer, int count, int stride, string field, int alignment, bool payload = false)
         {
             if (count < 0) throw new InvalidDataException($"{field} has negative count {count}.");
             switch (pointer.Type)
             {
-                case PointerType.Null when count == 0: return new([], db.Blocks.CurrentAddress, 0);
+                case PointerType.Null when count == 0: return new(default, db.Blocks.CurrentAddress, 0);
                 case PointerType.Null: throw new InvalidDataException($"{field} is null with non-zero count {count}.");
                 case PointerType.Offset: throw new InvalidDataException($"{field} pointer 0x{pointer.Raw:X8} is packed, but the PS3 GfxWorld body proves inline child-array loading for this field.");
                 case PointerType.Inline:
                 case PointerType.Insert:
                     int bytes = checked(stride * count);
                     var patched = db.PointerReader.PatchInlinePointerCell(pointer, alignment);
-                    var data = db.Blocks.Load(input, bytes, out XBlockAddress start);
+                    var start = db.Blocks.CurrentAddress;
+                    var data = payload ? db.Blocks.LoadPayload(input, bytes, retain: stride == 1)
+                        : db.Blocks.LoadMemory(input, bytes, out _);
                     if (patched != start)
                         throw new InvalidDataException($"{field} pointer patched to {patched}, but payload loaded at {start}.");
                     return new(data, patched, count);
@@ -111,18 +115,23 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
             }
         }
 
-        Slice Take<T>(XPointer<T> pointer, int count, int width, string field, int alignment = 4, XFileBlockType? block = null)
+        Slice Take<T>(XPointer<T> pointer, int count, int width, string field, int alignment = 4,
+            XFileBlockType? block = null, bool payload = false)
         {
-            if (!block.HasValue) return Inline(pointer.Untyped, count, width, field, alignment);
+            if (!block.HasValue) return Inline(pointer.Untyped, count, width, field, alignment, payload);
             db.Blocks.Push(block.Value);
-            try { return Inline(pointer.Untyped, count, width, field, alignment); }
+            try { return Inline(pointer.Untyped, count, width, field, alignment, payload); }
             finally { db.Blocks.Pop(); }
         }
+
+        static IReadOnlyList<byte> Payload(Slice slice) => DbStreamState.ReadOnlyBytes(slice.Bytes);
 
         uint[] Bits(XPointer<uint[]> pointer, int count, string field, int align = 4) =>
             Take(pointer, count, 4, "GfxWorld." + field, align, RUNTIME).Words();
 
-        ushort[] Indices(XPointer<ushort[]> pointer, int count, string field) => Take(pointer, count, 2, field, 2).Shorts();
+        IReadOnlyList<ushort> Indices(XPointer<ushort[]> pointer, int count, string field) =>
+            DependencyArray<ushort>.Read(Inline(pointer.Untyped, count, 2, field, 2, payload: true).Bytes,
+                count, static row => row.ReadUInt16());
 
         public ushort[] SharedIndices(XPointerReference pointer, int count, int alignment, string field)
         {
@@ -204,8 +213,8 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
             var arenaB = P<byte[]>();
             Finish(header, GfxWorldAsset.SerializedSize, "GfxWorld");
 
-            byte[] Arena(XPointer<byte[]> ptr, string suffix) =>
-                Take(ptr, checked(capacity + 4096), 1, "GfxWorld.fragmentProgramUploadArena" + suffix, 4096, VIRTUAL).Bytes;
+            IReadOnlyList<byte> Arena(XPointer<byte[]> ptr, string suffix) =>
+                Payload(Take(ptr, checked(capacity + 4096), 1, "GfxWorld.fragmentProgramUploadArena" + suffix, 4096, VIRTUAL));
 
             db.Blocks.Push(LARGE);
             try
@@ -281,7 +290,7 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                     PrimaryLightDynEntShadowVis1Pointer = brushShadowVis,
                     PrimaryLightDynEntShadowVis1 = Bits(brushShadowVis, checked(other * dynamicBrushCount), "primaryLightDynEntShadowVis1"),
                     PrimaryLightForModelDynEntPointer = forModel,
-                    PrimaryLightForModelDynEnt = Take(forModel, dynamicModelCount, 1, "GfxWorld.primaryLightForModelDynEnt", 1, RUNTIME).Bytes,
+                    PrimaryLightForModelDynEnt = Payload(Take(forModel, dynamicModelCount, 1, "GfxWorld.primaryLightForModelDynEnt", 1, RUNTIME)),
                     ShadowGeomPointer = shadowGeometry, ShadowGeom = Take(shadowGeometry, lights, GfxShadowGeometry.SerializedSize, "GfxWorld.shadowGeom")
                         .Rows(Shadow, "GfxShadowGeometry"),
                     LightRegionPointer = region, LightRegions = Take(region, lights, GfxLightRegion.SerializedSize, "GfxWorld.lightRegions")
@@ -345,7 +354,7 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                 ReflectionProbeCount = count, Pad21 = pad, ReflectionProbesPointer = probes,
                 Portals = Take(portal, portalCount, GfxPortal.SerializedSize, name + ".portals")
                     .Rows((portalRow, j) => Portal(portalRow, $"{name}.portals[{j}].vertices"), "GfxPortal"),
-                ReflectionProbes = Take(probes, count, 1, name + ".reflectionProbes", 1).Bytes
+                ReflectionProbes = Payload(Take(probes, count, 1, name + ".reflectionProbes", 1, payload: true))
             };
         }
 
@@ -394,7 +403,7 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                 int size = GfxTexture.SerializedSize;
                 var slice = Take(pointer, textureCount, size, "GfxWorldDraw." + field, 4, RUNTIME);
                 address = pointer.Untyped.Type == PointerType.Null ? null : slice.Address;
-                return Array.AsReadOnly(Build(textureCount, i => GfxTextureCodec.Decode(slice.Bytes.AsSpan(size * i, size))));
+                return Array.AsReadOnly(Build(textureCount, i => GfxTextureCodec.Decode(slice.Bytes.Span.Slice(size * i, size))));
             }
 
             return () =>
@@ -420,8 +429,8 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                 var second = Textures(secondary, maps, "lightmapSecondaryTextures", out var secondAt);
                 var aImage = Image(override1);
                 var bImage = Image(override2);
-                var vertexData = Take(vertex, checked(Size(vertices, "vertexCount") * 16), 1, "GfxWorldDraw.vertexData.vertices", 16);
-                var layerData = Take(layer, Size(layers, "vertexLayerDataSize"), 1, "GfxWorldDraw.vertexLayerData.data", 1, PHYSICAL);
+                var vertexData = Take(vertex, checked(Size(vertices, "vertexCount") * 16), 1, "GfxWorldDraw.vertexData.vertices", 16, payload: true);
+                var layerData = Take(layer, Size(layers, "vertexLayerDataSize"), 1, "GfxWorldDraw.vertexLayerData.data", 1, PHYSICAL, payload: true);
                 return new GfxWorldDraw
                 {
                     StagingAddress = start, ReflectionProbeCount = count, ReflectionProbeImagesPointer = images,
@@ -436,12 +445,12 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                     VertexCount = vertices, VertexData = new GfxWorldVertexData
                     {
                         WorldVbHandle = vertexBuffer, WorldVbOffset = vbOffset, VerticesPointer = vertex,
-                        PackedVertices = vertexData.Bytes, VerticesAddress = vertexData.Count > 0 ? vertexData.Address : null
+                        PackedVertices = Payload(vertexData), VerticesAddress = vertexData.Count > 0 ? vertexData.Address : null
                     },
                     VertexLayerDataSize = layers, VertexLayerData = new GfxWorldVertexLayerData
                     {
                         LayerVbHandle = layerBuffer, LayerVbOffset = lbOffset, DataPointer = layer,
-                        PackedLayerData = layerData.Bytes, DataAddress = layerData.Count > 0 ? layerData.Address : null
+                        PackedLayerData = Payload(layerData), DataAddress = layerData.Count > 0 ? layerData.Address : null
                     },
                     IndexCount = indices, IndicesPointer = index, IndexBufferRaw = indexBuffer,
                     Indices = Indices(index, indices, "GfxWorldDraw.indices")
@@ -466,13 +475,16 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
                 RowDataStartPointer = grid.RowDataStartPointer,
                 RowDataStart = Indices(grid.RowDataStartPointer, rows, "GfxLightGrid.rowDataStart"),
                 RawRowDataSize = grid.RawRowDataSize, RawRowDataPointer = grid.RawRowDataPointer,
-                RawRowData = Take(grid.RawRowDataPointer, Size(grid.RawRowDataSize, "rawRowDataSize"), 1, "GfxLightGrid.rawRowData", 1).Bytes,
+                RawRowData = Payload(Take(grid.RawRowDataPointer, Size(grid.RawRowDataSize, "rawRowDataSize"), 1, "GfxLightGrid.rawRowData", 1, payload: true)),
                 EntryCount = grid.EntryCount, EntriesPointer = grid.EntriesPointer,
-                Entries = Take(grid.EntriesPointer, Size(grid.EntryCount, "entryCount"), GfxLightGridEntry.SerializedSize, "GfxLightGrid.entries")
-                    .Rows((row, _) => new GfxLightGridEntry(row.ReadUInt16(), row.ReadByte(), row.ReadByte())),
+                Entries = Take(grid.EntriesPointer, Size(grid.EntryCount, "entryCount"), GfxLightGridEntry.SerializedSize,
+                    "GfxLightGrid.entries", payload: true)
+                    .PayloadRows(static row => new GfxLightGridEntry(row.ReadUInt16(), row.ReadByte(), row.ReadByte())),
                 ColorCount = grid.ColorCount, ColorsPointer = grid.ColorsPointer,
-                Colors = Take(grid.ColorsPointer, Size(grid.ColorCount, "colorCount"), GfxLightGridColors.SerializedSize, "GfxLightGrid.colors")
-                    .Rows((row, _) => new GfxLightGridColors(row.ReadBytes(GfxLightGridColors.SerializedSize)))
+                Colors = Take(grid.ColorsPointer, Size(grid.ColorCount, "colorCount"), GfxLightGridColors.SerializedSize,
+                    "GfxLightGrid.colors", payload: true)
+                    .PayloadRows(static row => new GfxLightGridColors(
+                        DbStreamState.ReadOnlyBytes(row.ReadMemory(GfxLightGridColors.SerializedSize))))
             };
         }
 
@@ -644,7 +656,7 @@ public sealed class GfxWorldLoader : XAssetLoader<GfxWorldAsset>
             for (int group = 0; group < 2; ++group)
             {
                 int slot = 3 * group + view;
-                data[slot] = Take(masks[slot], SizeOf(group) << 5, 1, $"GfxWorld.dpvsDyn.dynEntVisData[{slot}]", 16, RUNTIME).Bytes;
+                data[slot] = Payload(Take(masks[slot], SizeOf(group) << 5, 1, $"GfxWorld.dpvsDyn.dynEntVisData[{slot}]", 16, RUNTIME));
             }
             return new GfxWorldDpvsDynamic
             {

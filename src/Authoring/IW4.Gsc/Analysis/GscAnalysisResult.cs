@@ -24,7 +24,20 @@ public sealed class GscAnalysisResult
         ArgumentNullException.ThrowIfNull(tokens);
         ArgumentNullException.ThrowIfNull(diagnostics);
 
-        GscToken[] copiedTokens = tokens.ToArray();
+        _tokens = Array.AsReadOnly(tokens.ToArray());
+        _diagnostics = CopyDiagnostics(diagnostics);
+        SemanticModel = semanticModel;
+    }
+
+    // Workspace projections can share the immutable token stream without retaining the syntax tree.
+    internal GscAnalysisResult(GscAnalysisResult source, IEnumerable<GscDiagnostic>? diagnostics = null)
+    {
+        _tokens = source._tokens;
+        _diagnostics = diagnostics is null ? source._diagnostics : CopyDiagnostics(diagnostics);
+    }
+
+    private static IReadOnlyList<GscDiagnostic> CopyDiagnostics(IEnumerable<GscDiagnostic> diagnostics)
+    {
         GscDiagnostic[] copiedDiagnostics = diagnostics.ToArray();
         if (copiedDiagnostics.Any(diagnostic => diagnostic is null))
         {
@@ -33,9 +46,7 @@ public sealed class GscAnalysisResult
                 nameof(diagnostics));
         }
 
-        _tokens = Array.AsReadOnly(copiedTokens);
-        _diagnostics = Array.AsReadOnly(copiedDiagnostics);
-        SemanticModel = semanticModel;
+        return Array.AsReadOnly(copiedDiagnostics);
     }
 
     public IReadOnlyList<GscToken> Tokens => _tokens;

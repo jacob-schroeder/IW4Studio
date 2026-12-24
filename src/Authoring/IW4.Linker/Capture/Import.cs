@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using IW4.Game.Assets;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
@@ -8,22 +9,13 @@ using IW4.Loaders.Database;
 
 namespace IW4.Linker.Capture;
 
-public sealed class ZoneObjectImport
-{
-    public ZoneObjectFile ObjectFile { get; }
-    public ILinkAssetImportResolver Resolver { get; }
-
-    internal ZoneObjectImport(ZoneObjectFile objectFile, ZoneObjectLinkImportResolver resolver)
-        => (ObjectFile, Resolver) = (objectFile, resolver);
-}
-
 // Each load event gets its own identity so two uses of a TEMP address remain distinguishable.
 public static class ZoneObjectObservationTranslator
 {
-    private static readonly ConditionalWeakTable<ZoneObjectObservation, ZoneObjectImport> cache = new();
+    private static readonly ConditionalWeakTable<ZoneObjectObservation, ZoneObjectImportCache> cache = new();
 
     public static ZoneObjectImport Translate(ZoneObjectObservation observation) =>
-        cache.GetValue(observation, Build);
+        cache.GetValue(observation, static _ => new ZoneObjectImportCache()).GetOrCreate(observation, Build);
 
     private static MaterializationKind Kind(ZoneMaterializationKind value) => value switch
     {
@@ -35,24 +27,25 @@ public static class ZoneObjectObservationTranslator
         _ => throw new InvalidDataException("Unknown zone materialization kind.")
     };
 
-    private static ZoneObjectImport Build(ZoneObjectObservation source)
+    private static ZoneObjectImport Build(ZoneObjectObservation source, LinkAssetImportIdentityScope identityScope)
     {
         var log = new ZoneObjectCapture(source);
-        var ids = new Dictionary<long, CaptureOccurrence>();
+        // The loader issues one-based, consecutive IDs for reads and materializations.
+        var ids = new CaptureOccurrence[source.Events.Count + 1];
         var roots = new Dictionary<BaseAsset, CaptureOccurrence>(ReferenceEqualityComparer.Instance);
         foreach (var fact in source.Events)
         {
             switch (fact)
             {
                 case ZoneMaterialized materialized:
-                    ids.Add(materialized.Id, log.RecordMaterialization(materialized.DecodedOffset,
-                        materialized.Length, materialized.Destination, materialized.Alignment, Kind(materialized.Kind), materialized.TempEpoch));
+                    ids[materialized.Id] = log.RecordMaterialization(materialized.DecodedOffset,
+                        materialized.Length, materialized.Destination, materialized.Alignment, Kind(materialized.Kind), materialized.TempEpoch);
                     break;
                 case ZonePointerRead pointerRead:
                     var offset = pointerRead.DecodedOffset;
                     if (pointerRead.Cell is { } address) offset ??= log.FindTapeOffset(address, pointerRead.CellTempEpoch);
-                    ids.Add(pointerRead.Id, log.RecordPointer(offset, pointerRead.Cell, pointerRead.Raw,
-                        pointerRead.ResolutionMode, pointerRead.TemporalEpoch, pointerRead.CellTempEpoch));
+                    ids[pointerRead.Id] = log.RecordPointer(offset, pointerRead.Cell, pointerRead.Raw,
+                        pointerRead.ResolutionMode, pointerRead.TemporalEpoch, pointerRead.CellTempEpoch);
                     break;
                 case ZoneValidatedTargetBound validated:
                     log.BindValidatedTarget(ids[validated.PointerId], validated.Target, validated.Length, validated.TargetTempEpoch);
@@ -85,29 +78,42 @@ public static class ZoneObjectObservationTranslator
             }
         }
         var file = log.Freeze();
-        return new(file, new ZoneObjectLinkImportResolver(file, roots));
+        return new(file, roots, identityScope);
     }
 }
 
 // Physical coordinates are only lookup data for pointer occurrences. They
 // never become identities in the canonical link request.
-internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
+public sealed class ZoneObjectImport : ILinkAssetImportResolver
 {
     private sealed class Node
     {
         public readonly List<AllocationSymbol> Edges = [];
-        public Dictionary<int, List<PointerRelocation>>? RootFields;
+        public Dictionary<int, PointerRelocationCandidates>? RootFields;
         public HashSet<AllocationSymbol>? Closure;
     }
 
-    public LinkAssetImportIdentityScope IdentityScope { get; } = new();
+    public ZoneObjectFile ObjectFile { get; }
+    public LinkAssetImportIdentityScope IdentityScope { get; }
+
+    // The observation owns the finished decoded tape; offsets identify exact
+    // source allocation occurrences, including allocations in reused TEMP space.
+    internal ReadOnlyMemory<byte>? CapturedSourceBytes(AllocationSymbol symbol)
+    {
+        AllocationEvent allocation = symbol.Allocation;
+        if (allocation.DecodedOffset is not int start || start < 0 ||
+            allocation.Length > ObjectFile.DecodedTape.Length - start)
+            return null;
+        return ObjectFile.DecodedTape.Slice(start, allocation.Length);
+    }
+
     private readonly Dictionary<BaseAsset, LocalAssetProviderSymbol> roots = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<AllocationSymbol, Node> graph = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<AliasCellSymbol, List<PointerRelocation>> writes = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<AliasCellSymbol, PointerRelocationCandidates> writes = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<AliasCellSymbol> aliases;
-    private readonly Dictionary<CaptureOccurrence, PointerRelocation> events = [];
-    private readonly Dictionary<(XBlockAddress, int, XPointerResolutionMode), List<PointerRelocation>> fields = [];
-    private readonly Dictionary<(XFileBlockType, long, int), AllocationSymbol> spans = [];
+    private readonly Dictionary<CaptureOccurrence, PointerRelocation> events;
+    private readonly Dictionary<(XBlockAddress, int, XPointerResolutionMode), PointerRelocationCandidates> fields;
+    private readonly Dictionary<(XFileBlockType, long, int), AllocationSymbol> spans;
 
     private Node GetNode(AllocationSymbol key)
     {
@@ -115,18 +121,20 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
         return node;
     }
 
-    private static void Index<TKey>(Dictionary<TKey, List<PointerRelocation>> map, TKey key, PointerRelocation value)
-        where TKey : notnull
-    {
-        if (!map.TryGetValue(key, out var list)) map.Add(key, list = []);
-        list.Add(value);
-    }
+    private static void Index<TKey>(Dictionary<TKey, PointerRelocationCandidates> map, TKey key, PointerRelocation value)
+        where TKey : notnull =>
+        CollectionsMarshal.GetValueRefOrAddDefault(map, key, out _).Add(value);
 
-    public ZoneObjectLinkImportResolver(ZoneObjectFile objectFile,
-        IReadOnlyDictionary<BaseAsset, CaptureOccurrence> providerOccurrences)
+    internal ZoneObjectImport(ZoneObjectFile objectFile,
+        IReadOnlyDictionary<BaseAsset, CaptureOccurrence> providerOccurrences,
+        LinkAssetImportIdentityScope identityScope)
     {
-        ArgumentNullException.ThrowIfNull(objectFile);
+        ObjectFile = objectFile ?? throw new ArgumentNullException(nameof(objectFile));
         ArgumentNullException.ThrowIfNull(providerOccurrences);
+        IdentityScope = identityScope ?? throw new ArgumentNullException(nameof(identityScope));
+        events = new(objectFile.Relocations.Count);
+        fields = new(objectFile.Relocations.Count);
+        spans = new(objectFile.Allocations.Count);
         var available = objectFile.LocalAssetProviders.ToDictionary(provider => provider.Occurrence);
         foreach (var pair in providerOccurrences)
         {
@@ -193,30 +201,14 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
         return node.Closure = all;
     }
 
-    private static PointerRelocation Single(List<PointerRelocation>? choices, string path, string kind,
-        HashSet<AllocationSymbol>? allowed = null)
-    {
-        PointerRelocation? selected = null;
-        int count = 0;
-        if (choices != null)
-        foreach (var item in choices)
-        {
-            if (allowed != null && (item.Source is not { } source || !allowed.Contains(source.Symbol))) continue;
-            selected = item;
-            ++count;
-        }
-        return count == 1 ? selected! :
-            throw new InvalidDataException($"{path} has {count} {kind} candidates; exact occurrence identity is required.");
-    }
-
     public PointerRelocation ResolvePointer(BaseAsset provider, XPointerReference pointer, string fieldPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldPath);
         if (pointer.CellAddress is not XBlockAddress cell)
             throw new NotSupportedException($"{fieldPath} has no captured pointer-cell occurrence.");
         var allowed = cell.BlockType == XFileBlockType.TEMP ? Walk(Root(provider, fieldPath)) : null;
-        return Single(fields.GetValueOrDefault((cell, pointer.Raw, pointer.ResolutionMode)),
-            fieldPath, "captured pointer relocation", allowed);
+        return fields.GetValueOrDefault((cell, pointer.Raw, pointer.ResolutionMode))
+            .Single(fieldPath, "captured pointer relocation", allowed);
     }
 
     public PointerRelocation ResolveProviderRootPointer(BaseAsset provider, int rootRelativeOffset, string fieldPath)
@@ -225,8 +217,8 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
         var symbol = Root(provider, fieldPath);
         if (rootRelativeOffset < 0 || rootRelativeOffset > symbol.Allocation.Length - 4)
             throw new InvalidDataException($"{fieldPath} root pointer cell +0x{rootRelativeOffset:X} lies outside its provider body.");
-        return Single(graph[symbol].RootFields!.GetValueOrDefault(rootRelativeOffset),
-            fieldPath, "provider-root pointer relocation");
+        return graph[symbol].RootFields!.GetValueOrDefault(rootRelativeOffset)
+            .Single(fieldPath, "provider-root pointer relocation");
     }
 
     private PointerRelocation Lookup(PointerRelocation pointer, string path)
@@ -278,6 +270,7 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
     public SymbolReference? ResolveAliasCellValue(AliasCellSymbol aliasCell, string fieldPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldPath);
-        return Single(writes.GetValueOrDefault(Own(aliasCell, fieldPath)), fieldPath, "captured alias-cell value").Target;
+        return writes.GetValueOrDefault(Own(aliasCell, fieldPath))
+            .Single(fieldPath, "captured alias-cell value").Target;
     }
 }

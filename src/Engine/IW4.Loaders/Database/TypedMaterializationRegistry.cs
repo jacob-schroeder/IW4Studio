@@ -12,6 +12,12 @@ internal sealed class TypedMaterializationRegistry
 {
     private readonly Dictionary<(XBlockAddress Address, Type SemanticType, string View), object> _values = new();
 
+    internal void Clear()
+    {
+        _values.Clear();
+        _values.TrimExcess();
+    }
+
     public T Register<T>(XBlockAddress address, T value, string targetName)
         where T : class
     {

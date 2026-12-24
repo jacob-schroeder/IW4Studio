@@ -22,19 +22,41 @@ public sealed partial class XAssetPool
         return retirement.Changes;
     }
 
+    internal void VerifyRetirement(HashSet<DbZoneHandle> retiring)
+    {
+        foreach (var slot in pointers.Values)
+        {
+            var providers = slot.Providers;
+            for (int i = 0; i < providers.Count; i++)
+            {
+                var provider = providers[i];
+                if (retiring.Contains(provider.Owner))
+                    throw new InvalidOperationException($"Provider {provider.Id} still references retiring zone {provider.Owner}.");
+            }
+        }
+    }
+
     public XAssetProviderRetirementPlan PlanProviderRetirement(DbZoneHandle owner)
     {
         if (owner.IsNone) throw new ArgumentOutOfRangeException(nameof(owner));
         List<XAssetSlotChange> result = [];
-        foreach (var slot in Ordered)
+        foreach (var slot in pointers.Values)
         {
-            var affected = slot.Providers.Where(provider => provider.Owner == owner).ToArray();
-            if (affected.Length == 0) continue;
+            List<Provider>? affected = null;
+            var providers = slot.Providers;
+            for (int i = 0; i < providers.Count; i++)
+            {
+                var provider = providers[i];
+                if (provider.Owner == owner) (affected ??= []).Add(provider);
+            }
+            if (affected == null) continue;
             var before = slot.ActiveProvider;
-            var after = XAssetSlot.Choose(slot.Providers.Where(provider => provider.Owner != owner));
+            var after = slot.Choose(excluding: owner);
             var status = after is null ? XAssetSlotChangeKind.Released : before.Id == after.Id ? XAssetSlotChangeKind.Unchanged : XAssetSlotChangeKind.Promoted;
-            result.Add(new(status, slot.Address, slot.AssetType, slot.Name, before, after, Array.AsReadOnly(affected)));
+            result.Add(new(status, slot.Address, slot.AssetType, slot.Name, before, after, affected.AsReadOnly()));
         }
+        // Preserve slot order for lifecycle callbacks without sorting the entire resident pool.
+        result.Sort((left, right) => left.Address.Slot.CompareTo(right.Address.Slot));
         return new(owner, Revision, result.AsReadOnly());
     }
 
@@ -62,7 +84,7 @@ public sealed partial class XAssetPool
             var retiring = slot.Providers.Where(provider => provider.Owner == owner).Select(provider => provider.Id);
             if (!retiring.SequenceEqual(item.RemovedProviders.Select(provider => provider.Id)))
                 throw new InvalidOperationException($"Retirement plan provider set for {address} changed before commit.");
-            var survivor = XAssetSlot.Choose(slot.Providers.Where(provider => provider.Owner != owner));
+            var survivor = slot.Choose(excluding: owner);
             if (survivor == null)
             {
                 if (item.Kind != XAssetSlotChangeKind.Released)

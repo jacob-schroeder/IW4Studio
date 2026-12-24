@@ -52,10 +52,7 @@ namespace IW4.Studio.Desktop.Workbench.Composition;
 public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDisposable
 {
     private readonly WorkbenchSelectionContext _selectionContext = new();
-    private readonly CancellationTokenSource _gscWorkspaceWarmupCancellation = new();
     private readonly WorkbenchAssetSelectionRouter _selectionRouter;
-    private readonly GscWorkspaceIndexService _gscWorkspace;
-    private readonly Task _gscWorkspaceWarmup;
     private readonly GscSourceNavigationBroker _gscSourceNavigation;
     private readonly GscWorkbenchNavigator _gscWorkbenchNavigator;
     private readonly GscUsagesPresenter _gscUsagesPresenter;
@@ -79,10 +76,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         Workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
         OpenEditorTabs = new ReadOnlyObservableCollection<WorkbenchEditorTabViewModel>(
             _openEditorTabs);
-        var constructionResources = new List<IDisposable>
-        {
-            _gscWorkspaceWarmupCancellation
-        };
+        var constructionResources = new List<IDisposable>();
         try
         {
             var editingSession = new FastFileEditingSession(workspace);
@@ -103,8 +97,8 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             var assetReferencePicker = new AssetReferencePickerService(
                 assetReferenceCatalog,
                 menuMaterialResolver);
-            _gscWorkspace = new GscWorkspaceIndexService(editingSession);
-            _gscSourceNavigation = new GscSourceNavigationBroker(_gscWorkspace);
+            var gscWorkspace = new GscWorkspaceIndexService(editingSession);
+            _gscSourceNavigation = new GscSourceNavigationBroker(gscWorkspace);
             GscUsages = new GscUsagesToolViewModel();
             _gscUsagesPresenter = new GscUsagesPresenter(
                 GscUsages,
@@ -112,7 +106,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             constructionResources.Add(_gscUsagesPresenter);
             AssetEditorViewRegistry editorViewRegistry =
                 AssetEditorViewRegistry.CreateDefault(
-                    _gscWorkspace,
+                    gscWorkspace,
                     _gscSourceNavigation,
                     _gscUsagesPresenter,
                     assetReferencePicker,
@@ -265,24 +259,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                         "Workspace",
                         $"Workspace catalog loaded with {Editor.CatalogEntries.Count:N0} entries.")
                 ]);
-
-            CancellationToken warmupCancellation =
-                _gscWorkspaceWarmupCancellation.Token;
-            _gscWorkspaceWarmup = ObserveGscWorkspaceWarmupAsync(
-                _gscWorkspace.WarmBaseSnapshotAsync(warmupCancellation),
-                warmupCancellation);
         }
         catch
         {
-            try
-            {
-                _gscWorkspaceWarmupCancellation.Cancel();
-            }
-            catch
-            {
-                // Construction must report its original failure.
-            }
-
             for (int index = constructionResources.Count - 1; index >= 0; index--)
             {
                 try
@@ -865,8 +844,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             return;
 
         _disposed = true;
-        if (!_gscWorkspaceWarmup.IsCompleted)
-            _gscWorkspaceWarmupCancellation.Cancel();
         FastFileAssets.ContentsRequested -= FastFileAssets_ContentsRequested;
         FastFileAssets.AssetOpenedFromContents -= FastFileAssets_AssetOpenedFromContents;
         FastFileAssets.PropertyChanged -= ContentsSelectionChanged;
@@ -908,7 +885,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         _menuEditingCoordinator.Dispose();
         _menuTextResourceResolver.Dispose();
         Editor.Dispose();
-        _gscWorkspaceWarmupCancellation.Dispose();
     }
 
     private Control? ContentFor(string? toolId)
@@ -921,31 +897,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             _ = ImageFilePak.EnsureCapturedAsync();
         else if (toolId == StudioToolIds.PackFilePak)
             _ = PackFilePak.EnsureCapturedAsync();
+        else if (toolId == StudioToolIds.LivePreview)
+            LivePreview.EnsureLevelBriefingPreview();
         return registration.Content;
-    }
-
-    private async Task ObserveGscWorkspaceWarmupAsync(
-        Task<GscWorkspaceSnapshot> warmup,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await warmup;
-        }
-        catch (OperationCanceledException) when (
-            cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception)
-        {
-            if (!_disposed)
-            {
-                ConsoleOutput.Append(
-                    ConsoleOutputLevel.Warning,
-                    "GSC",
-                    $"Workspace index warm-up failed; the next GSC request will retry. {exception.Message}");
-            }
-        }
     }
 
     private void EditorDiagnosticsBridge_GscFindingsPresented(

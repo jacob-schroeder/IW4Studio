@@ -1,5 +1,6 @@
 using IW4.Gsc.Analysis;
 using IW4.Gsc.BuiltIns;
+using IW4.Gsc.Syntax;
 
 namespace IW4.Gsc.Workspace;
 
@@ -11,7 +12,9 @@ internal sealed record GscWorkspaceSourceDocument(
     IReadOnlyList<GscIncludeReference> Includes,
     IReadOnlyList<GscFunctionDefinition> Functions,
     IReadOnlyList<GscObservedField> ObservedFields,
-    IReadOnlyList<GscPendingFunctionReference> FunctionReferences);
+    IReadOnlyList<GscPendingFunctionReference> FunctionReferences,
+    bool HasSemanticModel,
+    IReadOnlyList<(string Tree, string? Name, GscTextSpan Span)> AnimationReferences);
 
 internal sealed record GscPendingFunctionReference(
     GscSourceLocation Location,

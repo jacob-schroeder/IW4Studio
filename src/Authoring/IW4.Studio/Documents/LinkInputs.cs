@@ -113,7 +113,7 @@ public static partial class LoadedZoneLinkExtensions
         IReadOnlyList<ImageFileStreamLanguageReferences> streams = [];
         if (definition is GfxImageAsset image && image.StreamData.Any(part => part.HasStreamingData))
             streams = new LinkGfxImageStreamSource(zone.Header).Freeze(image);
-        return new(definition, import.Resolver, streams, disposition, importedDefinition, serializedName: serializedName);
+        return new(definition, import, streams, disposition, importedDefinition, serializedName: serializedName);
     }
 
     private static LinkAssetProviderSource Source(LoadedXZone zone, XAssetProviderContribution provider)

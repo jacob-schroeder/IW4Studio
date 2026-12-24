@@ -244,9 +244,9 @@ internal sealed class SoundDraft
         EndTrimSamples = source.EndTrimSamples,
         SeekTableCount = source.SeekTableCount,
         SeekTablePointer = clearPayloadPointers ? default : source.SeekTablePointer,
-        SeekTable = cloneBytes ? source.SeekTable?.ToArray() : source.SeekTable,
+        SeekTable = cloneBytes ? source.SeekTableMemory?.ToArray() : source.SeekTable,
         PhysicalDataPointer = clearPayloadPointers ? default : source.PhysicalDataPointer,
-        PhysicalData = cloneBytes ? source.PhysicalData?.ToArray() : source.PhysicalData
+        PhysicalData = cloneBytes ? source.PhysicalDataMemory?.ToArray() : source.PhysicalData
     };
 
     private static StreamedSound Copy(StreamedSound source) => new()

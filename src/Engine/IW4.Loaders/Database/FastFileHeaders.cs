@@ -7,7 +7,7 @@ using System.Numerics;
 
 namespace IW4.Loaders.Database;
 
-public sealed record XFileLoadState(DbHeader Header, XFile XFile, ReadOnlyMemory<byte> ZoneBytes, int XFileDataOffset);
+public sealed record XFileLoadState(DbHeader Header, XFile XFile, ReadOnlyMemory<byte>? ZoneBytes, int XFileDataOffset);
 internal readonly record struct LanguageScan(uint LanguageCount, uint SelectedLanguageIndex);
 
 public sealed class XFileHeaderReader

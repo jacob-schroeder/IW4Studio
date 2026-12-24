@@ -75,11 +75,11 @@ internal sealed class MaterialShaderAssetLoader(MaterialShaderKind kind)
             Kind = kind, RuntimeAddress = expectedRootAddress, Offset = start,
             NamePointer = text, Name = context.PointerReader.LoadXString(cursor, text),
             DataPointer = code.AsPointer<MaterialShaderBytecode>(), DataSize = size,
-            LoadDefTail = tail, Data = ReadProgram(cursor, context, size, code)
+            LoadDefTail = tail, DataMemory = ReadProgram(cursor, context, size, code)
         };
     }
 
-    byte[]? ReadProgram(FastFileCursor source, DbLoadExecutionContext db, uint size, XPointerReference code)
+    ReadOnlyMemory<byte>? ReadProgram(FastFileCursor source, DbLoadExecutionContext db, uint size, XPointerReference code)
     {
         if (size > int.MaxValue)
             throw new InvalidDataException($"{AssetName} bytecode size 0x{size:X} does not fit in this reader.");
@@ -92,12 +92,12 @@ internal sealed class MaterialShaderAssetLoader(MaterialShaderKind kind)
             case PointerType.Null: return null;
             case PointerType.Insert:
             case PointerType.Inline:
-                return AssetData.InlineBytes(db, source, code, length, 16, out _);
+                return AssetData.InlineBytes(db, source, code, length, 16, out _, retain: true);
             case PointerType.Offset:
                 var reader = db.PointerReader;
                 reader.ValidateOffsetPointerRange<MaterialShaderBytecode>(code, length, AssetName + "Bytecode");
                 if (code.ResolutionMode != XPointerResolutionMode.AliasCell)
-                    return code.PackedAddress is { } address ? db.Blocks.ReadBytes(address, length) : null;
+                    return code.PackedAddress is { } address ? db.Blocks.ReadBytes(address, length) : (ReadOnlyMemory<byte>?)null;
                 int raw = reader.ReadAliasCellRaw(code);
                 if (raw == 0) return null;
                 if (!XPointerCodec.TryDecodeBlockAddress(raw, out var target))

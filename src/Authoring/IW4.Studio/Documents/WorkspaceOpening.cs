@@ -147,7 +147,7 @@ public sealed class FastFileDocumentService(Action<XAssetLoadProgress>? assetPro
                         {
                             captured = session.CaptureTargetProviders(loaded);
                             pool = loaded.PrepareTargetProviders(captured);
-                        }, onlyBeforeFurtherZoneChanges: true);
+                        });
                     zones = run.LoadedZones.Select(zone =>
                         new WorkspaceZone(zone.LoadResult, zone.PhysicalPath, zone.IsTarget, zone.IsActive)).ToArray();
                     graph = new(run.Requests.Select(request => new FastFileDependencyNode(request.PhysicalPath, request.Status, request.IsTarget)));

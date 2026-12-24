@@ -3,6 +3,8 @@ using System.IO.Compression;
 using System.Numerics;
 using IW4.Game.Assets.Image;
 using IW4.Game.Database;
+using IW4.Linker.Linking;
+using IW4.Loaders.Database;
 using Entry = IW4.Game.Database.Streaming.DbHeaderImageStreamEntry;
 using Table = IW4.Game.Database.DbHeaderImageStreamLanguageTable;
 
@@ -81,49 +83,55 @@ public sealed class FastFilePackager
     {
         try
         {
-            if (!DbLanguageMask.IsSupported(languageMask))
-                throw new ArgumentOutOfRangeException(nameof(languageMask),
-                    "A greenfield PS3 language mask must contain supported language bits.");
-            if (!Contains(languageMask, selectedLanguageMask))
-                throw new ArgumentOutOfRangeException(nameof(selectedLanguageMask),
-                    "The selected language must be one bit present in the language mask.");
-
-            var inputs = imageStreamLanguageTables?.Select(table => table ?? throw new ArgumentException(
-                "Image stream language tables cannot contain null.", "languageTablesSource")).ToArray() ?? [];
-            var sources = inputs.ToDictionary(table => table.LanguageMask);
-            int count = BitOperations.PopCount(languageMask);
-            if (sources.Count > 0 && (sources.Count != count || sources.Keys.Any(mask => !Contains(languageMask, mask))))
-                throw new InvalidDataException("Imagefile references must provide exactly one table for every zone language.");
-
-            var tables = new List<Table>(count);
-            uint left = languageMask;
-            while (left != 0)
-            {
-                uint bit = 1u << BitOperations.TrailingZeroCount(left);
-                left ^= bit;
-                IEnumerable<Entry> entries = sources.TryGetValue(bit, out var table)
-                    ? table.ImageStreamEntries.Select(Freeze) : [];
-                var next = new Table(tables.Count, bit, entries);
-                int entryCount = next.ImageStreamEntries.Length;
-                if (entryCount > DbHeader.MaximumImageStreamEntryCount || entryCount % GfxImageStreamData.EntryCount != 0)
-                    throw new InvalidDataException($"An imagefile reference table requires {GfxImageStreamData.EntryCount} entries per streamed image and at most 0x{DbHeader.MaximumImageStreamEntryCount:X} entries.");
-                if (tables.Count > 0 && entryCount != tables[0].ImageStreamEntries.Length)
-                    throw new InvalidDataException("Every imagefile reference language table must have equal cardinality.");
-                tables.Add(next);
-            }
-            int selected = tables.FindIndex(table => table.LanguageMask == selectedLanguageMask);
-            if (selected == -1)
-                throw new InvalidDataException("Selected language is absent from the rebuilt table order.");
-            var metadata = headerMetadata ?? DbHeaderAuthoringMetadata.Canonical;
-            var header = new DbHeader(metadata.Magic, metadata.Version, metadata.AllowOnlineUpdate, metadata.FileCreationTimeRaw,
-                languageMask, selectedLanguageMask, checked((uint)count), checked((uint)selected),
-                checked((uint)tables[0].ImageStreamEntries.Length), tables, 0, metadata.MaxFileSize, 0, [], 0, 0);
+            var header = CreateHeader(languageMask, selectedLanguageMask, imageStreamLanguageTables, headerMetadata);
             return Package(decodedZone, header, policy);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or OverflowException)
         {
             return FastFilePackagingResult.Failure([new("package.greenfieldHeader", ex.Message)]);
         }
+    }
+
+    private static DbHeader CreateHeader(uint languageMask, uint selectedLanguageMask,
+        IEnumerable<Table>? imageStreamLanguageTables, DbHeaderAuthoringMetadata? headerMetadata)
+    {
+        if (!DbLanguageMask.IsSupported(languageMask))
+            throw new ArgumentOutOfRangeException(nameof(languageMask),
+                "A greenfield PS3 language mask must contain supported language bits.");
+        if (!Contains(languageMask, selectedLanguageMask))
+            throw new ArgumentOutOfRangeException(nameof(selectedLanguageMask),
+                "The selected language must be one bit present in the language mask.");
+
+        var inputs = imageStreamLanguageTables?.Select(table => table ?? throw new ArgumentException(
+            "Image stream language tables cannot contain null.", "languageTablesSource")).ToArray() ?? [];
+        var sources = inputs.ToDictionary(table => table.LanguageMask);
+        int count = BitOperations.PopCount(languageMask);
+        if (sources.Count > 0 && (sources.Count != count || sources.Keys.Any(mask => !Contains(languageMask, mask))))
+            throw new InvalidDataException("Imagefile references must provide exactly one table for every zone language.");
+
+        var tables = new List<Table>(count);
+        uint left = languageMask;
+        while (left != 0)
+        {
+            uint bit = 1u << BitOperations.TrailingZeroCount(left);
+            left ^= bit;
+            IEnumerable<Entry> entries = sources.TryGetValue(bit, out var table)
+                ? table.ImageStreamEntries.Select(Freeze) : [];
+            var next = new Table(tables.Count, bit, entries);
+            int entryCount = next.ImageStreamEntries.Length;
+            if (entryCount > DbHeader.MaximumImageStreamEntryCount || entryCount % GfxImageStreamData.EntryCount != 0)
+                throw new InvalidDataException($"An imagefile reference table requires {GfxImageStreamData.EntryCount} entries per streamed image and at most 0x{DbHeader.MaximumImageStreamEntryCount:X} entries.");
+            if (tables.Count > 0 && entryCount != tables[0].ImageStreamEntries.Length)
+                throw new InvalidDataException("Every imagefile reference language table must have equal cardinality.");
+            tables.Add(next);
+        }
+        int selected = tables.FindIndex(table => table.LanguageMask == selectedLanguageMask);
+        if (selected == -1)
+            throw new InvalidDataException("Selected language is absent from the rebuilt table order.");
+        var metadata = headerMetadata ?? DbHeaderAuthoringMetadata.Canonical;
+        return new DbHeader(metadata.Magic, metadata.Version, metadata.AllowOnlineUpdate, metadata.FileCreationTimeRaw,
+            languageMask, selectedLanguageMask, checked((uint)count), checked((uint)selected),
+            checked((uint)tables[0].ImageStreamEntries.Length), tables, 0, metadata.MaxFileSize, 0, [], 0, 0);
     }
 
     private static IEnumerable<FastFilePackagingError> Problems(DbHeader header)
@@ -158,10 +166,9 @@ public sealed class FastFilePackager
         if (issues.Length > 0) return FastFilePackagingResult.Failure(issues);
         try
         {
-            var options = policy ?? FastFilePackagingPolicy.Canonical;
-            int words = options.EmitDoubleTerminator ? 2 : 1;
-            var body = PackedStreamEncoder.Encode([decodedZone], decodedZone.Length, words, CompressionLevel.SmallestSize).Bytes;
-            return FastFilePackagingResult.Success(Assemble(envelope, body, options));
+            using var output = new MemoryStream();
+            WritePackage(output, [decodedZone], envelope, policy ?? FastFilePackagingPolicy.Canonical);
+            return FastFilePackagingResult.Success(output.ToArray());
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or OverflowException)
         {
@@ -169,19 +176,42 @@ public sealed class FastFilePackager
         }
     }
 
-    private static byte[] Assemble(DbHeader header, ReadOnlyMemory<byte> body, FastFilePackagingPolicy options)
+    public void WriteLinkedZone(Stream destination, ZoneLinkResult link, DbHeaderAuthoringMetadata metadata,
+        LoadedXZone? original, Stream? source, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(link);
+        ArgumentNullException.ThrowIfNull(metadata);
+        if (!link.Succeeded) throw new InvalidOperationException("Cannot package a failed zone link.");
+        if (!destination.CanSeek || !destination.CanWrite || destination.Length != 0)
+            throw new ArgumentException("The fastfile destination must be empty, writable and seekable.", nameof(destination));
+        var header = CreateHeader(link.LanguageMask, link.SelectedLanguageMask, link.ImageStreamLanguageTables, metadata);
+        if (Problems(header).FirstOrDefault() is { } error)
+            throw new InvalidDataException($"{error.Code}: {error.Message}");
+        WritePackage(destination, link.Segments, header, FastFilePackagingPolicy.Canonical, original, source, cancellationToken);
+    }
+
+    private static void WritePackage(Stream destination, IReadOnlyList<ReadOnlyMemory<byte>> segments,
+        DbHeader header, FastFilePackagingPolicy options, LoadedXZone? original = null, Stream? source = null,
+        CancellationToken cancellationToken = default)
     {
         int boundary = checked(DbHeader.UnsignedPrefixLength + 25 +
             header.LanguageTables.Length * (int)header.EntryCount * Entry.SerializedSize);
+        destination.Position = boundary;
+        PackedStreamEncoder.Write(destination, segments, segments.Sum(segment => segment.Length),
+            options.EmitDoubleTerminator ? 2 : 1, CompressionLevel.SmallestSize,
+            original: original, source: source, cancellationToken: cancellationToken);
+        long end = destination.Position;
+
         // The second physical terminator is outside the declared file size.
-        uint length = checked((uint)(boundary + body.Length - (options.EmitDoubleTerminator ? 2 : 0)));
+        uint length = checked((uint)(end - (options.EmitDoubleTerminator ? 2 : 0)));
         uint limit = options.MaxFileSizePolicy switch
         {
             FastFileMaxFileSizePolicy.ExactFileSize => length,
             FastFileMaxFileSizePolicy.AtLeastFileSize => Math.Max(length, header.MaxFileSize),
             _ => throw new InvalidDataException($"Unknown FastFileMaxFileSizePolicy '{options.MaxFileSizePolicy}'.")
         };
-        var file = new byte[checked(boundary + body.Length)];
+        var file = new byte[boundary];
         PackageFormat.WritePrefix(file, header.Magic, header.Version);
         int cursor = DbHeader.UnsignedPrefixLength;
         file[cursor++] = Convert.ToByte(header.AllowOnlineUpdate);
@@ -207,7 +237,8 @@ public sealed class FastFilePackager
         Word(limit);
         if (cursor != boundary)
             throw new InvalidDataException("PS3 header writer produced an inconsistent byte count.");
-        body.CopyTo(file.AsMemory(cursor));
-        return file;
+        destination.Position = 0;
+        destination.Write(file);
+        destination.Position = end;
     }
 }

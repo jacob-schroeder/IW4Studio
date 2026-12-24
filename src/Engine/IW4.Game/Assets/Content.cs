@@ -10,7 +10,11 @@ namespace IW4.Game.Assets.RawFile
         public XString NamePointer { get; init; }  public string? Name { get; init; }
         public override string? SerializedAssetName => Name;
         public int CompressedLen { get; init; }  public int Len { get; init; }
-        public XPointer<byte[]> BufferPointer { get; init; }  public byte[]? Buffer { get; init; }
+        private AssetByteBuffer _buffer;
+        public XPointer<byte[]> BufferPointer { get; init; }
+        public byte[]? Buffer { get => _buffer.GetWritableBytes(); init => _buffer = new(value); }
+        internal ReadOnlyMemory<byte>? BufferMemory { get => _buffer.Memory; init => _buffer = new(value); }
+        public ReadOnlyMemory<byte>? CaptureBuffer() => _buffer.Snapshot();
 
         public int BufferLength => CompressedLen == 0 ? Len + 1 : CompressedLen;
     }
@@ -81,8 +85,13 @@ namespace IW4.Game.Assets.Sound
         public ushort SampleRate { get; init; }  public ushort InitialSkipSamples { get; init; }
         public ushort EndTrimSamples { get; init; }  public ushort SeekTableCount { get; init; }
         public int SeekTableByteCount => checked(4 * SeekTableCount);
-        public XPointer<byte[]> SeekTablePointer { get; init; }  public byte[]? SeekTable { get; init; }
-        public XPointer<byte[]> PhysicalDataPointer { get; init; }  public byte[]? PhysicalData { get; init; }
+        private AssetByteBuffer _seekTable, _physicalData;
+        public XPointer<byte[]> SeekTablePointer { get; init; }
+        public byte[]? SeekTable { get => _seekTable.GetWritableBytes(); init => _seekTable = new(value); }
+        public ReadOnlyMemory<byte>? SeekTableMemory { get => _seekTable.Memory; internal init => _seekTable = new(value); }
+        public XPointer<byte[]> PhysicalDataPointer { get; init; }
+        public byte[]? PhysicalData { get => _physicalData.GetWritableBytes(); init => _physicalData = new(value); }
+        public ReadOnlyMemory<byte>? PhysicalDataMemory { get => _physicalData.Memory; internal init => _physicalData = new(value); }
     }
 
     public sealed class SoundAliasListAsset : BaseAsset

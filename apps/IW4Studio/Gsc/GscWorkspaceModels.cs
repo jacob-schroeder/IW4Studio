@@ -139,11 +139,15 @@ public sealed class GscWorkspaceSnapshot
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(document);
+        GscWorkspaceIndex index = Index.WithDocument(document, cancellationToken);
+        if (ReferenceEquals(index, Index))
+            return this;
+
         return new GscWorkspaceSnapshot(
             AssetPoolRevision,
             EditingSessionRevision,
             _slots,
             _authoredDocuments,
-            Index.WithDocument(document, cancellationToken));
+            index);
     }
 }

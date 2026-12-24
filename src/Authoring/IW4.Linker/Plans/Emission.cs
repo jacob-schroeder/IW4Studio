@@ -12,13 +12,33 @@ namespace IW4.Linker.Plans;
 internal sealed class ZoneEmissionWriter
 {
     private const int Temp = (int)Block.TEMP;
+    // Relocations address the writable buffer. Payloads without relocation
+    // cells are inserted between its slices only after all patches are final.
     private readonly MemoryStream tape = new();
+    private readonly List<(int Position, ReadOnlyMemory<byte> Payload)> payloads = [];
+    private int borrowedLength;
     private readonly Stack<int> marks = new();
     private readonly int[] cursors = new int[XFile.BlockCount];
     private readonly uint[] extents = new uint[XFile.BlockCount];
 
-    public int SourceLength => (int)tape.Length;
-    public void WriteBytes(ReadOnlySpan<byte> bytes) => tape.Write(bytes);
+    public int PatchPosition => (int)tape.Length;
+    public int SourceLength => checked(PatchPosition + borrowedLength);
+
+    public int? WriteTemplate(LinkStorageDefinition body)
+    {
+        var bytes = body.SourceTemplate;
+        if (body.Operations.Count == 0 && !bytes.IsEmpty)
+        {
+            payloads.Add((PatchPosition, bytes));
+            borrowedLength = checked(borrowedLength + bytes.Length);
+            return null;
+        }
+
+        int position = PatchPosition;
+        tape.Write(bytes.Span);
+        return position;
+    }
+
     public void WriteInt32(int value) => PatchInt32(ReserveSource(4), value);
     public void WriteUInt32(uint value) => PatchUInt32(ReserveSource(4), value);
     public void WriteUInt16(ushort value) => PatchUInt16(ReserveSource(2), value);
@@ -28,7 +48,7 @@ internal sealed class ZoneEmissionWriter
 
     private Span<byte> At(int offset, int count)
     {
-        if (offset < 0 || count > SourceLength - offset)
+        if (offset < 0 || count > PatchPosition - offset)
             throw new ArgumentOutOfRangeException(nameof(offset), "Source patch lies outside the emitted tape.");
         return tape.GetBuffer().AsSpan(offset, count);
     }
@@ -36,7 +56,7 @@ internal sealed class ZoneEmissionWriter
     public int ReserveSource(int byteCount)
     {
         if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
-        var start = SourceLength;
+        var start = PatchPosition;
         tape.SetLength(checked(start + byteCount));
         tape.Position = tape.Length;
         return start;
@@ -87,13 +107,23 @@ internal sealed class ZoneEmissionWriter
         return sizes;
     }
 
-    public byte[] CompletePadded(int alignment)
+    public IReadOnlyList<ReadOnlyMemory<byte>> CompletePadded(int alignment)
     {
         CheckDepth();
         Validate(alignment);
-        var result = new byte[Round(SourceLength, alignment)];
-        At(0, SourceLength).CopyTo(result);
-        return result;
+        int padding = Round(SourceLength, alignment) - SourceLength;
+        ReserveSource(padding);
+        var writable = tape.GetBuffer().AsMemory(0, PatchPosition);
+        var segments = new List<ReadOnlyMemory<byte>>(checked(2 * payloads.Count + 1));
+        int cursor = 0;
+        foreach (var (position, bytes) in payloads)
+        {
+            if (position > cursor) segments.Add(writable[cursor..position]);
+            segments.Add(bytes);
+            cursor = position;
+        }
+        if (cursor < writable.Length) segments.Add(writable[cursor..]);
+        return segments;
     }
 }
 
@@ -186,8 +216,7 @@ internal sealed class LinkStorageEmissionState
         int? tape = null;
         if (body.Kind == LinkMaterializationKind.SourceBytes)
         {
-            tape = Output.SourceLength;
-            Output.WriteBytes(body.SourceTemplate.Span);
+            tape = Output.WriteTemplate(body);
         }
         else if (!Enum.IsDefined(body.Kind))
             throw new InvalidDataException($"Unsupported storage materialization kind {body.Kind}.");
