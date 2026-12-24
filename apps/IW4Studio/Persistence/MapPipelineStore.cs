@@ -3,7 +3,6 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using IW4.Render;
 using IW4.Render.WebGpu.Maps;
 using IW4.Studio.Desktop.Views;
 
@@ -35,7 +34,6 @@ internal static class MapPipelineStore
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(typeof(MapPipelineStore).Module.ModuleVersionId.ToByteArray());
         hash.AppendData(typeof(MapPipelineArchive).Module.ModuleVersionId.ToByteArray());
-        hash.AppendData(typeof(MapRenderScene).Module.ModuleVersionId.ToByteArray());
         hash.AppendData(Encoding.UTF8.GetBytes(sourcePath));
         hash.AppendData(BitConverter.GetBytes(file.Length));
         hash.AppendData(BitConverter.GetBytes(file.LastWriteTimeUtc.Ticks));

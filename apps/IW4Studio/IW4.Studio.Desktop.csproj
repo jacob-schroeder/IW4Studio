@@ -39,7 +39,6 @@
     <ProjectReference Include="..\..\src\Authoring\IW4.Formats\IW4.Formats.csproj" />
     <ProjectReference Include="..\..\src\Authoring\IW4.Gsc\IW4.Gsc.csproj" />
     <ProjectReference Include="..\..\src\Authoring\IW4.Studio\IW4.Studio.csproj" />
-    <ProjectReference Include="..\..\src\Rendering\IW4.Render.WebGpu\IW4.Render.WebGpu.csproj" />
     <ProjectReference Include="..\..\src\Engine\IW4.Game\IW4.Game.csproj" />
     <ProjectReference Include="..\..\src\Authoring\IW4.Linker\IW4.Linker.csproj" />
     <ProjectReference Include="..\..\src\Engine\IW4.Loaders\IW4.Loaders.csproj" />

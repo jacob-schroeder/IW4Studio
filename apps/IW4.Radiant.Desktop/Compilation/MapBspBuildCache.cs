@@ -7,7 +7,6 @@ using System.Text.Json;
 using IW4.Formats.SourceFormat.Image;
 using IW4.Formats.SourceFormat.Material;
 using IW4.Game.Assets.Image;
-using IW4.Render;
 using IW4.Render.WebGpu;
 using IW4.Radiant.Desktop.MapSource;
 using IW4.Radiant.Desktop.Materials;
@@ -33,7 +32,6 @@ internal static class MapBspBuildCache
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var files = new KeyFiles(hash, cancellationToken);
         AddText(hash, typeof(MapCompiler).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
-        AddText(hash, typeof(MapRenderScene).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
         AddText(hash, typeof(WebGpuRayTraversal).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
         AddText(hash, typeof(ImageExchange).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
         AddText(hash, typeof(GfxImageAsset).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
