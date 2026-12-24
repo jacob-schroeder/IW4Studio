@@ -14,6 +14,7 @@ using IW4.Game.Zone;
 using IW4.Render;
 using IW4.Render.EditorPreview;
 using IW4.Render.SceneBuilding;
+using IW4.Runtime.Assets;
 using IW4.Studio.Desktop.Editors;
 using IW4.Studio.Desktop.Editors.AssetReferences;
 using IW4.Studio.Desktop.Editors.Inspector;
@@ -32,6 +33,7 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
 {
     private const string CamoTableAssetName = "mp/camotable.csv";
     private readonly AssetEditorSession _session;
+    private readonly XAssetPool? _assetPool;
     private readonly AssetReferencePickerService? _assetReferencePicker;
     private readonly XModelSceneBuilder _sceneBuilder = new();
     private readonly XAnimExchange _xanimExchange = new();
@@ -58,7 +60,7 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
     private IReadOnlyList<AssetValidationIssue> _diagnostics = [];
     private string _previewStatus = string.Empty;
     private string _previewMessage = "Select a model slot";
-    private long _sceneCacheRevision = -1;
+    private long? _sceneCacheRevision;
     private int _rendererLodIndex = -1;
     private XModelViewerUploadResult? _rendererUploadResult;
     private string? _rendererFailure;
@@ -97,7 +99,8 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
             throw new InvalidDataException("The Weapon view model can host only Weapon editor sessions.");
         _assetReferencePicker = assetReferencePicker;
         _imagePayloads = new WorkspaceGfxImagePayloadResolver(session.Workspace);
-        _modelVariantLabels = CaptureModelVariantLabels(session);
+        _assetPool = session.Workspace.IsBlank ? null : session.Workspace.LoadedZone.Context.AssetPool;
+        _modelVariantLabels = CaptureModelVariantLabels(_assetPool);
         _previewModelFamilies = Array.AsReadOnly(WeaponPreviewModelFamilyItemViewModel.CreateAll());
         _camoOptions = Array.AsReadOnly(Enumerable.Range(0, WeaponDef.GunModelCount)
             .Select(index => new WeaponCamoItemViewModel(
@@ -958,7 +961,7 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         }
         XModelAsset? resolved = null;
         string? sourceDetail = null;
-        if (string.IsNullOrWhiteSpace(name) ||
+        if (_assetPool is null || string.IsNullOrWhiteSpace(name) ||
             !XAnimModelPreview.TryResolveModel(_session.Workspace, name, out resolved, out sourceDetail))
             return new(kind, index, family, roleLabel, semanticModel, null, WeaponModelSlotState.Unresolved, IsEditable && !malformedStorage, sourceDetail, malformedStorage);
         return new(kind, index, family, roleLabel, semanticModel, resolved, WeaponModelSlotState.Resolved, IsEditable && !malformedStorage, sourceDetail, malformedStorage);
@@ -967,15 +970,14 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         string name,
         out XAnimPartsAsset? resolved)
     {
-        var pool = _session.Workspace.LoadedZone.Context.AssetPool;
         resolved = null;
-        if (!pool.TryResolve(
+        if (_assetPool is null || !_assetPool.TryResolve(
                 XAssetType.XAnim,
                 name,
                 out XAnimPartsAsset? current) ||
             current is null ||
             current.RuntimeAddress?.AssetPoolAddress is not { } address ||
-            !pool.TryGetSlot(address, out var slot) ||
+            !_assetPool.TryGetSlot(address, out var slot) ||
             slot is null ||
             slot.ActiveProvider.IsReferencePlaceholder)
         {
@@ -1194,10 +1196,10 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
     {
         int? previousLodIndex = SelectedLod?.LodIndex;
         string? selectedKey = SelectedModelSlot?.StableKey;
-        long poolRevision = _session.Workspace.LoadedZone.Context.AssetPool.Revision;
+        long? poolRevision = _assetPool?.Revision;
         if (_sceneCacheRevision != poolRevision)
         {
-            bool reprojectSlots = _sceneCacheRevision >= 0;
+            bool reprojectSlots = _sceneCacheRevision.HasValue;
             _sceneCache.Clear();
             _sceneCacheRevision = poolRevision;
             if (reprojectSlots) RebuildModelSlots();
@@ -1224,7 +1226,7 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
                     WorkspaceRenderAssetSource.Create(_session.Workspace, "Weapon XModel material assets"),
                     _imagePayloads,
                     CaptureCamoPreviewProviders());
-                if (_session.Workspace.LoadedZone.Context.AssetPool.Revision != poolRevision)
+                if (_assetPool?.Revision != poolRevision)
                     throw new InvalidOperationException("The asset pool changed while the selected Weapon model scene was being built.");
                 if (scene.Lods.Count > 0) _sceneCache.Add(model, scene);
             }
@@ -1823,10 +1825,10 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         }
         OnPropertyChanged(nameof(CanShowCollision));
     }
-    private static IReadOnlyDictionary<int, string> CaptureModelVariantLabels(AssetEditorSession session)
+    private static IReadOnlyDictionary<int, string> CaptureModelVariantLabels(XAssetPool? pool)
     {
         var labels = new Dictionary<int, string>();
-        if (!session.Workspace.LoadedZone.Context.AssetPool.TryResolve(
+        if (pool is null || !pool.TryResolve(
                 XAssetType.StringTable,
                 CamoTableAssetName,
                 out StringTableAsset? table) ||
