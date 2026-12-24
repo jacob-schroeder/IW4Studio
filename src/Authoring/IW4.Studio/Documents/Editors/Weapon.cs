@@ -1,4 +1,3 @@
-using System.Reflection;
 using IW4.Game.Assets;
 using IW4.Game.Assets.Weapon;
 using IW4.Game.Math;
@@ -43,16 +42,6 @@ public sealed partial class WeaponDraft
     private WeaponDef RequireDefinition() =>
         Definition ?? throw new InvalidOperationException("The Weapon has no nested definition.");
 
-    private static bool StringEquals(string? left, string? right) => left == right;
-    private static string? NormalizeName(string? value) => value?.Replace('\\', '/').ToLowerInvariant();
-
-    private static bool ProviderEquals(BaseAsset? left, BaseAsset? right)
-    {
-        if (ReferenceEquals(left, right)) return true;
-        if (left is null || right is null || left.SerializedAssetType != right.SerializedAssetType) return false;
-        return NormalizeName(left.SerializedAssetName) == NormalizeName(right.SerializedAssetName);
-    }
-
     private static ScriptStringReference PreserveScriptString(ScriptStringReference current, ScriptStringReference value) =>
         current.Text == value.Text ? current : new(0, value.Text, ScriptStringHandle.Null, default);
 
@@ -86,7 +75,7 @@ public sealed partial class WeaponDraft
 
     private static IReadOnlyList<XPointer<T>> PreserveProviderPointers<T>(IReadOnlyList<T?> current,
         IReadOnlyList<T?> values, IReadOnlyList<XPointer<T>> pointers) where T : BaseAsset =>
-        MapCells(values.Count, i => ProviderEquals(current[i], values[i]) ? pointers[i] : default);
+        MapCells(values.Count, i => WeaponGraph.ProviderEquals(current[i], values[i]) ? pointers[i] : default);
 
     private static IReadOnlyList<XString> PreserveXStringPointers(IReadOnlyList<string?> current,
         IReadOnlyList<string?> values, IReadOnlyList<XString> pointers) =>
@@ -104,66 +93,28 @@ public sealed partial class WeaponDraft
         IReadOnlyList<WeaponSoundAliasField> current, IReadOnlyList<WeaponSoundAliasField> values) =>
         MapCells(values.Count, i => SanitizeSoundAlias(current[i], values[i]));
 
-    private sealed record WeaponMember(string Name, Type Type, Func<object, object?> Read, Action<object, object?> Write);
-
-    private static class Members<T>
-    {
-        private const BindingFlags Visible = BindingFlags.Instance | BindingFlags.Public;
-
-        internal static readonly Dictionary<string, WeaponMember> All = typeof(T).GetProperties(Visible)
-            .Where(property => property.CanRead && property.SetMethod?.IsPublic == true && property.GetIndexParameters().Length == 0)
-            .Select(property => new WeaponMember(property.Name, property.PropertyType, property.GetValue, property.SetValue))
-            .Concat(typeof(T).GetFields(Visible).Where(field => !field.IsInitOnly)
-                .Select(field => new WeaponMember(field.Name, field.FieldType, field.GetValue, field.SetValue)))
-            .ToDictionary(member => member.Name);
-
-        internal static readonly (WeaponMember Member, WeaponMember? Target, bool Retain)[] Layout =
-            All.Values.Select(Classify).ToArray();
-
-        private static (WeaponMember, WeaponMember?, bool) Classify(WeaponMember member)
-        {
-            string name = member.Name;
-            if (!name.EndsWith("Pointer", StringComparison.Ordinal))
-            {
-                bool keep = name is nameof(WeaponDef.Offset) or nameof(WeaponTailFlags.ReservedPadding) ||
-                    typeof(T) == typeof(WeaponVariantDef) && name is (nameof(WeaponVariantDef.InternalName) or
-                        nameof(WeaponVariantDef.Padding73) or nameof(WeaponVariantDef.AiVsAiAccuracyGraphKnotCount)
-                        or nameof(WeaponVariantDef.AiVsPlayerAccuracyGraphKnotCount));
-                return (member, null, keep);
-            }
-            // A sound's outer and inner pointers both describe the same text.
-            var key = name.EndsWith("ValuePointer", StringComparison.Ordinal) ? name[..^12] : name[..^7];
-            var target = All.GetValueOrDefault(key);
-            if (name == nameof(WeaponVariantDef.DefinitionPointer) || target != null &&
-                target.Type != typeof(string) && !typeof(BaseAsset).IsAssignableFrom(target.Type)) target = null;
-            return (member, target, true);
-        }
-    }
-
     private static T Rebase<T>(T before, T edit, params ReadOnlySpan<(string Name, object? Value)> owned)
+        where T : class, new()
     {
-        object result = Activator.CreateInstance(typeof(T), nonPublic: true)!;
-        object old = before!, input = edit!;
-        foreach (var (member, target, retain) in Members<T>.Layout)
+        var result = new T();
+        foreach (var (member, target, retain) in WeaponProperties<T>.Layout)
         {
-            if (target != null)
+            if (target is not null && !WeaponGraph.EqualValue(target.GetValue(before), target.GetValue(edit)))
             {
-                var left = target.Read(old);
-                var right = target.Read(input);
-                if (target.Type == typeof(string) ? !Equals(left, right)
-                    : !ProviderEquals((BaseAsset?)left, (BaseAsset?)right))
-                {
-                    member.Write(result, null);
-                    continue;
-                }
+                member.SetValue(result, null);
+                continue;
             }
-            var next = member.Read(retain ? old : input);
-            if (member.Type == typeof(WeaponSoundAliasField))
-                next = SanitizeSoundAlias((WeaponSoundAliasField)member.Read(old)!, (WeaponSoundAliasField)next!);
-            member.Write(result, next);
+            var next = member.GetValue(retain ? before : edit);
+            if (member.PropertyType == typeof(WeaponSoundAliasField))
+            {
+                if (next is not WeaponSoundAliasField sound || member.GetValue(before) is not WeaponSoundAliasField current)
+                    throw new InvalidOperationException($"Missing weapon sound field '{member.Name}'.");
+                next = SanitizeSoundAlias(current, sound);
+            }
+            member.SetValue(result, next);
         }
-        foreach (var (name, replacement) in owned) Members<T>.All[name].Write(result, replacement);
-        return (T)result;
+        foreach (var (name, replacement) in owned) WeaponProperties<T>.All[name].SetValue(result, replacement);
+        return result;
     }
 
     public void SetVariantValues(WeaponVariantDef value)
@@ -178,7 +129,7 @@ public sealed partial class WeaponDraft
         Fixed(variant => variant.AnimationNames);
         Fixed(variant => variant.AiVsAiAccuracyGraphKnots);
         Fixed(variant => variant.AiVsPlayerAccuracyGraphKnots);
-        WeaponFiniteMutation.Ensure(old, value, nameof(value));
+        WeaponFloatValidation.Ensure(old, value);
 
         var updated = Rebase(old, value,
             (nameof(value.Definition), old.Definition is { } nested ? WeaponGraph.Copy(nested) : null),
@@ -203,12 +154,12 @@ public sealed partial class WeaponDraft
             (nameof(value.AiVsPlayerAccuracyGraphKnots), CopyList(replaceAccuracyGraph == false ? graph ?? [] : value.AiVsPlayerAccuracyGraphKnots)));
         if (replaceAccuracyGraph is bool isAiVsAi)
         {
-            var fields = Members<WeaponVariantDef>.All;
+            var fields = WeaponProperties<WeaponVariantDef>.All;
             var pointer = graphName == null ? default : new XPointer<Vec2[]>(-1);
             fields[isAiVsAi ? nameof(value.AiVsAiAccuracyGraphKnotCount) : nameof(value.AiVsPlayerAccuracyGraphKnotCount)]
-                .Write(result, count);
+                .SetValue(result, count);
             fields[isAiVsAi ? nameof(value.AiVsAiAccuracyGraphKnotsPointer) : nameof(value.AiVsPlayerAccuracyGraphKnotsPointer)]
-                .Write(result, pointer);
+                .SetValue(result, pointer);
         }
         return result;
     }
@@ -250,7 +201,7 @@ public sealed partial class WeaponDraft
         if (value.WeaponType != old.WeaponType && !Enum.IsDefined(value.WeaponType))
             throw new ArgumentOutOfRangeException(nameof(value), "Weapon type is not supported for authoring.");
         EnsureDefinitionCollectionShapes(old, value);
-        WeaponFiniteMutation.Ensure(old, value, nameof(value));
+        WeaponFloatValidation.Ensure(old, value);
 
         var next = Rebase(old, value,
             (nameof(value.GunModels), CopyList(value.GunModels)),
@@ -280,13 +231,13 @@ public sealed partial class WeaponDraft
             (nameof(value.Rumble), SanitizeRumble(old.Rumble, value.Rumble)),
             (nameof(value.Turret), SanitizeTurret(old.Turret, value.Turret)),
             (nameof(value.TailFlags), PreserveTailPadding(old.TailFlags, value.TailFlags)),
-            (nameof(value.ViewMovement), WeaponGraph.Copy(value.ViewMovement)),
-            (nameof(value.PositionalMovement), WeaponGraph.Copy(value.PositionalMovement)),
-            (nameof(value.Timing), WeaponGraph.Copy(value.Timing)),
-            (nameof(value.AimMovementTuning), WeaponGraph.Copy(value.AimMovementTuning)),
-            (nameof(value.AdsViewAndSpread), WeaponGraph.Copy(value.AdsViewAndSpread)),
-            (nameof(value.Physics), WeaponGraph.Copy(value.Physics)),
-            (nameof(value.TurnSpeedAndRange), WeaponGraph.Copy(value.TurnSpeedAndRange)));
+            (nameof(value.ViewMovement), WeaponGraph.CopyFields(value.ViewMovement)),
+            (nameof(value.PositionalMovement), WeaponGraph.CopyFields(value.PositionalMovement)),
+            (nameof(value.Timing), WeaponGraph.CopyFields(value.Timing)),
+            (nameof(value.AimMovementTuning), WeaponGraph.CopyFields(value.AimMovementTuning)),
+            (nameof(value.AdsViewAndSpread), WeaponGraph.CopyFields(value.AdsViewAndSpread)),
+            (nameof(value.Physics), WeaponGraph.CopyFields(value.Physics)),
+            (nameof(value.TurnSpeedAndRange), WeaponGraph.CopyFields(value.TurnSpeedAndRange)));
 
         _asset = new() { Variant = CopyVariantWithDefinition(Variant, next) };
     }
@@ -303,7 +254,7 @@ public sealed partial class WeaponDraft
 
     private static WeaponProjectileFields SanitizeProjectile(WeaponProjectileFields current, WeaponProjectileFields value) =>
         Rebase(current, value,
-            (nameof(value.GunKickAndDistance), WeaponGraph.Copy(value.GunKickAndDistance)),
+            (nameof(value.GunKickAndDistance), WeaponGraph.CopyFields(value.GunKickAndDistance)),
             (nameof(value.ParallelBounce), CopyList(value.ParallelBounce)),
             (nameof(value.PerpendicularBounce), CopyList(value.PerpendicularBounce)));
 

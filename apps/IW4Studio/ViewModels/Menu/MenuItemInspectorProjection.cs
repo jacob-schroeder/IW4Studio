@@ -92,12 +92,8 @@ internal static partial class MenuInspectorProjection
                         "Text",
                         "item.text",
                         value.Text,
-                        update is null
-                            ? null
-                            : text => update(current => current with
-                            {
-                                Text = EmptyToNull(text)
-                            })),
+                        Adapt(update, (MenuItemValue current, string text) =>
+                            current with { Text = EmptyToNull(text) })),
                     ReadOnly(
                         "Payload type tag",
                         "item.dataType",
@@ -107,76 +103,48 @@ internal static partial class MenuInspectorProjection
                         "Owner-draw alignment",
                         "item.align",
                         value.Align,
-                        update is null
-                            ? null
-                            : alignment => update(current => current with
-                            {
-                                Align = alignment
-                            }),
+                        Adapt(update, (MenuItemValue current, ItemHorizontalAlignment alignment) =>
+                            current with { Align = alignment }),
                         "Aligns owner-drawn content horizontally. Use Text align for ordinary text."),
                     Choice(
                         "Font",
                         "item.fontEnum",
                         value.FontEnum,
-                        update is null
-                            ? null
-                            : font => update(current => current with
-                            {
-                                FontEnum = font
-                            }),
+                        Adapt(update, (MenuItemValue current, ItemFont font) =>
+                            current with { FontEnum = font }),
                         "IW4 font role. Default and Normal select a concrete font from the effective text scale."),
                     IntegerChoice(
                         "Text align",
                         "item.textAlignMode",
                         value.TextAlignMode,
                         TextAlignmentChoices(),
-                        update is null
-                            ? null
-                            : number => update(current => current with
-                            {
-                                TextAlignMode = number
-                            }),
+                        Adapt(update, (MenuItemValue current, int number) =>
+                            current with { TextAlignMode = number }),
                         "Horizontal and vertical text placement inside the item rectangle."),
                     new InspectorFloatPropertyRowViewModel(
                         "Text X",
                         "item.textAlignX",
                         value.TextAlignX,
-                        update is null
-                            ? null
-                            : number => update(current => current with
-                            {
-                                TextAlignX = number
-                            })),
+                        Adapt(update, (MenuItemValue current, float number) =>
+                            current with { TextAlignX = number })),
                     new InspectorFloatPropertyRowViewModel(
                         "Text Y",
                         "item.textAlignY",
                         value.TextAlignY,
-                        update is null
-                            ? null
-                            : number => update(current => current with
-                            {
-                                TextAlignY = number
-                            })),
+                        Adapt(update, (MenuItemValue current, float number) =>
+                            current with { TextAlignY = number })),
                     new InspectorFloatPropertyRowViewModel(
                         "Text scale",
                         "item.textScale",
                         value.TextScale,
-                        update is null
-                            ? null
-                            : number => update(current => current with
-                            {
-                                TextScale = number
-                            })),
+                        Adapt(update, (MenuItemValue current, float number) =>
+                            current with { TextScale = number })),
                     Choice(
                         "Text style",
                         "item.textStyle",
                         value.TextStyle,
-                        update is null
-                            ? null
-                            : style => update(current => current with
-                            {
-                                TextStyle = style
-                            })),
+                        Adapt(update, (MenuItemValue current, ItemTextStyle style) =>
+                            current with { TextStyle = style })),
                     IntegerChoice(
                         "Game message window",
                         "item.gameMessageWindowIndex",
@@ -185,12 +153,8 @@ internal static partial class MenuInspectorProjection
                             new InspectorChoice(
                                 number.ToString(CultureInfo.InvariantCulture),
                                 $"Window {number}")),
-                        update is null
-                            ? null
-                            : number => update(current => current with
-                            {
-                                GameMessageWindowIndex = number
-                            }),
+                        Adapt(update, (MenuItemValue current, int number) =>
+                            current with { GameMessageWindowIndex = number }),
                         "GameMessageWindow items can use windows 0 through 3."),
                     IntegerChoice(
                         "Game message mode",
@@ -200,23 +164,15 @@ internal static partial class MenuInspectorProjection
                             new InspectorChoice(
                                 number.ToString(CultureInfo.InvariantCulture),
                                 $"Mode {number}")),
-                        update is null
-                            ? null
-                            : number => update(current => current with
-                            {
-                                GameMessageWindowMode = number
-                            }),
+                        Adapt(update, (MenuItemValue current, int number) =>
+                            current with { GameMessageWindowMode = number }),
                         "GameMessageWindow items can use modes 0 through 3."),
                     Flags(
                         "Item flags",
                         "item.itemFlags",
                         value.ItemFlags,
-                        update is null
-                            ? null
-                            : flags => update(current => current with
-                            {
-                                ItemFlags = flags
-                            }),
+                        Adapt(update, (MenuItemValue current, ItemFlags flags) =>
+                            current with { ItemFlags = flags }),
                         "Controls where the item gets its text.")
                 ]),
             .. WindowSections(
@@ -232,46 +188,30 @@ internal static partial class MenuInspectorProjection
                         "Bound dvar",
                         "item.dvar",
                         value.Dvar,
-                        update is null
-                            ? null
-                            : text => update(current => current with
-                            {
-                                Dvar = EmptyToNull(text)
-                            }),
+                        Adapt(update, (MenuItemValue current, string text) =>
+                            current with { Dvar = EmptyToNull(text) }),
                         "Dvar read or written by the item's value control. This is separate from the conditional dvar below."),
                     Flags(
                         "Dvar flags",
                         "item.dvarFlags",
                         value.DvarFlags,
-                        update is null
-                            ? null
-                            : flags => update(current => current with
-                            {
-                                DvarFlags = flags
-                            }),
+                        Adapt(update, (MenuItemValue current, ItemDvarFlags flags) =>
+                            current with { DvarFlags = flags }),
                         "Choose what happens when the condition matches."),
                     Text(
                         "Condition dvar",
                         "item.dvarTest",
                         value.DvarTest,
-                        update is null
-                            ? null
-                            : text => update(current => current with
-                            {
-                                DvarTest = EmptyToNull(text)
-                            }),
+                        Adapt(update, (MenuItemValue current, string text) =>
+                            current with { DvarTest = EmptyToNull(text) }),
                         "The dvar to check against Match values. If either field is empty, the condition always matches.",
                         showInfoIcon: true),
                     Text(
                         "Match values",
                         "item.enableDvar",
                         value.EnableDvar,
-                        update is null
-                            ? null
-                            : text => update(current => current with
-                            {
-                                EnableDvar = EmptyToNull(text)
-                            }),
+                        Adapt(update, (MenuItemValue current, string text) =>
+                            current with { EnableDvar = EmptyToNull(text) }),
                         "Matches any listed value, ignoring case. Whitespace or semicolons separate values, quotes preserve spaces, and comparison is textual rather than numeric. Example: \"war\"; \"dom\".",
                         showInfoIcon: true),
                     new InspectorAssetReferencePropertyRowViewModel(
@@ -279,12 +219,8 @@ internal static partial class MenuInspectorProjection
                         "item.focusSound",
                         XAssetType.Sound,
                         value.FocusSoundName,
-                        apply: update is null
-                            ? null
-                            : name => update(current => current with
-                            {
-                                FocusSoundName = name
-                            }),
+                        apply: Adapt(update, (MenuItemValue current, string? name) =>
+                            current with { FocusSoundName = name }),
                         requestSelection: update is null
                             ? null
                             : designer.RequestAssetReferenceSelection,
@@ -304,22 +240,14 @@ internal static partial class MenuInspectorProjection
                         "Glow",
                         "item.glowColor",
                         value.GlowColor,
-                        update is null
-                            ? null
-                            : color => update(current => current with
-                            {
-                                GlowColor = Color(color)
-                            })),
+                        Adapt(update, (MenuItemValue current, InspectorColorValue color) =>
+                            current with { GlowColor = Color(color) })),
                     new InspectorBooleanPropertyRowViewModel(
                         "Text FX active",
                         "item.decayActive",
                         value.DecayActive != 0,
-                        update is null
-                            ? null
-                            : enabled => update(current => current with
-                            {
-                                DecayActive = enabled ? (byte)1 : (byte)0
-                            }),
+                        Adapt(update, (MenuItemValue current, bool enabled) =>
+                            current with { DecayActive = enabled ? (byte)1 : (byte)0 }),
                         "Turns on this item's timed text effects and pulse sounds.")
                 ]),
             Payload(designer, value, updatePayload),

@@ -180,7 +180,7 @@ public static class FontAssemblyCompiler
         }
 
         string digest = ContentDigest(template, rasterization);
-        string fontName = SafeNamePart(
+        string fontName = AssetNamePart.Sanitize(
             template.Name?.Replace('\\', '/').Split('/').LastOrDefault(),
             "font",
             48);
@@ -489,23 +489,6 @@ public static class FontAssemblyCompiler
         }
         return Convert.ToHexString(hash.ComputeHash(payload.ToArray()))
             .ToLowerInvariant()[..16];
-    }
-
-    private static string SafeNamePart(
-        string? value,
-        string fallback,
-        int maximumLength)
-    {
-        string result = new((value ?? string.Empty)
-            .Select(character => character is >= 'a' and <= 'z' or
-                >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-'
-                    ? char.ToLowerInvariant(character)
-                    : '_')
-            .ToArray());
-        result = result.Trim('_');
-        if (result.Length == 0)
-            result = fallback;
-        return result.Length <= maximumLength ? result : result[..maximumLength];
     }
 
     private static bool IsPowerOfTwo(int value) =>

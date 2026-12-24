@@ -45,65 +45,41 @@ internal static partial class MenuInspectorProjection
                             "Font",
                             "menu.font",
                             settings.Font,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    Font = EmptyToNull(value)
-                                }),
+                            Adapt(update, (MenuSettingsValue current, string value) =>
+                                current with { Font = EmptyToNull(value) }),
                             "Name of the menu's font set."),
                         new InspectorBooleanPropertyRowViewModel(
                             "Fullscreen",
                             "menu.fullscreen",
                             settings.Fullscreen != 0,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    Fullscreen = value ? 1 : 0
-                                })),
+                            Adapt(update, (MenuSettingsValue current, bool value) =>
+                                current with { Fullscreen = value ? 1 : 0 })),
                         new InspectorIntegerPropertyRowViewModel(
                             "Font index",
                             "menu.fontIndex",
                             settings.FontIndex,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    FontIndex = value
-                                })),
+                            Adapt(update, (MenuSettingsValue current, int value) =>
+                                current with { FontIndex = value })),
                         IntegerChoice(
                             "Material track",
                             "menu.imageTrack",
                             settings.ImageTrack,
                             ImageTrackChoices,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    ImageTrack = value
-                                }),
+                            Adapt(update, (MenuSettingsValue current, int value) =>
+                                current with { ImageTrack = value }),
                             "UI menus normally use UI (3) and HUD menus use HUD (7). Changing the track updates every resolved item in this menu."),
                         Text(
                             "Allowed bind",
                             "menu.allowedBinding",
                             settings.AllowedBinding,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    AllowedBinding = EmptyToNull(value)
-                                })),
+                            Adapt(update, (MenuSettingsValue current, string value) =>
+                                current with { AllowedBinding = EmptyToNull(value) })),
                         Text(
                             "Sound set",
                             "menu.soundName",
                             settings.SoundName,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    SoundName = EmptyToNull(value)
-                                }),
+                            Adapt(update, (MenuSettingsValue current, string value) =>
+                                current with { SoundName = EmptyToNull(value) }),
                             "Enter the name of the sound set.")
                     ]),
                 new InspectorSectionViewModel(
@@ -113,62 +89,38 @@ internal static partial class MenuInspectorProjection
                             "Fade cycle",
                             "menu.fadeCycle",
                             settings.FadeCycle,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    FadeCycle = value
-                                })),
+                            Adapt(update, (MenuSettingsValue current, int value) =>
+                                current with { FadeCycle = value })),
                         new InspectorFloatPropertyRowViewModel(
                             "Fade clamp",
                             "menu.fadeClamp",
                             settings.FadeClamp,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    FadeClamp = value
-                                })),
+                            Adapt(update, (MenuSettingsValue current, float value) =>
+                                current with { FadeClamp = value })),
                         new InspectorFloatPropertyRowViewModel(
                             "Fade amount",
                             "menu.fadeAmount",
                             settings.FadeAmount,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    FadeAmount = value
-                                })),
+                            Adapt(update, (MenuSettingsValue current, float value) =>
+                                current with { FadeAmount = value })),
                         new InspectorFloatPropertyRowViewModel(
                             "Fade in",
                             "menu.fadeInAmount",
                             settings.FadeInAmount,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    FadeInAmount = value
-                                })),
+                            Adapt(update, (MenuSettingsValue current, float value) =>
+                                current with { FadeInAmount = value })),
                         new InspectorFloatPropertyRowViewModel(
                             "Blur radius",
                             "menu.blurRadius",
                             settings.BlurRadius,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    BlurRadius = value
-                                })),
+                            Adapt(update, (MenuSettingsValue current, float value) =>
+                                current with { BlurRadius = value })),
                         Color(
                             "Focus color",
                             "menu.focusColor",
                             settings.FocusColor,
-                            update is null
-                                ? null
-                                : value => update(current => current with
-                                {
-                                    FocusColor = Color(value)
-                                })),
+                            Adapt(update, (MenuSettingsValue current, InspectorColorValue value) =>
+                                current with { FocusColor = Color(value) })),
                         ReadOnly(
                             "Scale rows",
                             "menu.scaleTransitions",

@@ -452,7 +452,7 @@ internal static class D3dbspImageCodec
         byte[] source = image.PayloadBytes as byte[] ?? image.PayloadBytes.ToArray();
         return image.FormatEncoding.IsLinear
             ? source.ToArray()
-            : GfxImagePixelLayout.DeswizzleMorton2D(source, width, height, bytesPerPixel);
+            : GfxImagePixelLayout.DeswizzleMorton(source, width, height, 1, bytesPerPixel);
     }
 
     private static void CopyRectangle(
@@ -497,7 +497,7 @@ internal static class D3dbspImageCodec
                     mipByteCount);
                 byte[] linear = image.FormatEncoding.IsLinear
                     ? runtimeMip.ToArray()
-                    : GfxImagePixelLayout.DeswizzleMorton2D(runtimeMip, edge, edge, bytesPerPixel: 4);
+                    : GfxImagePixelLayout.DeswizzleMorton(runtimeMip, edge, edge, depth: 1, bytesPerPixel: 4);
                 GfxImagePixelLayout.ReverseFourBytePixelOrder(linear);
 
                 int diskOffset = ReflectionProbeDiskMipOffset(face, mip);

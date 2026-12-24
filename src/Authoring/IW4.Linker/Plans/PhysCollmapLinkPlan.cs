@@ -243,21 +243,13 @@ internal sealed class PhysCollmapLinkPlan : AssetLinkPlan
                 (addend + 0x1c, sides, $"{fieldPath}.Brush.Sides"),
                 (addend + 0x20, adjacent, $"{fieldPath}.Brush.BaseAdjacentSide"),
                 (addend + 0x40, planes, $"{fieldPath}.Planes"));
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                fieldPath)
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                fieldPath);
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            XFileBlockType.LARGE,
+            alignment: 4,
+            operations,
+            fieldPath);
     }
 
     private static LinkStorageTarget? ResolveSides(
@@ -312,21 +304,13 @@ internal sealed class PhysCollmapLinkPlan : AssetLinkPlan
                     checked(addend + item.index * CBrushSide.SerializedSize),
                     item.target!.Value,
                     $"{fieldPath}[{item.index}].Plane"));
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                fieldPath)
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                fieldPath);
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            XFileBlockType.LARGE,
+            alignment: 4,
+            operations,
+            fieldPath);
     }
 
     private static LinkStorageTarget? ResolvePlane(
@@ -398,21 +382,13 @@ internal sealed class PhysCollmapLinkPlan : AssetLinkPlan
         for (int index = 0; index < planes.Count; index++)
             WritePlane(writer, planes[index], $"CPlane[{index}]");
         byte[] bytes = writer.Complete();
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations: null,
-                fieldPath)
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations: null,
-                fieldPath);
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            XFileBlockType.LARGE,
+            alignment: 4,
+            operations: null,
+            fieldPath);
     }
 
     private static LinkStorageTarget? ResolveBytes(
@@ -442,21 +418,13 @@ internal sealed class PhysCollmapLinkPlan : AssetLinkPlan
         if (pointer.Type != PointerType.Offset)
             RequireAuthoredOrInline(pointer, fieldPath);
         byte[] bytes = values.ToArray();
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment,
-                operations: null,
-                fieldPath)
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment,
-                operations: null,
-                fieldPath);
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            XFileBlockType.LARGE,
+            alignment,
+            operations: null,
+            fieldPath);
     }
 
     private static IEnumerable<LinkOperation> OrderedDirectOperations(

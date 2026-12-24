@@ -31,6 +31,13 @@ internal static partial class MenuInspectorProjection
         bool supportsOwnerDraw,
         Action<Func<MenuWindowValue, MenuWindowValue>>? update)
     {
+        var rectangle = isRoot ? window.Rect : window.RectClient;
+        string rectPath = isRoot ? "window.rect" : "window.rectClient";
+        var updateRect = Adapt(update, (MenuWindowValue current, Func<MenuRectangleValue, MenuRectangleValue> change) =>
+            isRoot
+                ? current with { Rect = change(current.Rect) }
+                : current with { RectClient = change(current.RectClient) });
+
         return
         [
             new InspectorSectionViewModel(
@@ -40,12 +47,10 @@ internal static partial class MenuInspectorProjection
                         "Name",
                         "window.name",
                         window.Name,
-                        isRoot || update is null
+                        isRoot
                             ? null
-                            : value => update(current => current with
-                            {
-                                Name = EmptyToNull(value)
-                            }),
+                            : Adapt(update, (MenuWindowValue current, string value) =>
+                                current with { Name = EmptyToNull(value) }),
                         isRoot
                             ? "The root window uses the menu's name."
                             : null),
@@ -53,86 +58,32 @@ internal static partial class MenuInspectorProjection
                         "Group",
                         "window.group",
                         window.Group,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                Group = EmptyToNull(value)
-                            }))
+                        Adapt(update, (MenuWindowValue current, string value) =>
+                            current with { Group = EmptyToNull(value) }))
                 ]),
             new InspectorSectionViewModel(
                 "LAYOUT",
                 [
                     Rect(
                         "Rect",
-                        isRoot ? "window.rect" : "window.rectClient",
-                        isRoot ? window.Rect : window.RectClient,
-                        update is null
-                            ? null
-                            : value => update(current => isRoot
-                                ? current with
-                                {
-                                    Rect = Rect(current.Rect, value)
-                                }
-                                : current with
-                                {
-                                    RectClient = Rect(
-                                        current.RectClient,
-                                        value)
-                                }),
+                        rectPath,
+                        rectangle,
+                        Adapt<MenuRectangleValue, InspectorRectValue>(updateRect, Rect),
                         isRoot
                             ? "Position and size of the menu on screen."
                             : "Position and size relative to the menu."),
                     Choice(
                         "Horizontal",
-                        isRoot
-                            ? "window.rect.horizontalAlignment"
-                            : "window.rectClient.horizontalAlignment",
-                        isRoot
-                            ? window.Rect.HorizontalAlignment
-                            : window.RectClient.HorizontalAlignment,
-                        update is null
-                            ? null
-                            : value => update(current => isRoot
-                                ? current with
-                                {
-                                    Rect = current.Rect with
-                                    {
-                                        HorizontalAlignment = value
-                                    }
-                                }
-                                : current with
-                                {
-                                    RectClient = current.RectClient with
-                                    {
-                                        HorizontalAlignment = value
-                                    }
-                                })),
+                        $"{rectPath}.horizontalAlignment",
+                        rectangle.HorizontalAlignment,
+                        Adapt(updateRect, (MenuRectangleValue current, HorizontalAlign value) =>
+                            current with { HorizontalAlignment = value })),
                     Choice(
                         "Vertical",
-                        isRoot
-                            ? "window.rect.verticalAlignment"
-                            : "window.rectClient.verticalAlignment",
-                        isRoot
-                            ? window.Rect.VerticalAlignment
-                            : window.RectClient.VerticalAlignment,
-                        update is null
-                            ? null
-                            : value => update(current => isRoot
-                                ? current with
-                                {
-                                    Rect = current.Rect with
-                                    {
-                                        VerticalAlignment = value
-                                    }
-                                }
-                                : current with
-                                {
-                                    RectClient = current.RectClient with
-                                    {
-                                        VerticalAlignment = value
-                                    }
-                                })),
+                        $"{rectPath}.verticalAlignment",
+                        rectangle.VerticalAlignment,
+                        Adapt(updateRect, (MenuRectangleValue current, VerticalAlign value) =>
+                            current with { VerticalAlignment = value })),
                     Rect(
                         isRoot ? "Client rect" : "Resolved rect",
                         isRoot ? "window.rectClient" : "window.rect",
@@ -149,43 +100,27 @@ internal static partial class MenuInspectorProjection
                         "Style",
                         "window.style",
                         window.Style,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                Style = value
-                            })),
+                        Adapt(update, (MenuWindowValue current, WindowStyle value) =>
+                            current with { Style = value })),
                     Choice(
                         "Border",
                         "window.border",
                         window.Border,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                Border = value
-                            })),
+                        Adapt(update, (MenuWindowValue current, WindowBorder value) =>
+                            current with { Border = value })),
                     new InspectorFloatPropertyRowViewModel(
                         "Border size",
                         "window.borderSize",
                         window.BorderSize,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                BorderSize = value
-                            })),
+                        Adapt(update, (MenuWindowValue current, float value) =>
+                            current with { BorderSize = value })),
                     new InspectorAssetReferencePropertyRowViewModel(
                         "Background material",
                         "window.backgroundMaterial",
                         XAssetType.Material,
                         window.BackgroundMaterialName,
-                        apply: update is null
-                            ? null
-                            : name => update(current => current with
-                            {
-                                BackgroundMaterialName = name
-                            }),
+                        apply: Adapt(update, (MenuWindowValue current, string? name) =>
+                            current with { BackgroundMaterialName = name }),
                         requestSelection: update is null
                             ? null
                             : designer.RequestAssetReferenceSelection,
@@ -197,52 +132,32 @@ internal static partial class MenuInspectorProjection
                         "Foreground",
                         "window.foreColor",
                         window.ForeColor,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                ForeColor = Color(value)
-                            })),
+                        Adapt(update, (MenuWindowValue current, InspectorColorValue value) =>
+                            current with { ForeColor = Color(value) })),
                     Color(
                         "Background color",
                         "window.backColor",
                         window.BackColor,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                BackColor = Color(value)
-                            })),
+                        Adapt(update, (MenuWindowValue current, InspectorColorValue value) =>
+                            current with { BackColor = Color(value) })),
                     Color(
                         "Border color",
                         "window.borderColor",
                         window.BorderColor,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                BorderColor = Color(value)
-                            })),
+                        Adapt(update, (MenuWindowValue current, InspectorColorValue value) =>
+                            current with { BorderColor = Color(value) })),
                     Color(
                         "Outline",
                         "window.outlineColor",
                         window.OutlineColor,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                OutlineColor = Color(value)
-                            })),
+                        Adapt(update, (MenuWindowValue current, InspectorColorValue value) =>
+                            current with { OutlineColor = Color(value) })),
                     Color(
                         "Disabled",
                         "window.disableColor",
                         window.DisableColor,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                DisableColor = Color(value)
-                            }))
+                        Adapt(update, (MenuWindowValue current, InspectorColorValue value) =>
+                            current with { DisableColor = Color(value) }))
                 ]),
             new InspectorSectionViewModel(
                 "ADVANCED",
@@ -252,26 +167,15 @@ internal static partial class MenuInspectorProjection
                         "Static flags",
                         "window.staticFlags",
                         window.StaticFlags,
-                        update is null
-                            ? null
-                            : value => update(current => current with
-                            {
-                                StaticFlags = value
-                            })),
+                        Adapt(update, (MenuWindowValue current, WindowStaticFlags value) =>
+                            current with { StaticFlags = value })),
                     .. window.DynamicFlags.Select((value, clientIndex) =>
                         Flags(
                             $"Dynamic flags - Client {clientIndex}",
                             $"window.dynamicFlags[{clientIndex}]",
                             value,
-                            apply: update is null
-                                ? null
-                                : replacement => update(current => current with
-                                {
-                                    DynamicFlags = ReplaceDynamicFlag(
-                                        current.DynamicFlags,
-                                        clientIndex,
-                                        replacement)
-                                }),
+                            apply: Adapt(update, (MenuWindowValue current, WindowDynamicFlags replacement) =>
+                                current with { DynamicFlags = ReplaceDynamicFlag(current.DynamicFlags, clientIndex, replacement) }),
                             description: "Initial flags for each client. The game can change them during play."))
                 ])
         ];
@@ -287,12 +191,8 @@ internal static partial class MenuInspectorProjection
         {
             rows.Add(OwnerDrawChoice(
                 window.OwnerDraw,
-                update is null
-                    ? null
-                    : value => update(current => current with
-                    {
-                        OwnerDraw = value
-                    }),
+                Adapt(update, (MenuWindowValue current, WindowOwnerDraw value) =>
+                    current with { OwnerDraw = value }),
                 "Select the HUD or menu content the game draws here."));
         }
         else if (window.OwnerDraw is not WindowOwnerDraw.None)

@@ -31,7 +31,7 @@ public sealed class VehicleTrackLoader
         IReadOnlyList<VehicleTrackSegment> segments = ReadSegmentArray(
             cursor,
             header.SegmentsPointer,
-            NonNegative(header.SegmentCount, "VehicleTrack.segmentCount"),
+            GameMapPresenceArray.NonNegative(header.SegmentCount, "VehicleTrack.segmentCount"),
             context,
             segmentsByAddress,
             depth: 0,
@@ -131,14 +131,14 @@ public sealed class VehicleTrackLoader
         IReadOnlyList<VehicleTrackSector> sectors = ReadSectorArray(
             cursor,
             sectorsPointer,
-            NonNegative(sectorCount, $"{memberName}.sectorCount"),
+            GameMapPresenceArray.NonNegative(sectorCount, $"{memberName}.sectorCount"),
             context,
             $"{memberName}.sectors");
         (IReadOnlyList<XPointer<VehicleTrackSegment>> nextBranchPointers,
             IReadOnlyList<VehicleTrackSegment?> nextBranches) = ReadSegmentPointerArray(
                 cursor,
                 nextBranchesPointer,
-                NonNegative(nextBranchCount, $"{memberName}.nextBranchCount"),
+                GameMapPresenceArray.NonNegative(nextBranchCount, $"{memberName}.nextBranchCount"),
                 context,
                 segmentsByAddress,
                 depth + 1,
@@ -147,7 +147,7 @@ public sealed class VehicleTrackLoader
             IReadOnlyList<VehicleTrackSegment?> previousBranches) = ReadSegmentPointerArray(
                 cursor,
                 previousBranchesPointer,
-                NonNegative(previousBranchCount, $"{memberName}.previousBranchCount"),
+                GameMapPresenceArray.NonNegative(previousBranchCount, $"{memberName}.previousBranchCount"),
                 context,
                 segmentsByAddress,
                 depth + 1,
@@ -182,7 +182,7 @@ public sealed class VehicleTrackLoader
         DbLoadExecutionContext context,
         string memberName)
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadPresenceArray(
+        (byte[] bytes, XBlockAddress address, bool hasPayload) = GameMapPresenceArray.Load(
             cursor,
             pointer.Untyped,
             count,
@@ -216,7 +216,7 @@ public sealed class VehicleTrackLoader
             IReadOnlyList<VehicleTrackObstacle> obstacles = ReadObstacleArray(
                 cursor,
                 obstaclesPointer,
-                NonNegative(obstacleCount, $"{memberName}[{index}].obstacleCount"),
+                GameMapPresenceArray.NonNegative(obstacleCount, $"{memberName}[{index}].obstacleCount"),
                 context,
                 $"{memberName}[{index}].obstacles");
 
@@ -249,7 +249,7 @@ public sealed class VehicleTrackLoader
         DbLoadExecutionContext context,
         string memberName)
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadPresenceArray(
+        (byte[] bytes, XBlockAddress address, bool hasPayload) = GameMapPresenceArray.Load(
             cursor,
             pointer.Untyped,
             count,
@@ -284,7 +284,7 @@ public sealed class VehicleTrackLoader
         int depth,
         string memberName)
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadPresenceArray(
+        (byte[] bytes, XBlockAddress address, bool hasPayload) = GameMapPresenceArray.Load(
             cursor,
             pointer.Untyped,
             count,
@@ -365,42 +365,6 @@ public sealed class VehicleTrackLoader
         return loaded;
     }
 
-    private static (byte[] Bytes, XBlockAddress Address, bool HasPayload) LoadPresenceArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int stride,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        int byteCount = checked(NonNegative(count, memberName) * stride);
-        if (pointer.Raw == 0)
-            return ([], context.Blocks.CurrentAddress, HasPayload: false);
-
-        XBlockAddress targetAddress = PatchPresenceCell(pointer, alignment, context, memberName);
-        byte[] bytes = context.Blocks.Load(cursor, byteCount, out XBlockAddress loadedAddress);
-        if (loadedAddress != targetAddress)
-            throw new InvalidDataException($"{memberName} patched to {targetAddress}, but loaded at {loadedAddress}.");
-        return (bytes, targetAddress, HasPayload: true);
-    }
-
-    private static XBlockAddress PatchPresenceCell(
-        XPointerReference pointer,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        if (pointer.Raw == 0)
-            throw new InvalidDataException($"{memberName} is null and cannot be materialized.");
-        if (pointer.CellAddress is not { } cellAddress)
-            throw new InvalidDataException($"{memberName} has no destination cell.");
-
-        context.Blocks.AlignCurrent(alignment);
-        XBlockAddress targetAddress = context.Blocks.CurrentAddress;
-        context.Blocks.WriteInt32(cellAddress, XPointerCodec.Encode(targetAddress));
-        return targetAddress;
-    }
 
     private static XPointer<T> ReadPointer<T>(FastFileCursor cursor, DbLoadExecutionContext context) =>
         context.PointerReader.ReadPointer<T>(cursor, XPointerResolutionMode.Direct);
@@ -416,13 +380,6 @@ public sealed class VehicleTrackLoader
             throw new InvalidDataException(
                 $"{memberName} exceeds the managed VehicleTrack recursion limit of {MaximumSegmentDepth}.");
         }
-    }
-
-    private static int NonNegative(int count, string name)
-    {
-        if (count < 0)
-            throw new InvalidDataException($"{name} is negative: {count}.");
-        return count;
     }
 
     private static IReadOnlyList<float> ReadFloatValues(FastFileCursor cursor, int count)

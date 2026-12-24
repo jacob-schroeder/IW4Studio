@@ -131,21 +131,13 @@ internal sealed class XModelSurfsLinkPlan : AssetLinkPlan
         byte[] bytes = writer.Complete();
         Func<LinkStorageSymbol, int, IEnumerable<LinkOperation>> operations =
             (owner, addend) => SurfaceOperations(owner, addend, children);
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                "XModelSurfs.Surfaces")
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                "XModelSurfs.Surfaces");
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            XFileBlockType.LARGE,
+            alignment: 4,
+            operations,
+            "XModelSurfs.Surfaces");
     }
 
     private static SurfaceChildren FreezeSurfaceChildren(
@@ -297,21 +289,13 @@ internal sealed class XModelSurfsLinkPlan : AssetLinkPlan
                     checked(addend + item.index * XRigidVertList.SerializedSize + 0x08),
                     item.target!.Value,
                     $"{fieldPath}[{item.index}].CollisionTree"));
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                fieldPath)
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                fieldPath);
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            XFileBlockType.LARGE,
+            alignment: 4,
+            operations,
+            fieldPath);
     }
 
     private static LinkStorageTarget? ResolveTree(
@@ -366,21 +350,13 @@ internal sealed class XModelSurfsLinkPlan : AssetLinkPlan
                 owner,
                 (addend + 0x1c, nodes, $"{fieldPath}.Nodes"),
                 (addend + 0x24, leafs, $"{fieldPath}.Leafs"));
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                fieldPath)
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 4,
-                operations,
-                fieldPath);
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            XFileBlockType.LARGE,
+            alignment: 4,
+            operations,
+            fieldPath);
     }
 
     private static LinkStorageTarget? ResolveNodes(
@@ -413,21 +389,13 @@ internal sealed class XModelSurfsLinkPlan : AssetLinkPlan
             writer.WriteUInt16(node.ChildCount);
         }
         byte[] bytes = writer.Complete();
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 16,
-                operations: null,
-                fieldPath)
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                XFileBlockType.LARGE,
-                alignment: 16,
-                operations: null,
-                fieldPath);
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            XFileBlockType.LARGE,
+            alignment: 16,
+            operations: null,
+            fieldPath);
     }
 
     private static LinkStorageTarget? ResolveLeafs(
@@ -465,21 +433,13 @@ internal sealed class XModelSurfsLinkPlan : AssetLinkPlan
         if (pointer.Type != PointerType.Offset)
             RequireAuthoredOrInline(pointer, fieldPath);
         byte[] bytes = values.ToArray();
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                block,
-                alignment,
-                operations: null,
-                fieldPath)
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                block,
-                alignment,
-                operations: null,
-                fieldPath);
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            block,
+            alignment,
+            operations: null,
+            fieldPath);
     }
 
     private static LinkStorageTarget? ResolveUshorts<T>(
@@ -517,21 +477,13 @@ internal sealed class XModelSurfsLinkPlan : AssetLinkPlan
             writer.WriteUInt16(raw);
         }
         byte[] bytes = writer.Complete();
-        return pointer.Type == PointerType.Offset
-            ? freeze.FreezeStorageRange(
-                pointer,
-                bytes,
-                block,
-                alignment,
-                operations: null,
-                fieldPath)
-            : freeze.FreezeStorage(
-                pointer,
-                bytes,
-                block,
-                alignment,
-                operations: null,
-                fieldPath);
+        return freeze.FreezeStorageOrRange(
+            pointer,
+            bytes,
+            block,
+            alignment,
+            operations: null,
+            fieldPath);
     }
 
     private static void WriteSurface(

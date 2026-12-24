@@ -49,7 +49,7 @@ public sealed partial class WeaponDraft
             AiSpread = current.AiSpread,
             PlayerSpread = current.PlayerSpread
         };
-        WeaponDef definition = CopyWeaponDefAccuracy(RequireDefinition(), replacement);
+        WeaponDef definition = CopyWith(RequireDefinition(), nameof(WeaponDef.Accuracy), replacement);
         _asset = new WeaponAsset
         {
             Variant = CopyVariantWithDefinition(_asset.Variant, definition,

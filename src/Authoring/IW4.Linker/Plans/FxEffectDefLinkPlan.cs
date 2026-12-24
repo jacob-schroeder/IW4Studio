@@ -506,31 +506,12 @@ internal sealed class FxEffectDefLinkPlan : AssetLinkPlan
             fieldPath);
     }
 
-    private static LinkStorageSymbol? FreezeOptionalXString(
-        LinkAssetFreezeScope freeze,
-        string? value,
-        XPointerReference pointer,
-        string fieldPath)
-    {
-        if (value is null)
-        {
-            if (pointer.Type != PointerType.Null)
-            {
-                throw new NotSupportedException(
-                    $"{fieldPath} retains a non-null XString pointer without semantic text.");
-            }
-            return null;
-        }
-        return freeze.FreezeRequiredXString(value, pointer, fieldPath);
-    }
-
     private static FrozenFxReference FreezeFxReference(
         FxEffectDefRef reference,
         string fieldPath,
         LinkAssetFreezeScope freeze)
     {
-        LinkStorageSymbol? text = FreezeOptionalXString(
-            freeze,
+        LinkStorageSymbol? text = freeze.FreezeStrictOptionalXString(
             reference.Name,
             reference.NamePointer.Untyped,
             fieldPath);
@@ -1012,8 +993,7 @@ internal sealed class FxEffectDefLinkPlan : AssetLinkPlan
                 FxElemType.Sound when visual is FxSoundVisual sound => new FrozenVisual(
                     0,
                     null,
-                    FreezeOptionalXString(
-                        freeze,
+                    freeze.FreezeStrictOptionalXString(
                         sound.SoundName,
                         sound.SoundNamePointer.Untyped,
                         $"{fieldPath}.SoundName"),

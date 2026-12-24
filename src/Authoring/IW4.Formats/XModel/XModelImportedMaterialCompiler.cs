@@ -62,8 +62,8 @@ public static class XModelImportedMaterialCompiler
             AppendByte(hash, colorReadFlag);
         string digest = Convert.ToHexString(hash.GetHashAndReset())
             .ToLowerInvariant()[..16];
-        string model = SafeNamePart(modelName, "xmodel", 40);
-        string material = SafeNamePart(source.Name, "material", 40);
+        string model = AssetNamePart.Sanitize(modelName, "xmodel", 40);
+        string material = AssetNamePart.Sanitize(source.Name, "material", 40);
         return $"{model}_studio_{material}_{digest}";
     }
 
@@ -693,19 +693,6 @@ public static class XModelImportedMaterialCompiler
 
     private static byte ToByte(float value) =>
         (byte)MathF.Round(Math.Clamp(value, 0f, 1f) * byte.MaxValue);
-
-    private static string SafeNamePart(string? value, string fallback, int maximumLength)
-    {
-        string result = new((value ?? string.Empty)
-            .Select(character => character is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-'
-                ? char.ToLowerInvariant(character)
-                : '_')
-            .ToArray());
-        result = result.Trim('_');
-        if (result.Length == 0)
-            result = fallback;
-        return result.Length <= maximumLength ? result : result[..maximumLength];
-    }
 
     private static void AppendString(IncrementalHash hash, string? value)
     {

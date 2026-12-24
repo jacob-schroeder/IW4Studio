@@ -13,6 +13,22 @@ namespace IW4.Studio.Desktop.ViewModels.Menu;
 /// </summary>
 internal static partial class MenuInspectorProjection
 {
+    private static Action<TValue>? Adapt<TModel, TValue>(
+        Action<Func<TModel, TModel>>? update,
+        Func<TModel, TValue, TModel> change) =>
+        update is null
+            ? null
+            : value => update(current => change(current, value));
+
+    private static Action<TValue>? AdaptPayload<TPayload, TValue>(
+        Action<Func<MenuItemValue, MenuItemValue>>? update,
+        Func<TPayload, TValue, TPayload> change)
+        where TPayload : MenuItemPayloadValue =>
+        Adapt(update, (MenuItemValue current, TValue value) =>
+            current.Payload is TPayload payload
+                ? current with { Payload = change(payload, value) }
+                : throw ChangedPayload());
+
     public static InspectorSelectionViewModel Create(
         MenuDesignerViewModel designer,
         MenuEditorSnapshot snapshot,

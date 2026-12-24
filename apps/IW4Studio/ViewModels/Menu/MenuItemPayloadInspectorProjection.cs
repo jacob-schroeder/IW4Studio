@@ -23,26 +23,23 @@ internal static partial class MenuInspectorProjection
                 rows.AddRange(
                 [
                     PayloadFloat("Minimum", "item.payload.min", edit.MinValue, update,
-                        payload => payload.Payload with { MinValue = payload.Value }),
+                        (payload, number) => payload with { MinValue = number }),
                     PayloadFloat("Maximum", "item.payload.max", edit.MaxValue, update,
-                        payload => payload.Payload with { MaxValue = payload.Value }),
+                        (payload, number) => payload with { MaxValue = number }),
                     PayloadFloat("Default", "item.payload.default", edit.DefaultValue, update,
-                        payload => payload.Payload with { DefaultValue = payload.Value }),
+                        (payload, number) => payload with { DefaultValue = number }),
                     PayloadFloat("Range", "item.payload.range", edit.Range, update,
-                        payload => payload.Payload with { Range = payload.Value }),
+                        (payload, number) => payload with { Range = number }),
                     PayloadInteger("Max chars", "item.payload.maxChars", edit.MaxChars, update,
-                        payload => payload.Payload with { MaxChars = payload.Value }),
+                        (payload, number) => payload with { MaxChars = number }),
                     PayloadBinary(
                         "Advance at max chars",
                         "item.payload.maxCharsGotoNext",
                         edit.MaxCharsGotoNext,
                         update,
-                        payload => payload.Payload with
-                        {
-                            MaxCharsGotoNext = payload.Value
-                        }),
+                        (payload, number) => payload with { MaxCharsGotoNext = number }),
                     PayloadInteger("Paint chars", "item.payload.maxPaintChars", edit.MaxPaintChars, update,
-                        payload => payload.Payload with { MaxPaintChars = payload.Value }),
+                        (payload, number) => payload with { MaxPaintChars = number }),
                     ReadOnly(
                         "Visible text start",
                         "item.payload.paintOffset",
@@ -76,34 +73,17 @@ internal static partial class MenuInspectorProjection
                         "Select border",
                         "item.payload.selectBorder",
                         list.SelectBorder,
-                        update is null
-                            ? null
-                            : color => update(current =>
-                                current.Payload is MenuListBoxPayloadValue payload
-                                    ? current with
-                                    {
-                                        Payload = payload with
-                                        {
-                                            SelectBorder = Color(color)
-                                        }
-                                    }
-                                    : throw ChangedPayload())),
+                        AdaptPayload(update,
+                            (MenuListBoxPayloadValue payload, InspectorColorValue color) =>
+                                payload with { SelectBorder = Color(color) })),
                     new InspectorAssetReferencePropertyRowViewModel(
                         "Select icon",
                         "item.payload.selectIcon",
                         XAssetType.Material,
                         list.SelectIconMaterialName,
-                        apply: update is null
-                            ? null
-                            : name => update(current => current.Payload is MenuListBoxPayloadValue payload
-                                ? current with
-                                {
-                                    Payload = payload with
-                                    {
-                                        SelectIconMaterialName = name
-                                    }
-                                }
-                                : throw ChangedPayload()),
+                        apply: AdaptPayload(update,
+                            (MenuListBoxPayloadValue payload, string? name) =>
+                                payload with { SelectIconMaterialName = name }),
                         requestSelection: update is null
                             ? null
                             : designer.RequestAssetReferenceSelection,
@@ -171,20 +151,16 @@ internal static partial class MenuInspectorProjection
                         "Count",
                         "item.payload.count",
                         multi.Count,
-                        update is null
-                            ? null
-                            : number => update(current => current.Payload is MenuMultiPayloadValue payload
-                                ? current with { Payload = payload with { Count = number } }
-                                : throw ChangedPayload())),
+                        AdaptPayload(update,
+                            (MenuMultiPayloadValue payload, int number) =>
+                                payload with { Count = number })),
                     BinaryChoice(
                         "Entry mode",
                         "item.payload.strDef",
                         multi.StringDefinition,
-                        update is null
-                            ? null
-                            : number => update(current => current.Payload is MenuMultiPayloadValue payload
-                                ? current with { Payload = payload with { StringDefinition = number } }
-                                : throw ChangedPayload()),
+                        AdaptPayload(update,
+                            (MenuMultiPayloadValue payload, int number) =>
+                                payload with { StringDefinition = number }),
                         falseLabel: "Numeric values",
                         trueLabel: "String values"),
                     ReadOnly("Capacity", "item.payload.capacity", multi.Entries.Count.ToString("N0"))
@@ -235,14 +211,9 @@ internal static partial class MenuInspectorProjection
                     "Dvar name",
                     "item.payload.dvarEnum",
                     dvar.DvarName,
-                    update is null
-                        ? null
-                        : text => update(current => current.Payload is MenuDvarEnumPayloadValue payload
-                            ? current with
-                            {
-                                Payload = payload with { DvarName = EmptyToNull(text) }
-                            }
-                            : throw ChangedPayload())));
+                    AdaptPayload(update,
+                        (MenuDvarEnumPayloadValue payload, string text) =>
+                            payload with { DvarName = EmptyToNull(text) })));
                 break;
 
             case MenuNewsTickerPayloadValue ticker:
@@ -288,12 +259,8 @@ internal static partial class MenuInspectorProjection
                     "Feeder ID",
                     "item.special",
                     item.Special,
-                    update is null
-                        ? null
-                        : number => update(current => current with
-                        {
-                            Special = number
-                        }),
+                    Adapt(update, (MenuItemValue current, float number) =>
+                        current with { Special = number }),
                     "Selects the data source for this list. Feeder IDs are usually whole numbers.")
             ],
             ItemDefType.OwnerDraw =>

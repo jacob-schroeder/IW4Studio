@@ -15,2023 +15,626 @@ public static partial class WeaponSourceImport
     private static bool TryApplyField(
         WeaponDraft draft, string key, string value, Func<XAssetType, string, BaseAsset?> resolve)
     {
+        float Float() => ParseFloat(value, key);
+        byte Boolean() => ParseBoolean(value, key);
+        int Milliseconds() => ParseMilliseconds(value, key);
+        int Integer() => ParseInt(value, key);
+        FxEffectDefAsset? Effect() => ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx);
+        MaterialAsset? Material() => ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material);
+        XModelAsset? Model() => ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel);
+
         switch (key)
         {
-            case "AIOverlayDescription":
-            {
-                draft.SetDefinitionOverlayDescription(NullableText(value));
-                return true;
-            }
-            case "accuracy":
-            {
-                draft.SetDefinitionAccuracyAccuracy(ParseFloat(value, key));
-                return true;
-            }
+            case "AIOverlayDescription": draft.SetDefinitionOverlayDescription(NullableText(value)); break;
+            case "accuracy": draft.SetDefinitionAccuracyAccuracy(Float()); break;
             case "activeReticleType":
-            {
                 draft.SetDefinitionReticleActiveType(ParseEnum<ActiveReticleType>(value, key));
-                return true;
-            }
-            case "adsAimPitch":
-            {
-                draft.SetDefinitionProjectileAdsAimPitch(ParseFloat(value, key));
-                return true;
-            }
-            case "adsBobFactor":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsBobFactor(ParseFloat(value, key));
-                return true;
-            }
-            case "adsCrosshairInFrac":
-            {
-                draft.SetDefinitionProjectileAdsCrosshairInFraction(ParseFloat(value, key));
-                return true;
-            }
-            case "adsCrosshairOutFrac":
-            {
-                draft.SetDefinitionProjectileAdsCrosshairOutFraction(ParseFloat(value, key));
-                return true;
-            }
-            case "adsDofEnd":
-            {
-                draft.SetVariantAdsDofEnd(ParseFloat(value, key));
-                return true;
-            }
-            case "adsDofStart":
-            {
-                draft.SetVariantAdsDofStart(ParseFloat(value, key));
-                return true;
-            }
-            case "adsFire":
-            {
-                draft.SetDefinitionTailFlagsAdsFireOnly(ParseBoolean(value, key));
-                return true;
-            }
+                break;
+            case "adsAimPitch": draft.SetDefinitionProjectileAdsAimPitch(Float()); break;
+            case "adsBobFactor": draft.SetDefinitionAdsViewAndSpreadAdsBobFactor(Float()); break;
+            case "adsCrosshairInFrac": draft.SetDefinitionProjectileAdsCrosshairInFraction(Float()); break;
+            case "adsCrosshairOutFrac": draft.SetDefinitionProjectileAdsCrosshairOutFraction(Float()); break;
+            case "adsDofEnd": draft.SetVariantAdsDofEnd(Float()); break;
+            case "adsDofStart": draft.SetVariantAdsDofStart(Float()); break;
+            case "adsFire": draft.SetDefinitionTailFlagsAdsFireOnly(Boolean()); break;
             case "adsGunKickAccel":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickAcceleration(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickAcceleration(Float());
+                break;
             case "adsGunKickPitchMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickPitchMax(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickPitchMax(Float());
+                break;
             case "adsGunKickPitchMin":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickPitchMin(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickPitchMin(Float());
+                break;
             case "adsGunKickReducedKickBullets":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickReducedKickBullets(ParseInt(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickReducedKickBullets(Integer());
+                break;
             case "adsGunKickReducedKickPercent":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickReducedKickPercent(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickReducedKickPercent(Float());
+                break;
             case "adsGunKickSpeedDecay":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickSpeedDecay(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickSpeedDecay(Float());
+                break;
             case "adsGunKickSpeedMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickSpeedMax(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickSpeedMax(Float());
+                break;
             case "adsGunKickStaticDecay":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickStaticDecay(ParseFloat(value, key));
-                return true;
-            }
-            case "adsGunKickYawMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickYawMax(ParseFloat(value, key));
-                return true;
-            }
-            case "adsGunKickYawMin":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickYawMin(ParseFloat(value, key));
-                return true;
-            }
-            case "adsIdleAmount":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsIdleAmount(ParseFloat(value, key));
-                return true;
-            }
-            case "adsIdleSpeed":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsIdleSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "adsMoveSpeedScale":
-            {
-                draft.SetDefinitionAimMovementTuningAdsMoveSpeedScale(ParseFloat(value, key));
-                return true;
-            }
-            case "adsOverlayHeight":
-            {
-                draft.SetDefinitionOverlayHeight(ParseFloat(value, key));
-                return true;
-            }
-            case "adsOverlayHeightSplitscreen":
-            {
-                draft.SetDefinitionOverlayHeightSplitscreen(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickStaticDecay(Float());
+                break;
+            case "adsGunKickYawMax": draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickYawMax(Float()); break;
+            case "adsGunKickYawMin": draft.SetDefinitionProjectileGunKickAndDistanceAdsGunKickYawMin(Float()); break;
+            case "adsIdleAmount": draft.SetDefinitionAdsViewAndSpreadAdsIdleAmount(Float()); break;
+            case "adsIdleSpeed": draft.SetDefinitionAdsViewAndSpreadAdsIdleSpeed(Float()); break;
+            case "adsMoveSpeedScale": draft.SetDefinitionAimMovementTuningAdsMoveSpeedScale(Float()); break;
+            case "adsOverlayHeight": draft.SetDefinitionOverlayHeight(Float()); break;
+            case "adsOverlayHeightSplitscreen": draft.SetDefinitionOverlayHeightSplitscreen(Float()); break;
             case "adsOverlayInterface":
-            {
                 draft.SetDefinitionOverlayInterface(ParseEnum<WeaponOverlayInterface>(value, key));
-                return true;
-            }
+                break;
             case "adsOverlayReticle":
-            {
                 draft.SetDefinitionOverlayReticle(ParseEnum<WeaponOverlayReticle>(value, key));
-                return true;
-            }
-            case "adsOverlayShader":
-            {
-                draft.SetDefinitionOverlayMaterial(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
-            case "adsOverlayShaderEMP":
-            {
-                draft.SetDefinitionOverlayMaterialEmp(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
-            case "adsOverlayShaderEMPLowRes":
-            {
-                draft.SetDefinitionOverlayMaterialEmpLowRes(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
-            case "adsOverlayShaderLowRes":
-            {
-                draft.SetDefinitionOverlayMaterialLowRes(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
-            case "adsOverlayWidth":
-            {
-                draft.SetDefinitionOverlayWidth(ParseFloat(value, key));
-                return true;
-            }
-            case "adsOverlayWidthSplitscreen":
-            {
-                draft.SetDefinitionOverlayWidthSplitscreen(ParseFloat(value, key));
-                return true;
-            }
-            case "adsReloadTransTime":
-            {
-                draft.SetDefinitionAccuracyPositionReloadTransitionTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "adsSpread":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsSpread(ParseFloat(value, key));
-                return true;
-            }
-            case "adsSwayHorizScale":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsSwayHorizontalScale(ParseFloat(value, key));
-                return true;
-            }
-            case "adsSwayLerpSpeed":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsSwayLerpSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "adsSwayMaxAngle":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsSwayMaxAngle(ParseFloat(value, key));
-                return true;
-            }
-            case "adsSwayPitchScale":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsSwayPitchScale(ParseFloat(value, key));
-                return true;
-            }
-            case "adsSwayVertScale":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsSwayVerticalScale(ParseFloat(value, key));
-                return true;
-            }
-            case "adsSwayYawScale":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsSwayYawScale(ParseFloat(value, key));
-                return true;
-            }
-            case "adsTransInTime":
-            {
-                draft.SetVariantAdsTransitionInTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "adsTransOutTime":
-            {
-                draft.SetVariantAdsTransitionOutTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "adsViewBobMult":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsViewBobMultiplier(ParseFloat(value, key));
-                return true;
-            }
-            case "adsViewErrorMax":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsViewErrorMax(ParseFloat(value, key));
-                return true;
-            }
-            case "adsViewErrorMin":
-            {
-                draft.SetDefinitionAdsViewAndSpreadAdsViewErrorMin(ParseFloat(value, key));
-                return true;
-            }
-            case "adsViewKickCenterSpeed":
-            {
-                draft.SetVariantAdsViewKickCenterSpeed(ParseFloat(value, key));
-                return true;
-            }
+                break;
+            case "adsOverlayShader": draft.SetDefinitionOverlayMaterial(Material()); break;
+            case "adsOverlayShaderEMP": draft.SetDefinitionOverlayMaterialEmp(Material()); break;
+            case "adsOverlayShaderEMPLowRes": draft.SetDefinitionOverlayMaterialEmpLowRes(Material()); break;
+            case "adsOverlayShaderLowRes": draft.SetDefinitionOverlayMaterialLowRes(Material()); break;
+            case "adsOverlayWidth": draft.SetDefinitionOverlayWidth(Float()); break;
+            case "adsOverlayWidthSplitscreen": draft.SetDefinitionOverlayWidthSplitscreen(Float()); break;
+            case "adsReloadTransTime": draft.SetDefinitionAccuracyPositionReloadTransitionTime(Milliseconds()); break;
+            case "adsSpread": draft.SetDefinitionProjectileGunKickAndDistanceAdsSpread(Float()); break;
+            case "adsSwayHorizScale": draft.SetDefinitionAdsViewAndSpreadAdsSwayHorizontalScale(Float()); break;
+            case "adsSwayLerpSpeed": draft.SetDefinitionAdsViewAndSpreadAdsSwayLerpSpeed(Float()); break;
+            case "adsSwayMaxAngle": draft.SetDefinitionAdsViewAndSpreadAdsSwayMaxAngle(Float()); break;
+            case "adsSwayPitchScale": draft.SetDefinitionAdsViewAndSpreadAdsSwayPitchScale(Float()); break;
+            case "adsSwayVertScale": draft.SetDefinitionAdsViewAndSpreadAdsSwayVerticalScale(Float()); break;
+            case "adsSwayYawScale": draft.SetDefinitionAdsViewAndSpreadAdsSwayYawScale(Float()); break;
+            case "adsTransInTime": draft.SetVariantAdsTransitionInTime(Milliseconds()); break;
+            case "adsTransOutTime": draft.SetVariantAdsTransitionOutTime(Milliseconds()); break;
+            case "adsViewBobMult": draft.SetDefinitionAdsViewAndSpreadAdsViewBobMultiplier(Float()); break;
+            case "adsViewErrorMax": draft.SetDefinitionAdsViewAndSpreadAdsViewErrorMax(Float()); break;
+            case "adsViewErrorMin": draft.SetDefinitionAdsViewAndSpreadAdsViewErrorMin(Float()); break;
+            case "adsViewKickCenterSpeed": draft.SetVariantAdsViewKickCenterSpeed(Float()); break;
             case "adsViewKickPitchMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsViewKickPitchMax(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsViewKickPitchMax(Float());
+                break;
             case "adsViewKickPitchMin":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsViewKickPitchMin(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsViewKickPitchMin(Float());
+                break;
             case "adsViewKickYawMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsViewKickYawMax(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsViewKickYawMax(Float());
+                break;
             case "adsViewKickYawMin":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceAdsViewKickYawMin(ParseFloat(value, key));
-                return true;
-            }
-            case "adsZoomFov":
-            {
-                draft.SetVariantAdsZoomFov(ParseFloat(value, key));
-                return true;
-            }
-            case "adsZoomInFrac":
-            {
-                draft.SetDefinitionAimMovementTuningAdsZoomInFraction(ParseFloat(value, key));
-                return true;
-            }
-            case "adsZoomOutFrac":
-            {
-                draft.SetDefinitionAimMovementTuningAdsZoomOutFraction(ParseFloat(value, key));
-                return true;
-            }
-            case "aiSpread":
-            {
-                draft.SetDefinitionAccuracyAiSpread(ParseFloat(value, key));
-                return true;
-            }
-            case "aifuseTime":
-            {
-                draft.SetDefinitionTimingAiFuseTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "aimAssistRange":
-            {
-                draft.SetDefinitionAimMovementTuningAimAssistRange(ParseFloat(value, key));
-                return true;
-            }
-            case "aimAssistRangeAds":
-            {
-                draft.SetDefinitionAimMovementTuningAimAssistRangeAds(ParseFloat(value, key));
-                return true;
-            }
-            case "aimDownSight":
-            {
-                draft.SetDefinitionTailFlagsAimDownSight(ParseBoolean(value, key));
-                return true;
-            }
-            case "aimPadding":
-            {
-                draft.SetDefinitionAimMovementTuningAimPadding(ParseFloat(value, key));
-                return true;
-            }
-            case "altDropTime":
-            {
-                draft.SetDefinitionTimingAltDropTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "altModeSameWeapon":
-            {
-                draft.SetDefinitionTailFlagsAltModeSameWeapon(ParseBoolean(value, key));
-                return true;
-            }
-            case "altRaiseTime":
-            {
-                draft.SetVariantAlternateRaiseTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "altWeapon":
-            {
-                draft.SetVariantAlternateWeaponName(NullableText(value));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceAdsViewKickYawMin(Float());
+                break;
+            case "adsZoomFov": draft.SetVariantAdsZoomFov(Float()); break;
+            case "adsZoomInFrac": draft.SetDefinitionAimMovementTuningAdsZoomInFraction(Float()); break;
+            case "adsZoomOutFrac": draft.SetDefinitionAimMovementTuningAdsZoomOutFraction(Float()); break;
+            case "aiSpread": draft.SetDefinitionAccuracyAiSpread(Float()); break;
+            case "aifuseTime": draft.SetDefinitionTimingAiFuseTime(Milliseconds()); break;
+            case "aimAssistRange": draft.SetDefinitionAimMovementTuningAimAssistRange(Float()); break;
+            case "aimAssistRangeAds": draft.SetDefinitionAimMovementTuningAimAssistRangeAds(Float()); break;
+            case "aimDownSight": draft.SetDefinitionTailFlagsAimDownSight(Boolean()); break;
+            case "aimPadding": draft.SetDefinitionAimMovementTuningAimPadding(Float()); break;
+            case "altDropTime": draft.SetDefinitionTimingAltDropTime(Milliseconds()); break;
+            case "altModeSameWeapon": draft.SetDefinitionTailFlagsAltModeSameWeapon(Boolean()); break;
+            case "altRaiseTime": draft.SetVariantAlternateRaiseTime(Milliseconds()); break;
+            case "altWeapon": draft.SetVariantAlternateWeaponName(NullableText(value)); break;
             case "ammoCounterClip":
-            {
                 draft.SetDefinitionIconsAmmoCounterClip(ParseEnum<AmmoCounterClipType>(value, key));
-                return true;
-            }
-            case "ammoCounterIcon":
-            {
-                draft.SetDefinitionIconsAmmoCounterIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
+                break;
+            case "ammoCounterIcon": draft.SetDefinitionIconsAmmoCounterIcon(Material()); break;
             case "ammoCounterIconRatio":
-            {
                 draft.SetDefinitionIconsAmmoCounterIconRatio(ParseEnum<WeaponIconRatio>(value, key));
-                return true;
-            }
+                break;
             case "ammoDropClipPercentMax":
-            {
                 draft.SetDefinitionPhysicsAmmoDropClipPercentMax(ParseFloatBits(value, key));
-                return true;
-            }
+                break;
             case "ammoDropClipPercentMin":
-            {
                 draft.SetDefinitionPhysicsAmmoDropClipPercentMin(ParseFloatBits(value, key));
-                return true;
-            }
-            case "ammoName":
-            {
-                draft.SetDefinitionAmmoAmmoName(NullableText(value));
-                return true;
-            }
+                break;
+            case "ammoName": draft.SetDefinitionAmmoAmmoName(NullableText(value)); break;
             case "animHorRotateInc":
-            {
-                draft.SetDefinitionTurnSpeedAndRangeAnimationHorizontalRotateIncrement(ParseFloat(value, key));
-                return true;
-            }
-            case "armorPiercing":
-            {
-                draft.SetDefinitionTailFlagsArmorPiercing(ParseBoolean(value, key));
-                return true;
-            }
-            case "autoAimRange":
-            {
-                draft.SetDefinitionAimMovementTuningAutoAimRange(ParseFloat(value, key));
-                return true;
-            }
-            case "avoidDropCleanup":
-            {
-                draft.SetDefinitionTailFlagsAvoidDropCleanup(ParseBoolean(value, key));
-                return true;
-            }
-            case "bBulletExplosiveDamage":
-            {
-                draft.SetDefinitionTailFlagsBulletExplosiveDamage(ParseBoolean(value, key));
-                return true;
-            }
-            case "bigExplosion":
-            {
-                draft.SetDefinitionTailFlagsBigExplosion(ParseBoolean(value, key));
-                return true;
-            }
-            case "blocksProne":
-            {
-                draft.SetDefinitionTailFlagsBlocksProne(ParseBoolean(value, key));
-                return true;
-            }
-            case "boltAction":
-            {
-                draft.SetDefinitionTailFlagsBoltAction(ParseBoolean(value, key));
-                return true;
-            }
-            case "bottomArc":
-            {
-                draft.SetDefinitionAccuracyBottomArc(ParseFloat(value, key));
-                return true;
-            }
-            case "breachRaiseTime":
-            {
-                draft.SetDefinitionTimingBreachRaiseTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "bulletExplDmgMult":
-            {
-                draft.SetDefinitionPhysicsBulletExplosionDamageMultiplier(ParseFloat(value, key));
-                return true;
-            }
-            case "bulletExplRadiusMult":
-            {
-                draft.SetDefinitionPhysicsBulletExplosionRadiusMultiplier(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionTurnSpeedAndRangeAnimationHorizontalRotateIncrement(Float());
+                break;
+            case "armorPiercing": draft.SetDefinitionTailFlagsArmorPiercing(Boolean()); break;
+            case "autoAimRange": draft.SetDefinitionAimMovementTuningAutoAimRange(Float()); break;
+            case "avoidDropCleanup": draft.SetDefinitionTailFlagsAvoidDropCleanup(Boolean()); break;
+            case "bBulletExplosiveDamage": draft.SetDefinitionTailFlagsBulletExplosiveDamage(Boolean()); break;
+            case "bigExplosion": draft.SetDefinitionTailFlagsBigExplosion(Boolean()); break;
+            case "blocksProne": draft.SetDefinitionTailFlagsBlocksProne(Boolean()); break;
+            case "boltAction": draft.SetDefinitionTailFlagsBoltAction(Boolean()); break;
+            case "bottomArc": draft.SetDefinitionAccuracyBottomArc(Float()); break;
+            case "breachRaiseTime": draft.SetDefinitionTimingBreachRaiseTime(Milliseconds()); break;
+            case "bulletExplDmgMult": draft.SetDefinitionPhysicsBulletExplosionDamageMultiplier(Float()); break;
+            case "bulletExplRadiusMult": draft.SetDefinitionPhysicsBulletExplosionRadiusMultiplier(Float()); break;
             case "cancelAutoHolsterWhenEmpty":
-            {
-                draft.SetDefinitionTailFlagsCancelAutoHolsterWhenEmpty(ParseBoolean(value, key));
-                return true;
-            }
-            case "clipName":
-            {
-                draft.SetDefinitionAmmoClipName(NullableText(value));
-                return true;
-            }
-            case "clipOnly":
-            {
-                draft.SetDefinitionTailFlagsClipOnly(ParseBoolean(value, key));
-                return true;
-            }
-            case "clipSize":
-            {
-                draft.SetVariantClipSize(ParseInt(value, key));
-                return true;
-            }
-            case "cookOffHold":
-            {
-                draft.SetDefinitionTailFlagsCookOffHold(ParseBoolean(value, key));
-                return true;
-            }
-            case "crosshairColorChange":
-            {
-                draft.SetDefinitionTailFlagsCrosshairColorChange(ParseBoolean(value, key));
-                return true;
-            }
-            case "damage":
-            {
-                draft.SetDefinitionAmmoDamage(ParseInt(value, key));
-                return true;
-            }
-            case "damageConeAngle":
-            {
-                draft.SetDefinitionPhysicsDamageConeAngle(ParseFloat(value, key));
-                return true;
-            }
-            case "destabilizationCurvatureMax":
-            {
-                draft.SetDefinitionDestabilizationCurvatureMax(ParseFloat(value, key));
-                return true;
-            }
-            case "destabilizationRateTime":
-            {
-                draft.SetDefinitionDestabilizationRateTime(ParseFloat(value, key));
-                return true;
-            }
-            case "destabilizeDistance":
-            {
-                draft.SetDefinitionDestabilizeDistance(ParseInt(value, key));
-                return true;
-            }
-            case "detonateDelay":
-            {
-                draft.SetDefinitionTimingDetonateDelay(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "detonateTime":
-            {
-                draft.SetDefinitionTimingDetonateTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "disableFiring":
-            {
-                draft.SetDefinitionTailFlagsDisableFiring(ParseBoolean(value, key));
-                return true;
-            }
-            case "disableSwitchToWhenEmpty":
-            {
-                draft.SetDefinitionTailFlagsDisableSwitchToWhenEmpty(ParseBoolean(value, key));
-                return true;
-            }
-            case "displayName":
-            {
-                draft.SetVariantDisplayName(NullableText(value));
-                return true;
-            }
-            case "dpadIcon":
-            {
-                draft.SetVariantDpadIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
-            case "dpadIconRatio":
-            {
-                draft.SetVariantDpadIconRatio(ParseEnum<WeaponIconRatio>(value, key));
-                return true;
-            }
-            case "dpadIconShowsAmmo":
-            {
-                draft.SetVariantDpadIconShowsAmmo(ParseBoolean(value, key));
-                return true;
-            }
-            case "dropAmmoMax":
-            {
-                draft.SetVariantAmmoDropStockMax(ParseInt(value, key));
-                return true;
-            }
-            case "dropAmmoMin":
-            {
-                draft.SetDefinitionPhysicsAmmoDropStockMin(ParseInt(value, key));
-                return true;
-            }
-            case "dropHintString":
-            {
-                draft.SetDefinitionHintsDropHintString(NullableText(value));
-                return true;
-            }
-            case "dropTime":
-            {
-                draft.SetDefinitionTimingDropTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "dualWieldViewModelOffset":
-            {
-                draft.SetDefinitionPhysicsDualWieldViewModelOffset(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionTailFlagsCancelAutoHolsterWhenEmpty(Boolean());
+                break;
+            case "clipName": draft.SetDefinitionAmmoClipName(NullableText(value)); break;
+            case "clipOnly": draft.SetDefinitionTailFlagsClipOnly(Boolean()); break;
+            case "clipSize": draft.SetVariantClipSize(Integer()); break;
+            case "cookOffHold": draft.SetDefinitionTailFlagsCookOffHold(Boolean()); break;
+            case "crosshairColorChange": draft.SetDefinitionTailFlagsCrosshairColorChange(Boolean()); break;
+            case "damage": draft.SetDefinitionAmmoDamage(Integer()); break;
+            case "damageConeAngle": draft.SetDefinitionPhysicsDamageConeAngle(Float()); break;
+            case "destabilizationCurvatureMax": draft.SetDefinitionDestabilizationCurvatureMax(Float()); break;
+            case "destabilizationRateTime": draft.SetDefinitionDestabilizationRateTime(Float()); break;
+            case "destabilizeDistance": draft.SetDefinitionDestabilizeDistance(Integer()); break;
+            case "detonateDelay": draft.SetDefinitionTimingDetonateDelay(Milliseconds()); break;
+            case "detonateTime": draft.SetDefinitionTimingDetonateTime(Milliseconds()); break;
+            case "disableFiring": draft.SetDefinitionTailFlagsDisableFiring(Boolean()); break;
+            case "disableSwitchToWhenEmpty": draft.SetDefinitionTailFlagsDisableSwitchToWhenEmpty(Boolean()); break;
+            case "displayName": draft.SetVariantDisplayName(NullableText(value)); break;
+            case "dpadIcon": draft.SetVariantDpadIcon(Material()); break;
+            case "dpadIconRatio": draft.SetVariantDpadIconRatio(ParseEnum<WeaponIconRatio>(value, key)); break;
+            case "dpadIconShowsAmmo": draft.SetVariantDpadIconShowsAmmo(Boolean()); break;
+            case "dropAmmoMax": draft.SetVariantAmmoDropStockMax(Integer()); break;
+            case "dropAmmoMin": draft.SetDefinitionPhysicsAmmoDropStockMin(Integer()); break;
+            case "dropHintString": draft.SetDefinitionHintsDropHintString(NullableText(value)); break;
+            case "dropTime": draft.SetDefinitionTimingDropTime(Milliseconds()); break;
+            case "dualWieldViewModelOffset": draft.SetDefinitionPhysicsDualWieldViewModelOffset(Float()); break;
             case "duckedMoveF":
-            {
-                var vector = draft.Definition!.ViewMovement.DuckedMove;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementDuckedMove(vector);
-                return true;
-            }
-            case "duckedMoveMinSpeed":
-            {
-                draft.SetDefinitionPositionalMovementDuckedMoveMinSpeed(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementDuckedMove(
+                    draft.Definition!.ViewMovement.DuckedMove with { X = Float() });
+                break;
+            case "duckedMoveMinSpeed": draft.SetDefinitionPositionalMovementDuckedMoveMinSpeed(Float()); break;
             case "duckedMoveR":
-            {
-                var vector = draft.Definition!.ViewMovement.DuckedMove;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementDuckedMove(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementDuckedMove(
+                    draft.Definition!.ViewMovement.DuckedMove with { Y = Float() });
+                break;
             case "duckedMoveU":
-            {
-                var vector = draft.Definition!.ViewMovement.DuckedMove;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementDuckedMove(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementDuckedMove(
+                    draft.Definition!.ViewMovement.DuckedMove with { Z = Float() });
+                break;
             case "duckedOfsF":
-            {
-                var vector = draft.Definition!.ViewMovement.DuckedOffset;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementDuckedOffset(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementDuckedOffset(
+                    draft.Definition!.ViewMovement.DuckedOffset with { X = Float() });
+                break;
             case "duckedOfsR":
-            {
-                var vector = draft.Definition!.ViewMovement.DuckedOffset;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementDuckedOffset(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementDuckedOffset(
+                    draft.Definition!.ViewMovement.DuckedOffset with { Y = Float() });
+                break;
             case "duckedOfsU":
-            {
-                var vector = draft.Definition!.ViewMovement.DuckedOffset;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementDuckedOffset(vector);
-                return true;
-            }
-            case "duckedRotMinSpeed":
-            {
-                draft.SetDefinitionPositionalMovementDuckedRotationMinSpeed(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementDuckedOffset(
+                    draft.Definition!.ViewMovement.DuckedOffset with { Z = Float() });
+                break;
+            case "duckedRotMinSpeed": draft.SetDefinitionPositionalMovementDuckedRotationMinSpeed(Float()); break;
             case "duckedRotP":
-            {
-                var vector = draft.Definition!.ViewMovement.DuckedRotation;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementDuckedRotation(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementDuckedRotation(
+                    draft.Definition!.ViewMovement.DuckedRotation with { X = Float() });
+                break;
             case "duckedRotR":
-            {
-                var vector = draft.Definition!.ViewMovement.DuckedRotation;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementDuckedRotation(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementDuckedRotation(
+                    draft.Definition!.ViewMovement.DuckedRotation with { Z = Float() });
+                break;
             case "duckedRotY":
-            {
-                var vector = draft.Definition!.ViewMovement.DuckedRotation;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementDuckedRotation(vector);
-                return true;
-            }
-            case "emptyDropTime":
-            {
-                draft.SetDefinitionTimingEmptyDropTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "emptyRaiseTime":
-            {
-                draft.SetDefinitionTimingEmptyRaiseTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "enemyCrosshairRange":
-            {
-                draft.SetDefinitionAimMovementTuningEnemyCrosshairRange(ParseFloat(value, key));
-                return true;
-            }
-            case "enhanced":
-            {
-                draft.SetVariantEnhanced(ParseBoolean(value, key));
-                return true;
-            }
-            case "explosionInnerDamage":
-            {
-                draft.SetDefinitionPhysicsExplosionInnerDamage(ParseInt(value, key));
-                return true;
-            }
-            case "explosionOuterDamage":
-            {
-                draft.SetDefinitionPhysicsExplosionOuterDamage(ParseInt(value, key));
-                return true;
-            }
-            case "explosionRadius":
-            {
-                draft.SetDefinitionPhysicsExplosionRadius(ParseInt(value, key));
-                return true;
-            }
-            case "explosionRadiusMin":
-            {
-                draft.SetDefinitionPhysicsExplosionRadiusMin(ParseInt(value, key));
-                return true;
-            }
-            case "fightDist":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceFightDistance(ParseFloat(value, key));
-                return true;
-            }
-            case "fireDelay":
-            {
-                draft.SetDefinitionTimingFireDelay(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "fireRumble":
-            {
-                draft.SetDefinitionRumbleFireRumble(NullableText(value));
-                return true;
-            }
-            case "fireTime":
-            {
-                draft.SetVariantFireTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "fireType":
-            {
-                draft.SetDefinitionFireType(ParseEnum<WeaponFireType>(value, key));
-                return true;
-            }
-            case "firstRaiseTime":
-            {
-                draft.SetVariantFirstRaiseTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "flipKillIcon":
-            {
-                draft.SetDefinitionTailFlagsFlipKillIcon(ParseBoolean(value, key));
-                return true;
-            }
-            case "freezeMovementWhenFiring":
-            {
-                draft.SetDefinitionTailFlagsFreezeMovementWhenFiring(ParseBoolean(value, key));
-                return true;
-            }
-            case "fuseTime":
-            {
-                draft.SetDefinitionTimingFuseTime(ParseMilliseconds(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementDuckedRotation(
+                    draft.Definition!.ViewMovement.DuckedRotation with { Y = Float() });
+                break;
+            case "emptyDropTime": draft.SetDefinitionTimingEmptyDropTime(Milliseconds()); break;
+            case "emptyRaiseTime": draft.SetDefinitionTimingEmptyRaiseTime(Milliseconds()); break;
+            case "enemyCrosshairRange": draft.SetDefinitionAimMovementTuningEnemyCrosshairRange(Float()); break;
+            case "enhanced": draft.SetVariantEnhanced(Boolean()); break;
+            case "explosionInnerDamage": draft.SetDefinitionPhysicsExplosionInnerDamage(Integer()); break;
+            case "explosionOuterDamage": draft.SetDefinitionPhysicsExplosionOuterDamage(Integer()); break;
+            case "explosionRadius": draft.SetDefinitionPhysicsExplosionRadius(Integer()); break;
+            case "explosionRadiusMin": draft.SetDefinitionPhysicsExplosionRadiusMin(Integer()); break;
+            case "fightDist": draft.SetDefinitionProjectileGunKickAndDistanceFightDistance(Float()); break;
+            case "fireDelay": draft.SetDefinitionTimingFireDelay(Milliseconds()); break;
+            case "fireRumble": draft.SetDefinitionRumbleFireRumble(NullableText(value)); break;
+            case "fireTime": draft.SetVariantFireTime(Milliseconds()); break;
+            case "fireType": draft.SetDefinitionFireType(ParseEnum<WeaponFireType>(value, key)); break;
+            case "firstRaiseTime": draft.SetVariantFirstRaiseTime(Milliseconds()); break;
+            case "flipKillIcon": draft.SetDefinitionTailFlagsFlipKillIcon(Boolean()); break;
+            case "freezeMovementWhenFiring": draft.SetDefinitionTailFlagsFreezeMovementWhenFiring(Boolean()); break;
+            case "fuseTime": draft.SetDefinitionTimingFuseTime(Milliseconds()); break;
             case "guidedMissileType":
-            {
                 draft.SetDefinitionProjectileGuidedMissileType(ParseEnum<GuidedMissileType>(value, key));
-                return true;
-            }
-            case "gunMaxPitch":
-            {
-                draft.SetDefinitionAdsViewAndSpreadGunMaxPitch(ParseFloat(value, key));
-                return true;
-            }
-            case "gunMaxYaw":
-            {
-                draft.SetDefinitionAdsViewAndSpreadGunMaxYaw(ParseFloat(value, key));
-                return true;
-            }
-            case "handModel":
-            {
-                draft.SetDefinitionHandModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
-                return true;
-            }
-            case "hasDetonator":
-            {
-                draft.SetDefinitionTailFlagsHasDetonator(ParseBoolean(value, key));
-                return true;
-            }
+                break;
+            case "gunMaxPitch": draft.SetDefinitionAdsViewAndSpreadGunMaxPitch(Float()); break;
+            case "gunMaxYaw": draft.SetDefinitionAdsViewAndSpreadGunMaxYaw(Float()); break;
+            case "handModel": draft.SetDefinitionHandModel(Model()); break;
+            case "hasDetonator": draft.SetDefinitionTailFlagsHasDetonator(Boolean()); break;
             case "hipGunKickAccel":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickAcceleration(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickAcceleration(Float());
+                break;
             case "hipGunKickPitchMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickPitchMax(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickPitchMax(Float());
+                break;
             case "hipGunKickPitchMin":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickPitchMin(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickPitchMin(Float());
+                break;
             case "hipGunKickReducedKickBullets":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickReducedKickBullets(ParseInt(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickReducedKickBullets(Integer());
+                break;
             case "hipGunKickReducedKickPercent":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickReducedKickPercent(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickReducedKickPercent(Float());
+                break;
             case "hipGunKickSpeedDecay":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickSpeedDecay(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickSpeedDecay(Float());
+                break;
             case "hipGunKickSpeedMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickSpeedMax(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickSpeedMax(Float());
+                break;
             case "hipGunKickStaticDecay":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickStaticDecay(ParseFloat(value, key));
-                return true;
-            }
-            case "hipGunKickYawMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickYawMax(ParseFloat(value, key));
-                return true;
-            }
-            case "hipGunKickYawMin":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickYawMin(ParseFloat(value, key));
-                return true;
-            }
-            case "hipIdleAmount":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipIdleAmount(ParseFloat(value, key));
-                return true;
-            }
-            case "hipIdleSpeed":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipIdleSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "hipReticleSidePos":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipReticleSidePosition(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadDecayRate":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadDecayRate(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadDuckedDecay":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadDuckedDecay(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadDuckedMax":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadDuckedMax(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadDuckedMin":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadDuckedMin(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadFireAdd":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadFireAdd(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadMax":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadStandMax(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadMoveAdd":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadMoveAdd(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadProneDecay":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadProneDecay(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadProneMax":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadProneMax(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadProneMin":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadProneMin(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadStandMin":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadStandMin(ParseFloat(value, key));
-                return true;
-            }
-            case "hipSpreadTurnAdd":
-            {
-                draft.SetDefinitionAdsViewAndSpreadHipSpreadTurnAdd(ParseFloat(value, key));
-                return true;
-            }
-            case "hipViewKickCenterSpeed":
-            {
-                draft.SetVariantHipViewKickCenterSpeed(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickStaticDecay(Float());
+                break;
+            case "hipGunKickYawMax": draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickYawMax(Float()); break;
+            case "hipGunKickYawMin": draft.SetDefinitionProjectileGunKickAndDistanceHipGunKickYawMin(Float()); break;
+            case "hipIdleAmount": draft.SetDefinitionAdsViewAndSpreadHipIdleAmount(Float()); break;
+            case "hipIdleSpeed": draft.SetDefinitionAdsViewAndSpreadHipIdleSpeed(Float()); break;
+            case "hipReticleSidePos": draft.SetDefinitionAdsViewAndSpreadHipReticleSidePosition(Float()); break;
+            case "hipSpreadDecayRate": draft.SetDefinitionAdsViewAndSpreadHipSpreadDecayRate(Float()); break;
+            case "hipSpreadDuckedDecay": draft.SetDefinitionAdsViewAndSpreadHipSpreadDuckedDecay(Float()); break;
+            case "hipSpreadDuckedMax": draft.SetDefinitionAdsViewAndSpreadHipSpreadDuckedMax(Float()); break;
+            case "hipSpreadDuckedMin": draft.SetDefinitionAdsViewAndSpreadHipSpreadDuckedMin(Float()); break;
+            case "hipSpreadFireAdd": draft.SetDefinitionAdsViewAndSpreadHipSpreadFireAdd(Float()); break;
+            case "hipSpreadMax": draft.SetDefinitionAdsViewAndSpreadHipSpreadStandMax(Float()); break;
+            case "hipSpreadMoveAdd": draft.SetDefinitionAdsViewAndSpreadHipSpreadMoveAdd(Float()); break;
+            case "hipSpreadProneDecay": draft.SetDefinitionAdsViewAndSpreadHipSpreadProneDecay(Float()); break;
+            case "hipSpreadProneMax": draft.SetDefinitionAdsViewAndSpreadHipSpreadProneMax(Float()); break;
+            case "hipSpreadProneMin": draft.SetDefinitionAdsViewAndSpreadHipSpreadProneMin(Float()); break;
+            case "hipSpreadStandMin": draft.SetDefinitionAdsViewAndSpreadHipSpreadStandMin(Float()); break;
+            case "hipSpreadTurnAdd": draft.SetDefinitionAdsViewAndSpreadHipSpreadTurnAdd(Float()); break;
+            case "hipViewKickCenterSpeed": draft.SetVariantHipViewKickCenterSpeed(Float()); break;
             case "hipViewKickPitchMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipViewKickPitchMax(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipViewKickPitchMax(Float());
+                break;
             case "hipViewKickPitchMin":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipViewKickPitchMin(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipViewKickPitchMin(Float());
+                break;
             case "hipViewKickYawMax":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipViewKickYawMax(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipViewKickYawMax(Float());
+                break;
             case "hipViewKickYawMin":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceHipViewKickYawMin(ParseFloat(value, key));
-                return true;
-            }
-            case "holdButtonToThrow":
-            {
-                draft.SetDefinitionTailFlagsHoldButtonToThrow(ParseBoolean(value, key));
-                return true;
-            }
-            case "holdFireTime":
-            {
-                draft.SetDefinitionTimingHoldFireTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "horizViewJitter":
-            {
-                draft.SetDefinitionHintsHorizontalViewJitter(ParseFloat(value, key));
-                return true;
-            }
-            case "hudIcon":
-            {
-                draft.SetDefinitionIconsHudIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
-            case "hudIconRatio":
-            {
-                draft.SetDefinitionIconsHudIconRatio(ParseEnum<WeaponIconRatio>(value, key));
-                return true;
-            }
-            case "idleCrouchFactor":
-            {
-                draft.SetDefinitionAdsViewAndSpreadIdleCrouchFactor(ParseFloat(value, key));
-                return true;
-            }
-            case "idleProneFactor":
-            {
-                draft.SetDefinitionAdsViewAndSpreadIdleProneFactor(ParseFloat(value, key));
-                return true;
-            }
-            case "impactType":
-            {
-                draft.SetVariantImpactType(ParseEnum<WeaponImpactType>(value, key));
-                return true;
-            }
-            case "inheritsPerks":
-            {
-                draft.SetDefinitionTailFlagsInheritsPerks(ParseBoolean(value, key));
-                return true;
-            }
-            case "inventoryType":
-            {
-                draft.SetDefinitionInventoryType(ParseEnum<WeaponInventoryType>(value, key));
-                return true;
-            }
-            case "isRollingGrenade":
-            {
-                draft.SetDefinitionTailFlagsIsRollingGrenade(ParseBoolean(value, key));
-                return true;
-            }
-            case "killIcon":
-            {
-                draft.SetVariantKillIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
+                draft.SetDefinitionProjectileGunKickAndDistanceHipViewKickYawMin(Float());
+                break;
+            case "holdButtonToThrow": draft.SetDefinitionTailFlagsHoldButtonToThrow(Boolean()); break;
+            case "holdFireTime": draft.SetDefinitionTimingHoldFireTime(Milliseconds()); break;
+            case "horizViewJitter": draft.SetDefinitionHintsHorizontalViewJitter(Float()); break;
+            case "hudIcon": draft.SetDefinitionIconsHudIcon(Material()); break;
+            case "hudIconRatio": draft.SetDefinitionIconsHudIconRatio(ParseEnum<WeaponIconRatio>(value, key)); break;
+            case "idleCrouchFactor": draft.SetDefinitionAdsViewAndSpreadIdleCrouchFactor(Float()); break;
+            case "idleProneFactor": draft.SetDefinitionAdsViewAndSpreadIdleProneFactor(Float()); break;
+            case "impactType": draft.SetVariantImpactType(ParseEnum<WeaponImpactType>(value, key)); break;
+            case "inheritsPerks": draft.SetDefinitionTailFlagsInheritsPerks(Boolean()); break;
+            case "inventoryType": draft.SetDefinitionInventoryType(ParseEnum<WeaponInventoryType>(value, key)); break;
+            case "isRollingGrenade": draft.SetDefinitionTailFlagsIsRollingGrenade(Boolean()); break;
+            case "killIcon": draft.SetVariantKillIcon(Material()); break;
             case "killIconRatio":
-            {
                 draft.SetDefinitionPhysicsKillIconRatio(ParseEnum<WeaponIconRatio>(value, key));
-                return true;
-            }
-            case "knifeModel":
-            {
-                draft.SetDefinitionKnifeModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
-                return true;
-            }
+                break;
+            case "knifeModel": draft.SetDefinitionKnifeModel(Model()); break;
             case "laserSightDuringNightvision":
-            {
-                draft.SetDefinitionTailFlagsLaserSightDuringNightvision(ParseBoolean(value, key));
-                return true;
-            }
-            case "leftArc":
-            {
-                draft.SetDefinitionAccuracyLeftArc(ParseFloat(value, key));
-                return true;
-            }
-            case "lockonSupported":
-            {
-                draft.SetDefinitionTailFlagsLockonSupported(ParseBoolean(value, key));
-                return true;
-            }
-            case "lowAmmoWarningThreshold":
-            {
-                draft.SetDefinitionProjectileLowAmmoWarningThreshold(ParseFloat(value, key));
-                return true;
-            }
-            case "markableViewmodel":
-            {
-                draft.SetDefinitionTailFlagsMarkableViewmodel(ParseBoolean(value, key));
-                return true;
-            }
-            case "maxAmmo":
-            {
-                draft.SetDefinitionAmmoMaxAmmo(ParseInt(value, key));
-                return true;
-            }
-            case "maxDamageRange":
-            {
-                draft.SetDefinitionMaxDamageRange(ParseFloat(value, key));
-                return true;
-            }
-            case "maxDist":
-            {
-                draft.SetDefinitionProjectileGunKickAndDistanceMaxDistance(ParseFloat(value, key));
-                return true;
-            }
-            case "maxHorTurnSpeed":
-            {
-                draft.SetDefinitionTurnSpeedAndRangeMaxHorizontalTurnSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "maxRange":
-            {
-                draft.SetDefinitionTurnSpeedAndRangeMaxRange(ParseFloat(value, key));
-                return true;
-            }
-            case "maxSteeringAccel":
-            {
-                draft.SetDefinitionProjectileMaxSteeringAcceleration(ParseFloat(value, key));
-                return true;
-            }
-            case "maxVertTurnSpeed":
-            {
-                draft.SetDefinitionTurnSpeedAndRangeMaxVerticalTurnSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "meleeChargeDelay":
-            {
-                draft.SetDefinitionTimingMeleeChargeDelay(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "meleeChargeTime":
-            {
-                draft.SetDefinitionTimingMeleeChargeTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "meleeDamage":
-            {
-                draft.SetDefinitionAmmoMeleeDamage(ParseInt(value, key));
-                return true;
-            }
-            case "meleeDelay":
-            {
-                draft.SetDefinitionTimingMeleeDelay(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "meleeImpactRumble":
-            {
-                draft.SetDefinitionRumbleMeleeImpactRumble(NullableText(value));
-                return true;
-            }
-            case "meleeTime":
-            {
-                draft.SetDefinitionTimingMeleeTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "minDamage":
-            {
-                draft.SetDefinitionMinDamage(ParseInt(value, key));
-                return true;
-            }
-            case "minDamageRange":
-            {
-                draft.SetDefinitionMinDamageRange(ParseFloat(value, key));
-                return true;
-            }
-            case "minHorTurnSpeed":
-            {
-                draft.SetDefinitionTurnSpeedAndRangeMinHorizontalTurnSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "minPlayerDamage":
-            {
-                draft.SetDefinitionMinPlayerDamage(ParseInt(value, key));
-                return true;
-            }
-            case "minVertTurnSpeed":
-            {
-                draft.SetDefinitionTurnSpeedAndRangeMinVerticalTurnSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "missileConeSoundAlias":
-            {
-                draft.SetDefinitionMissileConeSoundAlias(NullableText(value));
-                return true;
-            }
+                draft.SetDefinitionTailFlagsLaserSightDuringNightvision(Boolean());
+                break;
+            case "leftArc": draft.SetDefinitionAccuracyLeftArc(Float()); break;
+            case "lockonSupported": draft.SetDefinitionTailFlagsLockonSupported(Boolean()); break;
+            case "lowAmmoWarningThreshold": draft.SetDefinitionProjectileLowAmmoWarningThreshold(Float()); break;
+            case "markableViewmodel": draft.SetDefinitionTailFlagsMarkableViewmodel(Boolean()); break;
+            case "maxAmmo": draft.SetDefinitionAmmoMaxAmmo(Integer()); break;
+            case "maxDamageRange": draft.SetDefinitionMaxDamageRange(Float()); break;
+            case "maxDist": draft.SetDefinitionProjectileGunKickAndDistanceMaxDistance(Float()); break;
+            case "maxHorTurnSpeed": draft.SetDefinitionTurnSpeedAndRangeMaxHorizontalTurnSpeed(Float()); break;
+            case "maxRange": draft.SetDefinitionTurnSpeedAndRangeMaxRange(Float()); break;
+            case "maxSteeringAccel": draft.SetDefinitionProjectileMaxSteeringAcceleration(Float()); break;
+            case "maxVertTurnSpeed": draft.SetDefinitionTurnSpeedAndRangeMaxVerticalTurnSpeed(Float()); break;
+            case "meleeChargeDelay": draft.SetDefinitionTimingMeleeChargeDelay(Milliseconds()); break;
+            case "meleeChargeTime": draft.SetDefinitionTimingMeleeChargeTime(Milliseconds()); break;
+            case "meleeDamage": draft.SetDefinitionAmmoMeleeDamage(Integer()); break;
+            case "meleeDelay": draft.SetDefinitionTimingMeleeDelay(Milliseconds()); break;
+            case "meleeImpactRumble": draft.SetDefinitionRumbleMeleeImpactRumble(NullableText(value)); break;
+            case "meleeTime": draft.SetDefinitionTimingMeleeTime(Milliseconds()); break;
+            case "minDamage": draft.SetDefinitionMinDamage(Integer()); break;
+            case "minDamageRange": draft.SetDefinitionMinDamageRange(Float()); break;
+            case "minHorTurnSpeed": draft.SetDefinitionTurnSpeedAndRangeMinHorizontalTurnSpeed(Float()); break;
+            case "minPlayerDamage": draft.SetDefinitionMinPlayerDamage(Integer()); break;
+            case "minVertTurnSpeed": draft.SetDefinitionTurnSpeedAndRangeMinVerticalTurnSpeed(Float()); break;
+            case "missileConeSoundAlias": draft.SetDefinitionMissileConeSoundAlias(NullableText(value)); break;
             case "missileConeSoundAliasAtBase":
-            {
                 draft.SetDefinitionMissileConeSoundAliasAtBase(NullableText(value));
-                return true;
-            }
+                break;
             case "missileConeSoundCrossfadeBottomSize":
-            {
-                draft.SetDefinitionMissileConeSoundCrossfadeBottomSize(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionMissileConeSoundCrossfadeBottomSize(Float());
+                break;
             case "missileConeSoundCrossfadeEnabled":
-            {
-                draft.SetDefinitionTailFlagsMissileConeSoundCrossfadeEnabled(ParseBoolean(value, key));
-                return true;
-            }
+                draft.SetDefinitionTailFlagsMissileConeSoundCrossfadeEnabled(Boolean());
+                break;
             case "missileConeSoundCrossfadeTopSize":
-            {
-                draft.SetDefinitionMissileConeSoundCrossfadeTopSize(ParseFloat(value, key));
-                return true;
-            }
-            case "missileConeSoundEnabled":
-            {
-                draft.SetDefinitionTailFlagsMissileConeSoundEnabled(ParseBoolean(value, key));
-                return true;
-            }
-            case "missileConeSoundHeight":
-            {
-                draft.SetDefinitionMissileConeSoundHeight(ParseFloat(value, key));
-                return true;
-            }
-            case "missileConeSoundOriginOffset":
-            {
-                draft.SetDefinitionMissileConeSoundOriginOffset(ParseFloat(value, key));
-                return true;
-            }
-            case "missileConeSoundPitchAtBottom":
-            {
-                draft.SetDefinitionMissileConeSoundPitchAtBottom(ParseFloat(value, key));
-                return true;
-            }
-            case "missileConeSoundPitchAtTop":
-            {
-                draft.SetDefinitionMissileConeSoundPitchAtTop(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionMissileConeSoundCrossfadeTopSize(Float());
+                break;
+            case "missileConeSoundEnabled": draft.SetDefinitionTailFlagsMissileConeSoundEnabled(Boolean()); break;
+            case "missileConeSoundHeight": draft.SetDefinitionMissileConeSoundHeight(Float()); break;
+            case "missileConeSoundOriginOffset": draft.SetDefinitionMissileConeSoundOriginOffset(Float()); break;
+            case "missileConeSoundPitchAtBottom": draft.SetDefinitionMissileConeSoundPitchAtBottom(Float()); break;
+            case "missileConeSoundPitchAtTop": draft.SetDefinitionMissileConeSoundPitchAtTop(Float()); break;
             case "missileConeSoundPitchBottomSize":
-            {
-                draft.SetDefinitionMissileConeSoundPitchBottomSize(ParseFloat(value, key));
-                return true;
-            }
-            case "missileConeSoundPitchTopSize":
-            {
-                draft.SetDefinitionMissileConeSoundPitchTopSize(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionMissileConeSoundPitchBottomSize(Float());
+                break;
+            case "missileConeSoundPitchTopSize": draft.SetDefinitionMissileConeSoundPitchTopSize(Float()); break;
             case "missileConeSoundPitchshiftEnabled":
-            {
-                draft.SetDefinitionTailFlagsMissileConeSoundPitchShiftEnabled(ParseBoolean(value, key));
-                return true;
-            }
-            case "missileConeSoundRadiusAtBase":
-            {
-                draft.SetDefinitionMissileConeSoundRadiusAtBase(ParseFloat(value, key));
-                return true;
-            }
-            case "missileConeSoundRadiusAtTop":
-            {
-                draft.SetDefinitionMissileConeSoundRadiusAtTop(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionTailFlagsMissileConeSoundPitchShiftEnabled(Boolean());
+                break;
+            case "missileConeSoundRadiusAtBase": draft.SetDefinitionMissileConeSoundRadiusAtBase(Float()); break;
+            case "missileConeSoundRadiusAtTop": draft.SetDefinitionMissileConeSoundRadiusAtTop(Float()); break;
             case "missileConeSoundVolumescaleAtCore":
-            {
-                draft.SetDefinitionMissileConeSoundVolumeScaleAtCore(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionMissileConeSoundVolumeScaleAtCore(Float());
+                break;
             case "missileConeSoundVolumescaleAtEdge":
-            {
-                draft.SetDefinitionMissileConeSoundVolumeScaleAtEdge(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionMissileConeSoundVolumeScaleAtEdge(Float());
+                break;
             case "missileConeSoundVolumescaleCoreSize":
-            {
-                draft.SetDefinitionMissileConeSoundVolumeScaleCoreSize(ParseFloat(value, key));
-                return true;
-            }
-            case "modeName":
-            {
-                draft.SetDefinitionModeName(NullableText(value));
-                return true;
-            }
-            case "motionTracker":
-            {
-                draft.SetVariantMotionTracker(ParseBoolean(value, key));
-                return true;
-            }
-            case "moveSpeedScale":
-            {
-                draft.SetDefinitionAimMovementTuningMoveSpeedScale(ParseFloat(value, key));
-                return true;
-            }
-            case "nightVisionRemoveTime":
-            {
-                draft.SetDefinitionTimingNightVisionRemoveTime(ParseMilliseconds(value, key));
-                return true;
-            }
+                draft.SetDefinitionMissileConeSoundVolumeScaleCoreSize(Float());
+                break;
+            case "modeName": draft.SetDefinitionModeName(NullableText(value)); break;
+            case "motionTracker": draft.SetVariantMotionTracker(Boolean()); break;
+            case "moveSpeedScale": draft.SetDefinitionAimMovementTuningMoveSpeedScale(Float()); break;
+            case "nightVisionRemoveTime": draft.SetDefinitionTimingNightVisionRemoveTime(Milliseconds()); break;
             case "nightVisionRemoveTimeFadeInStart":
-            {
-                draft.SetDefinitionTimingNightVisionRemoveTimeFadeInStart(ParseMilliseconds(value, key));
-                return true;
-            }
+                draft.SetDefinitionTimingNightVisionRemoveTimeFadeInStart(Milliseconds());
+                break;
             case "nightVisionRemoveTimePowerDown":
-            {
-                draft.SetDefinitionTimingNightVisionRemoveTimePowerDown(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "nightVisionWearTime":
-            {
-                draft.SetDefinitionTimingNightVisionWearTime(ParseMilliseconds(value, key));
-                return true;
-            }
+                draft.SetDefinitionTimingNightVisionRemoveTimePowerDown(Milliseconds());
+                break;
+            case "nightVisionWearTime": draft.SetDefinitionTimingNightVisionWearTime(Milliseconds()); break;
             case "nightVisionWearTimeFadeOutEnd":
-            {
-                draft.SetDefinitionTimingNightVisionWearTimeFadeOutEnd(ParseMilliseconds(value, key));
-                return true;
-            }
+                draft.SetDefinitionTimingNightVisionWearTimeFadeOutEnd(Milliseconds());
+                break;
             case "nightVisionWearTimePowerUp":
-            {
-                draft.SetDefinitionTimingNightVisionWearTimePowerUp(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "noAdsWhenMagEmpty":
-            {
-                draft.SetDefinitionTailFlagsNoAdsWhenMagEmpty(ParseBoolean(value, key));
-                return true;
-            }
-            case "noAmmoPickup":
-            {
-                draft.SetDefinitionTailFlagsNoAmmoPickup(ParseBoolean(value, key));
-                return true;
-            }
-            case "noDualWield":
-            {
-                draft.SetDefinitionTailFlagsNoDualWield(ParseBoolean(value, key));
-                return true;
-            }
-            case "noPartialReload":
-            {
-                draft.SetDefinitionTailFlagsNoPartialReload(ParseBoolean(value, key));
-                return true;
-            }
-            case "offhandClass":
-            {
-                draft.SetDefinitionOffhandClass(ParseEnum<OffhandClass>(value, key));
-                return true;
-            }
-            case "offhandHoldIsCancelable":
-            {
-                draft.SetDefinitionTailFlagsOffhandHoldIsCancelable(ParseBoolean(value, key));
-                return true;
-            }
-            case "penetrateMultiplier":
-            {
-                draft.SetVariantPenetrateMultiplier(ParseFloat(value, key));
-                return true;
-            }
-            case "penetrateType":
-            {
-                draft.SetDefinitionPenetrateType(ParseEnum<PenetrateType>(value, key));
-                return true;
-            }
+                draft.SetDefinitionTimingNightVisionWearTimePowerUp(Milliseconds());
+                break;
+            case "noAdsWhenMagEmpty": draft.SetDefinitionTailFlagsNoAdsWhenMagEmpty(Boolean()); break;
+            case "noAmmoPickup": draft.SetDefinitionTailFlagsNoAmmoPickup(Boolean()); break;
+            case "noDualWield": draft.SetDefinitionTailFlagsNoDualWield(Boolean()); break;
+            case "noPartialReload": draft.SetDefinitionTailFlagsNoPartialReload(Boolean()); break;
+            case "offhandClass": draft.SetDefinitionOffhandClass(ParseEnum<OffhandClass>(value, key)); break;
+            case "offhandHoldIsCancelable": draft.SetDefinitionTailFlagsOffhandHoldIsCancelable(Boolean()); break;
+            case "penetrateMultiplier": draft.SetVariantPenetrateMultiplier(Float()); break;
+            case "penetrateType": draft.SetDefinitionPenetrateType(ParseEnum<PenetrateType>(value, key)); break;
             case "physCollmap":
-            {
                 draft.SetDefinitionPhysCollmap(ResolveAsset<PhysCollmapAsset>(value, key, resolve, XAssetType.PhysCollmap));
                 draft.SetDefinitionPhysCollmapName(NullableText(value));
-                return true;
-            }
-            case "pickupIcon":
-            {
-                draft.SetDefinitionIconsPickupIcon(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
+                break;
+            case "pickupIcon": draft.SetDefinitionIconsPickupIcon(Material()); break;
             case "pickupIconRatio":
-            {
                 draft.SetDefinitionIconsPickupIconRatio(ParseEnum<WeaponIconRatio>(value, key));
-                return true;
-            }
-            case "pitchConvergenceTime":
-            {
-                draft.SetDefinitionTurnSpeedAndRangePitchConvergenceTime(ParseFloat(value, key));
-                return true;
-            }
-            case "playerAnimType":
-            {
-                draft.SetDefinitionPlayerAnimType(ParseEnumIndex(value, key, 18));
-                return true;
-            }
-            case "playerDamage":
-            {
-                draft.SetDefinitionAmmoPlayerDamage(ParseInt(value, key));
-                return true;
-            }
-            case "playerPositionDist":
-            {
-                draft.SetDefinitionTurnSpeedAndRangePlayerPositionDistance(ParseFloat(value, key));
-                return true;
-            }
-            case "playerSpread":
-            {
-                draft.SetDefinitionAccuracyPlayerSpread(ParseFloat(value, key));
-                return true;
-            }
-            case "posMoveRate":
-            {
-                draft.SetDefinitionPositionalMovementPositionMoveRate(ParseFloat(value, key));
-                return true;
-            }
-            case "posProneMoveRate":
-            {
-                draft.SetDefinitionPositionalMovementPositionProneMoveRate(ParseFloat(value, key));
-                return true;
-            }
-            case "posProneRotRate":
-            {
-                draft.SetDefinitionPositionalMovementPositionProneRotationRate(ParseFloat(value, key));
-                return true;
-            }
-            case "posRotRate":
-            {
-                draft.SetDefinitionPositionalMovementPositionRotationRate(ParseFloat(value, key));
-                return true;
-            }
-            case "projBeaconEffect":
-            {
-                draft.SetDefinitionProjectileBeaconEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "projDudEffect":
-            {
-                draft.SetDefinitionProjectileDudEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "projDudSound":
-            {
-                draft.SetDefinitionProjectileDudSound(NullableText(value));
-                return true;
-            }
-            case "projExplosionEffect":
-            {
-                draft.SetDefinitionProjectileExplosionEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
+                break;
+            case "pitchConvergenceTime": draft.SetDefinitionTurnSpeedAndRangePitchConvergenceTime(Float()); break;
+            case "playerAnimType": draft.SetDefinitionPlayerAnimType(ParseEnumIndex(value, key, 18)); break;
+            case "playerDamage": draft.SetDefinitionAmmoPlayerDamage(Integer()); break;
+            case "playerPositionDist": draft.SetDefinitionTurnSpeedAndRangePlayerPositionDistance(Float()); break;
+            case "playerSpread": draft.SetDefinitionAccuracyPlayerSpread(Float()); break;
+            case "posMoveRate": draft.SetDefinitionPositionalMovementPositionMoveRate(Float()); break;
+            case "posProneMoveRate": draft.SetDefinitionPositionalMovementPositionProneMoveRate(Float()); break;
+            case "posProneRotRate": draft.SetDefinitionPositionalMovementPositionProneRotationRate(Float()); break;
+            case "posRotRate": draft.SetDefinitionPositionalMovementPositionRotationRate(Float()); break;
+            case "projBeaconEffect": draft.SetDefinitionProjectileBeaconEffect(Effect()); break;
+            case "projDudEffect": draft.SetDefinitionProjectileDudEffect(Effect()); break;
+            case "projDudSound": draft.SetDefinitionProjectileDudSound(NullableText(value)); break;
+            case "projExplosionEffect": draft.SetDefinitionProjectileExplosionEffect(Effect()); break;
             case "projExplosionEffectForceNormalUp":
-            {
-                draft.SetDefinitionTailFlagsProjectileExplosionEffectForceNormalUp(ParseBoolean(value, key));
-                return true;
-            }
-            case "projExplosionSound":
-            {
-                draft.SetDefinitionProjectileExplosionSound(NullableText(value));
-                return true;
-            }
+                draft.SetDefinitionTailFlagsProjectileExplosionEffectForceNormalUp(Boolean());
+                break;
+            case "projExplosionSound": draft.SetDefinitionProjectileExplosionSound(NullableText(value)); break;
             case "projExplosionType":
-            {
                 draft.SetDefinitionProjectileExplosion(ParseEnum<WeaponProjectileExplosion>(value, key));
-                return true;
-            }
-            case "projIgnitionDelay":
-            {
-                draft.SetDefinitionProjectileIgnitionDelay(ParseInt(value, key));
-                return true;
-            }
-            case "projIgnitionEffect":
-            {
-                draft.SetDefinitionProjectileIgnitionEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "projIgnitionSound":
-            {
-                draft.SetDefinitionProjectileIgnitionSound(NullableText(value));
-                return true;
-            }
-            case "projImpactExplode":
-            {
-                draft.SetDefinitionTailFlagsProjectileImpactExplode(ParseBoolean(value, key));
-                return true;
-            }
-            case "projTrailEffect":
-            {
-                draft.SetDefinitionProjectileTrailEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "projectileActivateDist":
-            {
-                draft.SetDefinitionPhysicsProjectileActivateDistance(ParseInt(value, key));
-                return true;
-            }
+                break;
+            case "projIgnitionDelay": draft.SetDefinitionProjectileIgnitionDelay(Integer()); break;
+            case "projIgnitionEffect": draft.SetDefinitionProjectileIgnitionEffect(Effect()); break;
+            case "projIgnitionSound": draft.SetDefinitionProjectileIgnitionSound(NullableText(value)); break;
+            case "projImpactExplode": draft.SetDefinitionTailFlagsProjectileImpactExplode(Boolean()); break;
+            case "projTrailEffect": draft.SetDefinitionProjectileTrailEffect(Effect()); break;
+            case "projectileActivateDist": draft.SetDefinitionPhysicsProjectileActivateDistance(Integer()); break;
             case "projectileBlue":
-            {
-                var color = draft.Definition!.Projectile.ProjectileColor;
-                color.Z = ParseFloat(value, key);
-                draft.SetDefinitionProjectileProjectileColor(color);
-                return true;
-            }
-            case "projectileCurvature":
-            {
-                draft.SetDefinitionPhysicsProjectileCurvature(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileProjectileColor(
+                    draft.Definition!.Projectile.ProjectileColor with { Z = Float() });
+                break;
+            case "projectileCurvature": draft.SetDefinitionPhysicsProjectileCurvature(Float()); break;
             case "projectileGreen":
-            {
-                var color = draft.Definition!.Projectile.ProjectileColor;
-                color.Y = ParseFloat(value, key);
-                draft.SetDefinitionProjectileProjectileColor(color);
-                return true;
-            }
+                draft.SetDefinitionProjectileProjectileColor(
+                    draft.Definition!.Projectile.ProjectileColor with { Y = Float() });
+                break;
             case "projectileLifetime":
-            {
                 draft.SetDefinitionPhysicsProjectileLifetime(ParseIntegerAsFloat(value, key));
-                return true;
-            }
-            case "projectileModel":
-            {
-                draft.SetDefinitionProjectileModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
-                return true;
-            }
+                break;
+            case "projectileModel": draft.SetDefinitionProjectileModel(Model()); break;
             case "projectileRed":
-            {
-                var color = draft.Definition!.Projectile.ProjectileColor;
-                color.X = ParseFloat(value, key);
-                draft.SetDefinitionProjectileProjectileColor(color);
-                return true;
-            }
-            case "projectileSpeed":
-            {
-                draft.SetDefinitionPhysicsProjectileSpeed(ParseInt(value, key));
-                return true;
-            }
-            case "projectileSpeedForward":
-            {
-                draft.SetDefinitionPhysicsProjectileSpeedForward(ParseInt(value, key));
-                return true;
-            }
-            case "projectileSpeedUp":
-            {
-                draft.SetDefinitionPhysicsProjectileSpeedUp(ParseInt(value, key));
-                return true;
-            }
+                draft.SetDefinitionProjectileProjectileColor(
+                    draft.Definition!.Projectile.ProjectileColor with { X = Float() });
+                break;
+            case "projectileSpeed": draft.SetDefinitionPhysicsProjectileSpeed(Integer()); break;
+            case "projectileSpeedForward": draft.SetDefinitionPhysicsProjectileSpeedForward(Integer()); break;
+            case "projectileSpeedUp": draft.SetDefinitionPhysicsProjectileSpeedUp(Integer()); break;
             case "proneMoveF":
-            {
-                var vector = draft.Definition!.ViewMovement.ProneMove;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementProneMove(vector);
-                return true;
-            }
-            case "proneMoveMinSpeed":
-            {
-                draft.SetDefinitionPositionalMovementProneMoveMinSpeed(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementProneMove(
+                    draft.Definition!.ViewMovement.ProneMove with { X = Float() });
+                break;
+            case "proneMoveMinSpeed": draft.SetDefinitionPositionalMovementProneMoveMinSpeed(Float()); break;
             case "proneMoveR":
-            {
-                var vector = draft.Definition!.ViewMovement.ProneMove;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementProneMove(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementProneMove(
+                    draft.Definition!.ViewMovement.ProneMove with { Y = Float() });
+                break;
             case "proneMoveU":
-            {
-                var vector = draft.Definition!.ViewMovement.ProneMove;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementProneMove(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementProneMove(
+                    draft.Definition!.ViewMovement.ProneMove with { Z = Float() });
+                break;
             case "proneOfsF":
-            {
-                var vector = draft.Definition!.ViewMovement.ProneOffset;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementProneOffset(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementProneOffset(
+                    draft.Definition!.ViewMovement.ProneOffset with { X = Float() });
+                break;
             case "proneOfsR":
-            {
-                var vector = draft.Definition!.ViewMovement.ProneOffset;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementProneOffset(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementProneOffset(
+                    draft.Definition!.ViewMovement.ProneOffset with { Y = Float() });
+                break;
             case "proneOfsU":
-            {
-                var vector = draft.Definition!.ViewMovement.ProneOffset;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementProneOffset(vector);
-                return true;
-            }
-            case "proneRotMinSpeed":
-            {
-                draft.SetDefinitionPositionalMovementProneRotationMinSpeed(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementProneOffset(
+                    draft.Definition!.ViewMovement.ProneOffset with { Z = Float() });
+                break;
+            case "proneRotMinSpeed": draft.SetDefinitionPositionalMovementProneRotationMinSpeed(Float()); break;
             case "proneRotP":
-            {
-                var vector = draft.Definition!.ViewMovement.ProneRotation;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementProneRotation(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementProneRotation(
+                    draft.Definition!.ViewMovement.ProneRotation with { X = Float() });
+                break;
             case "proneRotR":
-            {
-                var vector = draft.Definition!.ViewMovement.ProneRotation;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementProneRotation(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementProneRotation(
+                    draft.Definition!.ViewMovement.ProneRotation with { Z = Float() });
+                break;
             case "proneRotY":
-            {
-                var vector = draft.Definition!.ViewMovement.ProneRotation;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementProneRotation(vector);
-                return true;
-            }
-            case "quickDropTime":
-            {
-                draft.SetDefinitionTimingQuickDropTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "quickRaiseTime":
-            {
-                draft.SetDefinitionTimingQuickRaiseTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "raiseTime":
-            {
-                draft.SetDefinitionTimingRaiseTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "rechamberBoltTime":
-            {
-                draft.SetDefinitionTimingRechamberBoltTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "rechamberTime":
-            {
-                draft.SetDefinitionTimingRechamberTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "rechamberTimeOneHanded":
-            {
-                draft.SetDefinitionTimingRechamberTimeOneHanded(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "rechamberWhileAds":
-            {
-                draft.SetDefinitionTailFlagsRechamberWhileAds(ParseBoolean(value, key));
-                return true;
-            }
-            case "reloadAddTime":
-            {
-                draft.SetDefinitionTimingReloadAddTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "reloadAmmoAdd":
-            {
-                draft.SetDefinitionPhysicsReloadAmmoAdd(ParseInt(value, key));
-                return true;
-            }
-            case "reloadEmptyTime":
-            {
-                draft.SetDefinitionTimingReloadEmptyTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "reloadEndTime":
-            {
-                draft.SetDefinitionTimingReloadEndTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "reloadShowRocketTime":
-            {
-                draft.SetDefinitionTimingReloadShowRocketTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "reloadStartAdd":
-            {
-                draft.SetDefinitionPhysicsReloadStartAdd(ParseInt(value, key));
-                return true;
-            }
-            case "reloadStartAddTime":
-            {
-                draft.SetDefinitionTimingReloadStartAddTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "reloadStartTime":
-            {
-                draft.SetDefinitionTimingReloadStartTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "reloadTime":
-            {
-                draft.SetDefinitionTimingReloadTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "requireLockonToFire":
-            {
-                draft.SetDefinitionTailFlagsRequireLockonToFire(ParseBoolean(value, key));
-                return true;
-            }
-            case "reticleCenter":
-            {
-                draft.SetDefinitionReticleCenterMaterial(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
-            case "reticleCenterSize":
-            {
-                draft.SetDefinitionReticleCenterSize(ParseInt(value, key));
-                return true;
-            }
-            case "reticleMinOfs":
-            {
-                draft.SetDefinitionReticleMinOffset(ParseInt(value, key));
-                return true;
-            }
-            case "reticleSide":
-            {
-                draft.SetDefinitionReticleSideMaterial(ResolveAsset<MaterialAsset>(value, key, resolve, XAssetType.Material));
-                return true;
-            }
-            case "reticleSideSize":
-            {
-                draft.SetDefinitionReticleSideSize(ParseInt(value, key));
-                return true;
-            }
-            case "ricochetChance":
-            {
-                draft.SetDefinitionProjectileRicochetChance(ParseFloat(value, key));
-                return true;
-            }
-            case "rifleBullet":
-            {
-                draft.SetDefinitionTailFlagsRifleBullet(ParseBoolean(value, key));
-                return true;
-            }
-            case "rightArc":
-            {
-                draft.SetDefinitionAccuracyRightArc(ParseFloat(value, key));
-                return true;
-            }
-            case "rocketModel":
-            {
-                draft.SetDefinitionRocketModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
-                return true;
-            }
-            case "rotate":
-            {
-                draft.SetDefinitionTailFlagsRotate(ParseBoolean(value, key));
-                return true;
-            }
-            case "scanAccel":
-            {
-                draft.SetDefinitionHintsScanAcceleration(ParseFloat(value, key));
-                return true;
-            }
-            case "scanPauseTime":
-            {
-                draft.SetDefinitionHintsScanPauseTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "scanSpeed":
-            {
-                draft.SetDefinitionHintsScanSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "script":
-            {
-                draft.SetDefinitionScriptName(NullableText(value));
-                return true;
-            }
-            case "segmentedReload":
-            {
-                draft.SetDefinitionTailFlagsSegmentedReload(ParseBoolean(value, key));
-                return true;
-            }
-            case "shareAmmo":
-            {
-                draft.SetDefinitionTailFlagsSharedAmmo(ParseBoolean(value, key));
-                return true;
-            }
-            case "sharedAmmoCap":
-            {
-                draft.SetDefinitionAmmoSharedAmmoCap(ParseInt(value, key));
-                return true;
-            }
-            case "sharedAmmoCapName":
-            {
-                draft.SetDefinitionAmmoSharedAmmoCapName(NullableText(value));
-                return true;
-            }
-            case "shotCount":
-            {
-                draft.SetDefinitionAmmoShotCount(ParseInt(value, key));
-                return true;
-            }
-            case "silenced":
-            {
-                draft.SetDefinitionTailFlagsSilenced(ParseBoolean(value, key));
-                return true;
-            }
-            case "sprintDurationScale":
-            {
-                draft.SetDefinitionAimMovementTuningSprintDurationScale(ParseFloat(value, key));
-                return true;
-            }
-            case "sprintInTime":
-            {
-                draft.SetDefinitionTimingSprintInTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "sprintLoopTime":
-            {
-                draft.SetDefinitionTimingSprintLoopTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "sprintOutTime":
-            {
-                draft.SetDefinitionTimingSprintOutTime(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "stance":
-            {
-                draft.SetDefinitionStance(ParseEnum<WeaponStance>(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementProneRotation(
+                    draft.Definition!.ViewMovement.ProneRotation with { Y = Float() });
+                break;
+            case "quickDropTime": draft.SetDefinitionTimingQuickDropTime(Milliseconds()); break;
+            case "quickRaiseTime": draft.SetDefinitionTimingQuickRaiseTime(Milliseconds()); break;
+            case "raiseTime": draft.SetDefinitionTimingRaiseTime(Milliseconds()); break;
+            case "rechamberBoltTime": draft.SetDefinitionTimingRechamberBoltTime(Milliseconds()); break;
+            case "rechamberTime": draft.SetDefinitionTimingRechamberTime(Milliseconds()); break;
+            case "rechamberTimeOneHanded": draft.SetDefinitionTimingRechamberTimeOneHanded(Milliseconds()); break;
+            case "rechamberWhileAds": draft.SetDefinitionTailFlagsRechamberWhileAds(Boolean()); break;
+            case "reloadAddTime": draft.SetDefinitionTimingReloadAddTime(Milliseconds()); break;
+            case "reloadAmmoAdd": draft.SetDefinitionPhysicsReloadAmmoAdd(Integer()); break;
+            case "reloadEmptyTime": draft.SetDefinitionTimingReloadEmptyTime(Milliseconds()); break;
+            case "reloadEndTime": draft.SetDefinitionTimingReloadEndTime(Milliseconds()); break;
+            case "reloadShowRocketTime": draft.SetDefinitionTimingReloadShowRocketTime(Milliseconds()); break;
+            case "reloadStartAdd": draft.SetDefinitionPhysicsReloadStartAdd(Integer()); break;
+            case "reloadStartAddTime": draft.SetDefinitionTimingReloadStartAddTime(Milliseconds()); break;
+            case "reloadStartTime": draft.SetDefinitionTimingReloadStartTime(Milliseconds()); break;
+            case "reloadTime": draft.SetDefinitionTimingReloadTime(Milliseconds()); break;
+            case "requireLockonToFire": draft.SetDefinitionTailFlagsRequireLockonToFire(Boolean()); break;
+            case "reticleCenter": draft.SetDefinitionReticleCenterMaterial(Material()); break;
+            case "reticleCenterSize": draft.SetDefinitionReticleCenterSize(Integer()); break;
+            case "reticleMinOfs": draft.SetDefinitionReticleMinOffset(Integer()); break;
+            case "reticleSide": draft.SetDefinitionReticleSideMaterial(Material()); break;
+            case "reticleSideSize": draft.SetDefinitionReticleSideSize(Integer()); break;
+            case "ricochetChance": draft.SetDefinitionProjectileRicochetChance(Float()); break;
+            case "rifleBullet": draft.SetDefinitionTailFlagsRifleBullet(Boolean()); break;
+            case "rightArc": draft.SetDefinitionAccuracyRightArc(Float()); break;
+            case "rocketModel": draft.SetDefinitionRocketModel(Model()); break;
+            case "rotate": draft.SetDefinitionTailFlagsRotate(Boolean()); break;
+            case "scanAccel": draft.SetDefinitionHintsScanAcceleration(Float()); break;
+            case "scanPauseTime": draft.SetDefinitionHintsScanPauseTime(Milliseconds()); break;
+            case "scanSpeed": draft.SetDefinitionHintsScanSpeed(Float()); break;
+            case "script": draft.SetDefinitionScriptName(NullableText(value)); break;
+            case "segmentedReload": draft.SetDefinitionTailFlagsSegmentedReload(Boolean()); break;
+            case "shareAmmo": draft.SetDefinitionTailFlagsSharedAmmo(Boolean()); break;
+            case "sharedAmmoCap": draft.SetDefinitionAmmoSharedAmmoCap(Integer()); break;
+            case "sharedAmmoCapName": draft.SetDefinitionAmmoSharedAmmoCapName(NullableText(value)); break;
+            case "shotCount": draft.SetDefinitionAmmoShotCount(Integer()); break;
+            case "silenced": draft.SetDefinitionTailFlagsSilenced(Boolean()); break;
+            case "sprintDurationScale": draft.SetDefinitionAimMovementTuningSprintDurationScale(Float()); break;
+            case "sprintInTime": draft.SetDefinitionTimingSprintInTime(Milliseconds()); break;
+            case "sprintLoopTime": draft.SetDefinitionTimingSprintLoopTime(Milliseconds()); break;
+            case "sprintOutTime": draft.SetDefinitionTimingSprintOutTime(Milliseconds()); break;
+            case "stance": draft.SetDefinitionStance(ParseEnum<WeaponStance>(value, key)); break;
             case "standMoveF":
-            {
-                var vector = draft.Definition!.ViewMovement.StandMove;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStandMove(vector);
-                return true;
-            }
-            case "standMoveMinSpeed":
-            {
-                draft.SetDefinitionPositionalMovementStandMoveMinSpeed(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementStandMove(
+                    draft.Definition!.ViewMovement.StandMove with { X = Float() });
+                break;
+            case "standMoveMinSpeed": draft.SetDefinitionPositionalMovementStandMoveMinSpeed(Float()); break;
             case "standMoveR":
-            {
-                var vector = draft.Definition!.ViewMovement.StandMove;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStandMove(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementStandMove(
+                    draft.Definition!.ViewMovement.StandMove with { Y = Float() });
+                break;
             case "standMoveU":
-            {
-                var vector = draft.Definition!.ViewMovement.StandMove;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStandMove(vector);
-                return true;
-            }
-            case "standRotMinSpeed":
-            {
-                draft.SetDefinitionPositionalMovementStandRotationMinSpeed(ParseFloat(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementStandMove(
+                    draft.Definition!.ViewMovement.StandMove with { Z = Float() });
+                break;
+            case "standRotMinSpeed": draft.SetDefinitionPositionalMovementStandRotationMinSpeed(Float()); break;
             case "standRotP":
-            {
-                var vector = draft.Definition!.ViewMovement.StandRotation;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStandRotation(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementStandRotation(
+                    draft.Definition!.ViewMovement.StandRotation with { X = Float() });
+                break;
             case "standRotR":
-            {
-                var vector = draft.Definition!.ViewMovement.StandRotation;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStandRotation(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementStandRotation(
+                    draft.Definition!.ViewMovement.StandRotation with { Z = Float() });
+                break;
             case "standRotY":
-            {
-                var vector = draft.Definition!.ViewMovement.StandRotation;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStandRotation(vector);
-                return true;
-            }
-            case "startAmmo":
-            {
-                draft.SetDefinitionIconsStartAmmo(ParseInt(value, key));
-                return true;
-            }
-            case "stickToPlayers":
-            {
-                draft.SetDefinitionTailFlagsStickToPlayers(ParseBoolean(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementStandRotation(
+                    draft.Definition!.ViewMovement.StandRotation with { Y = Float() });
+                break;
+            case "startAmmo": draft.SetDefinitionIconsStartAmmo(Integer()); break;
+            case "stickToPlayers": draft.SetDefinitionTailFlagsStickToPlayers(Boolean()); break;
             case "stickiness":
-            {
                 draft.SetDefinitionProjectileStickiness(ParseEnum<WeaponStickiness>(value, key));
-                return true;
-            }
+                break;
             case "strafeMoveF":
-            {
-                var vector = draft.Definition!.ViewMovement.StrafeMove;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStrafeMove(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementStrafeMove(
+                    draft.Definition!.ViewMovement.StrafeMove with { X = Float() });
+                break;
             case "strafeMoveR":
-            {
-                var vector = draft.Definition!.ViewMovement.StrafeMove;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStrafeMove(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementStrafeMove(
+                    draft.Definition!.ViewMovement.StrafeMove with { Y = Float() });
+                break;
             case "strafeMoveU":
-            {
-                var vector = draft.Definition!.ViewMovement.StrafeMove;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStrafeMove(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementStrafeMove(
+                    draft.Definition!.ViewMovement.StrafeMove with { Z = Float() });
+                break;
             case "strafeRotP":
-            {
-                var vector = draft.Definition!.ViewMovement.StrafeRotation;
-                vector.X = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStrafeRotation(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementStrafeRotation(
+                    draft.Definition!.ViewMovement.StrafeRotation with { X = Float() });
+                break;
             case "strafeRotR":
-            {
-                var vector = draft.Definition!.ViewMovement.StrafeRotation;
-                vector.Z = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStrafeRotation(vector);
-                return true;
-            }
+                draft.SetDefinitionViewMovementStrafeRotation(
+                    draft.Definition!.ViewMovement.StrafeRotation with { Z = Float() });
+                break;
             case "strafeRotY":
-            {
-                var vector = draft.Definition!.ViewMovement.StrafeRotation;
-                vector.Y = ParseFloat(value, key);
-                draft.SetDefinitionViewMovementStrafeRotation(vector);
-                return true;
-            }
-            case "stunnedTimeBegin":
-            {
-                draft.SetDefinitionTimingStunnedTimeBegin(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "stunnedTimeEnd":
-            {
-                draft.SetDefinitionTimingStunnedTimeEnd(ParseMilliseconds(value, key));
-                return true;
-            }
-            case "stunnedTimeLoop":
-            {
-                draft.SetDefinitionTimingStunnedTimeLoop(ParseMilliseconds(value, key));
-                return true;
-            }
+                draft.SetDefinitionViewMovementStrafeRotation(
+                    draft.Definition!.ViewMovement.StrafeRotation with { Y = Float() });
+                break;
+            case "stunnedTimeBegin": draft.SetDefinitionTimingStunnedTimeBegin(Milliseconds()); break;
+            case "stunnedTimeEnd": draft.SetDefinitionTimingStunnedTimeEnd(Milliseconds()); break;
+            case "stunnedTimeLoop": draft.SetDefinitionTimingStunnedTimeLoop(Milliseconds()); break;
             case "suppressAmmoReserveDisplay":
-            {
-                draft.SetDefinitionTailFlagsSuppressAmmoReserveDisplay(ParseBoolean(value, key));
-                return true;
-            }
-            case "suppressionTime":
-            {
-                draft.SetDefinitionTurnSpeedAndRangeSuppressionTime(ParseFloat(value, key));
-                return true;
-            }
-            case "swayHorizScale":
-            {
-                draft.SetDefinitionAdsViewAndSpreadSwayHorizontalScale(ParseFloat(value, key));
-                return true;
-            }
-            case "swayLerpSpeed":
-            {
-                draft.SetDefinitionAdsViewAndSpreadSwayLerpSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "swayMaxAngle":
-            {
-                draft.SetDefinitionAdsViewAndSpreadSwayMaxAngle(ParseFloat(value, key));
-                return true;
-            }
-            case "swayPitchScale":
-            {
-                draft.SetDefinitionAdsViewAndSpreadSwayPitchScale(ParseFloat(value, key));
-                return true;
-            }
-            case "swayShellShockScale":
-            {
-                draft.SetDefinitionAdsViewAndSpreadSwayShellShockScale(ParseFloat(value, key));
-                return true;
-            }
-            case "swayVertScale":
-            {
-                draft.SetDefinitionAdsViewAndSpreadSwayVerticalScale(ParseFloat(value, key));
-                return true;
-            }
-            case "swayYawScale":
-            {
-                draft.SetDefinitionAdsViewAndSpreadSwayYawScale(ParseFloat(value, key));
-                return true;
-            }
-            case "thermalScope":
-            {
-                draft.SetDefinitionTailFlagsThermalScope(ParseBoolean(value, key));
-                return true;
-            }
+                draft.SetDefinitionTailFlagsSuppressAmmoReserveDisplay(Boolean());
+                break;
+            case "suppressionTime": draft.SetDefinitionTurnSpeedAndRangeSuppressionTime(Float()); break;
+            case "swayHorizScale": draft.SetDefinitionAdsViewAndSpreadSwayHorizontalScale(Float()); break;
+            case "swayLerpSpeed": draft.SetDefinitionAdsViewAndSpreadSwayLerpSpeed(Float()); break;
+            case "swayMaxAngle": draft.SetDefinitionAdsViewAndSpreadSwayMaxAngle(Float()); break;
+            case "swayPitchScale": draft.SetDefinitionAdsViewAndSpreadSwayPitchScale(Float()); break;
+            case "swayShellShockScale": draft.SetDefinitionAdsViewAndSpreadSwayShellShockScale(Float()); break;
+            case "swayVertScale": draft.SetDefinitionAdsViewAndSpreadSwayVerticalScale(Float()); break;
+            case "swayYawScale": draft.SetDefinitionAdsViewAndSpreadSwayYawScale(Float()); break;
+            case "thermalScope": draft.SetDefinitionTailFlagsThermalScope(Boolean()); break;
             case "timeToAccelerate":
-            {
                 draft.SetDefinitionPhysicsTimeToAccelerate(ParseIntegerAsFloat(value, key));
-                return true;
-            }
-            case "timedDetonation":
-            {
-                draft.SetDefinitionTailFlagsTimedDetonation(ParseBoolean(value, key));
-                return true;
-            }
-            case "topArc":
-            {
-                draft.SetDefinitionAccuracyTopArc(ParseFloat(value, key));
-                return true;
-            }
+                break;
+            case "timedDetonation": draft.SetDefinitionTailFlagsTimedDetonation(Boolean()); break;
+            case "topArc": draft.SetDefinitionAccuracyTopArc(Float()); break;
             case "tracerType":
-            {
                 draft.SetDefinitionTracer(ResolveAsset<TracerDefAsset>(value, key, resolve, XAssetType.Tracer));
-                return true;
-            }
-            case "turretBarrelSpinDownTime":
-            {
-                draft.SetDefinitionTurretBarrelSpinDownTime(ParseFloat(value, key));
-                return true;
-            }
-            case "turretBarrelSpinEnabled":
-            {
-                draft.SetDefinitionTailFlagsTurretBarrelSpinEnabled(ParseBoolean(value, key));
-                return true;
-            }
-            case "turretBarrelSpinMaxSnd":
-            {
-                draft.SetDefinitionTurretBarrelSpinMaxSound(NullableText(value));
-                return true;
-            }
-            case "turretBarrelSpinRumble":
-            {
-                draft.SetDefinitionTurretBarrelSpinRumble(NullableText(value));
-                return true;
-            }
-            case "turretBarrelSpinSpeed":
-            {
-                draft.SetDefinitionTurretBarrelSpinSpeed(ParseFloat(value, key));
-                return true;
-            }
-            case "turretBarrelSpinUpTime":
-            {
-                draft.SetDefinitionTurretBarrelSpinUpTime(ParseFloat(value, key));
-                return true;
-            }
-            case "turretOverheatDownRate":
-            {
-                draft.SetDefinitionTurretOverheatDownRate(ParseFloat(value, key));
-                return true;
-            }
-            case "turretOverheatEffect":
-            {
-                draft.SetDefinitionTurretOverheatEffect(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "turretOverheatPenalty":
-            {
-                draft.SetDefinitionTurretOverheatPenalty(ParseFloat(value, key));
-                return true;
-            }
-            case "turretOverheatSound":
-            {
-                draft.SetDefinitionTurretOverheatSound(NullableText(value));
-                return true;
-            }
-            case "turretOverheatUpRate":
-            {
-                draft.SetDefinitionTurretOverheatUpRate(ParseFloat(value, key));
-                return true;
-            }
-            case "turretScopeZoomMax":
-            {
-                draft.SetDefinitionTurretScopeZoomMax(ParseFloat(value, key));
-                return true;
-            }
-            case "turretScopeZoomMin":
-            {
-                draft.SetDefinitionTurretScopeZoomMin(ParseFloat(value, key));
-                return true;
-            }
-            case "turretScopeZoomRate":
-            {
-                draft.SetDefinitionTurretScopeZoomRate(ParseFloat(value, key));
-                return true;
-            }
-            case "useHintString":
-            {
-                draft.SetDefinitionHintsUseHintString(NullableText(value));
-                return true;
-            }
-            case "vertViewJitter":
-            {
-                draft.SetDefinitionHintsVerticalViewJitter(ParseFloat(value, key));
-                return true;
-            }
-            case "viewFlashEffect":
-            {
-                draft.SetDefinitionFlashEffectsView(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "viewLastShotEjectEffect":
-            {
-                draft.SetDefinitionShellEjectEffectsViewLastShot(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "viewShellEjectEffect":
-            {
-                draft.SetDefinitionShellEjectEffectsView(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "weaponClass":
-            {
-                draft.SetDefinitionWeaponClass(ParseEnum<WeaponClass>(value, key));
-                return true;
-            }
-            case "weaponType":
-            {
-                draft.SetDefinitionWeaponType(ParseEnum<WeaponType>(value, key));
-                return true;
-            }
-            case "worldClipModel":
-            {
-                draft.SetDefinitionWorldClipModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
-                return true;
-            }
-            case "worldFlashEffect":
-            {
-                draft.SetDefinitionFlashEffectsWorld(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "worldKnifeModel":
-            {
-                draft.SetDefinitionWorldKnifeModel(ResolveAsset<XModelAsset>(value, key, resolve, XAssetType.XModel));
-                return true;
-            }
-            case "worldLastShotEjectEffect":
-            {
-                draft.SetDefinitionShellEjectEffectsWorldLastShot(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "worldShellEjectEffect":
-            {
-                draft.SetDefinitionShellEjectEffectsWorld(ResolveAsset<FxEffectDefAsset>(value, key, resolve, XAssetType.Fx));
-                return true;
-            }
-            case "yawConvergenceTime":
-            {
-                draft.SetDefinitionTurnSpeedAndRangeYawConvergenceTime(ParseFloat(value, key));
-                return true;
-            }
+                break;
+            case "turretBarrelSpinDownTime": draft.SetDefinitionTurretBarrelSpinDownTime(Float()); break;
+            case "turretBarrelSpinEnabled": draft.SetDefinitionTailFlagsTurretBarrelSpinEnabled(Boolean()); break;
+            case "turretBarrelSpinMaxSnd": draft.SetDefinitionTurretBarrelSpinMaxSound(NullableText(value)); break;
+            case "turretBarrelSpinRumble": draft.SetDefinitionTurretBarrelSpinRumble(NullableText(value)); break;
+            case "turretBarrelSpinSpeed": draft.SetDefinitionTurretBarrelSpinSpeed(Float()); break;
+            case "turretBarrelSpinUpTime": draft.SetDefinitionTurretBarrelSpinUpTime(Float()); break;
+            case "turretOverheatDownRate": draft.SetDefinitionTurretOverheatDownRate(Float()); break;
+            case "turretOverheatEffect": draft.SetDefinitionTurretOverheatEffect(Effect()); break;
+            case "turretOverheatPenalty": draft.SetDefinitionTurretOverheatPenalty(Float()); break;
+            case "turretOverheatSound": draft.SetDefinitionTurretOverheatSound(NullableText(value)); break;
+            case "turretOverheatUpRate": draft.SetDefinitionTurretOverheatUpRate(Float()); break;
+            case "turretScopeZoomMax": draft.SetDefinitionTurretScopeZoomMax(Float()); break;
+            case "turretScopeZoomMin": draft.SetDefinitionTurretScopeZoomMin(Float()); break;
+            case "turretScopeZoomRate": draft.SetDefinitionTurretScopeZoomRate(Float()); break;
+            case "useHintString": draft.SetDefinitionHintsUseHintString(NullableText(value)); break;
+            case "vertViewJitter": draft.SetDefinitionHintsVerticalViewJitter(Float()); break;
+            case "viewFlashEffect": draft.SetDefinitionFlashEffectsView(Effect()); break;
+            case "viewLastShotEjectEffect": draft.SetDefinitionShellEjectEffectsViewLastShot(Effect()); break;
+            case "viewShellEjectEffect": draft.SetDefinitionShellEjectEffectsView(Effect()); break;
+            case "weaponClass": draft.SetDefinitionWeaponClass(ParseEnum<WeaponClass>(value, key)); break;
+            case "weaponType": draft.SetDefinitionWeaponType(ParseEnum<WeaponType>(value, key)); break;
+            case "worldClipModel": draft.SetDefinitionWorldClipModel(Model()); break;
+            case "worldFlashEffect": draft.SetDefinitionFlashEffectsWorld(Effect()); break;
+            case "worldKnifeModel": draft.SetDefinitionWorldKnifeModel(Model()); break;
+            case "worldLastShotEjectEffect": draft.SetDefinitionShellEjectEffectsWorldLastShot(Effect()); break;
+            case "worldShellEjectEffect": draft.SetDefinitionShellEjectEffectsWorld(Effect()); break;
+            case "yawConvergenceTime": draft.SetDefinitionTurnSpeedAndRangeYawConvergenceTime(Float()); break;
             default:
                 return false;
         }
+
+        return true;
     }
 
     private static string? NullableText(string value) =>

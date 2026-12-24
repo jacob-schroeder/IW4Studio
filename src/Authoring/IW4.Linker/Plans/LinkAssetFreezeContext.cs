@@ -1971,6 +1971,17 @@ internal sealed class LinkAssetFreezeScope
                 providerRootOffset: null,
                 fieldPath);
 
+    public LinkStorageSymbol? FreezeStrictOptionalXString(
+        string? value,
+        XPointerReference pointer,
+        string fieldPath)
+    {
+        if (value is null && pointer.Type != PointerType.Null)
+            throw new NotSupportedException(
+                $"{fieldPath} retains a non-null XString pointer without semantic text.");
+        return FreezeOptionalXString(value, pointer, fieldPath);
+    }
+
     public LinkStorageSymbol FreezeRequiredXString(
         string value,
         XPointerReference pointer,
@@ -1997,6 +2008,17 @@ internal sealed class LinkAssetFreezeScope
             requireCompleteAllocation: true,
             allowStandaloneDetach: false,
             fieldPath);
+
+    public LinkStorageTarget FreezeStorageOrRange(
+        XPointerReference pointer,
+        ReadOnlySpan<byte> sourceTemplate,
+        XFileBlockType block,
+        int alignment,
+        Func<LinkStorageSymbol, int, IEnumerable<LinkOperation>>? operations,
+        string fieldPath) =>
+        pointer.Type == PointerType.Offset
+            ? FreezeStorageRange(pointer, sourceTemplate, block, alignment, operations, fieldPath)
+            : FreezeStorage(pointer, sourceTemplate, block, alignment, operations, fieldPath);
 
     public void ValidateReusedStorage(
         XPointerReference pointer,

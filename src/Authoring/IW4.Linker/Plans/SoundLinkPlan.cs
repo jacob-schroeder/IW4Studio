@@ -241,8 +241,7 @@ internal sealed class SoundLinkPlan : AssetLinkPlan
                 $"{fieldPath} must contain exactly two channel rows.");
         }
 
-        LinkStorageSymbol? name = FreezeOptionalXString(
-            freeze,
+        LinkStorageSymbol? name = freeze.FreezeStrictOptionalXString(
             speakerMap.Name,
             speakerMap.NamePointer.Untyped,
             $"{fieldPath}.Name");
@@ -306,26 +305,6 @@ internal sealed class SoundLinkPlan : AssetLinkPlan
         return freeze.ShareAuthoredSpeakerMap(pointer, speakerMap.Name, target);
     }
 
-    private static LinkStorageSymbol? FreezeOptionalXString(
-        LinkAssetFreezeScope freeze,
-        string? value,
-        XPointerReference pointer,
-        string fieldPath)
-    {
-        if (value is null)
-        {
-            if (pointer.Type != PointerType.Null)
-            {
-                throw new NotSupportedException(
-                    $"{fieldPath} retains a non-null XString pointer without semantic text.");
-            }
-            return null;
-        }
-
-        return freeze.FreezeRequiredXString(value, pointer, fieldPath);
-    }
-
-
     private sealed class FrozenAlias
     {
         private FrozenAlias(
@@ -369,28 +348,23 @@ internal sealed class SoundLinkPlan : AssetLinkPlan
             LinkAssetFreezeScope freeze)
         {
             string path = $"Sound.Aliases[{index}]";
-            LinkStorageSymbol? aliasName = FreezeOptionalXString(
-                freeze,
+            LinkStorageSymbol? aliasName = freeze.FreezeStrictOptionalXString(
                 alias.AliasName,
                 alias.AliasNamePointer.Untyped,
                 $"{path}.AliasName");
-            LinkStorageSymbol? subtitle = FreezeOptionalXString(
-                freeze,
+            LinkStorageSymbol? subtitle = freeze.FreezeStrictOptionalXString(
                 alias.Subtitle,
                 alias.SubtitlePointer.Untyped,
                 $"{path}.Subtitle");
-            LinkStorageSymbol? secondaryAliasName = FreezeOptionalXString(
-                freeze,
+            LinkStorageSymbol? secondaryAliasName = freeze.FreezeStrictOptionalXString(
                 alias.SecondaryAliasName,
                 alias.SecondaryAliasNamePointer.Untyped,
                 $"{path}.SecondaryAliasName");
-            LinkStorageSymbol? chainAliasName = FreezeOptionalXString(
-                freeze,
+            LinkStorageSymbol? chainAliasName = freeze.FreezeStrictOptionalXString(
                 alias.ChainAliasName,
                 alias.ChainAliasNamePointer.Untyped,
                 $"{path}.ChainAliasName");
-            LinkStorageSymbol? mixerGroup = FreezeOptionalXString(
-                freeze,
+            LinkStorageSymbol? mixerGroup = freeze.FreezeStrictOptionalXString(
                 alias.MixerGroup,
                 alias.MixerGroupPointer.Untyped,
                 $"{path}.MixerGroup");
@@ -581,13 +555,11 @@ internal sealed class SoundLinkPlan : AssetLinkPlan
                         throw new InvalidDataException(
                             $"{path} has file index zero but no external streamed source.");
                     }
-                    directory = FreezeOptionalXString(
-                        freeze,
+                    directory = freeze.FreezeStrictOptionalXString(
                         external.Directory,
                         (external.DirectoryPointer ?? default).Untyped,
                         $"{path}.Directory");
-                    filename = FreezeOptionalXString(
-                        freeze,
+                    filename = freeze.FreezeStrictOptionalXString(
                         external.Filename,
                         (external.FilenamePointer ?? default).Untyped,
                         $"{path}.Filename");

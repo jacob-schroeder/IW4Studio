@@ -128,29 +128,26 @@ public static class GfxImagePixelLayout
         }
     }
 
-    internal static byte[] DeswizzleMorton2D(
+    internal static byte[] DeswizzleMorton(
         ReadOnlySpan<byte> source,
         int width,
         int height,
+        int depth,
         int bytesPerPixel)
     {
-        ValidatePixelBuffer(source, width, height, 1, bytesPerPixel);
+        ValidatePixelBuffer(source, width, height, depth, bytesPerPixel);
         var result = new byte[source.Length];
         int log2Width = System.Numerics.BitOperations.Log2((uint)width);
         int log2Height = System.Numerics.BitOperations.Log2((uint)height);
+        int log2Depth = System.Numerics.BitOperations.Log2((uint)depth);
+        for (int z = 0; z < depth; z++)
         for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
         {
-            for (int x = 0; x < width; x++)
-            {
-                int sourcePixel = MortonIndex(x, y, 0, log2Width, log2Height, 0);
-                int destinationPixel = checked(y * width + x);
-                source.Slice(
-                        checked(sourcePixel * bytesPerPixel),
-                        bytesPerPixel)
-                    .CopyTo(result.AsSpan(
-                        checked(destinationPixel * bytesPerPixel),
-                        bytesPerPixel));
-            }
+            int sourcePixel = MortonIndex(x, y, z, log2Width, log2Height, log2Depth);
+            int destinationPixel = (z * height + y) * width + x;
+            source.Slice(sourcePixel * bytesPerPixel, bytesPerPixel)
+                .CopyTo(result.AsSpan(destinationPixel * bytesPerPixel, bytesPerPixel));
         }
         return result;
     }

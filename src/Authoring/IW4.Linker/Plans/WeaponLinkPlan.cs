@@ -742,11 +742,10 @@ internal sealed class WeaponLinkPlan : AssetLinkPlan
         LinkStorageSymbol?[] texts = new LinkStorageSymbol?[expectedCount];
         for (int index = 0; index < expectedCount; index++)
         {
-            texts[index] = FreezeOptionalXString(
+            texts[index] = freeze.FreezeStrictOptionalXString(
                 values[index],
                 pointers[index].Untyped,
-                $"{fieldPath}[{index}]",
-                freeze);
+                $"{fieldPath}[{index}]");
         }
 
         return freeze.FreezeStorageView(
@@ -961,11 +960,10 @@ internal sealed class WeaponLinkPlan : AssetLinkPlan
             valuePointer.Type != PointerType.Null || value is not null;
         if (!present)
             return null;
-        LinkStorageSymbol? text = FreezeOptionalXString(
+        LinkStorageSymbol? text = freeze.FreezeStrictOptionalXString(
             value,
             valuePointer.Untyped,
-            $"{fieldPath}.Value",
-            freeze);
+            $"{fieldPath}.Value");
         return freeze.FreezeStorage(
             pointer.Untyped,
             new byte[sizeof(int)],
@@ -1038,11 +1036,10 @@ internal sealed class WeaponLinkPlan : AssetLinkPlan
         string fieldPath,
         LinkAssetFreezeScope freeze)
     {
-        LinkStorageSymbol? text = FreezeOptionalXString(
+        LinkStorageSymbol? text = freeze.FreezeStrictOptionalXString(
             value,
             pointer,
-            fieldPath,
-            freeze);
+            fieldPath);
         if (text is null)
             return;
         operations.Add((owner, addend) => XStringOperation(
@@ -1050,24 +1047,6 @@ internal sealed class WeaponLinkPlan : AssetLinkPlan
             checked(addend + offset),
             text,
             fieldPath));
-    }
-
-    private static LinkStorageSymbol? FreezeOptionalXString(
-        string? value,
-        XPointerReference pointer,
-        string fieldPath,
-        LinkAssetFreezeScope freeze)
-    {
-        if (value is null)
-        {
-            if (pointer.Type != PointerType.Null)
-            {
-                throw new NotSupportedException(
-                    $"{fieldPath} retains a non-null XString pointer without semantic text.");
-            }
-            return null;
-        }
-        return freeze.FreezeRequiredXString(value, pointer, fieldPath);
     }
 
     private static void AddProvider(

@@ -35,7 +35,7 @@ internal static class WeaponValidation
             XAssetType.Material);
         Provider(issues, "weapon.variant.dpadIcon", variant.DpadIcon,
             XAssetType.Material);
-        WeaponNonFiniteValidation.Append(issues, draft.ToAsset());
+        WeaponFloatValidation.Append(issues, variant);
 
         if (!draft.HasDefinition || variant.Definition is null)
         {
@@ -500,7 +500,7 @@ internal sealed class WeaponAdapter : AssetAuthoringAdapter<WeaponAsset, WeaponD
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
-        return WeaponGraph.Equal(left.ToAsset(), right.ToAsset());
+        return WeaponGraph.Equal(left.Variant, right.Variant);
     }
 
     public override IReadOnlyList<AssetValidationIssue> Validate(WeaponDraft draft) =>

@@ -84,13 +84,13 @@ public sealed class PathDataLoader
         IReadOnlyList<byte> pathVis = ReadByteArray(
             cursor,
             header.PathVisPointer,
-            NonNegative(header.VisBytes, "PathData.visBytes"),
+            GameMapPresenceArray.NonNegative(header.VisBytes, "PathData.visBytes"),
             context,
             "PathData.pathVis");
         IReadOnlyList<PathNodeTree> nodeTree = ReadNodeTrees(
             cursor,
             header.NodeTreePointer,
-            NonNegative(header.NodeTreeCount, "PathData.nodeTreeCount"),
+            GameMapPresenceArray.NonNegative(header.NodeTreeCount, "PathData.nodeTreeCount"),
             context);
 
         return new PathData
@@ -120,7 +120,7 @@ public sealed class PathDataLoader
         int count,
         DbLoadExecutionContext context)
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadPresenceArray(
+        (byte[] bytes, XBlockAddress address, bool hasPayload) = GameMapPresenceArray.Load(
             cursor,
             pointer.Untyped,
             count,
@@ -268,7 +268,7 @@ public sealed class PathDataLoader
         DbLoadExecutionContext context,
         string memberName)
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadPresenceArray(
+        (byte[] bytes, XBlockAddress address, bool hasPayload) = GameMapPresenceArray.Load(
             cursor,
             pointer.Untyped,
             count,
@@ -305,7 +305,7 @@ public sealed class PathDataLoader
         int count,
         DbLoadExecutionContext context)
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadPresenceArray(
+        (byte[] bytes, XBlockAddress address, bool hasPayload) = GameMapPresenceArray.Load(
             cursor,
             pointer.Untyped,
             count,
@@ -337,7 +337,7 @@ public sealed class PathDataLoader
         DbLoadExecutionContext context,
         string memberName)
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadPresenceArray(
+        (byte[] bytes, XBlockAddress address, bool hasPayload) = GameMapPresenceArray.Load(
             cursor,
             pointer.Untyped,
             count,
@@ -362,7 +362,7 @@ public sealed class PathDataLoader
         DbLoadExecutionContext context,
         string memberName)
     {
-        (byte[] bytes, _, bool hasPayload) = LoadPresenceArray(
+        (byte[] bytes, _, bool hasPayload) = GameMapPresenceArray.Load(
             cursor,
             pointer.Untyped,
             count,
@@ -379,7 +379,7 @@ public sealed class PathDataLoader
         int count,
         DbLoadExecutionContext context)
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadPresenceArray(
+        (byte[] bytes, XBlockAddress address, bool hasPayload) = GameMapPresenceArray.Load(
             cursor,
             pointer.Untyped,
             count,
@@ -447,7 +447,7 @@ public sealed class PathDataLoader
             IReadOnlyList<ushort> nodes = ReadUInt16Array(
                 cursor,
                 nodesPointer,
-                NonNegative(nodeCount, $"{memberName}.nodeCount"),
+                GameMapPresenceArray.NonNegative(nodeCount, $"{memberName}.nodeCount"),
                 context,
                 $"{memberName}.nodes");
             target.NodeCount = nodeCount;
@@ -538,42 +538,6 @@ public sealed class PathDataLoader
         return tree;
     }
 
-    private static (byte[] Bytes, XBlockAddress Address, bool HasPayload) LoadPresenceArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int stride,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        int byteCount = checked(NonNegative(count, memberName) * stride);
-        if (pointer.Raw == 0)
-            return ([], context.Blocks.CurrentAddress, HasPayload: false);
-
-        XBlockAddress targetAddress = PatchPresenceCell(pointer, alignment, context, memberName);
-        byte[] bytes = context.Blocks.Load(cursor, byteCount, out XBlockAddress loadedAddress);
-        if (loadedAddress != targetAddress)
-            throw new InvalidDataException($"{memberName} patched to {targetAddress}, but loaded at {loadedAddress}.");
-        return (bytes, targetAddress, HasPayload: true);
-    }
-
-    private static XBlockAddress PatchPresenceCell(
-        XPointerReference pointer,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        if (pointer.Raw == 0)
-            throw new InvalidDataException($"{memberName} is null and cannot be materialized.");
-        if (pointer.CellAddress is not { } cellAddress)
-            throw new InvalidDataException($"{memberName} has no destination cell.");
-
-        context.Blocks.AlignCurrent(alignment);
-        XBlockAddress targetAddress = context.Blocks.CurrentAddress;
-        context.Blocks.WriteInt32(cellAddress, XPointerCodec.Encode(targetAddress));
-        return targetAddress;
-    }
 
     private static XPointer<T> ReadPresencePointer<T>(FastFileCursor cursor, DbLoadExecutionContext context) =>
         context.PointerReader.ReadPointer<T>(cursor, XPointerResolutionMode.Direct);
@@ -595,12 +559,5 @@ public sealed class PathDataLoader
         if (count > int.MaxValue)
             throw new InvalidDataException($"{name} exceeds Int32: 0x{count:X8}.");
         return (int)count;
-    }
-
-    private static int NonNegative(int count, string name)
-    {
-        if (count < 0)
-            throw new InvalidDataException($"{name} is negative: {count}.");
-        return count;
     }
 }

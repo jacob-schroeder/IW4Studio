@@ -169,8 +169,8 @@ public static class WeaponCamoCompiler
         try
         {
             string digest = ComputeDigest(request, techniqueSet);
-            string modelPart = SafeNamePart(request.SourceModel.Name, "weapon", 44);
-            string materialPart = SafeNamePart(
+            string modelPart = AssetNamePart.Sanitize(request.SourceModel.Name, "weapon", 44);
+            string materialPart = AssetNamePart.Sanitize(
                 request.SourceMaterial.Info.Name,
                 "material",
                 36);
@@ -730,25 +730,6 @@ public static class WeaponCamoCompiler
         payload.AddRange(request.ColorImage.RgbaBytes);
         return Convert.ToHexString(SHA256.HashData(payload.ToArray()))
             .ToLowerInvariant()[..16];
-    }
-
-    private static string SafeNamePart(
-        string? value,
-        string fallback,
-        int maximumLength)
-    {
-        string result = new((value ?? string.Empty)
-            .Select(character => character is >= 'a' and <= 'z' or
-                >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-'
-                    ? char.ToLowerInvariant(character)
-                    : '_')
-            .ToArray());
-        result = result.Trim('_');
-        if (result.Length == 0)
-            result = fallback;
-        return result.Length <= maximumLength
-            ? result
-            : result[..maximumLength];
     }
 
     private static string CanonicalName(string wireName) =>

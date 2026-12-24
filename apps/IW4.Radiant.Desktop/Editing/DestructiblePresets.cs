@@ -23,6 +23,58 @@ internal sealed record DestructiblePreset(
 
 internal static class DestructiblePresets
 {
+    private static readonly IReadOnlyList<string> VehicleFxWithBrakeLights = Array.AsReadOnly(new[]
+    {
+        "explosions/small_vehicle_explosion",
+        "props/car_glass_brakelight",
+        "props/car_glass_headlight",
+        "props/car_glass_large",
+        "props/car_glass_med",
+        "smoke/car_damage_blacksmoke",
+        "smoke/car_damage_blacksmoke_fire",
+        "smoke/car_damage_whitesmoke",
+    });
+
+    private static readonly IReadOnlyList<string> VehicleSoundsWithSmallGlass = Array.AsReadOnly(new[]
+    {
+        "car_explode",
+        "fire_vehicle_flareup_med",
+        "fire_vehicle_med",
+        "veh_glass_break_large",
+        "veh_glass_break_small",
+        "veh_tire_deflate",
+    });
+
+    private static readonly IReadOnlyList<string> VehicleFxWithoutHeadlights = Array.AsReadOnly(new[]
+    {
+        "explosions/small_vehicle_explosion",
+        "props/car_glass_large",
+        "props/car_glass_med",
+        "smoke/car_damage_blacksmoke",
+        "smoke/car_damage_blacksmoke_fire",
+        "smoke/car_damage_whitesmoke",
+    });
+
+    private static readonly IReadOnlyList<string> VehicleSoundsWithoutSmallGlass = Array.AsReadOnly(new[]
+    {
+        "car_explode",
+        "fire_vehicle_flareup_med",
+        "fire_vehicle_med",
+        "veh_glass_break_large",
+        "veh_tire_deflate",
+    });
+
+    private static readonly IReadOnlyList<string> VehicleFxWithHeadlights = Array.AsReadOnly(new[]
+    {
+        "explosions/small_vehicle_explosion",
+        "props/car_glass_headlight",
+        "props/car_glass_large",
+        "props/car_glass_med",
+        "smoke/car_damage_blacksmoke",
+        "smoke/car_damage_blacksmoke_fire",
+        "smoke/car_damage_whitesmoke",
+    });
+
     // Stock MP script_model pairings from map entity data, with direct recipe assets from
     // common_scripts/_destructible_types.gsc. Common MP supplies the shared script.
     internal static IReadOnlyList<DestructiblePreset> All { get; } =
@@ -771,24 +823,8 @@ internal static class DestructiblePresets
                 "vehicle_80s_wagon1_red_mirror_r",
                 "vehicle_80s_wagon1_red_wheel_lf"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_brakelight",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ]
+            VehicleFxWithBrakeLights,
+            VehicleSoundsWithSmallGlass
         );
         yield return StockVehicle(
             "BM21 Covered Truck",
@@ -799,15 +835,8 @@ internal static class DestructiblePresets
             null,
             "vehicle_bm21_mobile_cover_dstry",
             ["vehicle_bm21_mobile_cover_dstry"],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            ["car_explode", "fire_vehicle_flareup_med", "fire_vehicle_med", "veh_glass_break_large", "veh_tire_deflate"],
+            VehicleFxWithoutHeadlights,
+            VehicleSoundsWithoutSmallGlass,
             "BM21 Trucks",
             "Covered"
         );
@@ -820,15 +849,8 @@ internal static class DestructiblePresets
             null,
             "vehicle_bm21_mobile_bed_dstry",
             ["vehicle_bm21_mobile_bed_dstry"],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            ["car_explode", "fire_vehicle_flareup_med", "fire_vehicle_med", "veh_glass_break_large", "veh_tire_deflate"],
+            VehicleFxWithoutHeadlights,
+            VehicleSoundsWithoutSmallGlass,
             "BM21 Trucks",
             "Mobile Bed"
         );
@@ -848,23 +870,8 @@ internal static class DestructiblePresets
                 "vehicle_coupe_white_mirror_r",
                 "vehicle_coupe_white_spoiler"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ]
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass
         );
         yield return StockVehicle(
             "Hummer",
@@ -883,7 +890,7 @@ internal static class DestructiblePresets
                 "smoke/car_damage_blacksmoke_fire",
                 "smoke/car_damage_whitesmoke"
             ],
-            ["car_explode", "fire_vehicle_flareup_med", "fire_vehicle_med", "veh_glass_break_large", "veh_tire_deflate"]
+            VehicleSoundsWithoutSmallGlass
         );
         yield return StockVehicle(
             "2008 Luxury Sedan",
@@ -904,23 +911,8 @@ internal static class DestructiblePresets
                 "vehicle_luxurysedan_2008_mirror_r",
                 "vehicle_luxurysedan_2008_wheel_lf"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ]
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass
         );
         yield return StockVehicle(
             "Moving Truck",
@@ -939,7 +931,7 @@ internal static class DestructiblePresets
                 "smoke/car_damage_blacksmoke_fire",
                 "smoke/car_damage_whitesmoke"
             ],
-            ["car_explode", "fire_vehicle_flareup_med", "fire_vehicle_med", "veh_glass_break_large", "veh_tire_deflate"]
+            VehicleSoundsWithoutSmallGlass
         );
         yield return StockVehicle(
             "Pickup Truck",
@@ -957,24 +949,8 @@ internal static class DestructiblePresets
                 "vehicle_pickup_mirror_l",
                 "vehicle_pickup_mirror_r"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_brakelight",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ]
+            VehicleFxWithBrakeLights,
+            VehicleSoundsWithSmallGlass
         );
         yield return StockVehicle(
             "Small Hatchback (Turquoise)",
@@ -992,24 +968,8 @@ internal static class DestructiblePresets
                 "vehicle_small_hatch_turq_mirror_l",
                 "vehicle_small_hatch_turq_mirror_r"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_brakelight",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithBrakeLights,
+            VehicleSoundsWithSmallGlass,
             "Small Hatchbacks",
             "Turquoise",
             smallHatchPreview: true
@@ -1030,24 +990,8 @@ internal static class DestructiblePresets
                 "vehicle_small_hatch_white_mirror_l",
                 "vehicle_small_hatch_white_mirror_r"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_brakelight",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithBrakeLights,
+            VehicleSoundsWithSmallGlass,
             "Small Hatchbacks",
             "White",
             smallHatchPreview: true
@@ -1061,23 +1005,8 @@ internal static class DestructiblePresets
             "vehicle_car_exp",
             "vehicle_suburban_destroyed_beige",
             ["vehicle_suburban_destroyed_beige", "vehicle_suburban_door_lb_beige", "vehicle_suburban_wheel_rf"],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass,
             "Suburbans",
             "Beige"
         );
@@ -1090,23 +1019,8 @@ internal static class DestructiblePresets
             "vehicle_car_exp",
             "vehicle_suburban_destroyed_dull",
             ["vehicle_suburban_destroyed_dull", "vehicle_suburban_door_lb_dull", "vehicle_suburban_wheel_rf"],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass,
             "Suburbans",
             "Dull"
         );
@@ -1119,23 +1033,8 @@ internal static class DestructiblePresets
             "vehicle_car_exp",
             "vehicle_suburban_destroyed_red",
             ["vehicle_suburban_destroyed_red", "vehicle_suburban_door_lb_red", "vehicle_suburban_wheel_rf"],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass,
             "Suburbans",
             "Red"
         );
@@ -1148,23 +1047,8 @@ internal static class DestructiblePresets
             null,
             "vehicle_taxi_yellow_destroy",
             ["vehicle_taxi_mirror_l", "vehicle_taxi_mirror_r", "vehicle_taxi_wheel_lf", "vehicle_taxi_yellow_destroy"],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ]
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass
         );
         yield return StockVehicle(
             "UAZ (Open)",
@@ -1175,23 +1059,8 @@ internal static class DestructiblePresets
             "vehicle_car_exp",
             "vehicle_uaz_open_dsr",
             ["vehicle_uaz_mirror_l", "vehicle_uaz_mirror_r", "vehicle_uaz_open_dsr", "vehicle_uaz_wheel_lf_d"],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass,
             "UAZ",
             "Open"
         );
@@ -1210,23 +1079,8 @@ internal static class DestructiblePresets
                 "vehicle_uaz_winter_mirror_l",
                 "vehicle_uaz_winter_mirror_r"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass,
             "UAZ",
             "Winter"
         );
@@ -1246,23 +1100,8 @@ internal static class DestructiblePresets
                 "vehicle_van_green_mirror_r",
                 "vehicle_van_wheel_lf"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass,
             "Vans",
             "Green"
         );
@@ -1282,23 +1121,8 @@ internal static class DestructiblePresets
                 "vehicle_van_slate_mirror_r",
                 "vehicle_van_wheel_lf"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass,
             "Vans",
             "Slate"
         );
@@ -1318,23 +1142,8 @@ internal static class DestructiblePresets
                 "vehicle_van_white_mirror_l",
                 "vehicle_van_white_mirror_r"
             ],
-            [
-                "explosions/small_vehicle_explosion",
-                "props/car_glass_headlight",
-                "props/car_glass_large",
-                "props/car_glass_med",
-                "smoke/car_damage_blacksmoke",
-                "smoke/car_damage_blacksmoke_fire",
-                "smoke/car_damage_whitesmoke"
-            ],
-            [
-                "car_explode",
-                "fire_vehicle_flareup_med",
-                "fire_vehicle_med",
-                "veh_glass_break_large",
-                "veh_glass_break_small",
-                "veh_tire_deflate"
-            ],
+            VehicleFxWithHeadlights,
+            VehicleSoundsWithSmallGlass,
             "Vans",
             "White"
         );

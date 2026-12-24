@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
-using System.Numerics;
+using IW4.Formats.SourceFormat.Image;
 using IW4.Game.Assets.Image;
+using static IW4.Game.Assets.Image.GfxImagePixelLayout;
 
 namespace IW4.Render.Textures;
 
@@ -44,11 +45,11 @@ internal static class GfxImageDecoder
         return compression switch
         {
             AuthoredBlockCompression.Bc1 =>
-                DecodeBc1(payloadBytes, width, height),
+                DecodeBc(payloadBytes, width, height, ImagePixelFormat.Bc1),
             AuthoredBlockCompression.Bc2 =>
-                DecodeBc2(payloadBytes, width, height),
+                DecodeBc(payloadBytes, width, height, ImagePixelFormat.Bc2),
             AuthoredBlockCompression.Bc3 =>
-                DecodeBc3(payloadBytes, width, height),
+                DecodeBc(payloadBytes, width, height, ImagePixelFormat.Bc3),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(compression),
                 compression,
@@ -105,9 +106,8 @@ internal static class GfxImageDecoder
         {
             rgba = pixelFormat switch
             {
-                ImagePixelFormat.Bc1 => DecodeBc1(payloadBytes, width, height),
-                ImagePixelFormat.Bc2 => DecodeBc2(payloadBytes, width, height),
-                ImagePixelFormat.Bc3 => DecodeBc3(payloadBytes, width, height),
+                ImagePixelFormat.Bc1 or ImagePixelFormat.Bc2 or ImagePixelFormat.Bc3 =>
+                    DecodeBc(payloadBytes, width, height, pixelFormat),
                 ImagePixelFormat.Rg16Float => DecodeRg16FloatPreview(
                     DecodeRg16Float(
                         payloadBytes,
@@ -443,30 +443,12 @@ internal static class GfxImageDecoder
         {
             rgbaBytes = pixelFormat switch
             {
-                ImagePixelFormat.Bc1 => DecodeBcVolume(
+                ImagePixelFormat.Bc1 or ImagePixelFormat.Bc2 or ImagePixelFormat.Bc3 => DecodeBcVolume(
                     payloadBytes,
                     width,
                     height,
                     depth,
-                    blockByteCount: 8,
-                    bytesPerSlice: GetTopMipSize(width, height, pixelFormat),
-                    DecodeBc1),
-                ImagePixelFormat.Bc2 => DecodeBcVolume(
-                    payloadBytes,
-                    width,
-                    height,
-                    depth,
-                    blockByteCount: 16,
-                    bytesPerSlice: GetTopMipSize(width, height, pixelFormat),
-                    DecodeBc2),
-                ImagePixelFormat.Bc3 => DecodeBcVolume(
-                    payloadBytes,
-                    width,
-                    height,
-                    depth,
-                    blockByteCount: 16,
-                    bytesPerSlice: GetTopMipSize(width, height, pixelFormat),
-                    DecodeBc3),
+                    pixelFormat),
                 ImagePixelFormat.Rg16Float => DecodeRg16FloatPreview(
                     DecodeRg16Float(
                         payloadBytes,
@@ -497,20 +479,15 @@ internal static class GfxImageDecoder
         return true;
     }
 
-    private delegate byte[] DecodeBcSlice(
-        IReadOnlyList<byte> payloadBytes,
-        int width,
-        int height);
-
     private static byte[] DecodeBcVolume(
         IReadOnlyList<byte> payloadBytes,
         int width,
         int height,
         int depth,
-        int blockByteCount,
-        int bytesPerSlice,
-        DecodeBcSlice decodeSlice)
+        ImagePixelFormat pixelFormat)
     {
+        int bytesPerSlice = GetTopMipSize(width, height, pixelFormat);
+        int blockByteCount = pixelFormat == ImagePixelFormat.Bc1 ? 8 : 16;
         byte[] source = payloadBytes as byte[] ?? payloadBytes.ToArray();
         if (depth > 1 &&
             IsPowerOfTwo(width) &&
@@ -528,10 +505,11 @@ internal static class GfxImageDecoder
         int decodedSliceBytes = checked(width * height * 4);
         for (int slice = 0; slice < depth; slice++)
         {
-            byte[] decoded = decodeSlice(
-                source.AsSpan(slice * bytesPerSlice, bytesPerSlice).ToArray(),
+            byte[] decoded = DecodeBcMip(
+                source.AsSpan(slice * bytesPerSlice, bytesPerSlice),
                 width,
-                height);
+                height,
+                pixelFormat);
             decoded.CopyTo(result, slice * decodedSliceBytes);
         }
         return result;
@@ -604,126 +582,6 @@ internal static class GfxImageDecoder
                 blockByteCount));
     }
 
-    private static byte[] DeswizzleMorton2D(byte[] source, int width, int height, int bytesPerPixel)
-    {
-        int log2Width = BitOperations.Log2((uint)width);
-        int log2Height = BitOperations.Log2((uint)height);
-        byte[] result = new byte[source.Length];
-        for (int y = 0; y < height; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                int sourcePixel = MortonIndex2D(
-                    x,
-                    y,
-                    log2Width,
-                    log2Height);
-                int destinationPixel = y * width + x;
-                source.AsSpan(sourcePixel * bytesPerPixel, bytesPerPixel)
-                    .CopyTo(result.AsSpan(destinationPixel * bytesPerPixel, bytesPerPixel));
-            }
-        }
-        return result;
-    }
-
-    private static byte[] DeswizzleMorton3D(
-        byte[] source,
-        int width,
-        int height,
-        int depth,
-        int bytesPerPixel)
-    {
-        int log2Width = BitOperations.Log2((uint)width);
-        int log2Height = BitOperations.Log2((uint)height);
-        int log2Depth = BitOperations.Log2((uint)depth);
-        byte[] result = new byte[source.Length];
-        for (int z = 0; z < depth; z++)
-        {
-            for (int y = 0; y < height; y++)
-            {
-                for (int x = 0; x < width; x++)
-                {
-                    int sourcePixel = MortonIndex3D(
-                        x,
-                        y,
-                        z,
-                        log2Width,
-                        log2Height,
-                        log2Depth);
-                    int destinationPixel = (z * height + y) * width + x;
-                    source.AsSpan(sourcePixel * bytesPerPixel, bytesPerPixel)
-                        .CopyTo(result.AsSpan(
-                            destinationPixel * bytesPerPixel,
-                            bytesPerPixel));
-                }
-            }
-        }
-        return result;
-    }
-
-    private static int MortonIndex2D(
-        int x,
-        int y,
-        int log2Width,
-        int log2Height)
-    {
-        int index = 0;
-        int outputBit = 0;
-        while (log2Width > 0 || log2Height > 0)
-        {
-            if (log2Width > 0)
-            {
-                index |= (x & 1) << outputBit++;
-                x >>= 1;
-                log2Width--;
-            }
-
-            if (log2Height > 0)
-            {
-                index |= (y & 1) << outputBit++;
-                y >>= 1;
-                log2Height--;
-            }
-        }
-        return index;
-    }
-
-    private static int MortonIndex3D(
-        int x,
-        int y,
-        int z,
-        int log2Width,
-        int log2Height,
-        int log2Depth)
-    {
-        int index = 0;
-        int outputBit = 0;
-        while (log2Width > 0 || log2Height > 0 || log2Depth > 0)
-        {
-            if (log2Width > 0)
-            {
-                index |= (x & 1) << outputBit++;
-                x >>= 1;
-                log2Width--;
-            }
-            if (log2Height > 0)
-            {
-                index |= (y & 1) << outputBit++;
-                y >>= 1;
-                log2Height--;
-            }
-            if (log2Depth > 0)
-            {
-                index |= (z & 1) << outputBit++;
-                z >>= 1;
-                log2Depth--;
-            }
-        }
-        return index;
-    }
-
-    private static bool IsPowerOfTwo(int value) => value > 0 && (value & (value - 1)) == 0;
-
     private static int Align(int value, int alignment) => checked((value + alignment - 1) / alignment * alignment);
 
     private static bool HasTransparency(byte[] rgba)
@@ -791,7 +649,7 @@ internal static class GfxImageDecoder
             return false;
         }
 
-        uint formatKey = GfxImagePixelLayout.BuildFormatKey(
+        uint formatKey = BuildFormatKey(
             image.FormatEncoding,
             image.TextureRemap);
         if (pixelFormat == ImagePixelFormat.G8B8 &&
@@ -882,18 +740,12 @@ internal static class GfxImageDecoder
         };
         if (swizzledBytesPerPixel != 0 && IsSwizzledGcmFormat(rawFormat))
         {
-            payload = depth == 1
-                ? DeswizzleMorton2D(
-                    payload.AsSpan(0, byteCount).ToArray(),
-                    width,
-                    height,
-                    swizzledBytesPerPixel)
-                : DeswizzleMorton3D(
-                    payload.AsSpan(0, byteCount).ToArray(),
-                    width,
-                    height,
-                    depth,
-                    swizzledBytesPerPixel);
+            payload = DeswizzleMorton(
+                payload.AsSpan(0, byteCount),
+                width,
+                height,
+                depth,
+                swizzledBytesPerPixel);
         }
         ReadOnlySpan<byte> data = payload.AsSpan(0, byteCount);
         byte[] pixels = new byte[checked(width * height * depth * 4)];
@@ -945,18 +797,12 @@ internal static class GfxImageDecoder
         byte[] payload = payloadBytes as byte[] ?? payloadBytes.ToArray();
         if (IsSwizzledGcmFormat(rawFormat))
         {
-            payload = depth == 1
-                ? DeswizzleMorton2D(
-                    payload.AsSpan(0, byteCount).ToArray(),
-                    width,
-                    height,
-                    bytesPerPixel: 4)
-                : DeswizzleMorton3D(
-                    payload.AsSpan(0, byteCount).ToArray(),
-                    width,
-                    height,
-                    depth,
-                    bytesPerPixel: 4);
+            payload = DeswizzleMorton(
+                payload.AsSpan(0, byteCount),
+                width,
+                height,
+                depth,
+                bytesPerPixel: 4);
         }
 
         ReadOnlySpan<byte> source = payload.AsSpan(0, byteCount);
@@ -1116,155 +962,30 @@ internal static class GfxImageDecoder
         }
     }
 
-    private static byte[] DecodeBc1(IReadOnlyList<byte> payloadBytes, int width, int height)
-    {
-        return DecodeBlocks(payloadBytes, width, height, 8, (block, pixels, rowWidth, x, y) =>
-        {
-            DecodeColors(block, out Rgba32 c0, out Rgba32 c1, out Rgba32 c2, out Rgba32 c3, threeColorMode: true);
-            uint lookup = BinaryPrimitives.ReadUInt32LittleEndian(block[4..8]);
-            WriteColorBlock(pixels, rowWidth, width, height, x, y, lookup, c0, c1, c2, c3);
-        });
-    }
-
-    private static byte[] DecodeBc2(IReadOnlyList<byte> payloadBytes, int width, int height)
-    {
-        return DecodeBlocks(payloadBytes, width, height, 16, (block, pixels, rowWidth, x, y) =>
-        {
-            DecodeColors(block[8..], out Rgba32 c0, out Rgba32 c1, out Rgba32 c2, out Rgba32 c3, threeColorMode: false);
-            uint lookup = BinaryPrimitives.ReadUInt32LittleEndian(block[12..16]);
-            ulong alpha = BinaryPrimitives.ReadUInt64LittleEndian(block[..8]);
-            WriteColorBlock(pixels, rowWidth, width, height, x, y, lookup, c0, c1, c2, c3, (pixel) =>
-            {
-                int a = (int)((alpha >> (pixel * 4)) & 0x0f);
-                return (byte)((a << 4) | a);
-            });
-        });
-    }
-
-    private static byte[] DecodeBc3(IReadOnlyList<byte> payloadBytes, int width, int height)
-    {
-        return DecodeBlocks(payloadBytes, width, height, 16, (block, pixels, rowWidth, x, y) =>
-        {
-            byte[] alphas = new byte[8];
-            alphas[0] = block[0];
-            alphas[1] = block[1];
-            if (alphas[0] > alphas[1])
-            {
-                for (int i = 1; i < 7; i++)
-                    alphas[i + 1] = (byte)(((7 - i) * alphas[0] + i * alphas[1]) / 7);
-            }
-            else
-            {
-                for (int i = 1; i < 5; i++)
-                    alphas[i + 1] = (byte)(((5 - i) * alphas[0] + i * alphas[1]) / 5);
-                alphas[6] = 0;
-                alphas[7] = 255;
-            }
-
-            ulong alphaBits = 0;
-            for (int i = 0; i < 6; i++)
-                alphaBits |= (ulong)block[2 + i] << (8 * i);
-
-            DecodeColors(block[8..], out Rgba32 c0, out Rgba32 c1, out Rgba32 c2, out Rgba32 c3, threeColorMode: false);
-            uint lookup = BinaryPrimitives.ReadUInt32LittleEndian(block[12..16]);
-            WriteColorBlock(pixels, rowWidth, width, height, x, y, lookup, c0, c1, c2, c3, (pixel) =>
-            {
-                int index = (int)((alphaBits >> (pixel * 3)) & 0x07);
-                return alphas[index];
-            });
-        });
-    }
-
-    private delegate void DecodeBlock(ReadOnlySpan<byte> block, byte[] pixels, int width, int x, int y);
-
-    private static byte[] DecodeBlocks(
+    private static byte[] DecodeBc(
         IReadOnlyList<byte> payloadBytes,
         int width,
         int height,
-        int blockByteCount,
-        DecodeBlock decodeBlock)
+        ImagePixelFormat format)
     {
-        int blockCountX = (width + 3) / 4;
-        int blockCountY = (height + 3) / 4;
-        int requiredBytes = checked(blockCountX * blockCountY * blockByteCount);
+        int requiredBytes = GetTopMipSize(width, height, format);
         if (payloadBytes.Count < requiredBytes)
             throw new InvalidDataException($"payload has 0x{payloadBytes.Count:X} byte(s), needs 0x{requiredBytes:X}");
 
         byte[] payload = payloadBytes as byte[] ?? payloadBytes.ToArray();
-        byte[] pixels = new byte[checked(width * height * 4)];
-        int offset = 0;
-        for (int blockY = 0; blockY < blockCountY; blockY++)
-        {
-            for (int blockX = 0; blockX < blockCountX; blockX++)
-            {
-                decodeBlock(payload.AsSpan(offset, blockByteCount), pixels, width, blockX * 4, blockY * 4);
-                offset += blockByteCount;
-            }
-        }
-
-        return pixels;
+        // A runtime payload can contain later mips. The shared decoder expects exactly one.
+        return DecodeBcMip(payload.AsSpan(0, requiredBytes), width, height, format);
     }
 
-    private static void DecodeColors(
-        ReadOnlySpan<byte> block,
-        out Rgba32 c0,
-        out Rgba32 c1,
-        out Rgba32 c2,
-        out Rgba32 c3,
-        bool threeColorMode)
+    private static byte[] DecodeBcMip(ReadOnlySpan<byte> mip, int width, int height, ImagePixelFormat format)
     {
-        ushort packed0 = BinaryPrimitives.ReadUInt16LittleEndian(block[..2]);
-        ushort packed1 = BinaryPrimitives.ReadUInt16LittleEndian(block[2..4]);
-        c0 = FromRgb565(packed0);
-        c1 = FromRgb565(packed1);
-        if (threeColorMode && packed0 <= packed1)
+        return format switch
         {
-            c2 = Lerp(c0, c1, 1, 1, 2, 255);
-            c3 = new Rgba32(0, 0, 0, 0);
-        }
-        else
-        {
-            c2 = Lerp(c0, c1, 2, 1, 3, 255);
-            c3 = Lerp(c0, c1, 1, 2, 3, 255);
-        }
-    }
-
-    private static void WriteColorBlock(
-        byte[] pixels,
-        int width,
-        int imageWidth,
-        int imageHeight,
-        int startX,
-        int startY,
-        uint lookup,
-        Rgba32 c0,
-        Rgba32 c1,
-        Rgba32 c2,
-        Rgba32 c3,
-        Func<int, byte>? alpha = null)
-    {
-        Span<Rgba32> colors = stackalloc[] { c0, c1, c2, c3 };
-        for (int py = 0; py < 4; py++)
-        {
-            int y = startY + py;
-            if (y >= imageHeight)
-                continue;
-
-            for (int px = 0; px < 4; px++)
-            {
-                int x = startX + px;
-                if (x >= imageWidth)
-                    continue;
-
-                int pixelInBlock = py * 4 + px;
-                Rgba32 color = colors[(int)((lookup >> (pixelInBlock * 2)) & 0x03)];
-                int output = (y * width + x) * 4;
-                pixels[output] = color.R;
-                pixels[output + 1] = color.G;
-                pixels[output + 2] = color.B;
-                pixels[output + 3] = alpha?.Invoke(pixelInBlock) ?? color.A;
-            }
-        }
+            ImagePixelFormat.Bc1 => ImageBlockCompressionDecoder.DecodeBc1(mip, width, height),
+            ImagePixelFormat.Bc2 => ImageBlockCompressionDecoder.DecodeBc2(mip, width, height),
+            ImagePixelFormat.Bc3 => ImageBlockCompressionDecoder.DecodeBc3(mip, width, height),
+            _ => throw new ArgumentOutOfRangeException(nameof(format))
+        };
     }
 
     private static Rgba32 FromRgb565(ushort value)
@@ -1277,15 +998,6 @@ internal static class GfxImageDecoder
             (byte)((g << 2) | (g >> 4)),
             (byte)((b << 3) | (b >> 2)),
             255);
-    }
-
-    private static Rgba32 Lerp(Rgba32 a, Rgba32 b, int aw, int bw, int div, byte alpha)
-    {
-        return new Rgba32(
-            (byte)((a.R * aw + b.R * bw) / div),
-            (byte)((a.G * aw + b.G * bw) / div),
-            (byte)((a.B * aw + b.B * bw) / div),
-            alpha);
     }
 
     private static void WritePixel(byte[] pixels, int pixelIndex, Rgba32 color)
