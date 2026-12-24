@@ -40,7 +40,7 @@ internal sealed unsafe class SceneRenderer
     private TextureView* _localShadowView;
     private Sampler* _sunShadowSampler;
     private Matrix4x4 _sunViewProjection;
-    private (Vector3 Min, Vector3 Max)? _shadowBounds;
+    private (Vector3 Min, Vector3 Max)? _staticShadowBounds;
     private bool _sunShadowDirty = true;
     private bool _localShadowDirty = true;
     private int _localShadowColumns, _localShadowTileSize;
@@ -65,6 +65,7 @@ internal sealed unsafe class SceneRenderer
     private bool _sceneDirty = true, _texturesDirty;
     private CompiledBspPreview? _compiledPreview;
     private IReadOnlyDictionary<MapEntity, Matrix4x4>? _physicsTransforms;
+    private readonly List<(MapEntity Owner, nint Buffer, Matrix4x4 Model, Vector3[] ShadowPositions)> _physicsDraws = [];
     private IReadOnlyList<(MapEntity Entity, XModelSource Model)> _foliagePreview = [];
     private readonly Dictionary<XModelSource, PreparedPreviewModelMesh> _preparedModels =
         new(ReferenceEqualityComparer.Instance);
@@ -199,7 +200,8 @@ internal sealed unsafe class SceneRenderer
                 _sceneDirty = true;
             if (_sceneDirty) BuildScene(session, resolveMaterial, eye, showWalkPlayer, walkPlayerSeconds,
                 walkForward, horizontalMotionAmount, running);
-            _cameraDraws = _order.ForCamera(eye);
+            bool posesChanged = UpdatePhysicsDraws(_gpu);
+            _cameraDraws = _order.ForCamera(eye, _physicsTransforms, posesChanged);
             UpdateLightSweep(session);
             if (_textures!.UploadReady() is { } uploaded)
             {
@@ -231,10 +233,11 @@ internal sealed unsafe class SceneRenderer
                 sunDirection = directional.Direction;
                 sunColor = directional.ColorLinear;
             }
-            bool sunShadow = _compiledPreview is null && PreviewLighting && sun is not null &&
-                _shadowBounds is not null;
-            Matrix4x4 sunMatrix = sunShadow
-                ? SunProjection(_shadowBounds!.Value, sunDirection)
+            var shadowBounds = _compiledPreview is null && PreviewLighting && sun is not null
+                ? ShadowBounds() : null;
+            bool sunShadow = shadowBounds.HasValue;
+            Matrix4x4 sunMatrix = shadowBounds is { } bounds
+                ? SunProjection(bounds, sunDirection)
                 : Matrix4x4.Identity;
             if (sunMatrix != _sunViewProjection) _sunShadowDirty = true;
             _sunViewProjection = sunMatrix;
@@ -309,6 +312,39 @@ internal sealed unsafe class SceneRenderer
             PublishStatus($"Camera readback: {exception.Message}", true);
             return true;
         }
+    }
+
+    private bool UpdatePhysicsDraws(GpuDevice gpu)
+    {
+        if (_physicsTransforms is null) return false;
+        bool changed = false;
+        foreach (ref var draw in CollectionsMarshal.AsSpan(_physicsDraws))
+        {
+            Matrix4x4 model = _physicsTransforms.GetValueOrDefault(draw.Owner, Matrix4x4.Identity);
+            if (model == draw.Model) continue;
+            // Model is the first field of the draw uniform shared by camera and shadow passes.
+            gpu.Api.QueueWriteBuffer(gpu.Queue, (Buffer*)draw.Buffer, 0, &model, (nuint)sizeof(Matrix4x4));
+            draw.Model = model;
+            changed = true;
+        }
+        if (changed) _sunShadowDirty = _localShadowDirty = _reflectionsDirty = true;
+        return changed;
+    }
+
+    private (Vector3 Min, Vector3 Max)? ShadowBounds()
+    {
+        var bounds = _staticShadowBounds;
+        foreach (var draw in _physicsDraws)
+            foreach (var position in draw.ShadowPositions)
+                IncludePosition(ref bounds, Vector3.Transform(position, draw.Model));
+        return bounds;
+    }
+
+    private static void IncludePosition(ref (Vector3 Min, Vector3 Max)? bounds, Vector3 position)
+    {
+        bounds = bounds is { } current
+            ? (Vector3.Min(current.Min, position), Vector3.Max(current.Max, position))
+            : (position, position);
     }
 
     private void UpdateLightSweep(EditorSession session)
@@ -517,6 +553,7 @@ internal sealed unsafe class SceneRenderer
         _activeWater.Clear();
         _probes.Clear();
         _draws.Clear();
+        _physicsDraws.Clear();
         _order.Clear();
         _sources.Clear();
         _sunShadowDirty = true;
@@ -739,19 +776,12 @@ internal sealed unsafe class SceneRenderer
             vertices = combined;
             count = combined.Length;
         }
-        _shadowBounds = null;
+        _staticShadowBounds = null;
         foreach (SceneDraw draw in _draws)
         {
-            if (!draw.CastsShadow) continue;
+            if (!draw.CastsShadow || draw.Owner is not null) continue;
             for (int index = draw.Start; index < draw.Start + draw.Count; index++)
-            {
-                Vector3 position = vertices[index].Position;
-                if (draw.Owner is { } owner && _physicsTransforms?.TryGetValue(owner, out var pose) == true)
-                    position = Vector3.Transform(position, pose);
-                _shadowBounds = _shadowBounds is { } current
-                    ? (Vector3.Min(current.Min, position), Vector3.Max(current.Max, position))
-                    : (position, position);
-            }
+                IncludePosition(ref _staticShadowBounds, vertices[index].Position);
         }
         if (count == 0)
             vertices = [new SceneVertex(Vector3.Zero, Vector3.UnitZ, Vector2.Zero, Vector4.Zero)];
@@ -806,15 +836,13 @@ internal sealed unsafe class SceneRenderer
                 };
             }
             if (source?.IsSky == true) _sceneSkyMaterial ??= material;
-            Matrix4x4 model = owner is not null && _physicsTransforms?.TryGetValue(owner, out var pose) == true
-                ? pose : Matrix4x4.Identity;
             if (triangles > 0)
             {
                 (int lightmapIndex, byte primaryIndex, byte reflectionProbe) = _compiledPreview is { } compiled &&
                     start < compiled.Vertices.Length
                     ? compiled.LightingAt(start)
                     : (CompiledBspPreview.NoLightmap, (byte)0, sourceProbe);
-                AddDraw(material, start, triangles, false, owner, model, state,
+                AddDraw(material, start, triangles, false, owner, state,
                     new Vector4(1,
                         source?.IsSky == true ? -1 : water ? 2 :
                             PreviewLighting || _compiledPreview is not null ? 1 : 0,
@@ -823,7 +851,7 @@ internal sealed unsafe class SceneRenderer
                     lightmapIndex, primaryIndex, reflectionProbe);
             }
             if (wires > 0 && (MaterialMode == CameraMaterialMode.Outlines || source?.IsSky == true))
-                AddDraw("", wireStart, wires, true, owner, model, MaterialSurfaceState.Opaque, Vector4.Zero);
+                AddDraw("", wireStart, wires, true, owner, MaterialSurfaceState.Opaque, Vector4.Zero);
         }
 
         void AddModel(XModelSource model, Matrix4x4 transform)
@@ -887,8 +915,7 @@ internal sealed unsafe class SceneRenderer
                 var texture = player.Texture(batch.Material);
                 string key = "\0walk:" + batch.Material;
                 _textures!.UploadRaw(key, texture.Width, texture.Height, texture.Pixels);
-                AddDraw(key, baseVertex + batch.Start, batch.Count, false, null,
-                    Matrix4x4.Identity, texture.Surface,
+                AddDraw(key, baseVertex + batch.Start, batch.Count, false, null, texture.Surface,
                     new Vector4(1, PreviewLighting ? 1 : 0, (float)texture.Surface.AlphaTest.GetValueOrDefault(), 0));
             }
         }
@@ -896,20 +923,19 @@ internal sealed unsafe class SceneRenderer
         void AddLines(int start, int lines, MapEntity? owner = null)
         {
             if (lines <= 0) return;
-            Matrix4x4 model = owner is not null && _physicsTransforms?.TryGetValue(owner, out var pose) == true
-                ? pose : Matrix4x4.Identity;
-            AddDraw("", start, lines, true, owner, model, MaterialSurfaceState.Opaque, Vector4.Zero);
+            AddDraw("", start, lines, true, owner, MaterialSurfaceState.Opaque, Vector4.Zero);
         }
 
         void AddDraw(string material, int start, int length, bool lines, MapEntity? owner,
-            Matrix4x4 model, MaterialSurfaceState state, Vector4 flags, bool sky = false,
+            MaterialSurfaceState state, Vector4 flags, bool sky = false,
             bool water = false, MaterialSource? source = null,
             int lightmapIndex = CompiledBspPreview.NoLightmap, byte primaryIndex = 0,
             byte reflectionProbe = 0)
         {
             var data = new DrawUniform
             {
-                Model = model,
+                Model = owner is not null && _physicsTransforms?.TryGetValue(owner, out var pose) == true
+                    ? pose : Matrix4x4.Identity,
                 Tint = new Vector4(source?.ColorTint ?? Vector3.One, 1),
                 Flags = flags,
                 Material = new Vector4((float)state.ShadowAlphaTest.GetValueOrDefault(),
@@ -959,13 +985,21 @@ internal sealed unsafe class SceneRenderer
                 lightmapIndex, primaryIndex, reflectionProbe, owner, (nint)pipeline, FrameGroup(pipeline),
                 Constants(pipeline), caster ? Constants(_sunPipeline) : 0, caster ? Constants(_localShadowPipeline) : 0);
             _draws.Add(draw);
+            if (owner is not null)
+            {
+                // The geometry workspace reuses its vertices once this scene is uploaded.
+                Vector3[] positions = caster && PreviewLighting ? new Vector3[length] : [];
+                for (int i = 0; i < positions.Length; i++)
+                    positions[i] = vertices[start + i].Position;
+                _physicsDraws.Add((owner, (nint)buffer, data.Model, positions));
+            }
             if (start >= count && length > 0)
             {
                 var appended = CollectionsMarshal.AsSpan(additionalVertices);
-                _order.Add(draw, lines, state, model, appended, count);
+                _order.Add(draw, lines, state, appended, count);
             }
             else
-                _order.Add(draw, lines, state, model, vertices);
+                _order.Add(draw, lines, state, vertices);
 
             nint Constants(RenderPipeline* target) => (nint)_sceneResources.Bind(target, 2,
                 [new BindGroupEntry { Buffer = buffer, Size = (ulong)sizeof(DrawUniform) }]);
@@ -1333,6 +1367,7 @@ internal sealed unsafe class SceneRenderer
         _lightDirections = [];
         _frameGroups.Clear();
         _draws.Clear();
+        _physicsDraws.Clear();
         _order.Clear();
         _sources.Clear();
         _sceneDirty = true;

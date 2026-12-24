@@ -678,11 +678,12 @@ public sealed partial class CameraViewport : Control, ICustomHitTest
         _frameCompletionTimer.Start();
         NotifyFxPreviewStatusChanged(fxWasActive, previousFxNotice);
         NotifyMapFxPreviewStatusChanged(mapFxWasActive, previousMapFxNotice);
-        // Render one final frame when an effect finishes so its last particles disappear.
+        // Readback invalidates the viewport after this render pass. Include the final
+        // frame after playback stops so the last particles disappear.
         if (_renderer.HasPendingTextures || _renderer.HasVisibleAnimatedWater || fxWasPlaying ||
             _renderer.HasPlayingFxPreview || _renderer.HasPlayingMapFxPreview ||
             (CompiledPreview is null && PreviewLighting && session.LightSweepPreviewEntity is not null))
-            RequestNextFrameRendering();
+            _frameDirty = true;
     }
 
     private void OnFrameCompletionTick(object? sender, EventArgs e)

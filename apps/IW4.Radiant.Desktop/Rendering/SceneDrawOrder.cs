@@ -1,5 +1,6 @@
 using System.Numerics;
 using IW4.Formats.SourceFormat.Material;
+using IW4.Radiant.Desktop.MapSource;
 
 namespace IW4.Radiant.Desktop.Rendering;
 
@@ -26,7 +27,7 @@ internal sealed class SceneDrawOrder
         _ordered.Clear();
     }
 
-    internal void Add(SceneDraw draw, bool lines, MaterialSurfaceState surface, Matrix4x4 model,
+    internal void Add(SceneDraw draw, bool lines, MaterialSurfaceState surface,
         ReadOnlySpan<SceneVertex> vertices, int baseVertex = 0)
     {
         if (lines) _lines.Add(draw);
@@ -39,14 +40,15 @@ internal sealed class SceneDrawOrder
             for (int index = draw.Start; index < draw.Start + draw.Count; index += 3)
             {
                 Vector3 center = SceneVertex.TriangleCenter(vertices, index - baseVertex);
-                _transparent.Add((batch, index, Vector3.Transform(center, model)));
+                _transparent.Add((batch, index, center));
             }
         }
     }
 
-    internal IReadOnlyList<SceneDraw> ForCamera(Vector3 eye)
+    internal IReadOnlyList<SceneDraw> ForCamera(Vector3 eye,
+        IReadOnlyDictionary<MapEntity, Matrix4x4>? poses, bool posesChanged)
     {
-        if (_eye.HasValue && (_eye.Value == eye || _transparent.Count == 0)) return _ordered;
+        if (_eye.HasValue && (_transparent.Count == 0 || (!posesChanged && _eye.Value == eye))) return _ordered;
         _eye = eye;
         _ordered.Clear();
         _ordered.AddRange(_opaque);
@@ -54,7 +56,10 @@ internal sealed class SceneDrawOrder
         for (int i = 0; i < _transparent.Count; i++)
         {
             var (batch, _, center) = _transparent[i];
-            _distances.Add((i, _batches[batch].SortKey, Vector3.DistanceSquared(eye, center)));
+            var draw = _batches[batch];
+            if (draw.Owner is { } owner && poses?.TryGetValue(owner, out var pose) == true)
+                center = Vector3.Transform(center, pose);
+            _distances.Add((i, draw.SortKey, Vector3.DistanceSquared(eye, center)));
         }
         _distances.Sort(static (a, b) =>
         {
