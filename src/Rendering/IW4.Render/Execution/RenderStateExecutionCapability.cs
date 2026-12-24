@@ -1,4 +1,3 @@
-using IW4.Render.Execution.FixedFunction;
 using IW4.Render.Techniques;
 
 namespace IW4.Render.Execution;
@@ -9,6 +8,12 @@ namespace IW4.Render.Execution;
 /// </summary>
 public static class RenderStateExecutionCapability
 {
+    internal static bool SupportsBlend(in RenderState state) =>
+        !state.BlendEnabled ||
+        (Enum.IsDefined(state.BlendEquationRgb) && Enum.IsDefined(state.BlendEquationAlpha) &&
+         Enum.IsDefined(state.BlendSourceRgb) && Enum.IsDefined(state.BlendDestinationRgb) &&
+         Enum.IsDefined(state.BlendSourceAlpha) && Enum.IsDefined(state.BlendDestinationAlpha));
+
     public static IReadOnlyList<string> FindBlockers(RenderState state)
     {
         var blockers = new List<string>(8);
@@ -38,8 +43,7 @@ public static class RenderStateExecutionCapability
             blockers.Add(
                 $"renderStateDepthFunc=unsupportedTuple(0x{(uint)state.DepthFunc:X4})");
         }
-        if (state.BlendEnabled &&
-            !RenderBlendDecoder.TryResolve(state, out _))
+        if (!SupportsBlend(state))
         {
             blockers.Add(
                 "renderStateBlend=unsupportedEquationOrFactorTuple");

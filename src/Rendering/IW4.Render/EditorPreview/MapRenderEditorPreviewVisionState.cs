@@ -28,7 +28,14 @@ public sealed record MapRenderEditorPreviewGlowVisionState(
     float Radius,
     float BloomCutoff,
     float BloomDesaturation,
-    float BloomIntensity);
+    float BloomIntensity)
+{
+    internal bool HasValidValues =>
+        float.IsFinite(Radius) && Radius >= 0f &&
+        float.IsFinite(BloomCutoff) && BloomCutoff >= 0f && BloomCutoff < 1f &&
+        float.IsFinite(BloomDesaturation) &&
+        float.IsFinite(BloomIntensity) && BloomIntensity >= 0f;
+}
 
 /// <summary>
 /// Immediate naked-vision state selected by one map createart script. The
@@ -41,5 +48,4 @@ public sealed record MapRenderEditorPreviewVisionState(
     MapRenderEditorPreviewFilmVisionState Film,
     MapRenderEditorPreviewGlowVisionState Glow)
 {
-    public string CanonicalRawFileName => $"vision/{Name}.vision";
 }

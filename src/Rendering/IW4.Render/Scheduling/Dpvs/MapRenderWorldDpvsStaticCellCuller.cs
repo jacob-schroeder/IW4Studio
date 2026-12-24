@@ -9,35 +9,6 @@ namespace IW4.Render.Scheduling.Dpvs;
 /// </summary>
 public static class MapRenderWorldDpvsStaticCellCuller
 {
-    public static MapRenderWorldDpvsStaticCullResult Cull(
-        GfxWorldAsset world,
-        MapRenderWorldDpvsViewCommandSet commandSet)
-    {
-        ArgumentNullException.ThrowIfNull(world);
-        ArgumentNullException.ThrowIfNull(commandSet);
-
-        if (!TryValidateWorld(
-                world,
-                out int surfaceCount,
-                out int staticModelCount,
-                out MapRenderWorldDpvsStaticCullFailure? failure))
-        {
-            return MapRenderWorldDpvsStaticCullResult.Failed(failure!);
-        }
-
-        var context = new MapRenderWorldDpvsStaticCullContext(
-            world,
-            new uint[WordCount(surfaceCount)],
-            new uint[WordCount(staticModelCount)]);
-        context.BeginFrame();
-        return CullValidated(
-            world,
-            commandSet,
-            context,
-            surfaceCount,
-            staticModelCount);
-    }
-
     internal static MapRenderWorldDpvsStaticCullResult Cull(
         GfxWorldAsset world,
         MapRenderWorldDpvsViewCommandSet commandSet,
@@ -97,7 +68,7 @@ public static class MapRenderWorldDpvsStaticCellCuller
                  planeIndex < command.Event0DPlaneCount;
                  planeIndex++)
             {
-                if (!IsFinite(command.Event0DPlaneSpan[planeIndex]))
+                if (!command.Event0DPlaneSpan[planeIndex].IsFinite)
                 {
                     return Failed(
                         MapRenderWorldDpvsStaticCullFailureKind.InvalidClipPlane,
@@ -136,61 +107,6 @@ public static class MapRenderWorldDpvsStaticCellCuller
                 staticModelCount));
     }
 
-    private static bool TryValidateWorld(
-        GfxWorldAsset world,
-        out int surfaceCount,
-        out int staticModelCount,
-        out MapRenderWorldDpvsStaticCullFailure? failure)
-    {
-        surfaceCount = world.SurfaceCount;
-        staticModelCount = 0;
-        failure = null;
-        if (surfaceCount < 0 ||
-            world.Dpvs.SModelCount > int.MaxValue ||
-            world.Dpvs.StaticSurfaceCount > int.MaxValue)
-        {
-            failure = new(
-                MapRenderWorldDpvsStaticCullFailureKind.InvalidWorldCardinality,
-                "GfxWorld contains a negative or host-unrepresentable DPVS count.");
-            return false;
-        }
-
-        staticModelCount = (int)world.Dpvs.SModelCount;
-        int staticSurfaceCount = (int)world.Dpvs.StaticSurfaceCount;
-        if (world.Dpvs.Surfaces.Count != surfaceCount ||
-            world.Dpvs.SurfaceBounds.Count != surfaceCount ||
-            world.Dpvs.SModelInsts.Count != staticModelCount ||
-            world.Dpvs.SortedSurfIndex.Count < staticSurfaceCount)
-        {
-            failure = new(
-                MapRenderWorldDpvsStaticCullFailureKind.InvalidWorldCardinality,
-                "Materialized DPVS surface, cull-bound, static-model, or sorted-index storage disagrees with its native count.");
-            return false;
-        }
-
-        int cellCount = world.DpvsPlanes.CellCount;
-        if (cellCount < 0 ||
-            world.CellTrees.Count != cellCount ||
-            world.CellTreeCounts.Count != cellCount)
-        {
-            failure = new(
-                MapRenderWorldDpvsStaticCullFailureKind.CellTreeCardinalityMismatch,
-                "Materialized cell-tree storage does not match GfxWorld.dpvsPlanes.cellCount.");
-            return false;
-        }
-
-        return true;
-    }
-
-    private static int WordCount(int count) =>
-        checked((int)(((long)count + 31) / 32));
-
-    private static bool IsFinite(MapRenderWorldDpvsClipPlane plane) =>
-        float.IsFinite(plane.NormalX) &&
-        float.IsFinite(plane.NormalY) &&
-        float.IsFinite(plane.NormalZ) &&
-        float.IsFinite(plane.CoefficientW);
-
     private static MapRenderWorldDpvsStaticCullResult Failed(
         MapRenderWorldDpvsStaticCullFailureKind kind,
         string detail,
@@ -199,5 +115,4 @@ public static class MapRenderWorldDpvsStaticCellCuller
         int? elementIndex = null) =>
         MapRenderWorldDpvsStaticCullResult.Failed(
             new(kind, detail, cellIndex, treeIndex, elementIndex));
-
 }

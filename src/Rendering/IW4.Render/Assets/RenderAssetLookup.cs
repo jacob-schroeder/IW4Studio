@@ -9,23 +9,18 @@ using IW4.Runtime.Assets;
 using IW4.Runtime.Assets.Lifecycle.State;
 using IW4.Runtime.Database;
 using IW4.Render.Execution;
-using IW4.Render.Materials;
 using IW4.Render.Shaders;
 using IW4.Runtime.Assets.Images;
 
 namespace IW4.Render.Assets;
 
 public sealed partial class RenderAssetLookup :
-    IMaterialTechniqueBindingResolver,
     IMaterialExecutionLookup,
     IMapRenderWorldTextureBindingResolver,
-    IMapRenderWorldTextureBindingSnapshotFactory,
     IMapRenderCanonicalRawFileProvider
 {
     private const int ShaderArgSize = 0x08;
     private const int LiteralFloat4Size = 0x10;
-    private const int MaterialSortedIndexCount =
-        GfxDrawSurf.MaterialSortedIndexMask + 1;
 
     private readonly IXAssetSourceMemory _blocks;
     private readonly XAssetPool? _assetPool;
@@ -34,8 +29,6 @@ public sealed partial class RenderAssetLookup :
     private readonly MaterialTechniqueGraphCache _materialTechniqueGraph;
     private readonly Dictionary<XBlockAddress, MaterialAsset> _materialsByAddress = new();
     private readonly Dictionary<int, MaterialAsset> _materialsByRuntimePointer = new();
-    private readonly Dictionary<int, MaterialAsset> _materialsBySortedIndex = new();
-    private readonly HashSet<int> _ambiguousMaterialSortedIndices = [];
     private readonly Dictionary<XBlockAddress, GfxImageAsset> _imagesByAddress = new();
     private readonly Dictionary<int, GfxImageAsset> _imagesByRuntimePointer = new();
     private readonly Dictionary<XBlockAddress, MaterialTechniqueSetAsset> _techsetsByAddress = new();
@@ -47,7 +40,6 @@ public sealed partial class RenderAssetLookup :
         new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, MaterialTechniqueSetAsset> _stagedTechniqueSetsByName =
         new(StringComparer.Ordinal);
-    private readonly HashSet<MaterialAsset> _materialsWithUnresolvedTechniqueSet = [];
     private readonly Dictionary<MaterialTechniqueSetAsset, IReadOnlyList<MaterialTechniqueSlot>> _resolvedTechniqueSlotsBySet = new();
     private readonly Dictionary<XBlockAddress, MaterialVertexDeclarationAsset> _vertexDeclsByAddress = new();
     private readonly Dictionary<XBlockAddress, MaterialShaderAsset> _vertexShadersByAddress = new();

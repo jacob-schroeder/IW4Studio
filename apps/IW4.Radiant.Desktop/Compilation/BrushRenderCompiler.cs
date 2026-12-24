@@ -9,7 +9,7 @@ using IW4.Radiant.Desktop.Compilation.Lighting;
 using IW4.Radiant.Desktop.Materials;
 using IW4.Radiant.Desktop.MapSource;
 using IW4.Radiant.Desktop.Editing;
-using IW4.Render.Geometry;
+using IW4.Render.WebGpu;
 using IW4.Radiant.Desktop.Rendering;
 using Bounds = IW4.Game.Math.Bounds;
 
@@ -78,8 +78,8 @@ internal static class BrushRenderCompiler
             throw new InvalidDataException("Compilation requires at least one renderable brush face or mesh triangle.");
         progress?.Report("Preparing lighting and shadow geometry…");
         var lightingScene = new BrushLightingScene(document, polygons, materialSources, models, stages, cancellationToken);
-        using GpuRayTraversal? traversal = lightingScene.CreateGpuTraversal(progress);
-        progress?.Report($"Lighting acceleration: {traversal?.Name ?? "CPU"}.");
+        using WebGpuRayTraversal? traversal = lightingScene.CreateGpuTraversal();
+        progress?.Report($"Lighting acceleration: {(traversal is null ? "CPU" : "WebGPU compute")}.");
         var (lightmaps, faceUvs, faceLightmapIndices) = BrushLightmapCompiler.BakeLightmaps(lightingScene, traversal, progress);
         GfxLightGrid lightGrid = BrushLightGridCompiler.BakeLightGrid(lightingScene, traversal, lightGridVolumes, progress);
         var (probeImages, probes) = BrushReflectionCompiler.CaptureProbes(lightingScene, probeOrigins, traversal, progress);

@@ -8,4 +8,11 @@ public readonly record struct MapRenderWorldDpvsClipPlane(
     float NormalX,
     float NormalY,
     float NormalZ,
-    float CoefficientW);
+    float CoefficientW)
+{
+    internal bool IsFinite =>
+        float.IsFinite(NormalX) &&
+        float.IsFinite(NormalY) &&
+        float.IsFinite(NormalZ) &&
+        float.IsFinite(CoefficientW);
+}

@@ -1,7 +1,5 @@
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Render.Execution;
-using IW4.Render.Resources;
-using IW4.Render.Shaders;
 
 namespace IW4.Render.Lighting;
 
@@ -20,119 +18,22 @@ internal readonly record struct MapRenderStaticModelLightingContract(
         out MapRenderStaticModelLightingContract contract)
     {
         ArgumentNullException.ThrowIfNull(execution);
-        return TryCreate(
-            execution.RuntimeSamplerRequirements,
-            execution.ProgramSamplerDestinations,
-            execution.CodeSamplerDestinations,
-            execution.ProgramVertexConstantDestinations,
-            execution.ConstantDestinations,
-            execution.CodePixelConstantPatchPlans,
-            out contract);
-    }
-
-    internal static bool TryCreate(
-        RenderWorldShaderProvenanceSnapshot execution,
-        out MapRenderStaticModelLightingContract contract)
-    {
-        ArgumentNullException.ThrowIfNull(execution);
-        return TryCreate(
-            execution.RuntimeSamplerRequirements,
-            execution.ProgramSamplerDestinations,
-            execution.CodeSamplerDestinations,
-            execution.ProgramVertexConstantDestinations,
-            execution.ConstantDestinations,
-            execution.CodePixelConstantPatchPlans,
-            out contract);
-    }
-
-    private static bool TryCreate(
-        IEnumerable<ShaderRuntimeSamplerRequirement> runtimeRequirements,
-        IEnumerable<int> programSamplerDestinations,
-        IEnumerable<ShaderSamplerDestination> codeSamplerDestinations,
-        IEnumerable<int> programVertexConstantDestinations,
-        IEnumerable<ShaderConstantDestination> constantDestinations,
-        IEnumerable<CodePixelConstantPatchPlan> codePixelConstantPatchPlans,
-        out MapRenderStaticModelLightingContract contract)
-    {
         contract = default;
-
-        if (!HasConsumedAtlasSampler(
-                runtimeRequirements,
-                programSamplerDestinations,
-                codeSamplerDestinations) ||
-            !HasVertexSourceRow(
-                programVertexConstantDestinations,
-                constantDestinations,
-                FrameDirectCodeConstants
-                    .StaticModelBaseLightingCoordsRowIndex) ||
-            !HasPixelSourceRow(
-                constantDestinations,
-                codePixelConstantPatchPlans,
-                FrameDirectCodeConstants.ModelLightingSamplerRowIndex))
-        {
+        if (!HasConsumedAtlasSampler(execution) ||
+            !HasVertexSourceRow(execution, FrameDirectCodeConstants.StaticModelBaseLightingCoordsRowIndex) ||
+            !HasPixelSourceRow(execution, FrameDirectCodeConstants.ModelLightingSamplerRowIndex))
             return false;
-        }
 
-        bool hasDirectionalDirection =
-            HasPixelSourceRow(
-                constantDestinations,
-                codePixelConstantPatchPlans,
-                FrameDirectCodeConstants
-                    .DirectionalLightDirectionRowIndex);
-        bool addsDirectionalDiffuse =
-            hasDirectionalDirection &&
-            HasPixelSourceRow(
-                constantDestinations,
-                codePixelConstantPatchPlans,
-                FrameDirectCodeConstants
-                    .DirectionalLightDiffuseRowIndex);
-        bool addsDirectionalSpecular =
-            hasDirectionalDirection &&
-            HasPixelSourceRow(
-                constantDestinations,
-                codePixelConstantPatchPlans,
-                FrameDirectCodeConstants
-                    .DirectionalLightSpecularRowIndex);
-        contract = new(
-            addsDirectionalDiffuse,
-            addsDirectionalSpecular);
+        bool directional = HasPixelSourceRow(execution, FrameDirectCodeConstants.DirectionalLightDirectionRowIndex);
+        contract = new MapRenderStaticModelLightingContract(
+            directional && HasPixelSourceRow(execution, FrameDirectCodeConstants.DirectionalLightDiffuseRowIndex),
+            directional && HasPixelSourceRow(execution, FrameDirectCodeConstants.DirectionalLightSpecularRowIndex));
         return true;
     }
 
-    /// <summary>
-    /// Rejects a scene before backend resource construction when an actually-read
-    /// raw-3 model-lighting sampler has no atlas publication. This
-    /// prevents an atlas-authored static program from silently falling back to
-    /// the generic ambient path.
-    /// </summary>
-    internal static void ValidateAtlasAvailability(
-        MapRenderStaticModelLightingAtlas? atlas,
-        IEnumerable<ShaderExecutionContract?> executions)
+    private static bool HasConsumedAtlasSampler(ShaderExecutionContract execution)
     {
-        ArgumentNullException.ThrowIfNull(executions);
-        if (atlas is not null)
-            return;
-
-        if (executions.Any(execution =>
-                execution is not null &&
-                HasConsumedAtlasSampler(
-                    execution.RuntimeSamplerRequirements,
-                    execution.ProgramSamplerDestinations,
-                    execution.CodeSamplerDestinations)))
-        {
-            throw new InvalidDataException(
-                "A static-model program consumes the raw-3 " +
-                "model-lighting atlas, but the scene did not publish it.");
-        }
-    }
-
-    private static bool HasConsumedAtlasSampler(
-        IEnumerable<ShaderRuntimeSamplerRequirement> runtimeRequirements,
-        IEnumerable<int> programSamplerDestinations,
-        IEnumerable<ShaderSamplerDestination> codeSamplerDestinations)
-    {
-        int[] sampledDestinations = programSamplerDestinations.ToArray();
-        ShaderRuntimeSamplerRequirement[] requirements = runtimeRequirements
+        ShaderRuntimeSamplerRequirement[] requirements = execution.RuntimeSamplerRequirements
             .Where(requirement =>
                 requirement.CodeSamplerArgument ==
                     MaterialTextureSource.ModelLighting &&
@@ -142,15 +43,14 @@ internal readonly record struct MapRenderStaticModelLightingContract(
                 requirement.Status ==
                     ShaderRuntimeSamplerRequirementStatus
                         .ImmutableSceneAtlasRequired &&
-                sampledDestinations.Contains(
-                    requirement.Destination))
+                execution.ProgramSamplerDestinations.Contains(requirement.Destination))
             .ToArray();
         if (requirements.Length != 1)
             return false;
 
         ShaderRuntimeSamplerRequirement requirement =
             requirements[0];
-        return codeSamplerDestinations.Count(destination =>
+        return execution.CodeSamplerDestinations.Count(destination =>
             destination.ArgumentIndex == requirement.ArgumentIndex &&
             string.Equals(
                 destination.ArgumentType,
@@ -165,30 +65,23 @@ internal readonly record struct MapRenderStaticModelLightingContract(
                 StringComparison.Ordinal)) == 1;
     }
 
-    private static bool HasVertexSourceRow(
-        IEnumerable<int> programVertexConstantDestinations,
-        IEnumerable<ShaderConstantDestination> constantDestinations,
-        ushort sourceRow) =>
-        constantDestinations.Any(destination =>
+    private static bool HasVertexSourceRow(ShaderExecutionContract execution, ushort sourceRow) =>
+        execution.ConstantDestinations.Any(destination =>
             string.Equals(
                 destination.ArgumentType,
                 "CodeVertexConst",
                 StringComparison.Ordinal) &&
             destination.CodeConstantSourceRow == sourceRow &&
-            programVertexConstantDestinations.Contains(
-                destination.Destination));
+            execution.ProgramVertexConstantDestinations.Contains(destination.Destination));
 
-    private static bool HasPixelSourceRow(
-        IEnumerable<ShaderConstantDestination> constantDestinations,
-        IEnumerable<CodePixelConstantPatchPlan> codePixelConstantPatchPlans,
-        ushort sourceRow) =>
-        constantDestinations.Any(destination =>
+    private static bool HasPixelSourceRow(ShaderExecutionContract execution, ushort sourceRow) =>
+        execution.ConstantDestinations.Any(destination =>
             string.Equals(
                 destination.ArgumentType,
                 "CodePixelConst",
                 StringComparison.Ordinal) &&
             destination.CodeConstantSourceRow == sourceRow &&
-            codePixelConstantPatchPlans.Any(plan =>
+            execution.CodePixelConstantPatchPlans.Any(plan =>
                 plan.ArgumentOrdinal == destination.ArgumentIndex &&
                 plan.Destination == destination.Destination &&
                 plan.CodeIndex == sourceRow &&

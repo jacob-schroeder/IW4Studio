@@ -7,12 +7,76 @@ using IW4.Runtime.Assets.Images;
 
 using IW4.Render.Assets;
 using IW4.Render.Geometry;
+using IW4.Render.Materials;
+using IW4.Render.Techniques;
 using IW4.Render.Textures;
+using IW4.Render.UI;
 
 namespace IW4.Render.SceneBuilding;
 
 public sealed partial class MapSceneBuilder
 {
+    internal static OutdoorLookup? BuildOutdoorLookup(
+        GfxWorldAsset? world, RenderAssetLookup lookup,
+        IGfxImagePayloadResolver imageStreams,
+        RenderTextureCache textureCache,
+        HashSet<RenderTextureCacheKey> failedTextureCacheKeys,
+        ref int decodedTextureCount,
+        ref int skippedTextureCount)
+    {
+        if (world?.OutdoorLookupMatrix is not { Count: 16 } rows || rows.Any(value => !float.IsFinite(value)))
+            return null;
+        GfxImageAsset? seed = world.OutdoorImage ?? lookup.ResolveImage(world.OutdoorImagePointer.Untyped);
+        if (seed is null || !lookup.TryResolveCanonicalImage(seed, out GfxImageAsset? image))
+            return null;
+
+        // R_InitCodeImages sets source 14 to linear filtering with U/V clamp.
+        const MaterialSamplerState sampler = MaterialSamplerState.FilterLinear |
+            MaterialSamplerState.ClampU | MaterialSamplerState.ClampV;
+        if (!TryDecodeTexture(image, sampler, imageStreams, textureCache,
+            failedTextureCacheKeys, true, ref decodedTextureCount,
+            ref skippedTextureCount, out Texture? texture) || texture is null)
+            return null;
+
+        return new OutdoorLookup(texture, new Matrix4x4(
+            rows[0], rows[1], rows[2], rows[3],
+            rows[4], rows[5], rows[6], rows[7],
+            rows[8], rows[9], rows[10], rows[11],
+            rows[12], rows[13], rows[14], rows[15]));
+    }
+
+    private static Texture? DecodeSunTexture(
+        MaterialAsset? material,
+        MapRenderWorldSceneSource source,
+        IGfxImagePayloadResolver imageStreams,
+        RenderTextureCache textureCache,
+        HashSet<RenderTextureCacheKey> failedTextureCacheKeys,
+        ref int decodedTextureCount,
+        ref int skippedTextureCount)
+    {
+        RenderAssetLookup lookup = source.AssetLookup;
+        if (material?.Info.Name is not { Length: > 0 } name ||
+            !lookup.TryResolveCanonicalMaterialTechniqueBinding(name, source.AssetPoolRevisionAtConstruction, out var binding))
+            return null;
+
+        // Both stock sun quads use the additive, texture-times-vertex-color variant.
+        const int slot = UiMaterialDrawPlanner.TechniqueSlot;
+        var technique = binding.TechniqueSlots.FirstOrDefault(row => row.Index == slot)?.Technique;
+        if (technique is not { Name: UiMaterialDrawPlanner.TechniqueName, Passes.Count: 1 } ||
+            !RenderStateDecoder.TryDecode(binding.Material, slot, lookup, out RenderState state) ||
+            state is not { BlendEnabled: true, BlendEquationRgb: RsxBlendEquation.Add,
+                BlendSourceRgb: RsxBlendFactor.One, BlendDestinationRgb: RsxBlendFactor.One })
+            return null;
+
+        if (!MaterialTextureResolver.TryResolve(binding.Material, lookup, EditorMaterialTextureRoleClassifier.BaseColorHash,
+                requireColor: false, out var row, out var image) || row is null || image is null)
+            return null;
+
+        return TryDecodeTexture(image, row.SamplerState, imageStreams, textureCache, failedTextureCacheKeys,
+            includeAuthoredMipChain: true, ref decodedTextureCount, ref skippedTextureCount, out Texture? texture) &&
+            texture is { Target: TextureTarget.Texture2D } ? texture : null;
+    }
+
     internal static IReadOnlyList<SkySourceCandidate> SelectSkySources(GfxWorldAsset gfxMap)
     {
         var candidates = new List<SkySourceCandidate>(gfxMap.Skies.Count);
@@ -31,52 +95,6 @@ public sealed partial class MapSceneBuilder
         }
 
         return candidates;
-    }
-
-    internal static bool TryBuildSkyGeometry(
-        GfxWorldAsset gfxMap,
-        ReadOnlySpan<byte> vertexBytes,
-        IReadOnlyList<ushort> sourceIndices,
-        IReadOnlyList<int> skyStartSurfPositions,
-        out int[] validSkyStartSurfPositions,
-        out int[] resolvedSurfaceIndices,
-        out float[] vertices,
-        out uint[] indices)
-    {
-        var preparedBySurface = new Dictionary<int, PreparedWorldSurfaceGeometry>();
-        foreach (int skyStartSurfPosition in skyStartSurfPositions.Distinct())
-        {
-            if (skyStartSurfPosition < 0 ||
-                skyStartSurfPosition >= gfxMap.Dpvs.SortedSurfIndex.Count)
-            {
-                continue;
-            }
-
-            int surfaceIndex = gfxMap.Dpvs.SortedSurfIndex[skyStartSurfPosition];
-            if (surfaceIndex < 0 ||
-                surfaceIndex >= gfxMap.Dpvs.Surfaces.Count ||
-                preparedBySurface.ContainsKey(surfaceIndex))
-            {
-                continue;
-            }
-
-            preparedBySurface.Add(
-                surfaceIndex,
-                PreparedWorldSurfaceGeometryFactory.Create(
-                    surfaceIndex,
-                    gfxMap.Dpvs.Surfaces[surfaceIndex],
-                    vertexBytes,
-                    sourceIndices));
-        }
-
-        return TryBuildSkyGeometry(
-            gfxMap,
-            skyStartSurfPositions,
-            surfaceIndex => preparedBySurface[surfaceIndex],
-            out validSkyStartSurfPositions,
-            out resolvedSurfaceIndices,
-            out vertices,
-            out indices);
     }
 
     private static bool TryBuildSkyGeometry(
@@ -489,5 +507,4 @@ public sealed partial class MapSceneBuilder
             ref decodedTextureCount,
             ref skippedTextureCount,
             out texture);
-
 }

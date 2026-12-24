@@ -45,7 +45,6 @@ public sealed class FxPreviewFrame
 public sealed class FxPreviewScene
 {
     private const int FixedEffectSeed = 173;
-    private const int EngineRandomSeedPeriod = 479;
     private const int MinimumDurationMilliseconds = 1_200;
     private const int MaximumDurationMilliseconds = 8_000;
     private const int MaximumScheduledInstances = 768;
@@ -210,8 +209,8 @@ public sealed class FxPreviewScene
                     : 0;
             duration = Math.Max(
                 duration,
-                lastSpawn + Maximum(element.SpawnDelayMsec) +
-                Math.Max(1, Maximum(element.LifeSpanMsec)));
+                lastSpawn + FxPreviewRandom.Maximum(element.SpawnDelayMsec) +
+                Math.Max(1, FxPreviewRandom.Maximum(element.LifeSpanMsec)));
         }
 
         int oneShotStop = checked(
@@ -221,8 +220,8 @@ public sealed class FxPreviewScene
             FxElemDef element = effect.ElemDefs[index];
             duration = Math.Max(
                 duration,
-                (long)Maximum(element.SpawnDelayMsec) +
-                Math.Max(1, Maximum(element.LifeSpanMsec)));
+                (long)FxPreviewRandom.Maximum(element.SpawnDelayMsec) +
+                Math.Max(1, FxPreviewRandom.Maximum(element.LifeSpanMsec)));
         }
 
         duration = Math.Max(duration, effect.MsecLoopingLife);
@@ -285,7 +284,7 @@ public sealed class FxPreviewScene
              index++)
         {
             FxElemDef element = effect.ElemDefs[index];
-            int count = SampleIntRange(
+            int count = FxPreviewRandom.SampleIntRange(
                 element.Spawn.OneShotCount.Base,
                 element.Spawn.OneShotCount.Amplitude,
                 StableRandom(FixedEffectSeed, sequence: 0, key: 19));
@@ -331,24 +330,17 @@ public sealed class FxPreviewScene
         int sequence,
         float playedMilliseconds)
     {
-        int delaySeed = PositiveModulo(
-            (long)MathF.Round(playedMilliseconds) +
-            element.SpawnDelayMsec.Base +
-            FixedEffectSeed +
-            296L * (byte)sequence,
-            EngineRandomSeedPeriod);
-        float delay = SampleIntRange(
+        int delaySeed = FxPreviewRandom.SequenceSeed(
+            (long)MathF.Round(playedMilliseconds) + element.SpawnDelayMsec.Base + FixedEffectSeed, sequence);
+        float delay = FxPreviewRandom.SampleIntRange(
             element.SpawnDelayMsec.Base,
             element.SpawnDelayMsec.Amplitude,
             StableRandom(delaySeed, sequence: 0, key: 18));
         float begin = Math.Max(0f, playedMilliseconds + delay);
-        int randomSeed = PositiveModulo(
-            (long)MathF.Round(begin) + FixedEffectSeed +
-            296L * (byte)sequence,
-            EngineRandomSeedPeriod);
+        int randomSeed = FxPreviewRandom.SequenceSeed((long)MathF.Round(begin) + FixedEffectSeed, sequence);
         float life = Math.Max(
             0f,
-            SampleIntRange(
+            FxPreviewRandom.SampleIntRange(
                 element.LifeSpanMsec.Base,
                 element.LifeSpanMsec.Amplitude,
                 StableRandom(randomSeed, sequence: 0, key: 17)));
@@ -409,7 +401,7 @@ public sealed class FxPreviewScene
             float seconds = elapsedMilliseconds / 1000f;
             position.Z -= 0.5f * gravity * 800f * seconds * seconds;
         }
-        return IsFinite(position) ? position : Vector3.Zero;
+        return RenderNumerics.IsFinite(position) ? position : Vector3.Zero;
     }
 
     private static Vector3 EvaluateSpawnOrigin(
@@ -462,7 +454,7 @@ public sealed class FxPreviewScene
                 radius * MathF.Sin(yaw));
         }
 
-        return IsFinite(origin) ? origin : Vector3.Zero;
+        return RenderNumerics.IsFinite(origin) ? origin : Vector3.Zero;
     }
 
     private static Vector3 EvaluateGameVelocity(
@@ -518,7 +510,7 @@ public sealed class FxPreviewScene
         }
 
         velocity *= 1000f;
-        return IsFinite(velocity) ? velocity : Vector3.Zero;
+        return RenderNumerics.IsFinite(velocity) ? velocity : Vector3.Zero;
     }
 
     private static Vector3 ApplyGravityVelocity(
@@ -534,7 +526,7 @@ public sealed class FxPreviewScene
             element.Gravity,
             StableRandom(randomSeed, sequence: 0, key: 15));
         velocity.Z -= gravity * 800f * elapsedMilliseconds / 1000f;
-        return IsFinite(velocity) ? velocity : Vector3.Zero;
+        return RenderNumerics.IsFinite(velocity) ? velocity : Vector3.Zero;
     }
 
     private static Vector3 InterpolateVelocity(
@@ -677,27 +669,6 @@ public sealed class FxPreviewScene
     private static bool UsesSpecializedProxy(FxElemType type) => type is not
         FxElemType.SpriteBillboard;
 
-    private static int SampleIntRange(int @base, int amplitude, float random)
-    {
-        if (amplitude <= 0)
-            return @base;
-        long addition = Math.Min(
-            amplitude,
-            (long)Math.Floor((amplitude + 1d) * random));
-        long value = (long)@base + addition;
-        return value > int.MaxValue
-            ? int.MaxValue
-            : value < int.MinValue ? int.MinValue : (int)value;
-    }
-
-    private static int Maximum(FxIntRange range)
-    {
-        long maximum = (long)range.Base + Math.Max(0, range.Amplitude);
-        return maximum > int.MaxValue
-            ? int.MaxValue
-            : maximum < int.MinValue ? int.MinValue : (int)maximum;
-    }
-
     private static float SampleFloatRange(FxFloatRange range, float random)
     {
         float value = range.Base + range.Amplitude * random;
@@ -755,24 +726,8 @@ public sealed class FxPreviewScene
         uint value = unchecked((uint)seed);
         value ^= unchecked((uint)sequence) * 0x9E3779B9u;
         value ^= unchecked((uint)key) * 0x85EBCA6Bu;
-        value ^= value >> 16;
-        value *= 0x7FEB352Du;
-        value ^= value >> 15;
-        value *= 0x846CA68Bu;
-        value ^= value >> 16;
-        return (value & 0x00FFFFFFu) / 16777216f;
+        return (FxPreviewRandom.Mix(value) & 0x00FFFFFFu) / 16777216f;
     }
-
-    private static int PositiveModulo(long value, int modulus)
-    {
-        long result = value % modulus;
-        return (int)(result < 0 ? result + modulus : result);
-    }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 
     private readonly record struct ScheduledInstance(
         int ElementIndex,

@@ -8,26 +8,19 @@ namespace IW4.Render.Geometry;
 /// </summary>
 internal enum MapRenderStaticInstanceLightingPayload
 {
-    None,
     BaseLightingCoords,
     LightProbeAmbient
 }
 
 /// <summary>
 /// One canonical CPU packing path for initial and dynamically compacted
-/// static-instance buffers. When present, the selected per-instance lighting
+/// static-instance buffers. The selected per-instance lighting
 /// row is first, followed by the three viewer-placement rows.
 /// </summary>
 internal static class MapRenderStaticInstanceBufferPacker
 {
     internal const int PlacementOnlyFloatStride = 12;
     internal const int LightingAwareFloatStride = 16;
-
-    internal static int FloatStride(
-        MapRenderStaticInstanceLightingPayload lightingPayload) =>
-        lightingPayload != MapRenderStaticInstanceLightingPayload.None
-            ? LightingAwareFloatStride
-            : PlacementOnlyFloatStride;
 
     internal static void PackAll(
         IReadOnlyList<MapRenderStaticModelInstance> instances,
@@ -36,7 +29,7 @@ internal static class MapRenderStaticInstanceBufferPacker
         Vector4[]? baseLightingCoordinatesByObject = null)
     {
         ArgumentNullException.ThrowIfNull(instances);
-        int stride = FloatStride(lightingPayload);
+        const int stride = LightingAwareFloatStride;
         if (destination.Length < checked(instances.Count * stride))
             throw new ArgumentException(
                 "Static instance destination is too small.",
@@ -52,79 +45,34 @@ internal static class MapRenderStaticInstanceBufferPacker
         }
     }
 
-    internal static void PackSelected(
-        IReadOnlyList<MapRenderStaticModelInstance> instances,
-        ReadOnlySpan<int> selectedSourceIndices,
-        MapRenderStaticInstanceLightingPayload lightingPayload,
-        Span<float> destination,
-        Vector4[]? baseLightingCoordinatesByObject = null)
-    {
-        ArgumentNullException.ThrowIfNull(instances);
-        int stride = FloatStride(lightingPayload);
-        if (destination.Length <
-            checked(selectedSourceIndices.Length * stride))
-        {
-            throw new ArgumentException(
-                "Static instance destination is too small.",
-                nameof(destination));
-        }
-
-        for (int selectedIndex = 0;
-             selectedIndex < selectedSourceIndices.Length;
-             selectedIndex++)
-        {
-            int sourceIndex = selectedSourceIndices[selectedIndex];
-            if ((uint)sourceIndex >= (uint)instances.Count)
-                throw new ArgumentOutOfRangeException(
-                    nameof(selectedSourceIndices));
-            WriteInstance(
-                instances[sourceIndex],
-                lightingPayload,
-                destination.Slice(selectedIndex * stride, stride),
-                baseLightingCoordinatesByObject);
-        }
-    }
-
-    private static void WriteInstance(
+    internal static void WriteInstance(
         MapRenderStaticModelInstance instance,
         MapRenderStaticInstanceLightingPayload lightingPayload,
         Span<float> destination,
         Vector4[]? baseLightingCoordinatesByObject)
     {
-        int placementOffset =
-            lightingPayload == MapRenderStaticInstanceLightingPayload.None
-                ? 0
-                : 4;
-        switch (lightingPayload)
+        var row = lightingPayload switch
         {
-            case MapRenderStaticInstanceLightingPayload.None:
-                break;
-            case MapRenderStaticInstanceLightingPayload.BaseLightingCoords:
-                WriteVector4(
-                    destination,
-                    0,
-                    ResolveBaseLightingCoordinates(
-                        instance,
-                        baseLightingCoordinatesByObject));
-                break;
-            case MapRenderStaticInstanceLightingPayload.LightProbeAmbient:
-                WriteVector4(destination, 0, instance.LightProbeAmbient);
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(
-                    nameof(lightingPayload),
-                    lightingPayload,
-                    "Unknown static-instance lighting payload.");
-        }
-        WriteVector4(destination, placementOffset, instance.TransformRow0);
-        WriteVector4(
-            destination,
-            placementOffset + 4,
-            instance.TransformRow1);
-        WriteVector4(
-            destination,
-            placementOffset + 8,
-            instance.TransformRow2);
+            MapRenderStaticInstanceLightingPayload.BaseLightingCoords =>
+                ResolveBaseLightingCoordinates(instance, baseLightingCoordinatesByObject),
+            MapRenderStaticInstanceLightingPayload.LightProbeAmbient => instance.LightProbeAmbient,
+            _ => throw new ArgumentOutOfRangeException(nameof(lightingPayload))
+        };
+        WriteVector4(destination, 0, row);
+        WritePlacement(instance, destination[4..]);
+    }
+
+    internal static void WritePlacement(in MapRenderStaticModelInstance instance, Span<float> destination) =>
+        WriteRows(instance.TransformRow0, instance.TransformRow1, instance.TransformRow2, destination);
+
+    internal static void WritePlacement(in StaticModelPlacement placement, Span<float> destination) =>
+        WriteRows(placement.Row0, placement.Row1, placement.Row2, destination);
+
+    private static void WriteRows(Vector4 row0, Vector4 row1, Vector4 row2, Span<float> destination)
+    {
+        WriteVector4(destination, 0, row0);
+        WriteVector4(destination, 4, row1);
+        WriteVector4(destination, 8, row2);
     }
 
     private static Vector4 ResolveBaseLightingCoordinates(

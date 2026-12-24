@@ -1,232 +1,236 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using System.Runtime.InteropServices;
 using IW4.Game.Assets.Material;
 using IW4.Radiant.Desktop.Materials;
-using Silk.NET.OpenGL;
+using RsxSamplerDecoder = IW4.Render.Textures.RsxSamplerDecoder;
+using IW4.Render.WebGpu.Graphics;
+using Silk.NET.WebGPU;
 using PixelFormat = Avalonia.Platform.PixelFormat;
 
 namespace IW4.Radiant.Desktop.Rendering;
 
-internal sealed class SceneMaterialTextures
+internal sealed unsafe class SceneMaterialTextures(GpuDevice gpu) : IDisposable
 {
-    private const int FallbackSize = 128;
-    private static readonly string[][] DefaultGlyphs =
-    [
-        ["11110", "10001", "10001", "10001", "10001", "10001", "11110"], // D
-        ["11111", "10000", "10000", "11110", "10000", "10000", "11111"], // E
-        ["11111", "10000", "10000", "11110", "10000", "10000", "10000"], // F
-        ["01110", "10001", "10001", "11111", "10001", "10001", "10001"], // A
-        ["10001", "10001", "10001", "10001", "10001", "10001", "01110"], // U
-        ["10000", "10000", "10000", "10000", "10000", "10000", "11111"], // L
-        ["11111", "00100", "00100", "00100", "00100", "00100", "00100"]  // T
-    ];
-
-    private readonly Dictionary<string, uint> _textures = new(StringComparer.Ordinal);
+    private readonly GpuResources _resources = new(gpu);
+    private readonly Dictionary<string, nint> _textures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, nint> _cubes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MaterialSource> _pending = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _failures = new(StringComparer.Ordinal);
+    private readonly Dictionary<MaterialSamplerState, nint> _samplers = [];
+    private TextureView* _flatNormal;
+    private TextureView* _empty;
     private Task<(PixelSize Size, byte[] Pixels)>? _decode;
-    private string _decodingMaterial = "";
+    private string? _decodingMaterial;
     private MaterialSource? _decodingSource;
     private int _revision, _decodeRevision;
-    private uint _fallbackTexture;
-
-    internal string? Error { get; private set; }
+    private TextureView* _fallback;
+    private TextureView* _fallbackCube;
+    internal Sampler* Sampler { get; private set; }
     internal bool HasPendingTextures => _pending.Count != 0 || _decode is not null;
-    internal bool IsReady(string material) => _textures.ContainsKey(material);
-    internal IEnumerable<string> Unavailable(IEnumerable<string> materials) => materials.Where(material =>
-        _textures.TryGetValue(material, out uint texture) && (texture == 0 || texture == _fallbackTexture));
+    internal string? Error { get; private set; }
 
-    internal void Reload(GL gl)
+    internal TextureView* Get(string name, Func<string, MaterialSource?>? resolve)
     {
-        Clear(gl);
-        Error = null;
-    }
-
-    internal void RemoveUnused(GL gl, IEnumerable<string> materials)
-    {
-        var used = materials.ToHashSet(StringComparer.Ordinal);
-        RemoveWhere(gl, name => !used.Contains(name));
-    }
-
-    internal void RemoveWhere(GL gl, Func<string, bool> remove)
-    {
-        bool ShouldRemove(string key)
+        if (_textures.TryGetValue(name, out nint texture)) return (TextureView*)texture;
+        if (_pending.ContainsKey(name)) return Fallback();
+        MaterialSource? source;
+        try { source = resolve?.Invoke(name); }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            int channel = key.IndexOf('\0');
-            return remove(channel < 0 ? key : key[..channel]);
+            Fail(name, exception.Message);
+            return (TextureView*)(_textures[name] = (nint)Fallback());
         }
-        foreach (string material in _textures.Keys.Where(ShouldRemove).ToArray())
+        if (source is null || source.IsSky)
         {
-            uint texture = _textures[material];
-            if (texture != 0 && texture != _fallbackTexture)
-                gl.DeleteTexture(texture);
-            _textures.Remove(material);
-            if (_failures.Remove(material, out string? failure) && failure == Error)
-                Error = _failures.Values.FirstOrDefault();
+            Fail(name, "No preview image is available.");
+            return (TextureView*)(_textures[name] = (nint)Fallback());
         }
-        foreach (string material in _pending.Keys.Where(ShouldRemove).ToArray())
-            _pending.Remove(material);
+        _pending.Add(name, source.WaterFallback is { HasPreviewImage: true } fallback ? fallback : source);
+        return Fallback();
     }
 
-    internal void DropPendingMaterialMaps()
+    internal Sampler* SamplerFor(MaterialSource? source)
     {
-        // Auxiliary maps use a material name followed by a NUL and the channel name.
-        foreach (string key in _pending.Keys.Where(key => key.Contains('\0')).ToArray())
-            _pending.Remove(key);
+        if (source is null) return Sampler;
+        if (!_samplers.TryGetValue(source.SamplerState, out nint sampler))
+        {
+            sampler = (nint)GpuTextures.CreateSampler(_resources, RsxSamplerDecoder.Decode(source.SamplerState));
+            _samplers.Add(source.SamplerState, sampler);
+        }
+        return (Sampler*)sampler;
     }
 
-    internal void ForgetHandles()
+    internal TextureView* Layer(MaterialSource? layer, bool normal = false)
     {
-        CancelPending();
-        _textures.Clear();
-        _failures.Clear();
-        _fallbackTexture = 0;
+        if (layer is not null)
+        {
+            if (!_textures.TryGetValue(layer.Name, out nint image))
+                _pending.TryAdd(layer.Name, layer);
+            else if ((TextureView*)image != _fallback)
+                return (TextureView*)image;
+        }
+        // Missing auxiliary maps must contribute no perturbation, reflection or foam.
+        if (normal)
+        {
+            if (_flatNormal == null) _flatNormal = Upload(1, 1, [128, 128, 255, 128]);
+            return _flatNormal;
+        }
+        if (_empty == null) _empty = Upload(1, 1, [0, 0, 0, 0]);
+        return _empty;
     }
 
-    internal uint GetFxTexture(GL gl, string material, Func<string, MaterialSource?>? resolveMaterial,
-        out string? notice)
-    {
-        uint texture = GetTexture(gl, material, resolveMaterial);
-        notice = _failures.GetValueOrDefault(material);
-        if (texture != 0 && texture != _fallbackTexture) return texture;
-        notice ??= IsReady(material) ? $"FX texture '{material}' is unavailable."
-            : $"Preparing FX texture '{material}'…";
-        return 0;
-    }
+    internal bool IsReady(string name) => _textures.ContainsKey(name);
+    internal TextureView* Neutral() => Fallback();
 
-    internal uint GetTexture(GL gl, string material, Func<string, MaterialSource?>? resolveMaterial)
+    internal TextureView* Cube(string name, MaterialSource? source)
     {
-        if (_textures.TryGetValue(material, out uint texture))
-            return texture;
-        if (_pending.ContainsKey(material)) return GetFallbackTexture(gl);
-        texture = 0;
+        if (_cubes.TryGetValue(name, out nint cached)) return (TextureView*)cached;
+        if (source is null || !source.IsSky) return FallbackCube();
         try
         {
-            MaterialSource? source = resolveMaterial?.Invoke(material);
-            if (source is { IsSky: true })
-            {
-                // Sky materials require their cubemap path; never represent them as a 2D surface.
-            }
-            else if (source is null)
-            {
-                _failures[material] = $"Material '{material}' is unavailable.";
-                Error ??= _failures[material];
-                texture = GetFallbackTexture(gl);
-            }
-            else
-            {
-                _pending.Add(material, source.WaterFallback is { HasPreviewImage: true } fallback ? fallback : source);
-                return GetFallbackTexture(gl);
-            }
+            var image = MaterialImages.LoadCube(source, 2048);
+            int faceBytes = checked(image.Width * image.Height * 4);
+            Texture* cube = _resources.Image(image.Width, image.Height, TextureFormat.Rgba8Unorm, 1,
+                TextureUsage.TextureBinding | TextureUsage.CopyDst, depth: 6);
+            ReadOnlySpan<byte> pixels = image.RgbaBytes.Span;
+            for (int face = 0; face < 6; face++)
+                _resources.Write(cube, 0, image.Width, image.Height, image.Width * 4,
+                    pixels.Slice(face * faceBytes, faceBytes), layer: face);
+            TextureView* view = _resources.View(cube, dimension: TextureViewDimension.DimensionCube);
+            _cubes[name] = (nint)view;
+            return view;
         }
-        catch (Exception exception) when (SceneRenderer.IsRenderException(exception) ||
-            exception is InvalidDataException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or
+                                           FormatException or NotSupportedException or ArgumentException)
         {
-            if (texture != 0)
-                gl.DeleteTexture(texture);
-            _failures[material] = $"Texture '{material}': {exception.Message}";
-            Error ??= _failures[material];
-            texture = GetFallbackTexture(gl);
+            Fail(name, exception.Message);
+            return FallbackCube();
         }
-        _textures.Add(material, texture);
-        return texture;
     }
 
-    internal uint GetMapTexture(GL gl, MaterialSource? image)
+    internal void UploadCube(string name, int edge, ReadOnlySpan<byte> faces)
     {
-        if (image is null) return 0;
-        uint texture = GetTexture(gl, image.Name, _ => image);
-        return texture == _fallbackTexture ? 0 : texture;
+        if (_cubes.ContainsKey(name)) return;
+        int faceBytes = checked(edge * edge * 4);
+        if (faces.Length != faceBytes * 6)
+            throw new InvalidDataException($"Reflection probe '{name}' has an invalid face payload.");
+        Texture* cube = _resources.Image(edge, edge, TextureFormat.Rgba8Unorm, 1,
+            TextureUsage.TextureBinding | TextureUsage.CopyDst, depth: 6);
+        for (int face = 0; face < 6; face++)
+            _resources.Write(cube, 0, edge, edge, edge * 4,
+                faces.Slice(face * faceBytes, faceBytes), layer: face);
+        _cubes[name] = (nint)_resources.View(cube, dimension: TextureViewDimension.DimensionCube);
     }
 
-    internal unsafe string? UploadReady(GL gl)
+    internal void UploadRaw(string name, int width, int height, byte[] pixels)
     {
-        // Decode and upload one image at a time so ready RGBA buffers cannot accumulate.
-        // Keep an invalidated active decode until it finishes before starting another.
+        if (_textures.ContainsKey(name)) return;
+        _textures[name] = (nint)Upload(width, height, pixels);
+    }
+
+    private TextureView* Upload(int width, int height, ReadOnlySpan<byte> pixels)
+    {
+        Texture* image = _resources.Image(width, height, TextureFormat.Rgba8Unorm, 1,
+            TextureUsage.TextureBinding | TextureUsage.CopyDst);
+        _resources.Write(image, 0, width, height, width * 4, pixels);
+        return _resources.View(image);
+    }
+
+    internal string? UploadReady()
+    {
         if (_decode is null && _pending.Count != 0)
         {
-            var next = _pending.First();
-            _decodingMaterial = next.Key;
-            _decodingSource = next.Value;
+            (string pendingName, MaterialSource pendingSource) = _pending.First();
+            _decodingMaterial = pendingName;
+            _decodingSource = pendingSource;
             _decodeRevision = _revision;
-            _decode = Task.Run(() => Decode(next.Value));
+            _decode = Task.Run(() => Decode(pendingSource));
         }
         if (_decode is not { IsCompleted: true } ready) return null;
-        string material = _decodingMaterial;
+        string name = _decodingMaterial ?? "";
         _decode = null;
-        _decodingMaterial = "";
-        _pending.TryGetValue(material, out MaterialSource? source);
-        bool current = _decodeRevision == _revision &&
-            source is not null && ReferenceEquals(source, _decodingSource);
+        _decodingMaterial = null;
+        bool current = _decodeRevision == _revision && _pending.TryGetValue(name, out MaterialSource? source) &&
+            ReferenceEquals(source, _decodingSource);
         _decodingSource = null;
-        if (!current || source is null)
+        if (!current)
         {
             _ = ready.Exception;
             return null;
         }
-        _pending.Remove(material);
-        uint texture = 0;
+        _pending.Remove(name);
         try
         {
             var (size, pixels) = ready.GetAwaiter().GetResult();
-            texture = gl.GenTexture();
-            gl.BindTexture(TextureTarget.Texture2D, texture);
-            gl.BindBuffer(BufferTargetARB.PixelUnpackBuffer, 0);
-            gl.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
-            gl.PixelStore(PixelStoreParameter.UnpackRowLength, 0);
-            fixed (byte* address = pixels)
-                gl.TexImage2D(TextureTarget.Texture2D, 0, InternalFormat.Rgba8, (uint)size.Width, (uint)size.Height,
-                    0, Silk.NET.OpenGL.PixelFormat.Rgba, PixelType.UnsignedByte, address);
-            if (source.Name.Contains('\0'))
-            {
-                MaterialSamplerState state = source.SamplerState;
-                bool nearest = (state & MaterialSamplerState.FilterMask) is
-                    MaterialSamplerState.FilterNearest or MaterialSamplerState.FilterDisabled;
-                MaterialSamplerState mip = state & MaterialSamplerState.MipMapMask;
-                TextureMinFilter minFilter = mip switch
-                {
-                    MaterialSamplerState.MipMapNearest => nearest ? TextureMinFilter.NearestMipmapNearest : TextureMinFilter.LinearMipmapNearest,
-                    MaterialSamplerState.MipMapLinear => nearest ? TextureMinFilter.NearestMipmapLinear : TextureMinFilter.LinearMipmapLinear,
-                    _ => nearest ? TextureMinFilter.Nearest : TextureMinFilter.Linear
-                };
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)minFilter);
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter,
-                    (int)(nearest ? TextureMagFilter.Nearest : TextureMagFilter.Linear));
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS,
-                    (int)((state & MaterialSamplerState.ClampU) != 0 ? TextureWrapMode.ClampToEdge : TextureWrapMode.Repeat));
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT,
-                    (int)((state & MaterialSamplerState.ClampV) != 0 ? TextureWrapMode.ClampToEdge : TextureWrapMode.Repeat));
-                if (mip != MaterialSamplerState.MipMapDisabled) gl.GenerateMipmap(TextureTarget.Texture2D);
-            }
-            else
-            {
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
-                gl.GenerateMipmap(TextureTarget.Texture2D);
-            }
+            _textures[name] = (nint)Upload(size.Width, size.Height, pixels);
         }
-        catch (Exception exception) when (SceneRenderer.IsRenderException(exception) ||
-            exception is InvalidDataException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or
+                                           FormatException or NotSupportedException or ArgumentException)
         {
-            if (texture != 0) gl.DeleteTexture(texture);
-            _failures[material] = $"Texture '{material}': {exception.Message}";
-            Error ??= _failures[material];
-            texture = GetFallbackTexture(gl);
+            Fail(name, exception.Message);
+            _textures[name] = (nint)Fallback();
         }
-        _textures.Add(material, texture);
-        return material;
+        return name;
     }
 
-    private static (PixelSize Size, byte[] Pixels) Decode(MaterialSource source)
+    internal void Reload()
     {
-        using var decoded = MaterialImages.Load(source, 1024);
+        _revision++;
+        _pending.Clear();
+        _textures.Clear();
+        _cubes.Clear();
+        _samplers.Clear();
+        _flatNormal = null;
+        _empty = null;
+        Error = null;
+        _fallback = null;
+        _fallbackCube = null;
+        Sampler = null;
+        _resources.Dispose();
+    }
+
+    private TextureView* Fallback()
+    {
+        if (_fallback != null) return _fallback;
+        const int size = 64;
+        var pixels = new byte[size * size * 4];
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            int at = (y * size + x) * 4;
+            byte shade = ((x / 8 + y / 8) & 1) == 0 ? (byte)112 : (byte)88;
+            pixels[at] = pixels[at + 1] = pixels[at + 2] = shade;
+            pixels[at + 3] = 255;
+        }
+        _fallback = Upload(size, size, pixels);
+        Sampler = _resources.LinearSampler();
+        return _fallback;
+    }
+
+    private TextureView* FallbackCube()
+    {
+        if (_fallbackCube != null) return _fallbackCube;
+        Texture* cube = _resources.Image(1, 1, TextureFormat.Rgba8Unorm, 1,
+            TextureUsage.TextureBinding | TextureUsage.CopyDst, depth: 6);
+        byte[] black = [0, 0, 0, 255];
+        for (int face = 0; face < 6; face++)
+            _resources.Write(cube, 0, 1, 1, 4, black, layer: face);
+        _fallbackCube = _resources.View(cube, dimension: TextureViewDimension.DimensionCube);
+        if (Sampler == null) Sampler = _resources.LinearSampler();
+        return _fallbackCube;
+    }
+
+    private void Fail(string name, string reason)
+    {
+        Error ??= $"Material '{name.Replace('\0', '/')}' - {reason}";
+    }
+
+    internal static (PixelSize Size, byte[] Pixels) Decode(MaterialSource source, int maximumSize = 1024)
+    {
+        using var decoded = MaterialImages.Load(source, maximumSize);
         PixelSize size = decoded.PixelSize;
-        using var converted = new WriteableBitmap(size, new Avalonia.Vector(96, 96),
-            PixelFormat.Rgba8888, AlphaFormat.Unpremul);
+        using var converted = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Rgba8888, AlphaFormat.Unpremul);
         using var buffer = converted.Lock();
         decoded.CopyPixels(buffer);
         int rowBytes = checked(size.Width * 4);
@@ -236,90 +240,5 @@ internal sealed class SceneMaterialTextures
         return (size, pixels);
     }
 
-    private void CancelPending()
-    {
-        _revision++;
-        _pending.Clear();
-    }
-
-    internal void Clear(GL gl)
-    {
-        CancelPending();
-        foreach (uint texture in _textures.Values)
-            if (texture != 0 && texture != _fallbackTexture)
-                gl.DeleteTexture(texture);
-        _textures.Clear();
-        _failures.Clear();
-        if (_fallbackTexture != 0)
-            gl.DeleteTexture(_fallbackTexture);
-        _fallbackTexture = 0;
-    }
-
-    private unsafe uint GetFallbackTexture(GL gl)
-    {
-        if (_fallbackTexture != 0) return _fallbackTexture;
-
-        uint texture = 0;
-        try
-        {
-            byte[] pixels = CreateFallbackPixels();
-            texture = gl.GenTexture();
-            gl.BindTexture(TextureTarget.Texture2D, texture);
-            gl.BindBuffer(BufferTargetARB.PixelUnpackBuffer, 0);
-            gl.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
-            gl.PixelStore(PixelStoreParameter.UnpackRowLength, 0);
-            fixed (byte* address = pixels)
-                gl.TexImage2D(TextureTarget.Texture2D, 0, InternalFormat.Rgba8, FallbackSize, FallbackSize, 0,
-                    Silk.NET.OpenGL.PixelFormat.Rgba, PixelType.UnsignedByte, address);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
-            _fallbackTexture = texture;
-            return texture;
-        }
-        catch (Exception exception) when (SceneRenderer.IsRenderException(exception) || exception is UnauthorizedAccessException)
-        {
-            if (texture != 0) gl.DeleteTexture(texture);
-            Error ??= $"DEFAULT fallback is unavailable: {exception.Message}";
-            return 0;
-        }
-    }
-
-    private static byte[] CreateFallbackPixels()
-    {
-        var pixels = new byte[FallbackSize * FallbackSize * 4];
-        for (int y = 0; y < FallbackSize; y++)
-        for (int x = 0; x < FallbackSize; x++)
-        {
-            byte shade = ((x / 16 + y / 16) & 1) == 0 ? (byte)112 : (byte)88;
-            SetPixel(pixels, x, y, shade, shade, shade);
-        }
-        DrawDefault(pixels, 23, 24);
-        DrawDefault(pixels, 23, 88);
-        return pixels;
-    }
-
-    private static void DrawDefault(byte[] pixels, int left, int top)
-    {
-        const int scale = 2;
-        for (int glyphIndex = 0; glyphIndex < DefaultGlyphs.Length; glyphIndex++)
-        for (int row = 0; row < DefaultGlyphs[glyphIndex].Length; row++)
-        for (int column = 0; column < DefaultGlyphs[glyphIndex][row].Length; column++)
-        {
-            if (DefaultGlyphs[glyphIndex][row][column] != '1') continue;
-            for (int y = 0; y < scale; y++)
-            for (int x = 0; x < scale; x++)
-                SetPixel(pixels, left + (glyphIndex * 6 + column) * scale + x, top + row * scale + y, 245, 245, 245);
-        }
-    }
-
-    private static void SetPixel(byte[] pixels, int x, int y, byte red, byte green, byte blue)
-    {
-        int offset = (y * FallbackSize + x) * 4;
-        pixels[offset] = red;
-        pixels[offset + 1] = green;
-        pixels[offset + 2] = blue;
-        pixels[offset + 3] = byte.MaxValue;
-    }
+    public void Dispose() => Reload();
 }

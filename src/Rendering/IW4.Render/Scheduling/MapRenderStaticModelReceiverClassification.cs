@@ -17,6 +17,4 @@ public readonly record struct MapRenderStaticModelReceiverClassification
     public MapRenderStaticModelReceiverIdentity Identity { get; }
 
     public MapRenderStaticModelReceiverPage? Page { get; }
-
-    public bool IsIncluded => Page is not null;
 }

@@ -67,7 +67,7 @@ public sealed class MapRenderWorldEvent20SceneLight
     /// <summary>
     /// Width of the exact canonical LightDef texture projected for source 13
     /// in this scene revision. Keeping it with the adapted light prevents
-    /// allocated row 0x05 from consulting a different loader-time image.
+    /// row 0x05 from consulting a different loader-time image.
     /// </summary>
     public int? AttenuationImageWidth { get; }
 }

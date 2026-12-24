@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Collections.Immutable;
 
 namespace IW4.Render.Shaders;
 
@@ -43,23 +42,6 @@ internal sealed class RsxCanonicalContentWriter
         _buffer.Advance(sizeof(uint));
     }
 
-    internal void WriteSingle(float value) =>
-        WriteUInt32(BitConverter.SingleToUInt32Bits(value));
-
-    internal void WriteNullableInt32(int? value)
-    {
-        WriteBoolean(value.HasValue);
-        if (value.HasValue)
-            WriteInt32(value.Value);
-    }
-
-    internal void WriteNullableUInt16(ushort? value)
-    {
-        WriteBoolean(value.HasValue);
-        if (value.HasValue)
-            WriteUInt16(value.Value);
-    }
-
     internal void WriteBytes(ReadOnlySpan<byte> value)
     {
         WriteInt32(value.Length);
@@ -83,7 +65,4 @@ internal sealed class RsxCanonicalContentWriter
     }
 
     internal byte[] ToArray() => _buffer.WrittenSpan.ToArray();
-
-    internal ImmutableArray<byte> ToImmutable() =>
-        ImmutableArray.CreateRange(_buffer.WrittenSpan.ToArray());
 }

@@ -13,7 +13,5 @@ public enum MapRenderWorldDpvsVisibilityFailureKind
     CameraSkyCullFailed,
     CameraTraversalFailed,
     SunShadowFrameBuildFailed,
-    SunShadowTraversalFailed,
-    SunShadowFrameProviderContractViolated
+    SunShadowTraversalFailed
 }
-

@@ -1,5 +1,4 @@
 using IW4.Game.Assets.GfxMap;
-using IW4.Render.Transforms;
 
 namespace IW4.Render.Scheduling.Dpvs;
 
@@ -10,30 +9,6 @@ namespace IW4.Render.Scheduling.Dpvs;
 /// </summary>
 public static class MapRenderWorldDpvsVisibilityProducer
 {
-    public static MapRenderWorldDpvsVisibilityBuildResult Build(
-        GfxWorldAsset world,
-        RenderCamera camera,
-        MapRenderWorldDpvsCameraTraversal cameraTraversal,
-        MapRenderWorldDpvsSunShadowTraversal sunShadowTraversal,
-        MapRenderWorldDpvsSunShadowFullProjectionState?
-            sunShadowProjection = null)
-    {
-        ArgumentNullException.ThrowIfNull(world);
-        ArgumentNullException.ThrowIfNull(cameraTraversal);
-        ArgumentNullException.ThrowIfNull(sunShadowTraversal);
-        var workingSet = new MapRenderWorldDpvsWorkingSet(world);
-        return BuildCore(
-            world,
-            cameraTraversal.Commands,
-            cameraTraversal.SkyCullInput,
-            sunShadowTraversal.Partition0Commands,
-            sunShadowTraversal.Partition1Commands,
-            sunShadowProjection,
-            workingSet,
-            MapRenderWorldDpvsCameraCellResolutionResult.Succeeded(
-                cameraTraversal.CameraCellIndex));
-    }
-
     internal static MapRenderWorldDpvsVisibilityBuildResult Build(
         GfxWorldAsset world,
         RenderCamera camera,
@@ -55,35 +30,6 @@ public static class MapRenderWorldDpvsVisibilityProducer
             workingSet,
             MapRenderWorldDpvsCameraCellResolutionResult.Succeeded(
                 cameraTraversal.CameraCellIndex));
-    }
-
-    public static MapRenderWorldDpvsVisibilityBuildResult Build(
-        GfxWorldAsset world,
-        RenderCamera camera,
-        MapRenderWorldDpvsViewCommandSet? cameraPortalCommands = null,
-        MapRenderWorldDpvsCameraSkyCullInput? cameraSkyCullInput = null,
-        MapRenderWorldDpvsViewCommandSet? sunShadowPartition0Commands = null,
-        MapRenderWorldDpvsViewCommandSet? sunShadowPartition1Commands = null,
-        MapRenderWorldDpvsSunShadowFullProjectionState?
-            sunShadowProjection = null)
-    {
-        ArgumentNullException.ThrowIfNull(world);
-        var workingSet = new MapRenderWorldDpvsWorkingSet(world);
-        MapRenderWorldDpvsCameraCellResolutionResult cameraCell =
-            MapRenderWorldDpvsCameraCellResolver.Resolve(
-                world,
-                RenderCoordinateConverter.RenderToGamePosition(
-                    camera.Position),
-                workingSet.CameraCellResolver);
-        return BuildCore(
-            world,
-            cameraPortalCommands,
-            cameraSkyCullInput,
-            sunShadowPartition0Commands,
-            sunShadowPartition1Commands,
-            sunShadowProjection,
-            workingSet,
-            cameraCell);
     }
 
     private static MapRenderWorldDpvsVisibilityBuildResult BuildCore(

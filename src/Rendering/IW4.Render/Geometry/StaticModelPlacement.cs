@@ -1,14 +1,4 @@
-using System.Buffers.Binary;
-using System.Globalization;
 using System.Numerics;
-using System.Security.Cryptography;
-using IW4.Game.Assets.ColMap;
-using IW4.Game.Assets.GfxMap;
-using IW4.Game.Assets.Image;
-using IW4.Game.Assets.Material;
-using IW4.Game.Assets.TechniqueSet;
-using IW4.Game.Assets.XModel;
-using ModelVec3 = IW4.Game.Math.Vec3;
 
 namespace IW4.Render.Geometry;
 
@@ -16,4 +6,14 @@ internal readonly record struct StaticModelPlacement(
     Vector3 Origin,
     Vector3 Axis0,
     Vector3 Axis1,
-    Vector3 Axis2);
+    Vector3 Axis2)
+{
+    internal Vector3 Rotate(Vector3 value) =>
+        Axis0 * value.X + Axis1 * value.Y + Axis2 * value.Z;
+
+    // XSurface positions are local game coordinates. Both camera and
+    // shadow draws consume these same three rows in viewer coordinates.
+    internal Vector4 Row0 => new(Axis0.X, Axis1.X, Axis2.X, Origin.X);
+    internal Vector4 Row1 => new(Axis0.Z, Axis1.Z, Axis2.Z, Origin.Z);
+    internal Vector4 Row2 => new(-Axis0.Y, -Axis1.Y, -Axis2.Y, -Origin.Y);
+}

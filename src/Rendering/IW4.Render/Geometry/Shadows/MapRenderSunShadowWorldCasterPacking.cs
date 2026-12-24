@@ -55,8 +55,6 @@ internal sealed class MapRenderSunShadowWorldCasterPackedBatch
         Spans = Array.AsReadOnly(spans.ToArray());
     }
 
-    public MaterialAsset CanonicalMaterial => Material.Material;
-
     public MapRenderSunShadowCasterMaterialPlan Material { get; }
 
     public MapRenderSunShadowCasterGeometry Geometry { get; }

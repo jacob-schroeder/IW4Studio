@@ -31,7 +31,7 @@ public sealed class MapRenderWorldDpvsCameraOnlyVisibilityCache
     public MapRenderWorldDpvsCameraOnlyVisibilityBuildResult Build(
         GfxWorldAsset world,
         RenderCamera camera,
-        MapRenderNormalCameraFramebufferExtent framebufferExtent,
+        MapRenderPixelExtent framebufferExtent,
         MapRenderNormalCameraFarPlaneState farPlane,
         CancellationToken cancellationToken = default)
     {
@@ -77,20 +77,9 @@ public sealed class MapRenderWorldDpvsCameraOnlyVisibilityCache
         }
     }
 
-    public void Clear()
-    {
-        lock (_gate)
-        {
-            _world = null;
-            _workingSet = null;
-            _key = null;
-            _result = null;
-        }
-    }
-
     private readonly record struct CacheKey(
         RenderCamera Camera,
-        MapRenderNormalCameraFramebufferExtent FramebufferExtent,
+        MapRenderPixelExtent FramebufferExtent,
         float RZFar,
         float RendererFallback);
 }

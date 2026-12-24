@@ -179,14 +179,7 @@ public sealed partial class App : Application
             // Optional sound warm-up must not interfere with application shutdown.
         }
 
-        try
-        {
-            SilkMapRenderOpenGlShareGroup.Shutdown();
-        }
-        finally
-        {
-            LivePreviewDebugDump.Shutdown();
-        }
+        LivePreviewDebugDump.Shutdown();
     }
 
     private void ObserveAndDisposeSoundPreviewWarmup()

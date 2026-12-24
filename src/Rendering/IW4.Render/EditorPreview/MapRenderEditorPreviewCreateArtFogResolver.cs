@@ -7,38 +7,53 @@ using IW4.Render.Execution.Fog;
 namespace IW4.Render.EditorPreview;
 
 /// <summary>
-/// Resolves the canonical map createart RawFile and translates its single
-/// setExpFog call into the active GfxFog shape consumed by R_SetFrameFog.
+/// Resolves the map startup fog into the active GfxFog shape consumed by R_SetFrameFog.
 /// </summary>
-public static class MapRenderEditorPreviewCreateArtFogResolver
+internal static partial class MapRenderEditorPreviewCreateArtFogResolver
 {
     private const int MaximumScriptByteCount = 4 * 1024 * 1024;
-    private const int SetExpFogArgumentCount = 14;
-    // The createart command path stores the single-precision ln(2)
-    // approximation below before dividing by halfDistance. Retaining that
-    // float, rather than recomputing MathF.Log(2), reproduces the captured
-    // mp_boneyard density bit-for-bit.
+    private const int BasicFogArgumentCount = 7;
+    private const int SunFogArgumentCount = 14;
+    // Retain the captured single-precision createart density conversion.
     private const float HalfTransmissionNaturalLog = 0.6931471f;
 
-    public static MapRenderEditorPreviewCreateArtFogResolution Resolve(
+    internal static MapRenderEditorPreviewCreateArtFogResolution Resolve(
         string? mapIdentity,
         long expectedPoolRevision,
-        IMapRenderCanonicalRawFileProvider provider)
+        IMapRenderCanonicalRawFileProvider provider,
+        MapRenderCampaignView view)
     {
         ArgumentNullException.ThrowIfNull(provider);
         if (expectedPoolRevision < 0)
             throw new ArgumentOutOfRangeException(nameof(expectedPoolRevision));
 
-        if (!TryCreateCanonicalRawFileName(
-                mapIdentity,
-                out string canonicalName,
-                out string mapDetail))
+        if (!TryGetMapName(mapIdentity, out string mapName, out string detail))
+            return Failed(MapRenderEditorPreviewCreateArtFogStatus.InvalidMapIdentity, detail);
+
+        var art = ResolveScript($"maps/createart/{mapName}_art.gsc", expectedPoolRevision, provider);
+        if (art.Status is not (MapRenderEditorPreviewCreateArtFogStatus.CanonicalRawFileAbsent or
+            MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMissing))
+            return art;
+
+        if (!mapName.StartsWith("mp_", StringComparison.Ordinal))
         {
-            return Failed(
-                MapRenderEditorPreviewCreateArtFogStatus.InvalidMapIdentity,
-                mapDetail);
+            var campaign = ResolveCampaign(mapName, expectedPoolRevision, provider, view);
+            // Keep a missing mission dependency distinct from an optional MP preset.
+            return campaign.Status == MapRenderEditorPreviewCreateArtFogStatus.CanonicalRawFileAbsent
+                ? Failed(MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMissing, campaign.Detail)
+                : campaign;
         }
 
+        var startup = ResolveScript($"maps/mp/{mapName}.gsc", expectedPoolRevision, provider);
+        return startup.Status is MapRenderEditorPreviewCreateArtFogStatus.CanonicalRawFileAbsent or
+            MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMissing ? art : startup;
+    }
+
+    private static MapRenderEditorPreviewCreateArtFogResolution? ReadScript(
+        string canonicalName, long expectedPoolRevision, IMapRenderCanonicalRawFileProvider provider,
+        out string masked)
+    {
+        masked = string.Empty;
         if (!provider.HasCanonicalAssetPoolRevision(expectedPoolRevision))
         {
             return Failed(
@@ -67,14 +82,14 @@ public static class MapRenderEditorPreviewCreateArtFogResolver
             return Failed(
                 MapRenderEditorPreviewCreateArtFogStatus
                     .CanonicalRawFileAbsent,
-                $"Canonical createart RawFile '{canonicalName}' is absent at pool revision {expectedPoolRevision}.");
+                $"Canonical script RawFile '{canonicalName}' is absent at pool revision {expectedPoolRevision}.");
         }
         if (rawFile is null)
         {
             return Failed(
                 MapRenderEditorPreviewCreateArtFogStatus
                     .RawFileMetadataInvalid,
-                $"Canonical createart RawFile provider returned a successful lookup with no asset for '{canonicalName}'.");
+                $"Canonical script RawFile provider returned a successful lookup with no asset for '{canonicalName}'.");
         }
 
         if (!MapRenderCanonicalRawFileTextDecoder.TryDecode(
@@ -96,38 +111,77 @@ public static class MapRenderEditorPreviewCreateArtFogResolver
                     _ => MapRenderEditorPreviewCreateArtFogStatus
                         .RawFileMetadataInvalid
                 },
-                $"Canonical createart RawFile '{canonicalName}' is unusable: {decodeDetail}");
+                $"Canonical script RawFile '{canonicalName}' is unusable: {decodeDetail}");
         }
 
-        if (!TryFindSetExpFogCall(
-                script,
-                out string arguments,
-                out MapRenderEditorPreviewCreateArtFogStatus callStatus,
-                out string callDetail))
+        if (!MapRenderCreateArtLexer.TryMaskComments(script, out masked, out var failure))
+            return Failed(MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMalformed,
+                $"Invalid fog script '{canonicalName}' ({failure}).");
+
+        return null;
+    }
+
+    private static MapRenderEditorPreviewCreateArtFogResolution ResolveScript(
+        string canonicalName, long expectedPoolRevision, IMapRenderCanonicalRawFileProvider provider)
+    {
+        if (ReadScript(canonicalName, expectedPoolRevision, provider, out string masked) is { } failure)
+            return failure;
+
+        return ResolveCommands(canonicalName, MapRenderCreateArtLexer.FindFunctionBody(masked, "main") ?? masked);
+    }
+
+    private static MapRenderEditorPreviewCreateArtFogResolution ResolveCommands(
+        string canonicalName, string startup)
+    {
+        if (!MapRenderCreateArtLexer.TryReadCalls(startup, "setExpFog", out List<string> calls))
+            return Failed(MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMalformed,
+                $"Invalid setExpFog argument list in '{canonicalName}'.");
+
+        string? visionName = null;
+        string[] fields;
+        if (calls.Count > 1)
+            return Failed(MapRenderEditorPreviewCreateArtFogStatus.SetExpFogAmbiguous,
+                $"Found {calls.Count} setExpFog calls in '{canonicalName}'.");
+        if (calls.Count == 1)
         {
-            return Failed(
-                callStatus,
-                $"Canonical createart RawFile '{canonicalName}' is unusable: {callDetail}");
+            if (!MapRenderCreateArtLexer.TrySplitTopLevel(calls[0], out fields, out string detail))
+                return Failed(MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMalformed, detail);
         }
+        else if (!MapRenderNamedFog.TryRead(startup, startup, out fields, out visionName))
+            return MissingFog(canonicalName);
 
+        return CreateFog(canonicalName, fields, visionName);
+    }
+
+    private static MapRenderEditorPreviewCreateArtFogResolution CreateFog(
+        string canonicalName, string[] fields, string? visionName)
+    {
         if (!TryCreateActiveFog(
-                arguments,
+                fields,
                 out MapRenderActiveFogState? activeFog,
                 out MapRenderEditorPreviewCreateArtFogStatus valueStatus,
                 out string valueDetail))
         {
             return Failed(
                 valueStatus,
-                $"Canonical createart RawFile '{canonicalName}' has an invalid setExpFog call: {valueDetail}");
+                $"Canonical script RawFile '{canonicalName}' has an invalid setExpFog call: {valueDetail}");
         }
 
         return new MapRenderEditorPreviewCreateArtFogResolution(
             MapRenderEditorPreviewCreateArtFogStatus.Ready,
             activeFog,
-            $"Canonical createart RawFile '{canonicalName}' supplied the active Live Preview fog state.");
+            $"Canonical script RawFile '{canonicalName}' supplied the active Live Preview fog state.")
+        {
+            VisionName = visionName,
+            ScriptName = canonicalName
+        };
     }
 
-    internal static bool TryCreateCanonicalRawFileName(
+    private static MapRenderEditorPreviewCreateArtFogResolution MissingFog(string name) =>
+        Failed(MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMissing,
+            $"No unique startup fog was found in '{name}'.");
+
+    internal static bool TryGetMapName(
         string? mapIdentity,
         out string canonicalName,
         out string detail)
@@ -159,120 +213,12 @@ public static class MapRenderEditorPreviewCreateArtFogResolver
             return false;
         }
 
-        canonicalName =
-            $"maps/createart/{mapName.ToLowerInvariant()}_art.gsc";
-        return true;
-    }
-
-    private static bool TryFindSetExpFogCall(
-        string script,
-        out string arguments,
-        out MapRenderEditorPreviewCreateArtFogStatus status,
-        out string detail)
-    {
-        arguments = string.Empty;
-        status = MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMissing;
-        detail = string.Empty;
-        if (!MapRenderCreateArtLexer.TryMaskComments(
-                script,
-                out string searchable,
-                out MapRenderCreateArtLexicalFailure lexicalFailure))
-        {
-            status = MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMalformed;
-            detail = lexicalFailure switch
-            {
-                MapRenderCreateArtLexicalFailure.UnterminatedQuotedString =>
-                    "Createart contains an unterminated quoted string.",
-                MapRenderCreateArtLexicalFailure.UnterminatedBlockComment =>
-                    "Createart contains an unterminated block comment.",
-                _ => string.Empty
-            };
-            return false;
-        }
-
-        var calls = new List<string>();
-        for (int index = 0; index < searchable.Length;)
-        {
-            char character = searchable[index];
-            if (character is '\'' or '"')
-            {
-                if (!MapRenderCreateArtLexer.TrySkipQuoted(
-                        searchable,
-                        index,
-                        out index))
-                {
-                    status = MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMalformed;
-                    detail = "Createart contains an unterminated quoted string.";
-                    return false;
-                }
-                continue;
-            }
-
-            if (!MapRenderCreateArtLexer.IsIdentifierStart(character))
-            {
-                index++;
-                continue;
-            }
-
-            int start = index++;
-            while (index < searchable.Length &&
-                   MapRenderCreateArtLexer.IsIdentifierPart(searchable[index]))
-            {
-                index++;
-            }
-
-            if (!searchable.AsSpan(start, index - start)
-                    .SequenceEqual("setExpFog"))
-            {
-                continue;
-            }
-
-            int open = index;
-            while (open < searchable.Length && char.IsWhiteSpace(searchable[open]))
-                open++;
-            if (open >= searchable.Length || searchable[open] != '(')
-            {
-                status = MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMalformed;
-                detail = "setExpFog is not followed by an argument list.";
-                return false;
-            }
-
-            if (!MapRenderCreateArtLexer.TryReadBalancedParentheses(
-                    searchable,
-                    open,
-                    out int close,
-                    out lexicalFailure))
-            {
-                status = MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMalformed;
-                detail = lexicalFailure ==
-                    MapRenderCreateArtLexicalFailure.UnterminatedQuotedString
-                    ? "setExpFog contains an unterminated quoted string."
-                    : "setExpFog has an unterminated argument list.";
-                return false;
-            }
-
-            calls.Add(searchable[(open + 1)..close]);
-            index = close + 1;
-        }
-
-        if (calls.Count == 0)
-        {
-            detail = "No executable setExpFog call was found.";
-            return false;
-        }
-        if (calls.Count != 1)
-        {
-            status = MapRenderEditorPreviewCreateArtFogStatus.SetExpFogAmbiguous;
-            detail = $"Expected one executable setExpFog call, found {calls.Count}.";
-            return false;
-        }
-
-        arguments = calls[0];
+        canonicalName = mapName.ToLowerInvariant();
         return true;
     }
 
     private static bool TryCreateActiveFog(
-        string arguments,
+        string[] fields,
         out MapRenderActiveFogState? activeFog,
         out MapRenderEditorPreviewCreateArtFogStatus status,
         out string detail)
@@ -280,18 +226,16 @@ public static class MapRenderEditorPreviewCreateArtFogResolver
         activeFog = null;
         status = MapRenderEditorPreviewCreateArtFogStatus.SetExpFogMalformed;
         detail = string.Empty;
-        if (!TrySplitTopLevel(arguments, out string[] fields, out detail) ||
-            fields.Length != SetExpFogArgumentCount)
+        // TU1.14 0x1A0DC8 emits the base seven fields and a sun-fog
+        // flag. The extended form also reads a direction vector at index 10.
+        if (fields.Length is not (BasicFogArgumentCount or SunFogArgumentCount))
         {
-            if (detail.Length == 0)
-            {
-                detail =
-                    $"Expected {SetExpFogArgumentCount} top-level arguments, found {fields.Length}.";
-            }
+            detail = $"Expected 7 or 14 setExpFog arguments, found {fields.Length}.";
             return false;
         }
 
-        float[] scalar = new float[SetExpFogArgumentCount - 1];
+        bool sunEnabled = fields.Length == SunFogArgumentCount;
+        float[] scalar = new float[SunFogArgumentCount - 1];
         int scalarIndex = 0;
         for (int fieldIndex = 0; fieldIndex < fields.Length; fieldIndex++)
         {
@@ -311,7 +255,8 @@ public static class MapRenderEditorPreviewCreateArtFogResolver
             scalar[scalarIndex++] = value;
         }
 
-        if (!TryParseDirection(fields[10], out Vector3 direction, out detail))
+        Vector3 direction = default;
+        if (sunEnabled && !TryParseDirection(fields[10], out direction, out detail))
             return false;
 
         float fogStart = scalar[0];
@@ -336,25 +281,17 @@ public static class MapRenderEditorPreviewCreateArtFogResolver
             !Unit(sunRed) || !Unit(sunGreen) || !Unit(sunBlue) ||
             beginAngle < 0f || beginAngle > 180f ||
             endAngle < 0f || endAngle > 180f ||
-            beginAngle >= endAngle ||
+            (sunEnabled && beginAngle >= endAngle) ||
             sunFogScale < 0f ||
             !float.IsFinite(directionLengthSquared) ||
-            directionLengthSquared <= 0.00000001f)
+            (sunEnabled && directionLengthSquared <= 0.00000001f))
         {
             status = MapRenderEditorPreviewCreateArtFogStatus
                 .SetExpFogValueOutOfRange;
             detail = "One or more setExpFog values are outside the supported GfxFog domain.";
             return false;
         }
-        if (transitionSeconds != 0f)
-        {
-            status = MapRenderEditorPreviewCreateArtFogStatus
-                .SetExpFogTransitionUnsupported;
-            detail =
-                "A nonzero setExpFog transition requires previous-fog and frame-time interpolation state that Live Preview does not yet model.";
-            return false;
-        }
-
+        // A static preview shows the settled target of a timed transition.
         float density = HalfTransmissionNaturalLog / halfDistance;
         if (!float.IsFinite(density) || density <= 0f)
         {
@@ -393,7 +330,7 @@ public static class MapRenderEditorPreviewCreateArtFogResolver
             density,
             fogMaxOpacity,
             new MapRenderActiveSunFogState(
-                enabled: true,
+                sunEnabled,
                 sunColor,
                 direction,
                 beginAngle,
@@ -416,7 +353,7 @@ public static class MapRenderEditorPreviewCreateArtFogResolver
             return false;
         }
 
-        if (!TrySplitTopLevel(
+        if (!MapRenderCreateArtLexer.TrySplitTopLevel(
                 trimmed[1..^1],
                 out string[] components,
                 out detail) ||
@@ -443,56 +380,6 @@ public static class MapRenderEditorPreviewCreateArtFogResolver
         }
 
         direction = new(values[0], values[1], values[2]);
-        return true;
-    }
-
-    private static bool TrySplitTopLevel(
-        string text,
-        out string[] fields,
-        out string detail)
-    {
-        var result = new List<string>();
-        int depth = 0;
-        int start = 0;
-        detail = string.Empty;
-        for (int index = 0; index < text.Length; index++)
-        {
-            switch (text[index])
-            {
-                case '(':
-                    depth++;
-                    break;
-                case ')':
-                    if (--depth < 0)
-                    {
-                        fields = [];
-                        detail = "Argument list has an unmatched closing parenthesis.";
-                        return false;
-                    }
-                    break;
-                case ',' when depth == 0:
-                    result.Add(text[start..index].Trim());
-                    start = index + 1;
-                    break;
-            }
-        }
-
-        if (depth != 0)
-        {
-            fields = [];
-            detail = "Argument list has an unmatched opening parenthesis.";
-            return false;
-        }
-
-        result.Add(text[start..].Trim());
-        if (result.Any(string.IsNullOrWhiteSpace))
-        {
-            fields = [];
-            detail = "Argument list contains an empty field.";
-            return false;
-        }
-
-        fields = result.ToArray();
         return true;
     }
 

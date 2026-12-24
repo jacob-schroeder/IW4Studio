@@ -1,7 +1,5 @@
-using IW4.Game.Assets.GfxMap;
 using IW4.Runtime.Assets;
 using IW4.Runtime.Assets.GfxMap;
-using IW4.Runtime.Database;
 using IW4.Render.Assets;
 using IW4.Runtime.Assets.Images;
 
@@ -14,9 +12,6 @@ namespace IW4.Render.SceneBuilding;
 /// </summary>
 public sealed class MapRenderWorldSceneSourceBuilder
 {
-    public MapRenderWorldSceneSourceBuildResult Build(MapRenderInput input) =>
-        BuildContext(input, input.Progress).Result;
-
     internal MapRenderWorldSceneSourceBuildContext BuildContext(
         MapRenderInput input,
         Action<string>? progress)

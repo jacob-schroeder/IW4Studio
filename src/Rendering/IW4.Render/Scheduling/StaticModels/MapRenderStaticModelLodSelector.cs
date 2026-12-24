@@ -1,7 +1,6 @@
 using System.Numerics;
 
 using IW4.Game.Assets.XModel;
-using IW4.Render.EditorPreview;
 using IW4.Render.Geometry;
 using IW4.Render.Scheduling.Dpvs;
 using IW4.Render.Visibility;
@@ -141,79 +140,6 @@ public static class MapRenderStaticModelLodSelector
     }
 
     /// <summary>
-    /// Allocation-free backend-neutral frame selection extracted from the
-    /// characterized EditorPreview path. Unscheduled object slots remain
-    /// conservatively visible and retain the caller's prepared fallback LOD;
-    /// scheduled rows apply host-frustum, camera DPVS, CullDist, native LOD
-    /// threshold selection, and render-ready fallback in that order.
-    /// </summary>
-    /// <remarks>
-    /// <paramref name="selectedLodByObject"/> must be initialized with the
-    /// prepared fallback LOD for every materialized object before this call.
-    /// The method overwrites every scheduled object and performs no managed
-    /// allocation.
-    /// </remarks>
-    public static int SelectFrame(
-        IReadOnlyList<MapRenderStaticModelSchedulingInfo> scheduling,
-        RenderCamera camera,
-        MapRenderCameraFrustum frustum,
-        MapRenderWorldDpvsViewVisibility? cameraVisibility,
-        Span<bool> visibleByObject,
-        Span<int> selectedLodByObject,
-        float viewDistanceScale = 1f,
-        float nearViewScale = 1f,
-        float farViewScale = 1f)
-    {
-        ArgumentNullException.ThrowIfNull(scheduling);
-        ArgumentNullException.ThrowIfNull(frustum);
-        return SelectFrameCore(
-            scheduling,
-            camera,
-            frustum.NormalizedPlanes,
-            cameraVisibility,
-            visibleByObject,
-            selectedLodByObject,
-            visibleScheduledObjectIndices: default,
-            captureVisibleScheduledObjects: false,
-            viewDistanceScale,
-            nearViewScale,
-            farViewScale);
-    }
-
-    /// <summary>
-    /// Allocation-free frame selection which also emits the visible
-    /// scheduled object identities into caller-owned storage. The populated
-    /// prefix is exactly the returned count.
-    /// </summary>
-    public static int SelectFrame(
-        IReadOnlyList<MapRenderStaticModelSchedulingInfo> scheduling,
-        RenderCamera camera,
-        MapRenderCameraFrustum frustum,
-        MapRenderWorldDpvsViewVisibility? cameraVisibility,
-        Span<bool> visibleByObject,
-        Span<int> selectedLodByObject,
-        Span<int> visibleScheduledObjectIndices,
-        float viewDistanceScale = 1f,
-        float nearViewScale = 1f,
-        float farViewScale = 1f)
-    {
-        ArgumentNullException.ThrowIfNull(scheduling);
-        ArgumentNullException.ThrowIfNull(frustum);
-        return SelectFrameCore(
-            scheduling,
-            camera,
-            frustum.NormalizedPlanes,
-            cameraVisibility,
-            visibleByObject,
-            selectedLodByObject,
-            visibleScheduledObjectIndices,
-            captureVisibleScheduledObjects: true,
-            viewDistanceScale,
-            nearViewScale,
-            farViewScale);
-    }
-
-    /// <summary>
     /// Allocation-free moving-camera overload using caller-owned normalized
     /// planes produced by <see cref="MapRenderCameraFrustum.BuildPlanes"/>.
     /// </summary>
@@ -237,36 +163,6 @@ public static class MapRenderStaticModelLodSelector
             selectedLodByObject,
             visibleScheduledObjectIndices: default,
             captureVisibleScheduledObjects: false,
-            viewDistanceScale,
-            nearViewScale,
-            farViewScale);
-    }
-
-    /// <summary>
-    /// Allocation-free moving-camera overload which emits the compact visible
-    /// scheduled-object list into caller-owned storage.
-    /// </summary>
-    public static int SelectFrame(
-        IReadOnlyList<MapRenderStaticModelSchedulingInfo> scheduling,
-        RenderCamera camera,
-        ReadOnlySpan<Vector4> normalizedFrustumPlanes,
-        MapRenderWorldDpvsViewVisibility? cameraVisibility,
-        Span<bool> visibleByObject,
-        Span<int> selectedLodByObject,
-        Span<int> visibleScheduledObjectIndices,
-        float viewDistanceScale = 1f,
-        float nearViewScale = 1f,
-        float farViewScale = 1f)
-    {
-        return SelectFrameCore(
-            scheduling,
-            camera,
-            normalizedFrustumPlanes,
-            cameraVisibility,
-            visibleByObject,
-            selectedLodByObject,
-            visibleScheduledObjectIndices,
-            captureVisibleScheduledObjects: true,
             viewDistanceScale,
             nearViewScale,
             farViewScale);
@@ -317,9 +213,7 @@ public static class MapRenderStaticModelLodSelector
                         : nameof(farViewScale));
         }
 
-        // This matches the established OpenGL fallback: an object that has
-        // prepared geometry but no scheduling row must not disappear merely
-        // because host reconstruction lacks its bounds/LOD metadata.
+        // Keep prepared geometry visible when bounds or LOD metadata is missing.
         visibleByObject.Fill(true);
         ReadOnlySpan<uint> cameraStaticModelBits =
             cameraVisibility is null
@@ -405,8 +299,7 @@ public static class MapRenderStaticModelLodSelector
         int wordIndex = index >> 5;
         if ((uint)wordIndex >= (uint)words.Length)
             return true;
-        uint mask = 0x80000000u >> (index & 31);
-        return (words[wordIndex] & mask) != 0;
+        return DpvsVisibilityBits.IsSet(words, index);
     }
 
     private static bool IsValidDistance(float value) =>

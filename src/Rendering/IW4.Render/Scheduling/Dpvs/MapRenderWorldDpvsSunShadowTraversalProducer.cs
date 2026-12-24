@@ -8,17 +8,6 @@ namespace IW4.Render.Scheduling.Dpvs;
 /// </summary>
 public static class MapRenderWorldDpvsSunShadowTraversalProducer
 {
-    public static MapRenderWorldDpvsSunShadowTraversalBuildResult Build(
-        GfxWorldAsset world,
-        MapRenderWorldDpvsSunShadowFrame frame)
-    {
-        ArgumentNullException.ThrowIfNull(world);
-        return Build(
-            world,
-            frame,
-            new MapRenderWorldDpvsWorkingSet(world));
-    }
-
     internal static MapRenderWorldDpvsSunShadowTraversalBuildResult Build(
         GfxWorldAsset world,
         MapRenderWorldDpvsSunShadowFrame frame,
@@ -82,7 +71,7 @@ public static class MapRenderWorldDpvsSunShadowTraversalProducer
                  planeIndex < frustumPlanes.Length;
                  planeIndex++)
             {
-                if (!IsFinite(frustumPlanes[planeIndex]))
+                if (!frustumPlanes[planeIndex].IsFinite)
                 {
                     failure = new(
                         MapRenderWorldDpvsSunShadowTraversalFailureKind
@@ -138,12 +127,6 @@ public static class MapRenderWorldDpvsSunShadowTraversalProducer
             workspace.Exit();
         }
     }
-
-    private static bool IsFinite(MapRenderWorldDpvsClipPlane plane) =>
-        float.IsFinite(plane.NormalX) &&
-        float.IsFinite(plane.NormalY) &&
-        float.IsFinite(plane.NormalZ) &&
-        float.IsFinite(plane.CoefficientW);
 
     private static MapRenderWorldDpvsSunShadowTraversalBuildResult Failed(
         MapRenderWorldDpvsSunShadowTraversalFailure failure) =>

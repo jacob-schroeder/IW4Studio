@@ -29,13 +29,11 @@ public sealed class MapRenderEditorPreviewCreateArtFogResolution
 
     public MapRenderActiveFogState? ActiveFog { get; }
 
+    internal string? VisionName { get; init; }
+    internal string? ScriptName { get; init; }
+
     public string Detail { get; }
 
     public bool IsReady =>
         Status == MapRenderEditorPreviewCreateArtFogStatus.Ready;
-
-    public bool CanonicalSourceAvailable => Status is not (
-        MapRenderEditorPreviewCreateArtFogStatus.InvalidMapIdentity or
-        MapRenderEditorPreviewCreateArtFogStatus.AssetPoolRevisionMismatch or
-        MapRenderEditorPreviewCreateArtFogStatus.CanonicalRawFileAbsent);
 }

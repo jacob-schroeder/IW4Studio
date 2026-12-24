@@ -1,4 +1,5 @@
 using System.Numerics;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.Execution.Fog;
 
@@ -16,7 +17,7 @@ public sealed class MapRenderActiveSunFogState
         float endFadeAngleDegrees,
         float scale)
     {
-        if (!IsFinite(direction))
+        if (!RenderNumerics.IsFinite(direction))
             throw new ArgumentOutOfRangeException(nameof(direction));
         if (!float.IsFinite(beginFadeAngleDegrees))
         {
@@ -50,9 +51,4 @@ public sealed class MapRenderActiveSunFogState
     public float EndFadeAngleDegrees { get; }
 
     public float Scale { get; }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 }

@@ -1,4 +1,5 @@
 using IW4.Game.Assets.LightDef;
+using IW4.Render.Assets;
 using IW4.Render.Textures;
 
 namespace IW4.Render.SceneBuilding;
@@ -40,31 +41,8 @@ public sealed partial class MapSceneBuilder
         {
             string? definitionName = sceneLights.ComWorld
                 .PrimaryLights[lightIndex]?.DefName;
-            if (string.IsNullOrWhiteSpace(definitionName) ||
-                !source.AssetLookup.TryResolveCanonicalLightDef(
-                    definitionName,
-                    assetPoolRevision,
-                    out LightDefAsset? definition))
-            {
+            if (ResolveLightAttenuation(source.AssetLookup, assetPoolRevision, definitionName) is not { } request)
                 continue;
-            }
-
-            IW4.Game.Assets.Image.GfxImageAsset? seed =
-                definition.Image ?? source.AssetLookup.ResolveImage(
-                    definition.ImagePointer.Untyped);
-            if (seed is null ||
-                !source.AssetLookup.TryResolveCanonicalImage(
-                    seed,
-                    out IW4.Game.Assets.Image.GfxImageAsset? image))
-            {
-                continue;
-            }
-
-            RenderTextureDecodeRequest request =
-                RenderTextureDecodeRequest.Create(
-                    image,
-                    definition.SamplerState,
-                    includeAuthoredMipChain: true);
             requestByLightIndex[lightIndex] = request;
             requests.Add(request);
         }
@@ -88,5 +66,17 @@ public sealed partial class MapSceneBuilder
         }
 
         return result;
+    }
+
+    private static RenderTextureDecodeRequest? ResolveLightAttenuation(RenderAssetLookup lookup,
+        long revision, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) ||
+            !lookup.TryResolveCanonicalLightDef(name, revision, out LightDefAsset? definition))
+            return null;
+        var seed = definition.Image ?? lookup.ResolveImage(definition.ImagePointer.Untyped);
+        if (seed is null || !lookup.TryResolveCanonicalImage(seed, out var image))
+            return null;
+        return RenderTextureDecodeRequest.Create(image, definition.SamplerState, includeAuthoredMipChain: true);
     }
 }

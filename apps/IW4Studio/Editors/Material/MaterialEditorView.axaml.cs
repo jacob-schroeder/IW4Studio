@@ -6,7 +6,6 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using IW4.Formats.SourceFormat.Image;
-using IW4.Render.OpenGl.XModel;
 using IW4.Studio.Documents;
 using IW4.Studio.Desktop.Editors.XModel;
 using IW4.Studio.Desktop.ViewModels;
@@ -103,7 +102,7 @@ public sealed partial class MaterialEditorView : UserControl
 
         viewModel.ReportTextureRendererStatus(
             _texturePreview.RendererFailure is { } failure
-                ? $"Texture-shape OpenGL preview failed: {failure}"
+                ? $"WebGPU texture preview failed - {failure}"
                 : null);
     }
 

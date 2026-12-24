@@ -106,7 +106,7 @@ public static class MapRenderEditorPreviewGlowFilterPlanner
                         quarterWidth,
                         quarterHeight,
                         ref destination[passCount++]);
-                    break;
+                    return passCount;
                 }
             }
 

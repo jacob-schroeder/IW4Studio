@@ -6,7 +6,8 @@ public enum MapRenderEditorPreviewAtmosphereStatus
 {
     DisabledByEditorSettings = 1,
     EditorPreset = 2,
-    ExplicitEditorSettings = 3
+    ExplicitEditorSettings = 3,
+    NoActiveFog = 4
 }
 
 /// <summary>

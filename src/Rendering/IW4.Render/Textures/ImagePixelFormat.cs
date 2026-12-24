@@ -1,7 +1,3 @@
-using System.Buffers.Binary;
-using System.IO.Compression;
-using IW4.Game.Assets.Image;
-
 namespace IW4.Render.Textures;
 
 internal enum ImagePixelFormat

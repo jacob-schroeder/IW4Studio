@@ -88,7 +88,9 @@ public static class CodePixelSamplerAbi
                 "TEXTURE_SRC_CODE_FEEDBACK"),
             Entry(
                 MaterialTextureSource.ResolvedPostSun,
-                "TEXTURE_SRC_CODE_RESOLVED_POST_SUN"),
+                "TEXTURE_SRC_CODE_RESOLVED_POST_SUN",
+                runtimeResourceKind: ShaderRuntimeSamplerResourceKind.ResolvedPostSun,
+                runtimeRequirementStatus: ShaderRuntimeSamplerRequirementStatus.SameRevisionTextureRequired),
             Entry(
                 MaterialTextureSource.ResolvedScene,
                 "TEXTURE_SRC_CODE_RESOLVED_SCENE"),
@@ -110,7 +112,11 @@ public static class CodePixelSamplerAbi
                     .ImmutableSceneTextureRequired),
             Entry(
                 MaterialTextureSource.Outdoor,
-                "TEXTURE_SRC_CODE_OUTDOOR"),
+                "TEXTURE_SRC_CODE_OUTDOOR",
+                resourceIdentity: "outdoorMapSampler",
+                runtimeResourceKind: ShaderRuntimeSamplerResourceKind.Outdoor,
+                runtimeRequirementStatus:
+                    ShaderRuntimeSamplerRequirementStatus.ImmutableSceneTextureRequired),
             Entry(
                 MaterialTextureSource.FloatZ,
                 "TEXTURE_SRC_CODE_FLOATZ"),
@@ -136,16 +142,16 @@ public static class CodePixelSamplerAbi
             Entry(
                 MaterialTextureSource.CaseTexture,
                 "TEXTURE_SRC_CODE_CASE_TEXTURE"),
-            Entry(
+            CinematicPlane(
                 MaterialTextureSource.CinematicY,
                 "TEXTURE_SRC_CODE_CINEMATIC_Y"),
-            Entry(
+            CinematicPlane(
                 MaterialTextureSource.CinematicCr,
                 "TEXTURE_SRC_CODE_CINEMATIC_CR"),
-            Entry(
+            CinematicPlane(
                 MaterialTextureSource.CinematicCb,
                 "TEXTURE_SRC_CODE_CINEMATIC_CB"),
-            Entry(
+            CinematicPlane(
                 MaterialTextureSource.CinematicA,
                 "TEXTURE_SRC_CODE_CINEMATIC_A"),
             Entry(
@@ -156,9 +162,6 @@ public static class CodePixelSamplerAbi
                 MaterialTextureSource.AlternateScene,
                 "TEXTURE_SRC_CODE_ALTERNATE_SCENE")
         ]);
-
-    public static IReadOnlyList<CodePixelSamplerAbiEntry> Entries =>
-        Catalog;
 
     public static bool TryResolve(
         uint argument,
@@ -184,13 +187,15 @@ public static class CodePixelSamplerAbi
         out CodePixelSamplerAbiEntry entry) =>
         TryResolve((uint)source, out entry);
 
-    internal static bool HasRuntimeRequirement(uint argument) =>
-        TryResolve(argument, out CodePixelSamplerAbiEntry entry) &&
-        entry.HasRuntimeRequirement;
-
     internal static bool HasRuntimeRequirement(MaterialTextureSource source) =>
         TryResolve(source, out CodePixelSamplerAbiEntry entry) &&
         entry.HasRuntimeRequirement;
+
+    private static CodePixelSamplerAbiEntry CinematicPlane(
+        MaterialTextureSource source, string authoredName) =>
+        Entry(source, authoredName,
+            runtimeResourceKind: ShaderRuntimeSamplerResourceKind.CinematicPlane,
+            runtimeRequirementStatus: ShaderRuntimeSamplerRequirementStatus.ImmutableSceneTextureRequired);
 
     private static CodePixelSamplerAbiEntry Entry(
         MaterialTextureSource source,

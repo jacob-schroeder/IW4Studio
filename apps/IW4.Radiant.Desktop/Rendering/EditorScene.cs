@@ -166,17 +166,6 @@ internal sealed class EditorScene(EditorSession session)
             ? entity : null;
     }
 
-    internal bool CanPreviewTransformRanges() =>
-        _physicsPlacementPreview is null && _shatterSources is null && session.Tool == EditorTool.Select &&
-        session.Selection.Count > 0 && session.Selection.Items.All(item => item switch
-        {
-            MapBrush brush => session.TextureLock || !BrushGlass.IsGlass(brush),
-            MapTerrain => true,
-            MapEntity entity => !PrefabLibrary.IsPrefab(entity) && !VehiclePathPreview.IsNode(entity) &&
-                (session.TextureLock || !entity.Brushes.Any(BrushGlass.IsGlass)),
-            _ => false
-        });
-
     internal bool UpdateEntityProperties(IEnumerable<MapEntity> sources)
     {
         if (_document is null) return false;

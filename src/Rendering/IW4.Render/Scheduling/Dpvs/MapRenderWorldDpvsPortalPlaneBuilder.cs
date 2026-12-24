@@ -1,4 +1,5 @@
 using System.Numerics;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.Scheduling.Dpvs;
 
@@ -8,30 +9,6 @@ internal static class MapRenderWorldDpvsPortalPlaneBuilder
     internal const int MaximumPlaneCount = 16;
     private const float PlaneInset = 0.001f;
     private const float ProjectionNearW = 0.125f;
-
-    public static bool TryBuild(
-        MapRenderWorldDpvsNormalCameraFrame camera,
-        MapRenderWorldDpvsPortalTraversalSettings settings,
-        ReadOnlySpan<Vector3> winding,
-        out MapRenderWorldDpvsClipPlane[] planes,
-        out bool clipChildren,
-        out string? failure)
-    {
-        Span<MapRenderWorldDpvsClipPlane> result =
-            stackalloc MapRenderWorldDpvsClipPlane[MaximumPlaneCount];
-        bool succeeded = TryBuildInto(
-            camera,
-            settings,
-            winding,
-            result,
-            out int resultCount,
-            out clipChildren,
-            out failure);
-        planes = succeeded
-            ? result[..resultCount].ToArray()
-            : [];
-        return succeeded;
-    }
 
     /// <summary>
     /// Builds a child aperture directly into traversal-owned retained
@@ -205,7 +182,7 @@ internal static class MapRenderWorldDpvsPortalPlaneBuilder
             Vector4 clip = Vector4.Transform(
                 new Vector4(winding[index], 1f),
                 camera.ViewProjection);
-            if (!IsFinite(clip))
+            if (!RenderNumerics.IsFinite(clip))
             {
                 clipChildren = false;
                 failure = "Portal projection produced a non-finite clip coordinate.";
@@ -299,7 +276,7 @@ internal static class MapRenderWorldDpvsPortalPlaneBuilder
             Vector4 unprojected = Vector4.Transform(
                 new Vector4(projectedCorners[index], 0f, 1f),
                 camera.InverseViewProjection);
-            if (!IsFinite(unprojected) || unprojected.W == 0f)
+            if (!RenderNumerics.IsFinite(unprojected) || unprojected.W == 0f)
             {
                 failure = "Portal bevel unprojection produced an invalid homogeneous coordinate.";
                 return false;
@@ -405,7 +382,7 @@ internal static class MapRenderWorldDpvsPortalPlaneBuilder
             failure = "Portal clip-plane generation exceeded the PS3 sixteen-plane command capacity.";
             return false;
         }
-        if (!IsFinite(plane))
+        if (!plane.IsFinite)
         {
             failure = "Portal clip-plane generation produced a non-finite coefficient.";
             return false;
@@ -423,16 +400,4 @@ internal static class MapRenderWorldDpvsPortalPlaneBuilder
         point.Y * plane.NormalY +
         point.Z * plane.NormalZ +
         plane.CoefficientW;
-
-    private static bool IsFinite(Vector4 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z) &&
-        float.IsFinite(value.W);
-
-    private static bool IsFinite(MapRenderWorldDpvsClipPlane value) =>
-        float.IsFinite(value.NormalX) &&
-        float.IsFinite(value.NormalY) &&
-        float.IsFinite(value.NormalZ) &&
-        float.IsFinite(value.CoefficientW);
 }

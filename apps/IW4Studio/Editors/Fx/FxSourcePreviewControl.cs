@@ -2,11 +2,8 @@ using System.Numerics;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media.Imaging;
-using Avalonia.OpenGL;
-using Avalonia.OpenGL.Controls;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using IW4.Formats.SourceFormat.Material;
@@ -16,15 +13,11 @@ using IW4.Game.Assets.Image;
 using IW4.Game.Assets.XModel;
 using IW4.Game.Zone;
 using IW4.Render;
-using IW4.Render.OpenGl.XModel;
 using IW4.Render.SceneBuilding;
 using IW4.Render.Textures;
-using IW4.Render.Transforms;
-using IW4.Studio.Desktop.Persistence;
 using IW4.Studio.Desktop.Rendering;
 using IW4.Studio.Documents;
 using IW4.Render.EditorPreview;
-using Silk.NET.OpenGL;
 
 namespace IW4.Studio.Desktop.Editors.Fx;
 
@@ -117,7 +110,7 @@ public sealed class FxSourcePreviewControl : UserControl, IDisposable
                     selectedElementIndex);
                 preview.SetPaused(true);
                 XModelRenderScene? scene = preview.HasDrawableElements
-                    ? new FxMaterialSceneBuilder().Build(
+                    ? FxMaterialSceneBuilder.Build(
                         preview.Materials,
                         WorkspaceRenderAssetSource.Create(workspace, "FX playback materials"),
                         new WorkspaceGfxImagePayloadResolver(workspace), token)
@@ -241,216 +234,4 @@ public sealed class FxSourcePreviewControl : UserControl, IDisposable
     internal static bool IsSourceError(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException or
         JsonException or ArgumentException or NotSupportedException or InvalidOperationException or OverflowException or
         KeyNotFoundException or FormatException;
-
-    private sealed class FxSourceViewport : OpenGlControlBase
-    {
-        private GL? _gl;
-        private SilkXModelViewerRenderer? _renderer;
-        private XModelRenderScene? _scene;
-        private bool _uploadRequired;
-        private bool _startPlaybackAfterUpload;
-        private readonly PreviewVisibility _visibility;
-        private const float VerticalFieldOfView = .85f;
-        private const float FrameFill = .82f;
-        private string _assetName = "";
-        private int? _framedLayer;
-        private bool _autoFrame = true;
-        private float _yaw = -.9f, _pitch = .2f, _distance = 256;
-        private Vector3 _target;
-        private Point _last;
-        private IPointer? _pointer;
-        internal FxSpritePreview? Preview { get; private set; }
-        internal string Notice { get; private set; } = "";
-        internal string Failure { get; private set; } = "";
-        internal int MaterialCount { get; private set; }
-        internal int BlockedMaterials { get; private set; }
-        internal string MaterialDetails { get; private set; } = "";
-        internal IReadOnlyList<string> FrameIssues { get; private set; } = [];
-        internal bool PreparingMaterials => _scene is not null && _uploadRequired && Failure.Length == 0;
-        internal event Action? StateChanged;
-
-        internal FxSourceViewport()
-        {
-            Focusable = true;
-            _visibility = new PreviewVisibility(this, Refresh);
-            SizeChanged += (_, _) =>
-            {
-                if (_autoFrame) Frame();
-                else Refresh();
-            };
-        }
-
-        internal void BindInput(Control surface)
-        {
-            surface.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(this).Properties.IsRightButtonPressed) return;
-                surface.Focus();
-                _pointer = e.Pointer; _last = e.GetPosition(this); e.Pointer.Capture(surface); e.Handled = true;
-            };
-            surface.PointerMoved += (_, e) =>
-            {
-                if (_pointer != e.Pointer) return;
-                _autoFrame = false;
-                Point p = e.GetPosition(this); _yaw -= (float)(p.X - _last.X) * .008f;
-                _pitch = Math.Clamp(_pitch + (float)(p.Y - _last.Y) * .008f, -1.5f, 1.5f);
-                _last = p; Refresh(); e.Handled = true;
-            };
-            surface.PointerReleased += (_, e) => { if (_pointer == e.Pointer) { _pointer = null; e.Pointer.Capture(null); } };
-            surface.PointerCaptureLost += (_, _) => _pointer = null;
-            surface.PointerWheelChanged += (_, e) =>
-            {
-                _autoFrame = false;
-                _distance = Math.Clamp(_distance * MathF.Exp((float)-e.Delta.Y * .12f), .1f, 1_000_000);
-                Refresh();
-                e.Handled = true;
-            };
-        }
-
-        internal void SetPreview(FxSpritePreview? preview, XModelRenderScene? scene,
-            string notice, string assetName, int? selectedLayer = null)
-        {
-            Preview?.SetPaused(true);
-            bool frame = preview is not null && (_autoFrame || _assetName != assetName || _framedLayer != selectedLayer);
-            if (preview is not null || assetName.Length == 0)
-            {
-                _assetName = assetName;
-                _framedLayer = selectedLayer;
-            }
-            Preview = preview;
-            _scene = scene;
-            Notice = notice;
-            MaterialCount = BlockedMaterials = 0;
-            MaterialDetails = "";
-            FrameIssues = [];
-            if (_renderer is not null) Failure = "";
-            _uploadRequired = true;
-            _startPlaybackAfterUpload = preview is not null;
-            if (frame) Frame();
-            else Refresh();
-        }
-        internal void Refresh()
-        {
-            if (_visibility.IsVisible)
-                RequestNextFrameRendering();
-        }
-        private Vector3 EyeDirection => new(
-            MathF.Cos(_pitch) * MathF.Cos(_yaw), MathF.Cos(_pitch) * MathF.Sin(_yaw), MathF.Sin(_pitch));
-
-        internal void Frame()
-        {
-            _autoFrame = true;
-            _yaw = -.9f;
-            _pitch = .2f;
-            if (Preview is { } preview && Bounds.Width > 0 && Bounds.Height > 0)
-            {
-                var focus = preview.FocusBounds;
-                _target = focus.Center;
-                var half = (focus.Max - focus.Min) * .5f;
-                Vector3 towardEye = EyeDirection;
-                Vector3 right = Vector3.Normalize(Vector3.Cross(Vector3.UnitZ, towardEye));
-                Vector3 up = Vector3.Cross(towardEye, right);
-                float halfHeight = MathF.Tan(VerticalFieldOfView / 2) * FrameFill;
-                float halfWidth = halfHeight * (float)(Bounds.Width / Bounds.Height);
-
-                // Fit each corner in perspective, including its distance toward the camera.
-                _distance = .1f;
-                for (int corner = 0; corner < 8; corner++)
-                {
-                    Vector3 offset = new((corner & 1) == 0 ? -half.X : half.X,
-                        (corner & 2) == 0 ? -half.Y : half.Y, (corner & 4) == 0 ? -half.Z : half.Z);
-                    float fitX = MathF.Abs(Vector3.Dot(offset, right)) / halfWidth;
-                    float fitY = MathF.Abs(Vector3.Dot(offset, up)) / halfHeight;
-                    _distance = MathF.Max(_distance, Vector3.Dot(offset, towardEye) + MathF.Max(fitX, fitY));
-                }
-            }
-            Refresh();
-        }
-
-        protected override void OnOpenGlInit(GlInterface gl)
-        {
-            try
-            {
-                _gl = GL.GetApi(gl.GetProcAddress);
-                _renderer = new SilkXModelViewerRenderer(_gl, OpenGlProgramBinaryCachePath.GetDirectory());
-                _uploadRequired = true;
-                Failure = "";
-            }
-            catch (Exception error) when (IsSourceError(error))
-            {
-                Failure = error.Message;
-            }
-            StateChanged?.Invoke();
-        }
-
-        protected override void OnOpenGlDeinit(GlInterface gl)
-        {
-            _renderer?.Dispose();
-            ReleaseContext();
-        }
-
-        protected override void OnOpenGlLost() => ReleaseContext();
-
-        private void ReleaseContext()
-        {
-            _renderer = null;
-            _gl?.Dispose();
-            _gl = null;
-            _uploadRequired = true;
-        }
-
-        protected override void OnOpenGlRender(GlInterface gl, int framebuffer)
-        {
-            if (_renderer is not { } renderer || Failure.Length > 0) return;
-            try
-            {
-                if (_uploadRequired)
-                {
-                    _uploadRequired = false;
-                    var prepared = renderer.UploadFxMaterials(_scene);
-                    MaterialCount = prepared.ExecutableGroupCount;
-                    BlockedMaterials = prepared.BlockedGroupCount;
-                    MaterialDetails = string.Join("\n", prepared.Diagnostics);
-                    if (_startPlaybackAfterUpload && MaterialCount > 0 && Preview is { } ready)
-                    {
-                        ready.Restart();
-                        ready.SetPaused(false);
-                        _startPlaybackAfterUpload = false;
-                    }
-                    StateChanged?.Invoke();
-                }
-
-                double scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1d;
-                int width = Math.Max(1, (int)(Bounds.Width * scale));
-                int height = Math.Max(1, (int)(Bounds.Height * scale));
-                Vector3 eye = _target + _distance * EyeDirection;
-                Vector3 forward = RenderCoordinateConverter.GameToRenderPosition(-EyeDirection);
-                var camera = new RenderCamera(RenderCoordinateConverter.GameToRenderPosition(eye),
-                    MathF.Atan2(forward.X, -forward.Z), MathF.Asin(Math.Clamp(forward.Y, -1f, 1f)),
-                    VerticalFieldOfView, MathF.Max(.01f, _distance / 10_000), MathF.Max(4096, _distance * 20));
-                float materialTime = 0;
-                IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)> batches =
-                    MaterialCount > 0 && Preview is { } active ? active.Sample(eye, out materialTime) : [];
-                var issues = renderer.RenderFx(framebuffer, width, height, camera, materialTime, batches);
-                if (batches.Count > 0 && !FrameIssues.SequenceEqual(issues))
-                {
-                    FrameIssues = issues;
-                    StateChanged?.Invoke();
-                }
-                if (MaterialCount > 0 && Preview is { } preview)
-                {
-                    if (preview.IsPlaying && _visibility.IsVisible)
-                        RequestNextFrameRendering();
-                    else if (preview.IsFinished)
-                        StateChanged?.Invoke();
-                }
-            }
-            catch (Exception error) when (IsSourceError(error))
-            {
-                Preview?.SetPaused(true);
-                Failure = error.Message;
-                StateChanged?.Invoke();
-            }
-        }
-    }
 }

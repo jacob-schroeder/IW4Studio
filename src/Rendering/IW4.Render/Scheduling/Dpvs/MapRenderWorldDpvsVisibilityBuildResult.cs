@@ -56,10 +56,6 @@ public sealed class MapRenderWorldDpvsVisibilityBuildResult
     public MapRenderWorldDpvsSunShadowFullProjectionState?
         SunShadowProjection { get; }
 
-    /// <summary>Projection-owned PS3 rows 0x1E/0x1F, when available.</summary>
-    public MapRenderWorldDpvsSunShadowProjectionCodeConstants?
-        SunShadowProjectionCodeConstants => SunShadowProjection?.CodeConstants;
-
     public IReadOnlyList<MapRenderWorldDpvsViewVisibility> CompletedViews { get; }
 
     public IReadOnlyList<MapRenderWorldDpvsVisibilityFailure> Failures { get; }

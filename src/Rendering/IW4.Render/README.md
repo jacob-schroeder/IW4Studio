@@ -1,16 +1,14 @@
-# IW4 renderer architecture
+# IW4 rendering
 
-`IW4.Render` owns backend-neutral scene construction, immutable frame inputs,
-RSX shader/material interpretation, visibility, picking, and draw planning.
-It has no windowing or OpenGL context dependency.
+`IW4.Render` builds scenes, interprets RSX programs and materials, and plans
+visibility, lighting, picking and draw order. It has no GPU or window dependency.
 
-`IW4.Render.OpenGl` owns Silk.NET/OpenGL resources, program compilation,
-command execution, presentation, and live FPS/GPU telemetry.
+`IW4.Render.WebGpu` owns the native WebGPU device, resource lifetimes, WGSL
+translation, map passes and offscreen previews. It also supplies the bounds
+traversal compute pass used during Radiant lighting builds.
 
-`IW4.Studio` turns the loaded runtime asset graph into a render scene.
-`IW4.Studio.Desktop` owns the map window, input, clipboard picker output, and
-renderer lifetime.
+`IW4.Studio.Desktop` owns the map window, input, clipboard picking and preview
+controls. On macOS it provides a CAMetalLayer for WebGPU presentation.
 
-The immutable scene and draw-packet types are execution data shared between
-scene construction and the OpenGL thread. They are product state, not
-validation records.
+`IW4.Radiant.Desktop` owns its editable scene, viewport passes and bake policy.
+It uses the shared WebGPU device and readback code for its viewport.

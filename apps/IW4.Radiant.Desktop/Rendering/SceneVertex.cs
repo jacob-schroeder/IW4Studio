@@ -1,5 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using IW4.Render.WebGpu.Graphics;
+using Silk.NET.WebGPU;
 
 namespace IW4.Radiant.Desktop.Rendering;
 
@@ -14,6 +16,32 @@ internal readonly struct SceneVertex(Vector3 position, Vector3 normal, Vector2 u
     internal readonly Vector4 Color = color;
     // Source triangles keep the compiler's sunlight owner even when a material batch spans stages.
     internal readonly byte SunIndex = sunIndex;
+
+    internal static unsafe VertexBufferLayout Layout(VertexAttribute* attributes)
+    {
+        attributes[0] = GpuPipeline.Attribute(0, VertexFormat.Float32x3, 0);
+        attributes[1] = GpuPipeline.Attribute(1, VertexFormat.Float32x3, 3);
+        attributes[2] = GpuPipeline.Attribute(2, VertexFormat.Float32x2, 6);
+        attributes[3] = GpuPipeline.Attribute(3, VertexFormat.Float32x4, 8);
+        return new VertexBufferLayout
+        {
+            ArrayStride = (ulong)sizeof(SceneVertex),
+            StepMode = VertexStepMode.Vertex,
+            AttributeCount = 4,
+            Attributes = attributes
+        };
+    }
+
+    internal static Vector3 TriangleCenter(ReadOnlySpan<SceneVertex> vertices, int index) =>
+        (vertices[index].Position + vertices[index + 1].Position + vertices[index + 2].Position) / 3;
+
+    internal SceneVertex Transform(in Matrix4x4 transform, in Matrix4x4 normalTransform)
+    {
+        Vector3 normal = Vector3.TransformNormal(Normal, normalTransform);
+        if (normal.LengthSquared() > 0.000001f)
+            normal = Vector3.Normalize(normal);
+        return new SceneVertex(Vector3.Transform(Position, transform), normal, Uv, Color, SunIndex);
+    }
 
     internal SceneVertex WithSunIndex(byte index) => new(Position, Normal, Uv, Color, index);
 }

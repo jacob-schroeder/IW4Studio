@@ -6,8 +6,8 @@ using IW4.Render.Assets;
 namespace IW4.Render.EditorPreview;
 
 /// <summary>
-/// Resolves the immediate VisionSetNaked selection authored by map createart
-/// and parses the renderer-owned subset of the selected .vision RawFile.
+/// Resolves the map's immediate createart vision, MP startup map vision, or
+/// native base vision and parses the renderer-owned subset of its RawFile.
 /// </summary>
 public static class MapRenderEditorPreviewVisionResolver
 {
@@ -16,26 +16,22 @@ public static class MapRenderEditorPreviewVisionResolver
     private const float MaximumTint = 16f;
     private const float MaximumGlowRadius = 1024f;
 
-    public static MapRenderEditorPreviewVisionResolution Resolve(
+    internal static MapRenderEditorPreviewVisionResolution Resolve(
         string? mapIdentity,
         long expectedPoolRevision,
-        IMapRenderCanonicalRawFileProvider provider)
+        IMapRenderCanonicalRawFileProvider provider,
+        string? startupVisionName,
+        MapRenderCampaignView view)
     {
         ArgumentNullException.ThrowIfNull(provider);
         if (expectedPoolRevision < 0)
             throw new ArgumentOutOfRangeException(nameof(expectedPoolRevision));
 
-        if (!MapRenderEditorPreviewCreateArtFogResolver
-                .TryCreateCanonicalRawFileName(
-                    mapIdentity,
-                    out string createArtName,
-                    out string mapDetail))
-        {
-            return Failed(
-                MapRenderEditorPreviewVisionStatus.InvalidMapIdentity,
-                mapDetail);
-        }
+        if (!MapRenderEditorPreviewCreateArtFogResolver.TryGetMapName(
+                mapIdentity, out string mapName, out string mapDetail))
+            return Failed(MapRenderEditorPreviewVisionStatus.InvalidMapIdentity, mapDetail);
 
+        string createArtName = $"maps/createart/{mapName}_art.gsc";
         if (!provider.HasCanonicalAssetPoolRevision(expectedPoolRevision))
         {
             return Failed(
@@ -44,66 +40,91 @@ public static class MapRenderEditorPreviewVisionResolver
                 $"The active RawFile provider no longer owns pool revision {expectedPoolRevision}.");
         }
 
-        if (!provider.TryResolveCanonicalRawFile(
+        bool createArtResolved = provider.TryResolveCanonicalRawFile(
                 createArtName,
                 expectedPoolRevision,
-                out RawFileAsset? createArt) ||
-            createArt is null)
-        {
-            return Failed(
-                MapRenderEditorPreviewVisionStatus.CreateArtRawFileAbsent,
-                $"Canonical createart RawFile '{createArtName}' is absent at pool revision {expectedPoolRevision}.");
-        }
+                out RawFileAsset? createArt);
         if (!provider.HasCanonicalAssetPoolRevision(expectedPoolRevision))
         {
             return Failed(
-                MapRenderEditorPreviewVisionStatus
-                    .AssetPoolRevisionMismatch,
+                MapRenderEditorPreviewVisionStatus.AssetPoolRevisionMismatch,
                 $"The active RawFile provider changed while resolving '{createArtName}'.");
         }
-
-        if (!TryDecode(createArt, out string createArtText,
-                out string createArtDecodeDetail))
+        if (createArtResolved && createArt is null)
         {
             return Failed(
                 MapRenderEditorPreviewVisionStatus.CreateArtRawFileInvalid,
-                $"Canonical createart RawFile '{createArtName}' is unusable: {createArtDecodeDetail}");
+                $"Canonical createart RawFile provider returned a successful lookup with no asset for '{createArtName}'.");
         }
 
-        if (!TryFindVisionSetNaked(
-                createArtText,
-                out string visionName,
-                out float transitionSeconds,
-                out MapRenderEditorPreviewVisionStatus callStatus,
-                out string callDetail))
+        // maps/mp/_load.gsc selects the map name at zero time. The native
+        // base slot starts at "default" (SP 0x536A0, MP TU1.14 0x87438).
+        bool multiplayer = mapName.StartsWith("mp_", StringComparison.Ordinal);
+        string visionName = startupVisionName ?? (multiplayer ? mapName : "default");
+        string sourceDetail = startupVisionName is not null
+            ? "The campaign startup script selected the vision."
+            : multiplayer ? "MP startup selected the map name." : "Using the initial base vision.";
+        if (createArt is not null)
         {
-            return Failed(callStatus, callDetail);
-        }
-        if (transitionSeconds != 0f)
-        {
-            return Failed(
-                MapRenderEditorPreviewVisionStatus
-                    .VisionSetTransitionUnsupported,
-                $"VisionSetNaked selects '{visionName}' with a nonzero {transitionSeconds.ToString(CultureInfo.InvariantCulture)} second transition; previous-vision/frame-time interpolation state is unavailable.");
+            if (!TryDecode(createArt, out string script, out string decodeDetail))
+                return Failed(MapRenderEditorPreviewVisionStatus.CreateArtRawFileInvalid,
+                    $"Cannot decode '{createArtName}' - {decodeDetail}");
+
+            if (TryFindImmediateVisionCall(script, out string selected, out float transitionSeconds,
+                    out MapRenderEditorPreviewVisionStatus status, out string detail))
+            {
+                if (transitionSeconds != 0f)
+                    return Failed(MapRenderEditorPreviewVisionStatus.VisionSetTransitionUnsupported,
+                        $"Vision '{selected}' requires a timed transition.");
+                visionName = selected;
+                sourceDetail = $"Selected by '{createArtName}'.";
+            }
+            else if (status != MapRenderEditorPreviewVisionStatus.VisionSetCallMissing)
+            {
+                return Failed(status, detail);
+            }
         }
 
-        string visionRawFileName = $"vision/{visionName}.vision";
-        if (!provider.TryResolveCanonicalRawFile(
-                visionRawFileName,
-                expectedPoolRevision,
-                out RawFileAsset? visionRawFile) ||
-            visionRawFile is null)
+        if (!multiplayer && createArt is null && startupVisionName is null)
         {
-            return Failed(
-                MapRenderEditorPreviewVisionStatus.VisionRawFileAbsent,
-                $"Canonical vision RawFile '{visionRawFileName}' is absent at pool revision {expectedPoolRevision}.");
+            try
+            {
+                if (view.FindVision() is { } spawnVision)
+                {
+                    visionName = spawnVision;
+                    sourceDetail = "Selected by the vision trigger containing the opening camera.";
+                }
+            }
+            catch (InvalidDataException error)
+            {
+                return Failed(MapRenderEditorPreviewVisionStatus.VisionSetCallMalformed, error.Message);
+            }
         }
-        if (!provider.HasCanonicalAssetPoolRevision(expectedPoolRevision))
+
+        // SP 0x531F4 and MP TU1.14 0x86A68 retry default only on a missing file. Invalid
+        // contents or a revision change must not silently change the profile.
+        string visionRawFileName;
+        RawFileAsset? visionRawFile;
+        while (true)
         {
-            return Failed(
-                MapRenderEditorPreviewVisionStatus
-                    .AssetPoolRevisionMismatch,
-                $"The active RawFile provider changed while resolving '{visionRawFileName}'.");
+            visionRawFileName = $"vision/{visionName}.vision";
+            bool found = provider.TryResolveCanonicalRawFile(
+                visionRawFileName, expectedPoolRevision, out visionRawFile);
+            if (!provider.HasCanonicalAssetPoolRevision(expectedPoolRevision))
+                return Failed(MapRenderEditorPreviewVisionStatus.AssetPoolRevisionMismatch,
+                    $"The active RawFile provider changed while resolving '{visionRawFileName}'.");
+            if (found)
+            {
+                if (visionRawFile is null)
+                    return Failed(MapRenderEditorPreviewVisionStatus.VisionRawFileInvalid,
+                        $"The provider returned no asset for '{visionRawFileName}'.");
+                break;
+            }
+            if (visionName == "default")
+                return Failed(MapRenderEditorPreviewVisionStatus.VisionRawFileAbsent,
+                    $"Base vision '{visionRawFileName}' is absent at pool revision {expectedPoolRevision}.");
+            sourceDetail += $" Missing '{visionRawFileName}', using the native base vision.";
+            visionName = "default";
         }
 
         if (!TryDecode(
@@ -131,7 +152,7 @@ public static class MapRenderEditorPreviewVisionResolver
         return new MapRenderEditorPreviewVisionResolution(
             MapRenderEditorPreviewVisionStatus.Ready,
             vision,
-            $"Canonical createart '{createArtName}' selected immediate naked vision '{visionRawFileName}'.");
+            $"{sourceDetail} Resolved canonical vision RawFile '{visionRawFileName}'.");
     }
 
     private static bool TryDecode(
@@ -139,16 +160,15 @@ public static class MapRenderEditorPreviewVisionResolver
         out string text,
         out string detail)
     {
-        bool decoded = MapRenderCanonicalRawFileTextDecoder.TryDecode(
+        return MapRenderCanonicalRawFileTextDecoder.TryDecode(
             rawFile,
             MaximumTextByteCount,
             out text,
             out _,
             out detail);
-        return decoded;
     }
 
-    private static bool TryFindVisionSetNaked(
+    private static bool TryFindImmediateVisionCall(
         string createArt,
         out string visionName,
         out float transitionSeconds,
@@ -177,75 +197,16 @@ public static class MapRenderEditorPreviewVisionResolver
             return false;
         }
 
-        var calls = new List<string>();
-        for (int index = 0; index < searchable.Length;)
+        if (!MapRenderCreateArtLexer.TryReadCalls(searchable, IsVisionCall, out List<string> calls))
         {
-            if (searchable[index] is '\'' or '"')
-            {
-                if (!MapRenderCreateArtLexer.TrySkipQuoted(
-                        searchable,
-                        index,
-                        out index))
-                {
-                    status = MapRenderEditorPreviewVisionStatus
-                        .VisionSetCallMalformed;
-                    detail = "Createart contains an unterminated quoted string.";
-                    return false;
-                }
-                continue;
-            }
-            if (!MapRenderCreateArtLexer.IsIdentifierStart(searchable[index]))
-            {
-                index++;
-                continue;
-            }
-
-            int start = index++;
-            while (index < searchable.Length &&
-                   MapRenderCreateArtLexer.IsIdentifierPart(searchable[index]))
-            {
-                index++;
-            }
-            if (!searchable.AsSpan(start, index - start)
-                    .Equals("VisionSetNaked", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            int open = index;
-            while (open < searchable.Length &&
-                   char.IsWhiteSpace(searchable[open]))
-            {
-                open++;
-            }
-            lexicalFailure = MapRenderCreateArtLexicalFailure.None;
-            if (open >= searchable.Length || searchable[open] != '(' ||
-                !MapRenderCreateArtLexer.TryReadBalancedParentheses(
-                    searchable,
-                    open,
-                    out int close,
-                    out lexicalFailure))
-            {
-                status = MapRenderEditorPreviewVisionStatus
-                    .VisionSetCallMalformed;
-                detail = lexicalFailure switch
-                {
-                    MapRenderCreateArtLexicalFailure.UnterminatedQuotedString =>
-                        "VisionSetNaked contains an unterminated quoted string.",
-                    MapRenderCreateArtLexicalFailure.UnterminatedParentheses =>
-                        "VisionSetNaked has an unterminated argument list.",
-                    _ => "VisionSetNaked is not followed by a valid argument list."
-                };
-                return false;
-            }
-
-            calls.Add(searchable[(open + 1)..close]);
-            index = close + 1;
+            status = MapRenderEditorPreviewVisionStatus.VisionSetCallMalformed;
+            detail = "Vision selection has an invalid argument list.";
+            return false;
         }
 
         if (calls.Count == 0)
         {
-            detail = "No executable VisionSetNaked call was found.";
+            detail = "No immediate VisionSetNaked or maps\\_utility::set_vision_set call was found.";
             return false;
         }
         if (calls.Count != 1)
@@ -253,37 +214,23 @@ public static class MapRenderEditorPreviewVisionResolver
             status = MapRenderEditorPreviewVisionStatus
                 .VisionSetCallAmbiguous;
             detail =
-                $"Expected one executable VisionSetNaked call, found {calls.Count}.";
+                $"Expected one immediate vision selection call, found {calls.Count}.";
             return false;
         }
 
-        if (!TrySplitCallArguments(calls[0], out string[] fields) ||
+        if (!MapRenderCreateArtLexer.TrySplitTopLevel(calls[0], out string[] fields, out _) ||
             fields.Length != 2)
         {
             status = MapRenderEditorPreviewVisionStatus
                 .VisionSetCallMalformed;
-            detail = "VisionSetNaked must have exactly a quoted name and transition duration.";
+            detail = "Vision selection must have exactly a quoted name and transition duration.";
             return false;
         }
 
-        string quotedName = fields[0].Trim();
-        if (quotedName.Length < 2 ||
-            quotedName[0] is not ('\'' or '"') ||
-            quotedName[^1] != quotedName[0])
+        if (!MapRenderCreateArtLexer.TryReadName(fields[0], out string selected))
         {
-            status = MapRenderEditorPreviewVisionStatus
-                .VisionSetCallMalformed;
-            detail = "VisionSetNaked name must be quoted.";
-            return false;
-        }
-        string selected = quotedName[1..^1].ToLowerInvariant();
-        if (selected.Length == 0 || selected.Any(character =>
-                !char.IsAsciiLetterOrDigit(character) &&
-                character is not ('_' or '-')))
-        {
-            status = MapRenderEditorPreviewVisionStatus
-                .VisionSetCallMalformed;
-            detail = "VisionSetNaked name is not a safe canonical vision identity.";
+            status = MapRenderEditorPreviewVisionStatus.VisionSetCallMalformed;
+            detail = "Vision selection requires a quoted canonical vision name.";
             return false;
         }
         if (!float.TryParse(
@@ -296,12 +243,21 @@ public static class MapRenderEditorPreviewVisionResolver
         {
             status = MapRenderEditorPreviewVisionStatus
                 .VisionSetCallMalformed;
-            detail = "VisionSetNaked transition is not a finite nonnegative number.";
+            detail = "Vision selection transition is not a finite nonnegative number.";
             return false;
         }
 
         visionName = selected;
         return true;
+    }
+
+    private static bool IsVisionCall(string script, int start, int length)
+    {
+        ReadOnlySpan<char> name = script.AsSpan(start, length);
+        return name.Equals("VisionSetNaked", StringComparison.OrdinalIgnoreCase) ||
+            ((name.Equals("set_vision_set", StringComparison.OrdinalIgnoreCase) ||
+              name.Equals("vision_set_changes", StringComparison.OrdinalIgnoreCase)) &&
+             MapRenderCreateArtLexer.HasUtilityQualifier(script, start));
     }
 
     private static bool TryParseVision(
@@ -355,14 +311,9 @@ public static class MapRenderEditorPreviewVisionResolver
             "r_filmContrast",
             "r_filmBrightness",
             "r_filmDesaturation",
-            "r_filmDesaturationDark",
             "r_filmInvert",
             "r_filmLightTint",
-            "r_filmMediumTint",
-            "r_filmDarkTint",
-            "r_primaryLightUseTweaks",
-            "r_primaryLightTweakDiffuseStrength",
-            "r_primaryLightTweakSpecularStrength"
+            "r_filmDarkTint"
         ];
         string[] missing = required.Where(field => !fields.ContainsKey(field))
             .ToArray();
@@ -373,6 +324,8 @@ public static class MapRenderEditorPreviewVisionResolver
             return false;
         }
 
+        // SP 0x531A0 parses both desaturations as floats and 0x53F1C
+        // passes them through. aftermath_walking uses values below -1.
         if (!TryBool(fields, "r_glow", out bool glowEnabled) ||
             !TryFloat(fields, "r_glowRadius0", out float glowRadius) ||
             !TryFloat(fields, "r_glowBloomCutoff", out float glowCutoff) ||
@@ -382,16 +335,16 @@ public static class MapRenderEditorPreviewVisionResolver
             !TryFloat(fields, "r_filmContrast", out float filmContrast) ||
             !TryFloat(fields, "r_filmBrightness", out float filmBrightness) ||
             !TryFloat(fields, "r_filmDesaturation", out float filmDesaturation) ||
-            !TryFloat(fields, "r_filmDesaturationDark", out float filmDesaturationDark) ||
+            !TryOptionalFloat(fields, "r_filmDesaturationDark", filmDesaturation, out float filmDesaturationDark) ||
             !TryBool(fields, "r_filmInvert", out bool filmInvert) ||
             !TryVector(fields, "r_filmLightTint", out Vector3 filmLightTint) ||
-            !TryVector(fields, "r_filmMediumTint", out Vector3 filmMediumTint) ||
             !TryVector(fields, "r_filmDarkTint", out Vector3 filmDarkTint) ||
-            !TryBool(fields, "r_primaryLightUseTweaks", out bool useLightTweaks) ||
-            !TryFloat(fields, "r_primaryLightTweakDiffuseStrength", out float diffuseStrength) ||
-            !TryFloat(fields, "r_primaryLightTweakSpecularStrength", out float specularStrength))
+            !TryOptionalVector(fields, "r_filmMediumTint", (filmLightTint + filmDarkTint) * 0.5f, out Vector3 filmMediumTint) ||
+            !TryOptionalBool(fields, "r_primaryLightUseTweaks", false, out bool useLightTweaks) ||
+            !TryOptionalFloat(fields, "r_primaryLightTweakDiffuseStrength", 1f, out float diffuseStrength) ||
+            !TryOptionalFloat(fields, "r_primaryLightTweakSpecularStrength", 1f, out float specularStrength))
         {
-            detail = "One or more required values have the wrong scalar/vector type.";
+            detail = "One or more vision values have the wrong scalar/vector type.";
             return false;
         }
 
@@ -401,8 +354,6 @@ public static class MapRenderEditorPreviewVisionResolver
             !Between(glowIntensity, 0f, MaximumStrength) ||
             !Between(filmContrast, 0f, MaximumStrength) ||
             !Between(filmBrightness, -1f, 1f) ||
-            !Between(filmDesaturation, -1f, 1f) ||
-            !Between(filmDesaturationDark, -1f, 1f) ||
             !TintInRange(filmLightTint) ||
             !TintInRange(filmMediumTint) ||
             !TintInRange(filmDarkTint) ||
@@ -461,6 +412,51 @@ public static class MapRenderEditorPreviewVisionResolver
         return true;
     }
 
+    // PS3 default_mp.elf vision descriptor defaults: dark desaturation copies
+    // desaturation, medium tint averages light/dark, and absent primary-light
+    // tweaks use false/1/1. See MW2 dome_havana_lighting_vision_repair_20260912.
+    private static bool TryOptionalBool(
+        IReadOnlyDictionary<string, string> fields,
+        string name,
+        bool fallback,
+        out bool value)
+    {
+        if (!fields.ContainsKey(name))
+        {
+            value = fallback;
+            return true;
+        }
+        return TryBool(fields, name, out value);
+    }
+
+    private static bool TryOptionalFloat(
+        IReadOnlyDictionary<string, string> fields,
+        string name,
+        float fallback,
+        out float value)
+    {
+        if (!fields.ContainsKey(name))
+        {
+            value = fallback;
+            return true;
+        }
+        return TryFloat(fields, name, out value);
+    }
+
+    private static bool TryOptionalVector(
+        IReadOnlyDictionary<string, string> fields,
+        string name,
+        Vector3 fallback,
+        out Vector3 value)
+    {
+        if (!fields.ContainsKey(name))
+        {
+            value = fallback;
+            return true;
+        }
+        return TryVector(fields, name, out value);
+    }
+
     private static bool TryFloat(
         IReadOnlyDictionary<string, string> fields,
         string name,
@@ -500,38 +496,6 @@ public static class MapRenderEditorPreviewVisionResolver
         }
         value = new Vector3(x, y, z);
         return true;
-    }
-
-    private static bool TrySplitCallArguments(
-        string arguments,
-        out string[] fields)
-    {
-        var result = new List<string>();
-        int start = 0;
-        for (int index = 0; index < arguments.Length; index++)
-        {
-            if (arguments[index] is '\'' or '"')
-            {
-                if (!MapRenderCreateArtLexer.TrySkipQuoted(
-                        arguments,
-                        index,
-                        out int next))
-                {
-                    fields = [];
-                    return false;
-                }
-                index = next - 1;
-                continue;
-            }
-            if (arguments[index] == ',')
-            {
-                result.Add(arguments[start..index].Trim());
-                start = index + 1;
-            }
-        }
-        result.Add(arguments[start..].Trim());
-        fields = result.ToArray();
-        return fields.All(field => field.Length != 0);
     }
 
     private static bool Between(float value, float minimum, float maximum) =>

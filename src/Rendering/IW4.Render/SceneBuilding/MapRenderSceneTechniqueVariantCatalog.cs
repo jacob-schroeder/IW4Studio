@@ -71,47 +71,6 @@ public sealed class MapRenderSceneTechniqueVariantCatalog
     public IReadOnlyList<MapRenderTechniqueVariantSet?> StaticModelDrawInstances
         { get; }
 
-    /// <summary>
-    /// Returns whether the exact native camera-color receiver phase exists (or
-    /// could not be resolved and must therefore fail closed) for this surface
-    /// axis. A false result is authoritative phase absence, such as a surface
-    /// owned by GfxSky or a material with no technique in the selected slot.
-    /// </summary>
-    public bool RequiresWorldReceiverVariant(
-        int surfaceIndex,
-        MapRenderWorldSurfacePageMembership page,
-        MapRenderTechniqueVariantAllocation allocation)
-    {
-        if ((uint)surfaceIndex >= (uint)_worldReceiverRequirements.Length)
-            throw new ArgumentOutOfRangeException(nameof(surfaceIndex));
-
-        MapRenderWorldReceiverVariantRequirement requirement = page switch
-        {
-            MapRenderWorldSurfacePageMembership.PageZero => allocation switch
-            {
-                MapRenderTechniqueVariantAllocation.Unshadowed =>
-                    MapRenderWorldReceiverVariantRequirement
-                        .PageZeroUnshadowed,
-                MapRenderTechniqueVariantAllocation.ShadowMapAllocated =>
-                    MapRenderWorldReceiverVariantRequirement
-                        .PageZeroShadowMapAllocated,
-                _ => throw new ArgumentOutOfRangeException(nameof(allocation))
-            },
-            MapRenderWorldSurfacePageMembership.PageOne => allocation switch
-            {
-                MapRenderTechniqueVariantAllocation.Unshadowed =>
-                    MapRenderWorldReceiverVariantRequirement
-                        .PageOneUnshadowed,
-                MapRenderTechniqueVariantAllocation.ShadowMapAllocated =>
-                    MapRenderWorldReceiverVariantRequirement
-                        .PageOneShadowMapAllocated,
-                _ => throw new ArgumentOutOfRangeException(nameof(allocation))
-            },
-            _ => throw new ArgumentOutOfRangeException(nameof(page))
-        };
-        return (_worldReceiverRequirements[surfaceIndex] & requirement) != 0;
-    }
-
     internal MapRenderSceneTechniqueVariantCatalog
         WithWorldReceiverRequirements(
             IReadOnlyList<MapRenderWorldReceiverVariantRequirement>

@@ -2,8 +2,6 @@ using IW4.Render.Techniques;
 using IW4.Game.Assets.Image;
 using IW4.Game.Assets.Material;
 using IW4.Game.Assets.TechniqueSet;
-using IW4.Render.Execution.FixedFunction;
-using IW4.Render.Materials;
 using IW4.Render.Shaders;
 
 namespace IW4.Render.UI;
@@ -119,18 +117,13 @@ public static partial class UiMaterialDrawPlanner
         }
         if (state.PolygonMode != RsxPolygonMode.Fill)
             yield return $"polygon mode 0x{(uint)state.PolygonMode:X4}";
-        if (!RenderBlendDecoder.TryResolve(
-                state,
-                out RenderBlendStateDescriptor blend) ||
-            !blend.Enabled ||
-            blend.ColorOperation != RenderBlendOperation.Add ||
-            blend.AlphaOperation != RenderBlendOperation.Add ||
-            blend.SourceColorFactor != RenderBlendFactor.SourceAlpha ||
-            blend.SourceAlphaFactor != RenderBlendFactor.SourceAlpha ||
-            blend.DestinationColorFactor !=
-                RenderBlendFactor.OneMinusSourceAlpha ||
-            blend.DestinationAlphaFactor !=
-                RenderBlendFactor.OneMinusSourceAlpha)
+        if (!state.BlendEnabled ||
+            state.BlendEquationRgb != RsxBlendEquation.Add ||
+            state.BlendEquationAlpha != RsxBlendEquation.Add ||
+            state.BlendSourceRgb != RsxBlendFactor.SourceAlpha ||
+            state.BlendSourceAlpha != RsxBlendFactor.SourceAlpha ||
+            state.BlendDestinationRgb != RsxBlendFactor.OneMinusSourceAlpha ||
+            state.BlendDestinationAlpha != RsxBlendFactor.OneMinusSourceAlpha)
         {
             yield return "non-source-alpha blend tuple";
         }

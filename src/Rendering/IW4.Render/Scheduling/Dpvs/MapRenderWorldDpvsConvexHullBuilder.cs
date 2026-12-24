@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Numerics;
 
 namespace IW4.Render.Scheduling.Dpvs;
@@ -10,51 +9,6 @@ namespace IW4.Render.Scheduling.Dpvs;
 internal static class MapRenderWorldDpvsConvexHullBuilder
 {
     private const float EdgeDistanceEpsilon = 0.001f;
-
-    public static Vector2[] Build(IReadOnlyList<Vector2> points)
-    {
-        Span<Vector2> destination =
-            stackalloc Vector2[64];
-        int count = BuildInto(points, destination);
-        return destination[..count].ToArray();
-    }
-
-    internal static int BuildInto(
-        IReadOnlyList<Vector2> points,
-        Span<Vector2> destination)
-    {
-        ArgumentNullException.ThrowIfNull(points);
-        if (points.Count is < 3 or > 64)
-            return 0;
-        if (destination.Length < 64)
-        {
-            throw new ArgumentException(
-                "The convex-hull destination must retain the native sixty-four-point capacity.",
-                nameof(destination));
-        }
-
-        HullPoint[] sorted =
-            ArrayPool<HullPoint>.Shared.Rent(points.Count);
-        Vector2[] chains =
-            ArrayPool<Vector2>.Shared.Rent(points.Count * 2);
-        try
-        {
-            return BuildIntoCore(
-                points,
-                destination,
-                sorted,
-                chains);
-        }
-        finally
-        {
-            ArrayPool<HullPoint>.Shared.Return(
-                sorted,
-                clearArray: false);
-            ArrayPool<Vector2>.Shared.Return(
-                chains,
-                clearArray: false);
-        }
-    }
 
     internal static int BuildInto(
         IReadOnlyList<Vector2> points,

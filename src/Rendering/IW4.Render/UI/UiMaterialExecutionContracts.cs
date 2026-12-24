@@ -3,15 +3,9 @@ using IW4.Game.Assets.Material;
 using IW4.Render.Techniques;
 using IW4.Game.Zone;
 using IW4.Render.Execution;
-using IW4.Render.Materials;
 using IW4.Render.Textures;
 
 namespace IW4.Render.UI;
-
-public enum UiMaterialColorOperation
-{
-    TextureMultiplyVertexColor = 0
-}
 
 public enum UiMaterialUvAuthority
 {
@@ -33,8 +27,6 @@ public readonly record struct UiMaterialAtlasState(
     byte AuthoredColumnCount,
     UiMaterialAtlasStatus Status)
 {
-    public bool IsAuthored =>
-        AuthoredRowCount > 0 && AuthoredColumnCount > 0;
 }
 
 /// <summary>
@@ -167,54 +159,6 @@ public sealed class UiMaterialDrawPacket : UiDrawPacket
     public ShaderExecutionContract ShaderExecution { get; }
 
     public IReadOnlyList<UiMaterialExecutionDiagnostic> Diagnostics { get; }
-
-    public UiMaterialColorOperation ColorOperation { get; } =
-        UiMaterialColorOperation.TextureMultiplyVertexColor;
-}
-
-public sealed class UiRenderScene
-{
-    private readonly UiDrawPacket[] _drawPackets;
-
-    public UiRenderScene(
-        int viewportWidth,
-        int viewportHeight,
-        IReadOnlyList<UiDrawPacket> drawPackets)
-    {
-        if (viewportWidth <= 0)
-            throw new ArgumentOutOfRangeException(nameof(viewportWidth));
-        if (viewportHeight <= 0)
-            throw new ArgumentOutOfRangeException(nameof(viewportHeight));
-        ArgumentNullException.ThrowIfNull(drawPackets);
-
-        _drawPackets = drawPackets.ToArray();
-        if (_drawPackets.Any(packet => packet is null))
-        {
-            throw new ArgumentException(
-                "A UI render scene cannot contain null draw packets.",
-                nameof(drawPackets));
-        }
-        for (int index = 1; index < _drawPackets.Length; index++)
-        {
-            if (_drawPackets[index - 1].DrawOrder >=
-                _drawPackets[index].DrawOrder)
-            {
-                throw new ArgumentException(
-                    "UI draw packets must be supplied in strictly increasing draw order.",
-                    nameof(drawPackets));
-            }
-        }
-
-        ViewportWidth = viewportWidth;
-        ViewportHeight = viewportHeight;
-        DrawPackets = Array.AsReadOnly(_drawPackets);
-    }
-
-    public int ViewportWidth { get; }
-
-    public int ViewportHeight { get; }
-
-    public IReadOnlyList<UiDrawPacket> DrawPackets { get; }
 }
 
 public sealed record UiMaterialDrawRequest(

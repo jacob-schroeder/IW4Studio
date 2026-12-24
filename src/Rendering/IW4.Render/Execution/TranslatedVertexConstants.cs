@@ -1,5 +1,4 @@
 using IW4.Game.Assets.TechniqueSet;
-using IW4.Render.Execution;
 using IW4.Render.Shaders;
 
 namespace IW4.Render.Execution;
@@ -37,7 +36,8 @@ public enum TranslatedProgramVertexConstantBindingKind
     DynamicZNear,
     PerInstanceStaticModelBaseLightingCoords,
     PerInstanceStaticModelLightProbeAmbient,
-    DynamicSceneLightShadow
+    DynamicSceneLightShadow,
+    ParticleCloud
 }
 
 /// <summary>
@@ -103,7 +103,7 @@ public sealed class
             case TranslatedProgramVertexConstantBindingKind
                 .StaticValue:
                 if (binding.StaticValue is not { } value ||
-                    !IsFinite(value) ||
+                    !value.IsFinite ||
                     binding.DynamicCodeConstantSourceRow.HasValue ||
                     binding.CodeMatrixSemantic.HasValue ||
                     binding.CodeMatrixTransform !=
@@ -121,13 +121,24 @@ public sealed class
                 if (binding.StaticValue.HasValue ||
                     binding.DynamicCodeConstantSourceRow.HasValue ||
                     binding.CodeMatrixSemantic is not { } semantic ||
-                    !DerivedMatrixResolver.Supports(semantic) ||
+                    !ShaderExecutionContractFactory.SupportsMatrix(semantic) ||
                     !Enum.IsDefined(binding.CodeMatrixTransform) ||
                     binding.CodeMatrixRow is < 0 or > 3)
                 {
                     throw new ArgumentException(
                         $"Matrix vertex constant c{binding.Destination} has an invalid value/source shape.",
                         parameterName);
+                }
+                break;
+
+            case TranslatedProgramVertexConstantBindingKind.ParticleCloud:
+                if (binding.StaticValue.HasValue || binding.CodeMatrixSemantic.HasValue ||
+                    binding.CodeMatrixTransform != CodeMatrixTransform.None || binding.CodeMatrixRow != -1 ||
+                    binding.DynamicCodeConstantSourceRow is not { } cloudRow ||
+                    !TranslatedProgramDirectCodeConstantRows.IsCloudVertexRow(cloudRow))
+                {
+                    throw new ArgumentException(
+                        $"Particle cloud constant c{binding.Destination} has an invalid source shape.", parameterName);
                 }
                 break;
 
@@ -279,12 +290,6 @@ public sealed class
                     "Unknown vertex-constant binding kind.");
         }
     }
-
-    private static bool IsFinite(ShaderConstantValue value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z) &&
-        float.IsFinite(value.W);
 }
 
 public sealed record
@@ -292,7 +297,6 @@ public sealed record
         TranslatedProgramVertexConstantBindingPlan? Plan,
         IReadOnlyList<string> Blockers)
 {
-    public bool IsReady => Plan is not null && Blockers.Count == 0;
 }
 
 /// <summary>
@@ -419,7 +423,7 @@ public static class
             blocker = "EMBEDDED_OWNER_UNRESOLVED";
             return false;
         }
-        if (!IsFinite(embedded.Value))
+        if (!embedded.Value.IsFinite)
         {
             blocker = "EMBEDDED_VALUE_NONFINITE";
             return false;
@@ -478,7 +482,7 @@ public static class
                 return false;
             }
             ShaderConstantValue value = pass.Value!.Value;
-            if (!IsFinite(value))
+            if (!value.IsFinite)
             {
                 blocker = "PASS_STATIC_VALUE_NONFINITE";
                 return false;
@@ -496,7 +500,7 @@ public static class
         if (hasAnyMatrixSource)
         {
             if (pass.CodeMatrix is not { } matrix ||
-                !DerivedMatrixResolver.Supports(matrix.Semantic) ||
+                !ShaderExecutionContractFactory.SupportsMatrix(matrix.Semantic) ||
                 !Enum.IsDefined(matrix.Transform) ||
                 matrix.Row is < 0 or > 3)
             {
@@ -587,6 +591,8 @@ public static class
                 kind = TranslatedProgramVertexConstantBindingKind
                     .PerInstanceStaticModelLightProbeAmbient;
             }
+            else if (TranslatedProgramDirectCodeConstantRows.IsCloudVertexRow(sourceRow))
+                kind = TranslatedProgramVertexConstantBindingKind.ParticleCloud;
             else
             {
                 blocker =
@@ -641,10 +647,4 @@ public static class
             CodeMatrixTransform.None,
             -1,
             $"passArg{pass.ArgumentIndex}:{sourceIdentity}:{pass.ResourceIdentity}");
-
-    private static bool IsFinite(ShaderConstantValue value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z) &&
-        float.IsFinite(value.W);
 }

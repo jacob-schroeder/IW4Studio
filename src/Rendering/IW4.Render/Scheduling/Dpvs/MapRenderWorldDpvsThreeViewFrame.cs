@@ -61,9 +61,6 @@ public sealed class MapRenderWorldDpvsThreeViewFrame
     /// </summary>
     public MapRenderWorldDpvsSunShadowFullProjectionState Projection { get; }
 
-    public MapRenderWorldDpvsSunShadowProjectionCodeConstants
-        ProjectionCodeConstants => Projection.CodeConstants;
-
     public MapRenderWorldSurfaceVisibilityState WorldSurfaces { get; }
 
     /// <summary>
@@ -72,17 +69,6 @@ public sealed class MapRenderWorldDpvsThreeViewFrame
     /// </summary>
     public MapRenderStaticModelReceiverVisibilityState StaticModelReceivers
         { get; }
-
-    public MapRenderWorldDpvsViewVisibility GetView(
-        MapRenderWorldDpvsViewIndex viewIndex) => viewIndex switch
-    {
-        MapRenderWorldDpvsViewIndex.Camera => Camera,
-        MapRenderWorldDpvsViewIndex.SunShadowPartition0 =>
-            SunShadowPartition0,
-        MapRenderWorldDpvsViewIndex.SunShadowPartition1 =>
-            SunShadowPartition1,
-        _ => throw new ArgumentOutOfRangeException(nameof(viewIndex))
-    };
 
     private static void ValidateRole(
         MapRenderWorldDpvsViewVisibility view,

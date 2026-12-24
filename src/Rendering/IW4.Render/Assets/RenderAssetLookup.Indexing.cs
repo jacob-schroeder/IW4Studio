@@ -1,10 +1,8 @@
-using IW4.Game.Assets;
 using IW4.Game.Assets.Image;
 using IW4.Game.Assets.Material;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Game.Zone;
 using IW4.Runtime.Assets;
-using IW4.Runtime.Database;
 
 namespace IW4.Render.Assets;
 
@@ -12,7 +10,6 @@ public sealed partial class RenderAssetLookup
 {
     private void AddMaterial(MaterialAsset? material)
     {
-        IndexMaterialBySortedIndex(material);
         if (material?.StagingAddress is { } address)
             _materialsByAddress.TryAdd(address, material);
         if (material?.RuntimeAddress is { } runtimeAddress)
@@ -22,36 +19,13 @@ public sealed partial class RenderAssetLookup
     private void AddMaterial(MaterialAsset? material, XBlockAddress address)
     {
         if (material is not null)
-        {
-            IndexMaterialBySortedIndex(material);
             _materialsByAddress.TryAdd(address, material);
-        }
     }
 
     private void AddMaterial(MaterialAsset? material, XBlockAddress? address)
     {
         if (address is { } cellAddress)
             AddMaterial(material, cellAddress);
-    }
-
-    private void IndexMaterialBySortedIndex(MaterialAsset? material)
-    {
-        if (material is null)
-            return;
-
-        int materialSortedIndex = material.Info.DrawSurf.MaterialSortedIndex;
-        if (_ambiguousMaterialSortedIndices.Contains(materialSortedIndex))
-            return;
-        if (!_materialsBySortedIndex.TryGetValue(materialSortedIndex, out MaterialAsset? existing))
-        {
-            _materialsBySortedIndex.Add(materialSortedIndex, material);
-            return;
-        }
-        if (ReferenceEquals(existing, material))
-            return;
-
-        _materialsBySortedIndex.Remove(materialSortedIndex);
-        _ambiguousMaterialSortedIndices.Add(materialSortedIndex);
     }
 
     private void AddDependencyMaterial(MaterialAsset material, IXAssetSourceMemory? sourceBlocks)
@@ -173,8 +147,6 @@ public sealed partial class RenderAssetLookup
         MaterialTechniqueSetAsset? activeTechset = AddPooledTechniqueSetGraph(techset, assetPool);
         if (activeTechset is not null)
             _techniqueSetsByMaterial[activeMaterial] = activeTechset;
-        else
-            _materialsWithUnresolvedTechniqueSet.Add(activeMaterial);
         return activeMaterial;
     }
 
@@ -201,13 +173,6 @@ public sealed partial class RenderAssetLookup
 
         AddTechset(techset);
         return techset;
-    }
-
-    private void AddTechset(MaterialTechniqueSetAsset? techset, XBlockAddress? pointerCellAddress)
-    {
-        AddTechset(techset);
-        if (techset is not null && pointerCellAddress is { } address)
-            _techsetsByAddress.TryAdd(address, techset);
     }
 
     private void CollectTechniqueSetShaders(MaterialTechniqueSetAsset? techset, bool allowBlockReads)
@@ -324,5 +289,4 @@ public sealed partial class RenderAssetLookup
 
         return direct ?? uniqueNamed ?? namedFallback;
     }
-
 }

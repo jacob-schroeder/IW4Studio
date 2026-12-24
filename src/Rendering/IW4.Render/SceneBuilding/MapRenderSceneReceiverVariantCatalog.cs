@@ -192,16 +192,4 @@ public sealed class MapRenderSceneReceiverVariantCatalog
         MapRenderStaticModelReceiverVariantKey,
         IReadOnlyList<MapRenderInstancedTexturedBatch>> StaticModels =>
         _staticModels;
-
-    public IReadOnlyList<MapRenderTexturedBatch> GetWorldBatches(
-        MapRenderWorldSurfacePageMembership page,
-        MapRenderTechniqueVariantAllocation allocation) =>
-        _world[new MapRenderWorldReceiverVariantKey(page, allocation)];
-
-    public IReadOnlyList<MapRenderInstancedTexturedBatch>
-        GetStaticModelBatches(
-            MapRenderStaticModelReceiverPage page,
-            MapRenderTechniqueVariantAllocation allocation) =>
-        _staticModels[
-            new MapRenderStaticModelReceiverVariantKey(page, allocation)];
 }

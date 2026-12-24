@@ -1,4 +1,5 @@
 using System.Numerics;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.Lighting;
 
@@ -35,8 +36,8 @@ public sealed class MapRenderEditorPreviewLightingPlan
             throw new ArgumentOutOfRangeException(nameof(status));
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         if (!IsFiniteNonNegative(ambientColor) ||
-            !IsFinite(directionalSunDirection) ||
-            !IsFinite(directionalSunCodeDirection) ||
+            !RenderNumerics.IsFinite(directionalSunDirection) ||
+            !RenderNumerics.IsFinite(directionalSunCodeDirection) ||
             !IsFiniteNonNegative(directionalSunColor))
         {
             throw new ArgumentException(
@@ -109,13 +110,6 @@ public sealed class MapRenderEditorPreviewLightingPlan
 
     public string Reason { get; }
 
-    public bool IsAmbientOnly => !HasDirectionalSun;
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
-
     private static bool IsFiniteNonNegative(Vector3 value) =>
-        IsFinite(value) && value.X >= 0f && value.Y >= 0f && value.Z >= 0f;
+        RenderNumerics.IsFinite(value) && value.X >= 0f && value.Y >= 0f && value.Z >= 0f;
 }

@@ -2,13 +2,6 @@
 // two scrolling foam samples, noisy depth thresholds, and independent opacity.
 // Adapted to IW4's authored seabed depth and bounded vertex displacement.
 // https://github.com/xoxor4d/cod4-shader-ocean
-#ifdef IW4_OPENGL
-#define float2 vec2
-#define float3 vec3
-#define float4 vec4
-#define lerp mix
-#define saturate(x) clamp(x, 0.0, 1.0)
-#endif
 
 float2 OceanFoamCoordinate(float2 position, float time, float2 wind)
 {
@@ -53,11 +46,3 @@ float3 OceanSurfaceColor(float3 water, float3 reflection, float fresnel, float d
     // Convert the foam-over-water premultiplied layers back to straight RGB.
     return lerp(color, float3(0.83, 0.89, 0.87), foam / max(coverage, 0.0001));
 }
-
-#ifdef IW4_OPENGL
-#undef float2
-#undef float3
-#undef float4
-#undef lerp
-#undef saturate
-#endif

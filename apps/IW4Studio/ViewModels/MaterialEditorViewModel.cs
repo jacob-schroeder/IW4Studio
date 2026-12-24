@@ -7,9 +7,7 @@ using IW4.Game.Assets.Material;
 using IW4.Game.Zone;
 using IW4.Render;
 using IW4.Render.Assets;
-using IW4.Render.Resources;
 using IW4.Render.SceneBuilding;
-using IW4.Render.Scheduling.FramePlans;
 using IW4.Render.Textures;
 using IW4.Render.UI;
 using IW4.Studio.Desktop.Editors;
@@ -37,7 +35,7 @@ public sealed class MaterialEditorViewModel
     private UiMaterialPreviewPlan _previewPlan;
     private Bitmap? _preview;
     private XModelRenderScene? _materialPreviewScene;
-    private RenderTextureDescriptor? _texturePreview;
+    private MaterialPreviewTexture? _texturePreview;
     private IReadOnlyList<MaterialPreviewMipViewModel> _previewMips = [];
     private MaterialPreviewMipViewModel? _selectedPreviewMip;
     private MaterialPreviewModeViewModel _selectedPreviewMode;
@@ -189,7 +187,7 @@ public sealed class MaterialEditorViewModel
 
     public bool HasMaterialPreviewScene => MaterialPreviewScene is not null;
 
-    public RenderTextureDescriptor? TexturePreview => _texturePreview;
+    public MaterialPreviewTexture? TexturePreview => _texturePreview;
 
     public bool HasTexturePreview => TexturePreview is not null;
 
@@ -835,7 +833,7 @@ public sealed class MaterialEditorViewModel
 
     private sealed record MaterialPreviewLoadResult(
         IReadOnlyList<MaterialPreviewMipData> Mips,
-        RenderTextureDescriptor? Texture,
+        MaterialPreviewTexture? Texture,
         string Message,
         string Details)
     {
@@ -894,6 +892,10 @@ public sealed class MaterialEditorViewModel
             {
                 IReadOnlyList<ImageSourceMipLevel> levels =
                     SourceImageDumpDecoder.Decode(image, payloadResolver);
+                RenderTextureDimension dimension = isCube
+                    ? RenderTextureDimension.TextureCube
+                    : isVolume ? RenderTextureDimension.Texture3D : RenderTextureDimension.Texture2D;
+                var texture = new MaterialPreviewTexture(dimension, RsxTextureCommandBuilder.FromImage(image), levels);
                 MaterialPreviewMipData[] mips = levels
                     .Select((level, index) => CreatePreviewMip(
                         level,
@@ -901,13 +903,9 @@ public sealed class MaterialEditorViewModel
                         isCube,
                         isVolume))
                     .ToArray();
-                int completeMipCount = GfxImagePixelLayout.ComputeFullMipCount(
-                    levels[0].Width,
-                    levels[0].Height,
-                    isVolume ? levels[0].Depth : 1);
                 string chainStatus = levels.Count == 1
                     ? "single mip"
-                    : levels.Count == completeMipCount
+                    : levels.Count == texture.FullMipCount
                         ? "complete chain"
                         : "partial chain";
                 string shape = isCube
@@ -917,11 +915,7 @@ public sealed class MaterialEditorViewModel
                         : "2D texture";
                 return new MaterialPreviewLoadResult(
                     Array.AsReadOnly(mips),
-                    CreateTextureDescriptor(
-                        image,
-                        levels,
-                        isCube,
-                        isVolume),
+                    texture,
                     $"{role} - {image.Name ?? "<unnamed image>"} - " +
                     $"{shape} - {levels.Count:N0} " +
                     $"{(levels.Count == 1 ? "mip" : "mips")} - " +
@@ -982,106 +976,15 @@ public sealed class MaterialEditorViewModel
             string message,
             string details) => new([], null, message, details);
 
-        private static RenderTextureDescriptor CreateTextureDescriptor(
-            GfxImageAsset image,
-            IReadOnlyList<ImageSourceMipLevel> levels,
-            bool isCube,
-            bool isVolume)
-        {
-            ImageSourceMipLevel top = levels[0];
-            int faceCount = isCube ? 6 : 1;
-            var subresources = new List<RenderTextureSubresourceDescriptor>(
-                checked(levels.Count * faceCount));
-            for (int face = 0; face < faceCount; face++)
-            {
-                for (int mip = 0; mip < levels.Count; mip++)
-                {
-                    ImageSourceMipLevel level = levels[mip];
-                    int slicePitch = checked(level.Width * level.Height * 4);
-                    int depth = isVolume ? level.Depth : 1;
-                    ReadOnlyMemory<byte> rgba = isCube
-                        ? level.RgbaBytes.Slice(
-                            checked(face * slicePitch),
-                            slicePitch)
-                        : level.RgbaBytes;
-                    var payload = new RenderTexturePayloadDescriptor(
-                        RenderTexturePayloadKind.DecodedRgba8,
-                        "RGBA8",
-                        checked(level.Width * 4),
-                        slicePitch,
-                        depth,
-                        rgba.ToArray(),
-                        isDirectUploadLayoutProven: true);
-                    subresources.Add(new RenderTextureSubresourceDescriptor(
-                        mip,
-                        face,
-                        level.Width,
-                        level.Height,
-                        depth,
-                        [payload]));
-                }
-            }
-
-            RenderTextureDimension dimension = isCube
-                ? RenderTextureDimension.TextureCube
-                : isVolume
-                    ? RenderTextureDimension.Texture3D
-                    : RenderTextureDimension.Texture2D;
-            return new RenderTextureDescriptor(
-                new RenderSemanticIdentity(
-                    RenderSemanticResourceKind.Texture,
-                    "studio.material-editor.texture-preview"),
-                image.Name ?? "<unnamed material image>",
-                image.FormatEncoding.BaseFormat.ToString(),
-                dimension,
-                top.Width,
-                top.Height,
-                isVolume ? top.Depth : 1,
-                levels.Count,
-                faceCount,
-                faceCount,
-                HasTransparency(levels),
-                new RenderTextureSourceDescriptor(
-                    RsxTextureCommandBuilder.FromImage(image)),
-                subresources);
-        }
-
-        private static bool HasTransparency(
-            IReadOnlyList<ImageSourceMipLevel> levels)
-        {
-            foreach (ImageSourceMipLevel level in levels)
-            {
-                ReadOnlySpan<byte> rgba = level.RgbaBytes.Span;
-                for (int offset = 3; offset < rgba.Length; offset += 4)
-                {
-                    if (rgba[offset] != byte.MaxValue)
-                        return true;
-                }
-            }
-
-            return false;
-        }
-
         private static MaterialPreviewMipData CreatePreviewMip(
             ImageSourceMipLevel level,
             int mipLevel,
             bool isCube,
             bool isVolume)
         {
-            if (level.Width <= 0 || level.Height <= 0 || level.Depth <= 0)
-            {
-                throw new InvalidDataException(
-                    $"mip {mipLevel} has invalid dimensions " +
-                    $"{level.Width}x{level.Height}x{level.Depth}");
-            }
-
             int layerByteCount = checked(level.Width * level.Height * 4);
             if (!isCube && !isVolume)
             {
-                if (level.Depth != 1 || level.RgbaBytes.Length != layerByteCount)
-                    throw new InvalidDataException(
-                        $"mip {mipLevel} has an inconsistent 2D RGBA layout");
-
                 return new MaterialPreviewMipData(
                     mipLevel,
                     level.Width,
@@ -1091,15 +994,6 @@ public sealed class MaterialEditorViewModel
             }
 
             int layerCount = isCube ? 6 : level.Depth;
-            int expectedByteCount = checked(layerByteCount * layerCount);
-            if (level.RgbaBytes.Length != expectedByteCount)
-            {
-                throw new InvalidDataException(
-                    $"mip {mipLevel} has {level.RgbaBytes.Length:N0} RGBA " +
-                    $"bytes; its {layerCount:N0} layers require " +
-                    $"{expectedByteCount:N0}");
-            }
-
             int columnCount = isCube ? 3 : checked((int)Math.Ceiling(Math.Sqrt(layerCount)));
             int rowCount = checked((layerCount + columnCount - 1) / columnCount);
             int sheetWidth = checked(level.Width * columnCount);

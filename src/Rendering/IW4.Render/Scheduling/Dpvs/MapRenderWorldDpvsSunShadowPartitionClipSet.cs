@@ -43,13 +43,6 @@ public sealed class MapRenderWorldDpvsSunShadowPartitionClipSet
 
     public IReadOnlyList<MapRenderWorldDpvsClipPlane> Planes { get; }
 
-    /// <summary>
-    /// GfxSunShadowClip planeCount is deliberately independent from
-    /// FrustumPlaneCount: traversal consumes only the frustum prefix while the
-    /// publication record retains all PlaneCount rows.
-    /// </summary>
-    public int PlaneCount => _planes.Count;
-
     public int FrustumPlaneCount { get; }
 
     internal ReadOnlySpan<MapRenderWorldDpvsClipPlane> FrustumPlaneSpan =>

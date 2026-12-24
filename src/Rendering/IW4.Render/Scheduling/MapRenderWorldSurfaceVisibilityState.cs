@@ -15,9 +15,6 @@ public sealed class MapRenderWorldSurfaceVisibilityState
     private readonly MapRenderWorldDpvsViewVisibility? _cameraView;
     private readonly MapRenderWorldDpvsViewVisibility? _partition0View;
     private readonly MapRenderWorldDpvsViewVisibility? _partition1View;
-    private IReadOnlyList<uint>? _includedSurfaceBitView;
-    private IReadOnlyList<uint>? _pageZeroMembershipBitView1;
-    private IReadOnlyList<uint>? _pageZeroMembershipBitView2;
 
     public MapRenderWorldSurfaceVisibilityState(
         ReadOnlySpan<uint> includedSurfaceBits,
@@ -28,7 +25,7 @@ public sealed class MapRenderWorldSurfaceVisibilityState
         if (surfaceCount < 0)
             throw new ArgumentOutOfRangeException(nameof(surfaceCount));
 
-        int requiredWordCount = WordCount(surfaceCount);
+        int requiredWordCount = DpvsVisibilityBits.WordCount(surfaceCount);
         ValidateCoverage(
             includedSurfaceBits,
             requiredWordCount,
@@ -85,39 +82,18 @@ public sealed class MapRenderWorldSurfaceVisibilityState
 
     public int SurfaceCount { get; }
 
-    /// <summary>DPVS-static view 0. A clear bit excludes the surface.</summary>
-    public IReadOnlyList<uint> IncludedSurfaceBits =>
-        GetOrCreateView(
-            _cameraView,
-            _includedSurfaceBits,
-            ref _includedSurfaceBitView);
-
-    /// <summary>DPVS-static view 1. A set bit selects Event20 page 0.</summary>
-    public IReadOnlyList<uint> PageZeroMembershipBits1 =>
-        GetOrCreateView(
-            _partition0View,
-            _pageZeroMembershipBits1,
-            ref _pageZeroMembershipBitView1);
-
-    /// <summary>DPVS-static view 2. A set bit selects Event20 page 0.</summary>
-    public IReadOnlyList<uint> PageZeroMembershipBits2 =>
-        GetOrCreateView(
-            _partition1View,
-            _pageZeroMembershipBits2,
-            ref _pageZeroMembershipBitView2);
-
     public MapRenderWorldSurfacePageMembership Classify(int surfaceIndex)
     {
         if ((uint)surfaceIndex >= (uint)SurfaceCount)
             throw new ArgumentOutOfRangeException(nameof(surfaceIndex));
 
-        if (!TestMsbFirstBit(IncludedSurfaceBitSpan, surfaceIndex))
+        if (!DpvsVisibilityBits.IsSet(IncludedSurfaceBitSpan, surfaceIndex))
             return MapRenderWorldSurfacePageMembership.Excluded;
 
-        return TestMsbFirstBit(
+        return DpvsVisibilityBits.IsSet(
                    PageZeroMembershipBitSpan1,
                    surfaceIndex) ||
-               TestMsbFirstBit(
+               DpvsVisibilityBits.IsSet(
                    PageZeroMembershipBitSpan2,
                    surfaceIndex)
             ? MapRenderWorldSurfacePageMembership.PageZero
@@ -138,17 +114,6 @@ public sealed class MapRenderWorldSurfaceVisibilityState
         _partition1View is not null
             ? _partition1View.SurfaceBitSpan
             : _pageZeroMembershipBits2;
-
-    private static bool TestMsbFirstBit(
-        ReadOnlySpan<uint> words,
-        int surfaceIndex)
-    {
-        uint mask = 0x8000_0000u >> (surfaceIndex & 31);
-        return (words[surfaceIndex >> 5] & mask) != 0;
-    }
-
-    private static int WordCount(int count) =>
-        checked((int)(((long)count + 31) / 32));
 
     private static void ValidateCoverage(
         ReadOnlySpan<uint> words,
@@ -172,27 +137,5 @@ public sealed class MapRenderWorldSurfaceVisibilityState
             throw new ArgumentException(
                 $"Expected DPVS view {expected}, received {view.ViewIndex}.");
         }
-    }
-
-    private static IReadOnlyList<uint> GetOrCreateView(
-        MapRenderWorldDpvsViewVisibility? owner,
-        uint[]? words,
-        ref IReadOnlyList<uint>? storage)
-    {
-        IReadOnlyList<uint>? view = Volatile.Read(ref storage);
-        if (view is not null)
-            return view;
-
-        IReadOnlyList<uint> created = owner is not null
-            ? owner.SurfaceBits
-            : Array.AsReadOnly(
-                words ??
-                throw new InvalidOperationException(
-                    "Visibility state retained neither an immutable view owner nor copied words."));
-        return Interlocked.CompareExchange(
-                ref storage,
-                created,
-                comparand: null) ??
-            created;
     }
 }

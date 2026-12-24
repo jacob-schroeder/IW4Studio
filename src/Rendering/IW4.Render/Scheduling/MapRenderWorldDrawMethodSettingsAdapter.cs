@@ -33,18 +33,4 @@ public static class MapRenderWorldDrawMethodSettingsAdapter
 
         return (fogTypesAllowed & FogTypesAllowed.Normal) == 0;
     }
-
-    public static bool TryResolveUseSunDirFogWithoutActiveFogState(
-        FogTypesAllowed fogTypesAllowed,
-        out bool useSunDirFog)
-    {
-        bool whenDisabled = ResolveUseSunDirFog(
-            fogTypesAllowed,
-            activeSunFogEnabled: false);
-        bool whenEnabled = ResolveUseSunDirFog(
-            fogTypesAllowed,
-            activeSunFogEnabled: true);
-        useSunDirFog = whenDisabled;
-        return whenDisabled == whenEnabled;
-    }
 }

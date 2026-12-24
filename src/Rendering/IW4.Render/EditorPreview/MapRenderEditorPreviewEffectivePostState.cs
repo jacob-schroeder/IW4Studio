@@ -1,3 +1,5 @@
+using IW4.Render.Transforms;
+
 namespace IW4.Render.EditorPreview;
 
 /// <summary>
@@ -89,8 +91,8 @@ public sealed record MapRenderEditorPreviewEffectiveFilmState(
     MapRenderEditorPreviewPostValueSource Source)
 {
     /// <summary>
-    /// Selects postfx_color2 only when r_filmAltShader.current is false. Film
-    /// enable does not select it.
+    /// TU 1.14 0x3936F0 returns material index 1 (color) or 2 (color2).
+    /// Film enable changes the constants, not the index.
     /// </summary>
     public bool SelectsPostFxColor2 => Mixer.SelectsPostFxColor2;
 }
@@ -112,9 +114,6 @@ public sealed record MapRenderEditorPreviewEffectivePostState(
     public bool SelectsPostFxColor2 => Film.SelectsPostFxColor2;
 
     public bool UsesGlow => Glow.ShouldRender;
-
-    public bool UsesGlowSetupColor2 =>
-        UsesGlow && Film.Mixer.AltShader;
 }
 
 /// <summary>
@@ -214,12 +213,7 @@ public static class MapRenderEditorPreviewEffectivePostStateEvaluator
         MapRenderEditorPreviewGlowVisionState glow,
         string parameterName)
     {
-        if (!float.IsFinite(glow.Radius) || glow.Radius < 0f ||
-            !float.IsFinite(glow.BloomCutoff) ||
-            glow.BloomCutoff < 0f || glow.BloomCutoff >= 1f ||
-            !float.IsFinite(glow.BloomDesaturation) ||
-            !float.IsFinite(glow.BloomIntensity) ||
-            glow.BloomIntensity < 0f)
+        if (!glow.HasValidValues)
         {
             throw new ArgumentOutOfRangeException(
                 parameterName,
@@ -235,18 +229,13 @@ public static class MapRenderEditorPreviewEffectivePostStateEvaluator
             !float.IsFinite(film.Brightness) ||
             !float.IsFinite(film.Desaturation) ||
             !float.IsFinite(film.DesaturationDark) ||
-            !IsFinite(film.LightTint) ||
-            !IsFinite(film.MediumTint) ||
-            !IsFinite(film.DarkTint))
+            !RenderNumerics.IsFinite(film.LightTint) ||
+            !RenderNumerics.IsFinite(film.MediumTint) ||
+            !RenderNumerics.IsFinite(film.DarkTint))
         {
             throw new ArgumentOutOfRangeException(
                 parameterName,
                 "Effective film scalar and tint values must be finite and contrast must be nonnegative.");
         }
     }
-
-    private static bool IsFinite(System.Numerics.Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 }

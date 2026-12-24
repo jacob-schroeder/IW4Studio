@@ -13,7 +13,7 @@ using IW4.Render;
 using IW4.Render.Assets;
 using IW4.Render.Geometry.XModel;
 using IW4.Render.Materials;
-using IW4.Render.OpenGl.XModel;
+using IW4.Render.EditorPreview;
 using IW4.Render.SceneBuilding;
 using IW4.Render.Textures;
 using IW4.Runtime.Assets;
@@ -261,7 +261,7 @@ public sealed class XModelEditorViewModel
                 ? $"SLOT {summary.TechniqueSlots[0]}"
                 : $"SLOTS {string.Join("/", summary.TechniqueSlots)}";
             if (_rendererFailure is not null)
-                return $"AUTHORED PASS - {slot} - OPENGL BLOCKED";
+                return $"AUTHORED PASS - {slot} - WEBGPU BLOCKED";
             if (_rendererUploadResult is { } upload)
             {
                 int total = upload.ExecutableGroupCount +
@@ -1070,7 +1070,7 @@ public sealed class XModelEditorViewModel
         if (_rendererFailure is not null)
         {
             StatusMessage =
-                $"{authoredStatus}; OpenGL blocked: {_rendererFailure}";
+                $"{authoredStatus}; WebGPU blocked: {_rendererFailure}";
             return;
         }
         if (_rendererUploadResult is { } upload)
@@ -1079,12 +1079,12 @@ public sealed class XModelEditorViewModel
                 upload.BlockedGroupCount;
             StatusMessage =
                 $"{authoredStatus}; {upload.ExecutableGroupCount:N0} of " +
-                $"{total:N0} groups can render in OpenGL, " +
+                $"{total:N0} groups can render in WebGPU, " +
                 $"{upload.BlockedGroupCount:N0} blocked.";
             return;
         }
 
-        StatusMessage = $"{authoredStatus}. Waiting for the OpenGL preview.";
+        StatusMessage = $"{authoredStatus}. Waiting for the WebGPU preview.";
     }
 
     private void ResetRendererStatus()
@@ -1114,8 +1114,8 @@ public sealed class XModelEditorViewModel
                     ResolveRendererDiagnosticSurface(lod, diagnostic);
                 issues.Add(new AssetValidationIssue(
                     surface is null
-                        ? "xmodel.preview.opengl"
-                        : $"{AuthoredMaterialPath(surface)}.opengl",
+                        ? "xmodel.preview.webgpu"
+                        : $"{AuthoredMaterialPath(surface)}.webgpu",
                     $"Preview rendering check: {diagnostic}",
                     AssetValidationSeverity.Warning));
             }
@@ -1129,9 +1129,9 @@ public sealed class XModelEditorViewModel
                     _rendererFailure);
             issues.Add(new AssetValidationIssue(
                 surface is null
-                    ? "xmodel.preview.opengl"
-                    : $"{AuthoredMaterialPath(surface)}.opengl",
-                $"OpenGL execution: {_rendererFailure}",
+                    ? "xmodel.preview.webgpu"
+                    : $"{AuthoredMaterialPath(surface)}.webgpu",
+                $"WebGPU execution: {_rendererFailure}",
                 AssetValidationSeverity.Error));
         }
 

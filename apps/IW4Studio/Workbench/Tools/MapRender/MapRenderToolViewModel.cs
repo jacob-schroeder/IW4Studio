@@ -24,24 +24,22 @@ public sealed class MapRenderToolViewModel : ObservableObject, IDisposable
     public MapRenderToolViewModel(FastFileWorkspace workspace)
     {
         ArgumentNullException.ThrowIfNull(workspace);
+        if (FastFileRenderViewService.GetUnavailableReason(workspace) is not null)
+            return;
+
+        CanLaunch = true;
         DocumentName = Path.GetFileName(workspace.Document.Request.Path);
         ZoneName = workspace.LoadedZone.Zone.Name;
-        CanLaunch = FastFileRenderViewService.CanRenderTargetMap(workspace);
-
-        if (CanLaunch)
-        {
-            LevelBriefingPreviewSource? previewSource =
-                FindLevelBriefingPreviewSource(workspace);
-            if (previewSource is not null)
-                _ = LoadLevelBriefingPreviewAsync(previewSource);
-        }
+        LevelBriefingPreviewSource? previewSource = FindLevelBriefingPreviewSource(workspace);
+        if (previewSource is not null)
+            _ = LoadLevelBriefingPreviewAsync(previewSource);
     }
 
     public event EventHandler? LaunchRequested;
 
-    public string DocumentName { get; }
+    public string? DocumentName { get; }
 
-    public string ZoneName { get; }
+    public string? ZoneName { get; }
 
     public Bitmap? LevelBriefingPreview
     {
@@ -65,7 +63,10 @@ public sealed class MapRenderToolViewModel : ObservableObject, IDisposable
     public bool CanLaunch { get; }
 
     public void RequestLaunch()
-        => LaunchRequested?.Invoke(this, EventArgs.Empty);
+    {
+        if (!_disposed && CanLaunch)
+            LaunchRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     public void Dispose()
     {

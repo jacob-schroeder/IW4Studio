@@ -454,15 +454,6 @@ public static class RsxShaderInputRouter
         ("lm_sm_sun_dfog_s_tc0q0n0_tc1_tc2_tc3_tc4_nc_sm3.hlsl", "lm_sm_sun_dfog_r0c0q0n0s0b1c1m2c2m3c3m4c4px_nc_sm3.hlsl", (ushort)13),
     };
 
-    public static bool TrySelectSamplerSource(
-        MaterialPassAsset pass,
-        MaterialShaderArgumentAsset samplerArg,
-        MaterialVertexDeclarationAsset? vertexDecl,
-        out MaterialStreamSource source)
-    {
-        return TrySelectSamplerSourceCached(pass, samplerArg, vertexDecl, textureSemantic: -1, out source);
-    }
-
     private static bool TrySelectDecodedSamplerSource(
         SamplerRouteInputSnapshot snapshot,
         IReadOnlyList<PixelTextureOp> textureOps,
@@ -490,10 +481,8 @@ public static class RsxShaderInputRouter
                 return true;
             }
 
-            // The encoded fragment-input selector belongs only to operands
-            // whose register kind is Input. Preserve the broader legacy
-            // dependency fallback for those direct-input instructions, but
-            // never reinterpret it as the source of a temporary operand.
+            // Only direct inputs can use the encoded fragment-input selector.
+            // Temporary operands must resolve through their dependencies.
             if (op.CoordinateOperand.RegisterKind !=
                 RsxFragmentRegisterType.Input)
             {
@@ -1134,133 +1123,6 @@ public static class RsxShaderInputRouter
             source,
             vertexAnalysis,
             textureOps);
-    }
-
-    public static string DescribeSamplerSourceBlocker(
-        MaterialPassAsset pass,
-        MaterialShaderArgumentAsset samplerArg,
-        MaterialVertexDeclarationAsset? vertexDecl)
-    {
-        if (vertexDecl is null)
-            return "Vertex declaration unresolved.";
-
-        SamplerRouteCacheState state = SamplerRouteCache.GetOrCreateValue(pass);
-        SamplerRouteInputSnapshot snapshot =
-            SamplerRouteInputSnapshot.Capture(
-                pass,
-                samplerArg.Dest,
-                vertexDecl,
-                RsxProgramSemanticCache.Shared);
-        SamplerRouteResult routeResult = ResolveSamplerSourceCached(
-            state,
-            snapshot,
-            textureSemantic: -1);
-        if (routeResult.Success)
-            return string.Empty;
-
-        IReadOnlyList<PixelTextureOp> textureOps =
-            routeResult.MatchingPixelTextureOps;
-        if (textureOps.Count == 0)
-            return "Pixel texture op missing for sampler destination and no supported precompiled route.";
-
-        RsxVertexOutputDependencyAnalysis vertexAnalysis =
-            routeResult.VertexAnalysis;
-        IReadOnlyDictionary<string, IReadOnlySet<string>> outputDeps =
-            vertexAnalysis.OutputDependencies;
-        IReadOnlyDictionary<string, ImmutableArray<IReadOnlySet<string>>>
-            outputComponentDeps =
-            vertexAnalysis.OutputComponentDependencies;
-        var fragmentTracer = new FragmentCoordinateDependencyTracer(
-            snapshot.ProgramSemantics.FragmentProgram.Instructions);
-        foreach (PixelTextureOp op in textureOps)
-        {
-            if (fragmentTracer.TryTraceCoordinate(
-                    op,
-                    out _,
-                    out _))
-            {
-                if (!TryResolveTracedSamplerVertexInput(
-                        op,
-                        fragmentTracer,
-                        vertexAnalysis,
-                        out string tracedVertexInput))
-                {
-                    return "Pixel sampler coordinate dataflow does not prove one vertex texture input route.";
-                }
-
-                bool tracedRouteExists = false;
-                foreach (MaterialVertexStreamRouting route in
-                         ActiveRoutes(snapshot.VertexDeclaration))
-                {
-                    if (VertexDeclarationDestinationInputName(route.Dest) !=
-                        tracedVertexInput)
-                    {
-                        continue;
-                    }
-
-                    tracedRouteExists = true;
-                    break;
-                }
-
-                if (!tracedRouteExists)
-                {
-                    return "Vertex declaration has no route for the traced shader texture input.";
-                }
-
-                continue;
-            }
-
-            if (op.CoordinateOperand.RegisterKind ==
-                RsxFragmentRegisterType.Temporary)
-            {
-                return "Pixel sampler coordinate temporary dataflow could not be traced to fragment inputs.";
-            }
-
-            string fragmentInput = FragmentInputName(
-                op.EncodedSourceAttribute);
-            if (fragmentInput.Length == 0)
-                return "Pixel texture op uses an unmapped fragment input.";
-
-            string vertexOutput = VertexOutputForFragmentInput(fragmentInput);
-            if (vertexOutput.Length == 0)
-            {
-                return fragmentInput == "position"
-                    ? "Pixel sampler uses RSX fragment position; no vertex texcoord route is available."
-                    : "Pixel sampler fragment input has no supported vertex output route.";
-            }
-
-            string expectedVertexInput = VertexInputForFragmentInput(fragmentInput);
-            if (expectedVertexInput.Length == 0)
-                return "Pixel sampler fragment input has no supported vertex input route.";
-
-            if (!outputDeps.TryGetValue(
-                    vertexOutput,
-                    out IReadOnlySet<string>? deps))
-                return "Pixel sampler requires a vertex output that the vertex shader does not prove.";
-
-            if (!deps.Contains(expectedVertexInput) &&
-                !TryGetTextureInputForOutputXY(outputComponentDeps, vertexOutput, out _) &&
-                !TryGetSingleTextureInputDependency(deps, out _))
-            {
-                return "Pixel sampler vertex output dependencies do not prove a texture input route.";
-            }
-
-            bool routeExists = false;
-            foreach (MaterialVertexStreamRouting route in
-                     ActiveRoutes(snapshot.VertexDeclaration))
-            {
-                if (VertexDeclarationDestinationInputName(route.Dest) ==
-                    expectedVertexInput)
-                {
-                    routeExists = true;
-                    break;
-                }
-            }
-            if (!routeExists)
-                return "Vertex declaration has no route for the shader texture input.";
-        }
-
-        return "No pixel texture op could be resolved to a supported vertex route.";
     }
 
     private static bool TrySelectPrecompiledSamplerSource(

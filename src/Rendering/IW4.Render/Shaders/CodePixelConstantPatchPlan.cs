@@ -64,9 +64,6 @@ public sealed class CodePixelConstantPatchPlan
 
     public int ArgumentOrdinal { get; }
 
-    public SelectedPassConstantKind Kind =>
-        SelectedPassConstantKind.CodePixel;
-
     public ushort Destination { get; }
 
     public int ArgumentRaw { get; }

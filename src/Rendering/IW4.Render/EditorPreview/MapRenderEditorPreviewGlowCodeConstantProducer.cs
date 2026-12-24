@@ -57,12 +57,7 @@ public static class MapRenderEditorPreviewGlowCodeConstantProducer
     private static void RequireValid(
         MapRenderEditorPreviewGlowVisionState glow)
     {
-        if (!float.IsFinite(glow.Radius) || glow.Radius < 0f ||
-            !float.IsFinite(glow.BloomCutoff) ||
-            glow.BloomCutoff < 0f || glow.BloomCutoff >= 1f ||
-            !float.IsFinite(glow.BloomDesaturation) ||
-            !float.IsFinite(glow.BloomIntensity) ||
-            glow.BloomIntensity < 0f)
+        if (!glow.HasValidValues)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(glow),

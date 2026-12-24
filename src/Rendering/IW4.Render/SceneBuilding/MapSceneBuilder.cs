@@ -26,7 +26,7 @@ using IW4.Render.Textures;
 
 namespace IW4.Render.SceneBuilding;
 
-public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
+public sealed partial class MapSceneBuilder
 {
     private const int RsxVertexInputCount = 16;
     private const int RsxVertexInputComponentCount = 4;
@@ -130,6 +130,8 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
         var pageOneShadowAllocatedTexturedBatchBuilders =
             new Dictionary<WorldTexturedBatchKey, TexturedBatchBuilder>();
         var instancedSolidBatchBuilders = new Dictionary<XSurface, InstancedSolidBatchBuilder>(ReferenceEqualityComparer.Instance);
+        var dynamicModelBuilders = new Dictionary<StaticTexturedBatchKey, InstancedTexturedBatchBuilder>();
+        var dynamicCasters = new List<MapRenderDynamicShadowBatch>();
         var instancedTexturedBatchBuilders = new Dictionary<StaticTexturedBatchKey, InstancedTexturedBatchBuilder>();
         var exactNormalCameraInstancedTexturedBatchBuilders =
             new Dictionary<StaticTexturedBatchKey,
@@ -177,6 +179,15 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
         long worldTextureRevisionAtConstruction = -1;
         MapRenderWorldSceneSourceBuildResult worldSourceBuildResult =
             worldSourceContext.Result;
+        var stageSun = input.ClipMap?.MapEnts is { Stages.Count: > 0 } entities
+            ? new MapRenderStageSun(entities)
+            : null;
+        PreparedDynamicEntities? dynamicEntities = null;
+        if (input.ClipMap is { } dynamicClip && worldSourceBuildResult.Source is { } dynamicSource &&
+            dynamicClip.DynEntDefList.Any(list => list.Count != 0))
+        {
+            dynamicEntities = new PreparedDynamicEntities(dynamicClip, dynamicSource, stageSun);
+        }
         MapRenderStaticModelLightingAtlas? staticModelLightingAtlas =
             input.GfxMap is { } lightingWorld
                 ? MapRenderStaticModelLightingAtlasBuilder.Build(
@@ -191,6 +202,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
             editorPreviewVision = null;
         MapRenderActiveFogState? editorPreviewActiveFog = null;
         bool editorPreviewFallbackFogPending = false;
+        var campaignView = new MapRenderCampaignView(input.ClipMap?.MapEnts, input.EditorPreviewEye);
         if (input.EditorPreviewActiveFog is { } explicitActiveFog)
         {
             editorPreviewActiveFog = explicitActiveFog;
@@ -207,19 +219,28 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                 MapRenderEditorPreviewCreateArtFogResolver.Resolve(
                     fogWorld.Name,
                     fogProviderRevision,
-                    lookup);
+                    lookup,
+                    campaignView);
             if (editorPreviewCreateArtFog.IsReady)
             {
                 editorPreviewActiveFog =
                     editorPreviewCreateArtFog.ActiveFog;
                 reportProgress?.Invoke(
-                    $"Live Preview fog source=createart; {editorPreviewCreateArtFog.Detail}");
+                    $"Live Preview fog source={editorPreviewCreateArtFog.ScriptName}");
             }
-            else if (editorPreviewCreateArtFog.Status ==
-                     MapRenderEditorPreviewCreateArtFogStatus
-                         .CanonicalRawFileAbsent)
+            else if (editorPreviewCreateArtFog.Status == MapRenderEditorPreviewCreateArtFogStatus.Disabled)
+            {
+                editorPreviewFallbackFogPending = input.EditorPreviewAtmosphere?.Enabled == true;
+                if (!editorPreviewFallbackFogPending)
+                    reportProgress?.Invoke("Live Preview fog source=disabled");
+            }
+            else if (editorPreviewCreateArtFog.Status == MapRenderEditorPreviewCreateArtFogStatus.CanonicalRawFileAbsent)
             {
                 editorPreviewFallbackFogPending = true;
+            }
+            else
+            {
+                reportProgress?.Invoke($"Live Preview fog unavailable ({editorPreviewCreateArtFog.Status}) - {editorPreviewCreateArtFog.Detail}");
             }
         }
         else
@@ -237,10 +258,12 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                 MapRenderEditorPreviewVisionResolver.Resolve(
                     visionWorld.Name,
                     visionProviderRevision,
-                    lookup);
+                    lookup,
+                    editorPreviewCreateArtFog?.VisionName,
+                    campaignView);
             reportProgress?.Invoke(
                 editorPreviewVision.IsReady
-                    ? $"Live Preview vision source=createart; {editorPreviewVision.Detail}"
+                    ? $"Live Preview vision source={editorPreviewVision.Vision?.Name} - {editorPreviewVision.Detail}"
                     : $"Live Preview vision unavailable ({editorPreviewVision.Status}); {editorPreviewVision.Detail}");
         }
 
@@ -363,7 +386,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
         {
             if (!materialColorUvPassCache.TryGetValue(material, out SelectedColorPass? result))
             {
-                result = SelectMaterialColorUvPass(material, techset, lookup);
+                result = SelectTableColorPass(material, techset, lookup, staticModel: false);
                 materialColorUvPassCache[material] = result;
             }
 
@@ -617,6 +640,17 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
         int materialTextureGeometryFailedSurfaceCount = 0;
         int textureDecodedCount = 0;
         int textureDecodeSkippedCount = 0;
+        Texture? sunSprite = null;
+        Texture? sunFlare = null;
+        if (worldSourceBuildResult.Source is { World.Sun: { HasValidData: true } sun } source)
+        {
+            Texture? SunTexture(MaterialAsset? material) => DecodeSunTexture(
+                material, source, imageStreams, textureCache, failedTextureCacheKeys,
+                ref textureDecodedCount, ref textureDecodeSkippedCount);
+
+            sunSprite = SunTexture(sun.SpriteMaterial ?? lookup.ResolveMaterial(sun.SpriteMaterialPointer));
+            sunFlare = SunTexture(sun.FlareMaterial ?? lookup.ResolveMaterial(sun.FlareMaterialPointer));
+        }
         IReadOnlyList<Texture?> sceneLightAttenuationTextures =
             BuildSceneLightAttenuationTextures(
                 worldSourceBuildResult,
@@ -625,6 +659,9 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                 failedTextureCacheKeys,
                 ref textureDecodedCount,
                 ref textureDecodeSkippedCount);
+        OutdoorLookup? outdoor = BuildOutdoorLookup(worldSourceBuildResult.Source?.World, lookup,
+            imageStreams, textureCache, failedTextureCacheKeys,
+            ref textureDecodedCount, ref textureDecodeSkippedCount);
         int renderStateDecodedCount = 0;
         int unresolvedCodeSamplerSurfaceCount = 0;
         int staticModelDrawInstCount = 0;
@@ -696,6 +733,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                 CreateWorldSurfacePlacements(
                     gfxMap,
                     input.ClipMap?.MapEnts,
+                    dynamicEntities,
                     out int staticWorldSurfaceCount);
             int[] renderableWorldSurfaceIndices = Enumerable.Range(
                     0,
@@ -1936,6 +1974,9 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                 gfxMap,
                 preparedWorldSurfaces,
                 staticWorldSurfaceCount,
+                worldSurfacePlacements,
+                dynamicEntities,
+                dynamicCasters,
                 lookup,
                 imageStreams,
                 textureCache,
@@ -1943,16 +1984,17 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                 ref textureDecodedCount,
                 ref textureDecodeSkippedCount,
                 out sunShadowWorldCasterRejections);
-            sunShadowStaticCasterBatches = BuildStaticSunShadowCasterBatches(
-                gfxMap,
-                lightingAtlas,
+            var preparedStaticSources = PrepareStaticModelSources(gfxMap, lightingAtlas);
+            sunShadowStaticCasterBatches = BuildModelShadowCasterBatches(
+                preparedStaticSources,
                 lookup,
                 imageStreams,
                 textureCache,
                 failedTextureCacheKeys,
                 ref textureDecodedCount,
                 ref textureDecodeSkippedCount,
-                out sunShadowStaticCasterExpectations);
+                out sunShadowStaticCasterExpectations)
+                .Select(builder => builder.BuildStatic()).ToArray();
             staticModelDrawInstCount = gfxMap.Dpvs.SModelDrawInsts.Count;
             reportProgress?.Invoke($"building {staticModelDrawInstCount} static-model instances");
             if (includeDiagnosticGeometry)
@@ -1972,14 +2014,11 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
 
             reportProgress?.Invoke(
                 "preparing shared static-model LODs, material passes, and textures");
-            PreparedStaticModelSource?[] preparedStaticSources =
-                PrepareStaticModelSources(gfxMap);
             var staticSharedBuildCache =
                 new StaticModelSharedBuildCache();
             IReadOnlyList<RenderTextureDecodeRequest>
                 staticPrimaryTextureRequests =
                     PlanStaticModelPrimaryTextureDecodes(
-                        gfxMap,
                         preparedStaticSources,
                         lookup,
                         editorPreviewWorldDrawMethod,
@@ -2007,65 +2046,73 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                     $"{decodeSeconds:0.00}s parallel decode");
             }
 
-            reportProgress?.Invoke(
-                "building static models (all normal-camera variants)");
-            IReadOnlyList<StaticModelTexturedBuildResult>
-                staticTexturedBuildResults =
-                    AddStaticModelTexturedGeometryVariants(
-                        gfxMap,
-                        preparedStaticSources,
-                        staticSharedBuildCache,
-                        lightingAtlas,
-                        lookup,
-                        worldTextureBindings,
-                        editorPreviewWorldDrawMethod,
-                        worldSourceBuildResult.Source?.SceneLights.Source?
-                            .SelectorState,
-                        imageStreams,
-                        [
-                            new StaticModelTexturedBuildTarget(
-                                GfxDrawSurfSurfaceType.StaticModelRigid,
-                                MapRenderTechniqueVariantAllocation.Unshadowed,
-                                AllowPreviewFallback: true,
-                                ForceGenericPreview: false,
-                                exactNormalCameraInstancedTexturedBatchBuilders),
-                            new StaticModelTexturedBuildTarget(
-                                GfxDrawSurfSurfaceType.StaticModelRigid,
-                                MapRenderTechniqueVariantAllocation.Unshadowed,
-                                AllowPreviewFallback: true,
-                                ForceGenericPreview: true,
-                                instancedTexturedBatchBuilders),
-                            new StaticModelTexturedBuildTarget(
-                                GfxDrawSurfSurfaceType.StaticModelRigid,
-                                MapRenderTechniqueVariantAllocation
-                                    .ShadowMapAllocated,
-                                AllowPreviewFallback: false,
-                                ForceGenericPreview: false,
-                                shadowAllocatedInstancedTexturedBatchBuilders),
-                            new StaticModelTexturedBuildTarget(
-                                GfxDrawSurfSurfaceType
-                                    .StaticModelRigidNoSunShadow,
-                                MapRenderTechniqueVariantAllocation.Unshadowed,
-                                AllowPreviewFallback: false,
-                                ForceGenericPreview: false,
-                                pageOneUnshadowedInstancedTexturedBatchBuilders),
-                            new StaticModelTexturedBuildTarget(
-                                GfxDrawSurfSurfaceType
-                                    .StaticModelRigidNoSunShadow,
-                                MapRenderTechniqueVariantAllocation
-                                    .ShadowMapAllocated,
-                                AllowPreviewFallback: false,
-                                ForceGenericPreview: false,
-                                pageOneShadowAllocatedInstancedTexturedBatchBuilders)
-                        ],
-                        textureCache,
-                        worldTextureCache,
-                        failedTextureCacheKeys,
-                        failedWorldTextureCacheKeys,
-                        shaderTranslationCache,
-                        reportProgress,
-                        ref textureDecodedCount,
-                        ref textureDecodeSkippedCount);
+            IReadOnlyList<StaticModelTexturedBuildResult> BuildModelVariants(
+                IReadOnlyList<PreparedModelSource?> sources, IReadOnlyList<StaticModelTexturedBuildTarget> targets) =>
+                AddModelTexturedGeometryVariants(
+                    gfxMap, sources, staticSharedBuildCache, lookup, worldTextureBindings, editorPreviewWorldDrawMethod,
+                    worldSourceBuildResult.Source?.SceneLights.Source?.SelectorState, imageStreams, targets,
+                    textureCache, worldTextureCache, failedTextureCacheKeys, failedWorldTextureCacheKeys,
+                    shaderTranslationCache, reportProgress, ref textureDecodedCount, ref textureDecodeSkippedCount);
+
+            reportProgress?.Invoke("building static models (all normal-camera variants)");
+            var staticTexturedBuildResults = BuildModelVariants(preparedStaticSources,
+                [
+                    new StaticModelTexturedBuildTarget(
+                        GfxDrawSurfSurfaceType.StaticModelRigid,
+                        MapRenderTechniqueVariantAllocation.Unshadowed,
+                        AllowPreviewFallback: true,
+                        ForceGenericPreview: false,
+                        exactNormalCameraInstancedTexturedBatchBuilders),
+                    new StaticModelTexturedBuildTarget(
+                        GfxDrawSurfSurfaceType.StaticModelRigid,
+                        MapRenderTechniqueVariantAllocation.Unshadowed,
+                        AllowPreviewFallback: true,
+                        ForceGenericPreview: true,
+                        instancedTexturedBatchBuilders),
+                    new StaticModelTexturedBuildTarget(
+                        GfxDrawSurfSurfaceType.StaticModelRigid,
+                        MapRenderTechniqueVariantAllocation
+                            .ShadowMapAllocated,
+                        AllowPreviewFallback: false,
+                        ForceGenericPreview: false,
+                        shadowAllocatedInstancedTexturedBatchBuilders),
+                    new StaticModelTexturedBuildTarget(
+                        GfxDrawSurfSurfaceType
+                            .StaticModelRigidNoSunShadow,
+                        MapRenderTechniqueVariantAllocation.Unshadowed,
+                        AllowPreviewFallback: false,
+                        ForceGenericPreview: false,
+                        pageOneUnshadowedInstancedTexturedBatchBuilders),
+                    new StaticModelTexturedBuildTarget(
+                        GfxDrawSurfSurfaceType
+                            .StaticModelRigidNoSunShadow,
+                        MapRenderTechniqueVariantAllocation
+                            .ShadowMapAllocated,
+                        AllowPreviewFallback: false,
+                        ForceGenericPreview: false,
+                        pageOneShadowAllocatedInstancedTexturedBatchBuilders)
+                ]);
+            if (dynamicEntities is { Models.Count: > 0 })
+            {
+                BuildModelVariants(dynamicEntities.Models,
+                    [
+                        new StaticModelTexturedBuildTarget(
+                            GfxDrawSurfSurfaceType.XModelRigid,
+                            MapRenderTechniqueVariantAllocation.ShadowMapAllocated,
+                            AllowPreviewFallback: true, ForceGenericPreview: false, dynamicModelBuilders)
+                    ]);
+
+                var surfaces = dynamicModelBuilders.Values
+                    .SelectMany(batch => batch.Instances, (batch, instance) => (batch.LodIndex, Instance: instance))
+                    .Where(row => MapRenderStaticCameraRegionPolicy.OwnsNormalCameraColor(row.Instance.CameraRegion))
+                    .Select(row => (row.Instance.ObjectIndex, row.LodIndex, row.Instance.SurfaceIndex))
+                    .ToHashSet();
+                var casters = BuildModelShadowCasterBatches(
+                    dynamicEntities.Models, lookup, imageStreams, textureCache, failedTextureCacheKeys,
+                    ref textureDecodedCount, ref textureDecodeSkippedCount, out _, surfaces);
+                dynamicCasters.AddRange(casters.Select(batch => batch.BuildDynamic()));
+            }
+
             StaticModelTexturedBuildResult exactStaticBuild =
                 staticTexturedBuildResults[0];
             StaticModelTexturedBuildResult genericStaticBuild =
@@ -2170,9 +2217,9 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
         string name = input.GfxMap?.Name ?? input.ClipMap?.Name ?? Path.GetFileName(input.FastFilePath);
         RenderBounds cameraBounds = collisionBounds.IsValid ? collisionBounds : bounds;
         MapRenderEditorPreviewAtmospherePlan editorPreviewAtmosphere =
-            MapRenderEditorPreviewAtmospherePlanner.Create(
-                bounds,
-                input.EditorPreviewAtmosphere);
+            !editorPreviewFallbackFogPending && editorPreviewActiveFog is null && input.EditorPreviewAtmosphere is null
+                ? MapRenderEditorPreviewAtmospherePlanner.NoActiveFog
+                : MapRenderEditorPreviewAtmospherePlanner.Create(bounds, input.EditorPreviewAtmosphere);
         if (editorPreviewFallbackFogPending)
         {
             editorPreviewActiveFog = CreateEditorPreviewFallbackFog(
@@ -2215,7 +2262,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                     instancedTexturedBatchBuilders.Where(entry =>
                         entry.Value.Indices.Count > 0 &&
                         entry.Value.Instances.Count > 0 &&
-                        MapRenderOpenGlStaticCameraRegionPolicy
+                        MapRenderStaticCameraRegionPolicy
                             .AllowsGenericNormalCameraFallback(
                                 entry.Key.Material.CameraRegion)));
         reportProgress?.Invoke(
@@ -2337,15 +2384,16 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                 .Select(entry => entry.AllLodBatch)
                 .ToArray();
 
-        MapRenderInstancedTexturedBatch[] MaterializeExactStaticBatches(
+        MapRenderInstancedTexturedBatch[] MaterializeModelBatches(
             Dictionary<StaticTexturedBatchKey,
                 InstancedTexturedBatchBuilder> builders,
-            Func<MapRenderStaticModelInstance, bool> includeInstance)
+            Func<MapRenderStaticModelInstance, bool> includeInstance,
+            bool exactOnly = true)
         {
             ArgumentNullException.ThrowIfNull(includeInstance);
             var candidates = builders.Values
                 .Where(batch =>
-                    batch.IsExactTechniqueVariant &&
+                    (!exactOnly || batch.IsExactTechniqueVariant) &&
                     batch.Indices.Count > 0 &&
                     batch.Instances.Count > 0)
                 .Select(batch => (
@@ -2413,33 +2461,36 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                 .ToArray();
         }
 
+        MapRenderTexturedBatch MaterializeWorldBatch(TexturedBatchBuilder batch) =>
+            new MapRenderTexturedBatch(
+                batch.Pass,
+                batch.PrimarySampler,
+                batch.Texture,
+                batch.LightmapTexture,
+                batch.ColorLayers,
+                batch.MaterialSamplers,
+                batch.ShaderExecution,
+                batch.ShaderExecutionStatus,
+                batch.UvRoute,
+                batch.State,
+                batch.UnresolvedCodeSamplerCount,
+                batch.PickRanges.ToArray(),
+                immutableGeometryArrays.InternFloats(batch.Vertices),
+                immutableGeometryArrays.InternFloats(
+                    batch.RsxVertexInputs),
+                immutableGeometryArrays.InternUInts(batch.Indices))
+            {
+                SceneLightIndex = batch.SceneLightIndex,
+                EditorDepthPrepass = batch.EditorDepthPrepass,
+                DepthPrepassShaderExecution =
+                    batch.DepthPrepassShaderExecution
+            };
+
         MapRenderTexturedBatch[] MaterializeWorldReceiverBatches(
             Dictionary<WorldTexturedBatchKey, TexturedBatchBuilder> builders) =>
             builders.Values
                 .Where(batch => batch.Indices.Count > 0)
-                .Select(batch => new MapRenderTexturedBatch(
-                    batch.Pass,
-                    batch.PrimarySampler,
-                    batch.Texture,
-                    batch.LightmapTexture,
-                    batch.ColorLayers,
-                    batch.MaterialSamplers,
-                    batch.ShaderExecution,
-                    batch.ShaderExecutionStatus,
-                    batch.UvRoute,
-                    batch.State,
-                    batch.UnresolvedCodeSamplerCount,
-                    batch.PickRanges.ToArray(),
-                    immutableGeometryArrays.InternFloats(batch.Vertices),
-                    immutableGeometryArrays.InternFloats(
-                        batch.RsxVertexInputs),
-                    immutableGeometryArrays.InternUInts(batch.Indices))
-                {
-                    SceneLightIndex = batch.SceneLightIndex,
-                    EditorDepthPrepass = batch.EditorDepthPrepass,
-                    DepthPrepassShaderExecution =
-                        batch.DepthPrepassShaderExecution
-                })
+                .Select(MaterializeWorldBatch)
                 .ToArray();
 
         MapRenderTexturedBatch[] pageZeroUnshadowedWorldReceiverBatches = [];
@@ -2477,7 +2528,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                 MaterializeWorldReceiverBatches(
                     pageOneShadowAllocatedTexturedBatchBuilders),
             () => pageZeroUnshadowedStaticModelReceiverBatches =
-                MaterializeExactStaticBatches(
+                MaterializeModelBatches(
                     exactNormalCameraInstancedTexturedBatchBuilders,
                     instance =>
                         MapRenderStaticModelReceiverRouting
@@ -2486,7 +2537,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                                     .StaticModelRigidPage2,
                                 instance.CameraRegion)),
             () => shadowAllocatedStaticModelTexturedBatches =
-                MaterializeExactStaticBatches(
+                MaterializeModelBatches(
                     shadowAllocatedInstancedTexturedBatchBuilders,
                     instance =>
                         MapRenderStaticModelReceiverRouting
@@ -2495,7 +2546,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                                     .StaticModelRigidPage2,
                                 instance.CameraRegion)),
             () => pageOneUnshadowedStaticModelReceiverBatches =
-                MaterializeExactStaticBatches(
+                MaterializeModelBatches(
                     pageOneUnshadowedInstancedTexturedBatchBuilders,
                     instance =>
                         MapRenderStaticModelReceiverRouting
@@ -2504,7 +2555,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                                     .StaticModelRigidNoSunShadowPage3,
                                 instance.CameraRegion)),
             () => pageOneShadowAllocatedStaticModelReceiverBatches =
-                MaterializeExactStaticBatches(
+                MaterializeModelBatches(
                     pageOneShadowAllocatedInstancedTexturedBatchBuilders,
                     instance =>
                         MapRenderStaticModelReceiverRouting
@@ -2513,10 +2564,10 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                                     .StaticModelRigidNoSunShadowPage3,
                                 instance.CameraRegion)),
             () => exactNormalCameraStaticModelTexturedBatches =
-                MaterializeExactStaticBatches(
+                MaterializeModelBatches(
                     exactNormalCameraInstancedTexturedBatchBuilders,
                     instance =>
-                        MapRenderOpenGlStaticCameraRegionPolicy
+                        MapRenderStaticCameraRegionPolicy
                             .OwnsNormalCameraColor(
                                 instance.CameraRegion)));
 
@@ -2617,15 +2668,11 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
         reportProgress?.Invoke(
             "native static runs ready: " +
             $"channels={staticRunPlans.Length}, " +
-            "runCapacity=unbounded-host, " +
             $"sourcePassBatches={staticRunPlans.Sum(plan => plan.SourceBatchCount)}, " +
             $"geometryGroups={staticRunPlans.Sum(plan => plan.SourceDrawGroupCount)}, " +
             $"selectedInstanceRows={staticRunPlans.Sum(plan => plan.SelectedInstanceRowCount)}, " +
-            $"compatibleBuckets={staticRunPlans.Sum(plan => plan.BucketCount)}, " +
             $"runs={staticRunPlans.Sum(plan => plan.RunCount)}, " +
-            $"capContinuationRuns={staticRunPlans.Sum(plan => plan.AdditionalRunCount)}, " +
-            $"outputPassBatches={staticRunPlans.Sum(plan => plan.OutputBatchCount)}, " +
-            $"auxiliaryRuns={staticRunPlans.Sum(plan => plan.AuxiliaryRunCount)}, " +
+            $"outputPassBatches={staticRunPlans.Sum(plan => plan.Batches.Count)}, " +
             $"largestRun={staticRunPlans.Max(plan => plan.LargestRunInstanceCount)}");
 
         var receiverVariants = new MapRenderSceneReceiverVariantCatalog(
@@ -2692,29 +2739,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                     Math.Max(
                         1,
                         Math.Min(Environment.ProcessorCount, 4)))
-                .Select(batch => new MapRenderTexturedBatch(
-                    batch.Pass,
-                    batch.PrimarySampler,
-                    batch.Texture,
-                    batch.LightmapTexture,
-                    batch.ColorLayers,
-                    batch.MaterialSamplers,
-                    batch.ShaderExecution,
-                    batch.ShaderExecutionStatus,
-                    batch.UvRoute,
-                    batch.State,
-                    batch.UnresolvedCodeSamplerCount,
-                    batch.PickRanges.ToArray(),
-                    immutableGeometryArrays.InternFloats(batch.Vertices),
-                    immutableGeometryArrays.InternFloats(
-                        batch.RsxVertexInputs),
-                    immutableGeometryArrays.InternUInts(batch.Indices))
-                {
-                    SceneLightIndex = batch.SceneLightIndex,
-                    EditorDepthPrepass = batch.EditorDepthPrepass,
-                    DepthPrepassShaderExecution =
-                        batch.DepthPrepassShaderExecution
-                })
+                .Select(MaterializeWorldBatch)
                 .ToArray();
         InstancedSolidBatchBuilder[] sceneInstancedSolidBuilders =
             instancedSolidBatchBuilders.Values
@@ -2735,6 +2760,33 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
                     batch.Indices.ToArray(),
                     batch.Instances.ToArray()))
                 .ToArray();
+        MapFxScene? mapFx = input.GfxMap is { } fxWorld
+            ? MapFxSceneBuilder.Build(fxWorld, input.ClipMap, input.AssetSource, input.ImagePayloadResolver, lookup, outdoor,
+                worldSourceBuildResult.Source?.AssetPoolRevisionAtConstruction ?? input.AssetSource.AssetPool.Revision,
+                probe => CreateWorldReflectionProbeSamplerBinding(
+                    worldTextureBindings.ResolveWorldRuntimeTexture(fxWorld,
+                        new MapRenderWorldRuntimeTextureIdentity(MapRenderWorldRuntimeTextureKind.ReflectionProbe, probe)),
+                    textureCache, worldTextureCache, failedTextureCacheKeys, failedWorldTextureCacheKeys,
+                    ref textureDecodedCount, ref textureDecodeSkippedCount))
+            : null;
+        // 0x35ADD8 registers light_dynamic for both kinds of FX light.
+        if (mapFx is not null && mapFx.Placements.Any(item => item.Definition.HasLights))
+        {
+            if (ResolveLightAttenuation(lookup, input.AssetSource.AssetPool.Revision, "light_dynamic") is { } request)
+            {
+                RenderTextureDecodeBatch.DecodeUnique([request], input.ImagePayloadResolver, textureCache,
+                    failedTextureCacheKeys, ref textureDecodedCount, ref textureDecodeSkippedCount);
+                if (textureCache.TryGetValue(request.Key, out var attenuation) &&
+                    attenuation.HasCompleteDecodedRgbaPayload && attenuation.Height == 1)
+                    mapFx = mapFx with { LightAttenuation = attenuation };
+            }
+            if (mapFx.LightAttenuation is null)
+                mapFx = mapFx with { Diagnostics = [.. mapFx.Diagnostics, "The light_dynamic attenuation image is unavailable for FX lights."] };
+        }
+        if (mapFx is not null)
+            reportProgress?.Invoke($"map FX: {mapFx.RegistrationCount} registrations, " +
+                $"{mapFx.VisualRecordCount} visual records ({mapFx.Placements.Count} resolved), " +
+                $"{mapFx.LoopSoundRecordCount} loop-sound records, {mapFx.Diagnostics.Count} notices");
         var scene = new MapRenderScene(
             name,
             skies,
@@ -2762,13 +2814,28 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
         {
             WorldTextureRevisionAtConstruction =
                 worldTextureRevisionAtConstruction,
+            MapFx = mapFx,
             StaticModelScheduling = staticModelScheduling,
             StaticModelLightingAtlas = staticModelLightingAtlas,
             SceneLightAttenuationTextures = sceneLightAttenuationTextures,
+            Outdoor = outdoor,
             StaticModelLodTexturedBatches =
                 allStaticLodTexturedBatches,
             ExactNormalCameraStaticModelTexturedBatches =
                 exactNormalCameraStaticModelTexturedBatches,
+            StageSun = stageSun,
+            SunSprite = sunSprite,
+            SunFlare = sunFlare,
+            DynamicEntities = dynamicEntities is { Entities.Count: > 0 }
+                ? new MapRenderDynamicEntities(
+                    dynamicEntities.Entities,
+                    MaterializeModelBatches(dynamicModelBuilders,
+                        instance => MapRenderStaticCameraRegionPolicy.OwnsNormalCameraColor(instance.CameraRegion),
+                        exactOnly: false).DistinctBy(batch => batch.EditorDrawGroupId).ToArray(),
+                    dynamicEntities.Brushes,
+                    dynamicCasters,
+                    dynamicEntities.LightingTiles)
+                : null,
             TechniqueVariants = sceneTechniqueVariants,
             ReceiverVariants = receiverVariants,
             ShadowAllocatedWorldTexturedBatches =
@@ -2834,7 +2901,7 @@ public sealed partial class MapSceneBuilder : IMapRenderSceneBuilder
             }
             variant = checked(
                 variant +
-                MapRenderDrawMethodPageProducer.AlternateVariantDelta);
+                MapRenderDrawMethod.AlternateVariantDelta);
         }
         else if (allocation !=
                  MapRenderTechniqueVariantAllocation.Unshadowed)

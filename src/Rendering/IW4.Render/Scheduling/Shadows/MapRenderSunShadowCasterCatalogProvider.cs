@@ -24,7 +24,6 @@ public sealed class MapRenderSunShadowCasterCatalogProvider
     private readonly MapRenderSunShadowCasterPartition?[]
         _activePartitionResults = new MapRenderSunShadowCasterPartition?[2];
     private int _isActive;
-    private long _buildCount;
 
     public MapRenderSunShadowCasterCatalogProvider(GfxWorldAsset world)
     {
@@ -45,14 +44,6 @@ public sealed class MapRenderSunShadowCasterCatalogProvider
         ];
     }
 
-    public GfxWorldAsset World => _topology.World;
-
-    public int WorldCasterCapacity => _topology.WorldCasterCapacity;
-
-    public int StaticCasterCapacity => _topology.StaticCasterCapacity;
-
-    public long BuildCount => Interlocked.Read(ref _buildCount);
-
     public MapRenderSunShadowCasterCatalogBuildResult BuildFastWorker(
         MapRenderWorldDpvsThreeViewFrame frame)
     {
@@ -62,42 +53,6 @@ public sealed class MapRenderSunShadowCasterCatalogProvider
             frame.Camera,
             frame.SunShadowPartition0,
             frame.SunShadowPartition1);
-    }
-
-    /// <summary>
-    /// Builds caster admission directly from the immutable successful result
-    /// owned by a background DPVS preparation job. The caller supplies the
-    /// renderer's publication revision; provider SourceRevision remains asset
-    /// provenance and is not a frame identity.
-    /// </summary>
-    public MapRenderSunShadowCasterCatalogBuildResult BuildFastWorker(
-        long revision,
-        MapRenderWorldDpvsVisibilityBuildResult visibility)
-    {
-        if (revision < 0)
-            throw new ArgumentOutOfRangeException(nameof(revision));
-        ArgumentNullException.ThrowIfNull(visibility);
-        if (!visibility.IsSuccess)
-        {
-            throw new ArgumentException(
-                "Fast-worker caster admission requires one successful immutable three-view DPVS result.",
-                nameof(visibility));
-        }
-
-        MapRenderWorldDpvsViewVisibility camera = GetView(
-            visibility,
-            MapRenderWorldDpvsViewIndex.Camera);
-        MapRenderWorldDpvsViewVisibility partition0 = GetView(
-            visibility,
-            MapRenderWorldDpvsViewIndex.SunShadowPartition0);
-        MapRenderWorldDpvsViewVisibility partition1 = GetView(
-            visibility,
-            MapRenderWorldDpvsViewIndex.SunShadowPartition1);
-        return BuildFastWorker(
-            revision,
-            camera,
-            partition0,
-            partition1);
     }
 
     private MapRenderSunShadowCasterCatalogBuildResult BuildFastWorker(
@@ -159,7 +114,6 @@ public sealed class MapRenderSunShadowCasterCatalogProvider
                 _activePartitionResults[1] ??
                 throw new InvalidOperationException(
                     "Sun-shadow caster partition one did not publish its immutable result.");
-            Interlocked.Increment(ref _buildCount);
             return MapRenderSunShadowCasterCatalogBuildResult.Succeeded(
                 new MapRenderSunShadowCasterCatalog(
                     revision,
@@ -267,24 +221,4 @@ public sealed class MapRenderSunShadowCasterCatalogProvider
             }
         }
     }
-
-    private static MapRenderWorldDpvsViewVisibility GetView(
-        MapRenderWorldDpvsVisibilityBuildResult visibility,
-        MapRenderWorldDpvsViewIndex viewIndex)
-    {
-        IReadOnlyList<MapRenderWorldDpvsViewVisibility> completedViews =
-            visibility.CompletedViews;
-        for (int index = 0; index < completedViews.Count; index++)
-        {
-            MapRenderWorldDpvsViewVisibility candidate =
-                completedViews[index];
-            if (candidate.ViewIndex == viewIndex)
-                return candidate;
-        }
-
-        throw new ArgumentException(
-            $"A successful visibility result did not retain DPVS view {viewIndex}.",
-            nameof(visibility));
-    }
-
 }

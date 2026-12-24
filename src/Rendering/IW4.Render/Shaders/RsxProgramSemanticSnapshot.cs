@@ -183,8 +183,6 @@ internal sealed class RsxFragmentProgramSemanticSnapshot
 
     internal int UploadOffset { get; }
 
-    internal bool HasValidUpload => UploadOffset >= 0;
-
     internal ImmutableArray<RsxFragmentInstruction> Instructions { get; }
 
     internal ImmutableArray<PixelTextureOp> TextureOps { get; }

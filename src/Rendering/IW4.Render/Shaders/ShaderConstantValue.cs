@@ -5,4 +5,11 @@ public readonly record struct ShaderConstantValue(
     float X,
     float Y,
     float Z,
-    float W);
+    float W)
+{
+    internal bool IsFinite =>
+        float.IsFinite(X) &&
+        float.IsFinite(Y) &&
+        float.IsFinite(Z) &&
+        float.IsFinite(W);
+}

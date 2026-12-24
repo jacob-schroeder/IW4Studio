@@ -31,12 +31,12 @@ internal sealed class MapRenderStaticModelLightingWorkingSet
     public MapRenderStaticModelLightingWorkingSet(
         int objectCount,
         int entryCapacity =
-            MapRenderStaticModelLightingAtlas.StaticEntryCapacity)
+            ModelLightingAtlasLayout.StaticEntryCapacity)
     {
         if (objectCount < 0)
             throw new ArgumentOutOfRangeException(nameof(objectCount));
         if (entryCapacity is <= 0 or >
-            MapRenderStaticModelLightingAtlas.StaticEntryCapacity)
+            ModelLightingAtlasLayout.StaticEntryCapacity)
         {
             throw new ArgumentOutOfRangeException(nameof(entryCapacity));
         }
@@ -55,10 +55,6 @@ internal sealed class MapRenderStaticModelLightingWorkingSet
     public int ObjectCount => _entryByObject.Length;
 
     public int EntryCapacity => _objectByEntry.Length;
-
-    public int ResidentEntryCount => _assignedEntryCount;
-
-    public uint FrameCount => _frameCount;
 
     public ulong AssignmentGeneration { get; private set; }
 
@@ -92,59 +88,6 @@ internal sealed class MapRenderStaticModelLightingWorkingSet
         CollectFreeableEntries();
         AllocateVisibleMisses(visibleByObject);
         CompleteFrame();
-    }
-
-    /// <summary>
-    /// Advances one renderer frame while considering only known renderable
-    /// object identities. This avoids treating gaps in sparse viewer scene
-    /// reconstruction as model-lighting consumers.
-    /// </summary>
-    public void UpdateFrame(
-        Span<bool> visibleByObject,
-        ReadOnlySpan<int> objectIndices)
-    {
-        AdvanceFrame();
-
-        for (int index = 0; index < objectIndices.Length; index++)
-        {
-            int objectIndex = ValidateObjectIndex(
-                objectIndices[index],
-                visibleByObject);
-            if (!visibleByObject[objectIndex])
-                continue;
-            int entryIndex = _entryByObject[objectIndex];
-            if (entryIndex >= 0)
-                _lastUsedFrameByEntry[entryIndex] = _frameCount;
-        }
-
-        CollectFreeableEntries();
-
-        for (int index = 0; index < objectIndices.Length; index++)
-        {
-            int objectIndex = ValidateObjectIndex(
-                objectIndices[index],
-                visibleByObject);
-            if (visibleByObject[objectIndex] &&
-                _entryByObject[objectIndex] < 0)
-            {
-                AllocateOrReject(objectIndex, visibleByObject);
-            }
-        }
-        CompleteFrame();
-    }
-
-    public bool TryGetEntryIndex(
-        int objectIndex,
-        out int entryIndex)
-    {
-        if ((uint)objectIndex >= (uint)ObjectCount)
-        {
-            entryIndex = -1;
-            return false;
-        }
-
-        entryIndex = _entryByObject[objectIndex];
-        return entryIndex >= 0;
     }
 
     private void AdvanceFrame()
@@ -252,7 +195,7 @@ internal sealed class MapRenderStaticModelLightingWorkingSet
         _entryByObject[objectIndex] = entryIndex;
         _lastUsedFrameByEntry[entryIndex] = _frameCount;
         CoordinatesByObject[objectIndex] =
-            MapRenderStaticModelLightingAtlas.EntryCoordinates(
+            ModelLightingAtlasLayout.EntryCoordinates(
                 entryIndex);
         _dirtyAssignments[_dirtyAssignmentCount++] = new(
             objectIndex,
@@ -273,20 +216,5 @@ internal sealed class MapRenderStaticModelLightingWorkingSet
                 return entryIndex;
         }
         return -1;
-    }
-
-    private int ValidateObjectIndex(
-        int objectIndex,
-        ReadOnlySpan<bool> visibleByObject)
-    {
-        if ((uint)objectIndex >= (uint)ObjectCount ||
-            (uint)objectIndex >= (uint)visibleByObject.Length)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(objectIndex),
-                objectIndex,
-                "A working-set object identity is outside the supplied visibility and source storage.");
-        }
-        return objectIndex;
     }
 }

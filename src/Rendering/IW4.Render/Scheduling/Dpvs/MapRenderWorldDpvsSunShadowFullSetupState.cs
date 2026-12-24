@@ -9,6 +9,10 @@ namespace IW4.Render.Scheduling.Dpvs;
 /// </summary>
 public sealed class MapRenderWorldDpvsSunShadowFullSetupState
 {
+    internal const float ViewerSunSampleSizeNear = 0.25f;
+    internal const int ViewerTileSize = 1024;
+    internal const int ViewerTileCount = 2;
+
     public MapRenderWorldDpvsSunShadowFullSetupState(
         Vector3 sunShadowLightDirection,
         Vector3 sunShadowCenter,
@@ -52,16 +56,6 @@ public sealed class MapRenderWorldDpvsSunShadowFullSetupState
         SwitchPartitionZBranch { get; }
 
     /// <summary>
-    /// Exact normal viewer profile from PS3 R_RenderScene and dvar
-    /// registration: selected-sun fallback direction (0,0,1), zero center,
-    /// 1024 pixels, two tiles, scale one, useful size 1024, and near sample
-    /// size 0.25.
-    /// </summary>
-    public static MapRenderWorldDpvsSunShadowFullSetupState
-        CreateSelectedSunAbsentViewerProfile() =>
-        CreateViewerProfile(Vector3.UnitZ);
-
-    /// <summary>
     /// Creates the normal-viewer full-profile metrics with the active
     /// authored sun direction supplied explicitly in native game axes. The
     /// direction must already be normalized by the selected-light producer;
@@ -85,11 +79,11 @@ public sealed class MapRenderWorldDpvsSunShadowFullSetupState
         return new(
             normalizedAuthoredSunDirection,
             Vector3.Zero,
-            shadowMapResolution: 1024,
-            shadowMapTileCount: 2,
+            shadowMapResolution: ViewerTileSize,
+            shadowMapTileCount: ViewerTileCount,
             sunShadowMapScale: 1f,
-            sunShadowSize: 1024,
-            sunSampleSizeNear: 0.25f,
+            sunShadowSize: ViewerTileSize,
+            sunSampleSizeNear: ViewerSunSampleSizeNear,
             MapRenderWorldDpvsSunShadowSwitchPartitionZBranch
                 .TestedVectorNonZero);
     }

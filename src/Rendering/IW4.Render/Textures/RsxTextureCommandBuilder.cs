@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using IW4.Game.Assets.Image;
 using IW4.Game.Assets.GfxMap;
 

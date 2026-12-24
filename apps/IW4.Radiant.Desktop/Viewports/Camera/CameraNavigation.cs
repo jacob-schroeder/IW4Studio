@@ -61,9 +61,9 @@ internal sealed class CameraNavigation
         float near = NearPlane;
         float far = Math.Max(131072, _distance * 4);
         float y = 1 / MathF.Tan(FieldOfView / 2);
-        // System.Numerics' stock perspective uses a 0..1 depth range; OpenGL uses -1..1.
+        // WebGPU uses a 0..1 clip-space depth range.
         var projection = new Matrix4x4(y / aspect, 0, 0, 0, 0, y, 0, 0,
-            0, 0, -(far + near) / (far - near), -1, 0, 0, -2 * far * near / (far - near), 0);
+            0, 0, -far / (far - near), -1, 0, 0, -far * near / (far - near), 0);
         Vector3 forward = Forward;
         return Matrix4x4.CreateLookTo(_target - forward * _distance, forward, Vector3.UnitZ) * projection;
     }

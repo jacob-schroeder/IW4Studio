@@ -1,13 +1,7 @@
 // Vertical wave spectrum adapted from xoxor4d/cod4-shader-ocean, commit
 // 122716e5d96066c44a265fba6e3789a405a17d29; based on tuxalin/water-shader.
-// Shared by native Cg authoring and Radiant's GPU preview. A height field keeps each
-// vertex above its sampled seabed, so depth, contact foam and normals agree.
-#ifdef IW4_OPENGL
-#define float2 vec2
-#define float3 vec3
-#define float4 vec4
-#define saturate(x) clamp(x, 0.0, 1.0)
-#endif
+// A height field keeps each vertex above its sampled seabed so depth,
+// contact foam and normals agree.
 
 float OceanHeight(float2 position, float timer, float2 windDir, out float2 slope)
 {

@@ -8,8 +8,7 @@ using Silk.NET.Windowing;
 namespace IW4.Studio.Desktop.Views;
 
 /// <summary>
-/// Owns the backend-independent input and picking state shared by the native
-/// OpenGL and Metal map windows.
+/// Owns input and picking state shared by all native map windows.
 /// </summary>
 internal sealed class NativeMapRenderInteraction : IDisposable
 {

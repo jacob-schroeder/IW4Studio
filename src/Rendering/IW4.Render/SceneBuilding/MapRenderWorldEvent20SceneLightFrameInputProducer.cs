@@ -1,6 +1,7 @@
 using System.Numerics;
 using IW4.Game.Assets.ComWorld;
 using IW4.Game.Assets.LightDef;
+using IW4.Render.Execution;
 using IW4.Render.Scheduling.Lighting;
 using IW4.Render.Textures;
 
@@ -12,26 +13,14 @@ namespace IW4.Render.SceneBuilding;
 /// </summary>
 internal static class MapRenderWorldEvent20SceneLightFrameInputProducer
 {
-    internal static MapRenderWorldEvent20SceneLightFrameInputBuildResult Build(
-        MapRenderWorldSceneSource source,
-        MapRenderNormalCameraSceneLightDynamicInput dynamicInput,
-        Vector3 eyeOffset,
+    internal static MapRenderWorldEvent20SceneLightFrameInputBuildResult? BuildUnshadowed(
+        MapRenderWorldSceneSource? source,
         IReadOnlyList<Texture?> sceneLightAttenuationTextures)
     {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(dynamicInput);
-        ArgumentNullException.ThrowIfNull(sceneLightAttenuationTextures);
-        if (!IsFinite(eyeOffset))
-        {
-            return Failed(
-                MapRenderWorldEvent20SceneLightFrameInputFailureKind
-                    .EyeOffsetInvalid,
-                "Event20 scene-light EyeOffset values must be finite.");
-        }
+        if (source?.SceneLights.Source is not { } sceneSource)
+            return null;
 
-        MapRenderWorldSceneLightSource sceneSource =
-            source.SceneLights.Source ?? throw new InvalidOperationException(
-                "The world source has no canonical ComWorld scene-light projection.");
+        ArgumentNullException.ThrowIfNull(sceneLightAttenuationTextures);
         ComWorldAsset comWorld = sceneSource.ComWorld;
         int expectedCount = sceneSource.SelectorState.SceneLightCount;
         if (comWorld.PrimaryLightCount != expectedCount ||
@@ -41,13 +30,6 @@ internal static class MapRenderWorldEvent20SceneLightFrameInputProducer
                 MapRenderWorldEvent20SceneLightFrameInputFailureKind
                     .SceneLightCountMismatch,
                 $"selector={expectedCount};declared={comWorld.PrimaryLightCount};materialized={comWorld.PrimaryLights.Count}");
-        }
-        if (dynamicInput.ShadowAllocation.SceneLightCount != expectedCount)
-        {
-            return Failed(
-                MapRenderWorldEvent20SceneLightFrameInputFailureKind
-                    .ShadowAllocationSceneLightCountMismatch,
-                $"lights={expectedCount};shadowAllocation={dynamicInput.ShadowAllocation.SceneLightCount}");
         }
         if (sceneLightAttenuationTextures.Count != expectedCount)
         {
@@ -137,13 +119,18 @@ internal static class MapRenderWorldEvent20SceneLightFrameInputProducer
                 $"The canonical asset pool changed while adapting scene lights from revision {poolRevision}.");
         }
 
-        return new(
-            new MapRenderWorldEvent20SceneLightFrameInput(
-                adapted,
-                eyeOffset,
-                dynamicInput,
-                poolRevision),
-            null);
+        var allocation = MapRenderSceneLightShadowAllocationState.CreateAllClear(
+            expectedCount,
+            "EDITOR_PREVIEW_EVENT20_EXPLICIT_ALL_CLEAR_ALLOCATION",
+            poolRevision);
+        var input = new MapRenderNormalCameraSceneLightDynamicInput(
+            FrameDirectCodeConstants.DefaultDiffuseColorScale,
+            FrameDirectCodeConstants.DefaultSpecularColorScale,
+            Vector2.One,
+            allocation,
+            "EDITOR_PREVIEW_DEFAULT_LIGHT_SCALES_HERO_LIGHTING_FALSE",
+            poolRevision);
+        return new(new MapRenderWorldEvent20SceneLightFrameInput(adapted, Vector3.Zero, input, poolRevision), null);
     }
 
     private static bool IsFinite(ComPrimaryLight light) =>
@@ -155,11 +142,6 @@ internal static class MapRenderWorldEvent20SceneLightFrameInputProducer
         float.IsFinite(light.CosHalfFovInner);
 
     private static bool IsFinite(IW4.Game.Math.Vec3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
-
-    private static bool IsFinite(Vector3 value) =>
         float.IsFinite(value.X) &&
         float.IsFinite(value.Y) &&
         float.IsFinite(value.Z);

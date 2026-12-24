@@ -16,21 +16,13 @@ internal sealed class RenderBuildMemoryReclaimer
     private const int HighMemoryLoadPercent = 80;
     private static readonly Lock ReclamationLock = new();
 
-    private const int RequiredSettledFrames = 2;
-    private const int MaximumStartupFrames = 120;
-    private int _renderedFrames;
-    private int _settledFrames;
+    private int _framesUntilReclaim = 2;
 
-    internal bool IsFirstFrame => _renderedFrames == 0;
-    internal bool IsPending => _settledFrames < RequiredSettledFrames &&
-        _renderedFrames < MaximumStartupFrames;
-
-    // Each render window gets one attempt, even when the heap needs no compaction.
-    internal bool ShouldReclaimAfterFrame(bool settled)
+    // Count only successful presents. A window gets one reclamation attempt.
+    internal void FramePresented()
     {
-        _renderedFrames++;
-        _settledFrames = settled ? _settledFrames + 1 : 0;
-        return !IsPending;
+        if (_framesUntilReclaim > 0 && --_framesUntilReclaim == 0)
+            ReclaimSettledBuildWorkspace();
     }
 
     /// <summary>
@@ -40,7 +32,7 @@ internal sealed class RenderBuildMemoryReclaimer
     /// and first-frame boundaries previously stopped the UI three times while
     /// often finding the same long-lived scene graph.
     /// </summary>
-    internal static bool TryReclaimSettledBuildWorkspace()
+    private static void ReclaimSettledBuildWorkspace()
     {
         lock (ReclamationLock)
         {
@@ -58,7 +50,7 @@ internal sealed class RenderBuildMemoryReclaimer
                     memory.HighMemoryLoadThresholdBytes *
                     HighMemoryLoadPercent;
             if (!materiallyFragmented && !underMemoryPressure)
-                return false;
+                return;
 
             GCSettings.LargeObjectHeapCompactionMode =
                 GCLargeObjectHeapCompactionMode.CompactOnce;
@@ -67,7 +59,6 @@ internal sealed class RenderBuildMemoryReclaimer
                 GCCollectionMode.Aggressive,
                 blocking: true,
                 compacting: true);
-            return true;
         }
     }
 }

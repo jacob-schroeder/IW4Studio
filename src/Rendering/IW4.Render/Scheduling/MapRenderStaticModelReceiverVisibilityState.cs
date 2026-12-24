@@ -66,7 +66,7 @@ public sealed class MapRenderStaticModelReceiverVisibilityState
                 "The receiver object index is outside this DPVS revision.");
         }
 
-        if (!TestMsbFirstBit(
+        if (!DpvsVisibilityBits.IsSet(
                 _camera.StaticModelBitSpan,
                 identity.ObjectIndex))
             return new(identity, null);
@@ -74,10 +74,10 @@ public sealed class MapRenderStaticModelReceiverVisibilityState
         MapRenderStaticModelReceiverPage? page =
             identity.CameraRegion switch
             {
-                GfxCameraRegionType.LitOpaque => TestMsbFirstBit(
+                GfxCameraRegionType.LitOpaque => DpvsVisibilityBits.IsSet(
                          _sunShadowPartition0.StaticModelBitSpan,
                          identity.ObjectIndex) ||
-                     TestMsbFirstBit(
+                     DpvsVisibilityBits.IsSet(
                          _sunShadowPartition1.StaticModelBitSpan,
                          identity.ObjectIndex)
                     ? MapRenderStaticModelReceiverPage
@@ -90,13 +90,5 @@ public sealed class MapRenderStaticModelReceiverVisibilityState
                 _ => null
             };
         return new(identity, page);
-    }
-
-    private static bool TestMsbFirstBit(
-        ReadOnlySpan<uint> words,
-        int index)
-    {
-        uint mask = 0x8000_0000u >> (index & 31);
-        return (words[index >> 5] & mask) != 0;
     }
 }

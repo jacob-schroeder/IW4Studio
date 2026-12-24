@@ -6,5 +6,4 @@ namespace IW4.Render.Materials;
 public sealed record EditorMaterialTextureClassification(
     EditorMaterialTextureRole Role)
 {
-    public bool IsKnown => Role != EditorMaterialTextureRole.Unknown;
 }

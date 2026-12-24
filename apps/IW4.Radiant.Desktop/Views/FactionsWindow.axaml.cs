@@ -384,9 +384,9 @@ public partial class FactionsWindow : Window
             Vector2 pan = _pan;
             int size = _interactive ? 320 : 640;
             int lod = (PreviewLod.SelectedItem as LodChoice)?.Index ?? 0;
-            FactionModelPreview.Frame frame = await Task.Run(() => hands && handModel is not null
-                ? _preview.RenderHands(handModel, size, yaw, pitch, zoom, pan, customRoot, lod)
-                : _preview.Render(body, head, size, yaw, pitch, zoom, pan, customRoot, lod));
+            FactionModelPreview.Frame frame = await Task.Run(() => _preview.Render(
+                hands && handModel is not null ? handModel : body, hands ? null : head,
+                size, yaw, pitch, zoom, pan, customRoot, lod));
             if (_closed || revision != _previewRevision) { frame.Bitmap.Dispose(); return; }
             UpdatePreviewLods(frame.AvailableLods, frame.Lod);
             PreviewImage.Source = frame.Bitmap;

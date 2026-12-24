@@ -3,35 +3,7 @@ using System.Text;
 
 namespace IW4.Render.Shaders;
 
-/// <summary>
-/// Backend-neutral identity for the editor's generic material fallback. This
-/// is a deliberately explicit preview program: it is not presented as an
-/// authored RSX translation, but it gives backends one stable shader contract
-/// for materials such as shadow-only and flare assets that have no camera-color
-/// technique pass.
-/// </summary>
-public sealed class RsxGenericMaterialFallbackPrograms
-{
-    internal RsxGenericMaterialFallbackPrograms(
-        RsxVertexProgramIr vertexProgram,
-        RsxFragmentProgramIr fragmentProgram)
-    {
-        ArgumentNullException.ThrowIfNull(vertexProgram);
-        ArgumentNullException.ThrowIfNull(fragmentProgram);
-        VertexProgram = vertexProgram;
-        FragmentProgram = fragmentProgram;
-    }
-
-    public RsxVertexProgramIr VertexProgram { get; }
-
-    public RsxFragmentProgramIr FragmentProgram { get; }
-}
-
-/// <summary>
-/// Creates the stable IR marker pair consumed by the Vulkan generic-material
-/// lowering path. The IR carries sampler provenance for the shared scene
-/// contract; Vulkan owns the actual preview SPIR-V implementation.
-/// </summary>
+/// <summary>Supplies sampler metadata for preview materials without an authored camera-color pass.</summary>
 public static class RsxGenericMaterialFallbackProgramFactory
 {
     private const string VertexMarker =
@@ -43,18 +15,6 @@ public static class RsxGenericMaterialFallbackProgramFactory
         new(CreatePrograms);
 
     public static RsxGenericMaterialFallbackPrograms Create() => Cached.Value;
-
-    public static bool IsVertex(RsxVertexProgramIr program)
-    {
-        ArgumentNullException.ThrowIfNull(program);
-        return HasMarker(program.InputProgramBytes, VertexMarker);
-    }
-
-    public static bool IsFragment(RsxFragmentProgramIr program)
-    {
-        ArgumentNullException.ThrowIfNull(program);
-        return HasMarker(program.OriginalProgramBytes, FragmentMarker);
-    }
 
     private static RsxGenericMaterialFallbackPrograms CreatePrograms() =>
         new(CreateVertexProgram(), CreateFragmentProgram());
@@ -130,14 +90,5 @@ public static class RsxGenericMaterialFallbackProgramFactory
         byte[] bytes = new byte[length];
         markerBytes.CopyTo(bytes, 0);
         return bytes;
-    }
-
-    private static bool HasMarker(
-        ImmutableArray<byte> bytes,
-        string marker)
-    {
-        byte[] markerBytes = Encoding.ASCII.GetBytes(marker);
-        return bytes.Length >= markerBytes.Length &&
-            bytes.AsSpan(0, markerBytes.Length).SequenceEqual(markerBytes);
     }
 }

@@ -27,17 +27,6 @@ public sealed class MapRenderWorldDpvsCameraSkyCullInput
             false,
             MapRenderWorldDpvsCommandPlaneSet.TakeOwnership([]));
 
-    public static MapRenderWorldDpvsCameraSkyCullInput Enabled(
-        IReadOnlyList<MapRenderWorldDpvsClipPlane> planes)
-    {
-        ArgumentNullException.ThrowIfNull(planes);
-        if (planes.Count > 16)
-            throw new ArgumentOutOfRangeException(nameof(planes));
-        return new(
-            true,
-            MapRenderWorldDpvsCommandPlaneSet.CopyOf(planes));
-    }
-
     internal static MapRenderWorldDpvsCameraSkyCullInput EnabledOwned(
         MapRenderWorldDpvsCommandPlaneSet planes)
     {

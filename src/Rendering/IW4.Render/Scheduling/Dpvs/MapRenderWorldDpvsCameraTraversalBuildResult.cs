@@ -14,8 +14,6 @@ public sealed class MapRenderWorldDpvsCameraTraversalBuildResult
 
     public MapRenderWorldDpvsCameraTraversalFailure? Failure { get; }
 
-    public bool IsSuccess => Traversal is not null && Failure is null;
-
     public static MapRenderWorldDpvsCameraTraversalBuildResult Succeeded(
         MapRenderWorldDpvsCameraTraversal traversal) => new(traversal, null);
 

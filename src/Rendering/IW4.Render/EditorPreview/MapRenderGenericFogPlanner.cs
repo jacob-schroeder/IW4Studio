@@ -37,11 +37,6 @@ public readonly record struct MapRenderGenericFogPlan(
         Source == MapRenderGenericFogSource.ActiveFog;
 }
 
-public readonly record struct MapRenderGenericActiveFogEvaluation(
-    float Visibility,
-    float SunFogFactor,
-    Vector3 FogColor);
-
 /// <summary>
 /// Adapts the PS3 frame-fog rows consumed by translated programs
 /// to the generic EditorPreview shader. Caller-owned atmosphere remains a
@@ -49,10 +44,6 @@ public readonly record struct MapRenderGenericActiveFogEvaluation(
 /// </summary>
 public static class MapRenderGenericFogPlanner
 {
-    internal const float NaturalExponentToBase2 =
-        1.4426950408889634f;
-    internal const float MinimumSquaredCameraDistance = 0.0000001f;
-
     public static MapRenderGenericFogPlan Resolve(
         bool fogRenderingEnabled,
         MapRenderActiveFogState? activeFog,
@@ -68,62 +59,6 @@ public static class MapRenderGenericFogPlanner
         if (atmosphere?.IsEnabled == true)
             return FromAtmosphere(atmosphere);
         return default;
-    }
-
-    public static MapRenderGenericActiveFogEvaluation EvaluateActiveFog(
-        MapRenderGenericFogPlan plan,
-        Vector3 renderCameraOffset)
-    {
-        if (!plan.UsesActiveFog)
-        {
-            throw new ArgumentException(
-                "An active-fog evaluation requires an active-fog plan.",
-                nameof(plan));
-        }
-        if (!IsFinite(renderCameraOffset))
-            throw new ArgumentOutOfRangeException(nameof(renderCameraOffset));
-
-        float distance = MathF.Sqrt(MathF.Max(
-            renderCameraOffset.LengthSquared(),
-            MinimumSquaredCameraDistance));
-        float fogVisibility = MathF.Max(
-            ExpNatural(
-                plan.FogDistanceScale * distance +
-                plan.FogDistanceBias),
-            plan.FogMinimumVisibility);
-        if (!plan.SunFogEnabled)
-        {
-            return new(
-                Math.Clamp(fogVisibility, 0f, 1f),
-                0f,
-                plan.FogColor);
-        }
-
-        float directionalCosine = Vector3.Dot(
-            renderCameraOffset / distance,
-            plan.SunFogDirection);
-        float sunFogFactor = Math.Clamp(
-            (directionalCosine - plan.SunFogEndCosine) *
-            plan.SunFogAngularScale,
-            0f,
-            1f);
-        float sunVisibility = MathF.Max(
-            ExpNatural(
-                plan.SunFogDistanceScale * distance +
-                plan.FogDistanceBias),
-            plan.FogMinimumVisibility);
-        float visibility = Math.Clamp(
-            sunFogFactor * (sunVisibility - fogVisibility) +
-            fogVisibility,
-            0f,
-            1f);
-        return new(
-            visibility,
-            sunFogFactor,
-            Vector3.Lerp(
-                plan.FogColor,
-                plan.SunFogColor,
-                sunFogFactor));
     }
 
     private static MapRenderGenericFogPlan FromActiveFog(
@@ -201,15 +136,7 @@ public static class MapRenderGenericFogPlanner
             SunFogEndCosine: 0f,
             SunFogAngularScale: 0f);
 
-    private static float ExpNatural(float exponent) =>
-        MathF.Pow(2f, exponent * NaturalExponentToBase2);
-
     private static Vector3 ToVector3(
         ShaderConstantValue value) =>
         new(value.X, value.Y, value.Z);
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 }

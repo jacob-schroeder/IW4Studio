@@ -8,40 +8,31 @@ namespace IW4.Render.Scheduling.Dpvs;
 /// portal traversal; views one and two are produced from one exact
 /// R_SetupSunShadowMaps frame. Missing upstream state fails closed.
 /// </summary>
-public sealed class MapRenderWorldDpvsNormalCameraVisibilityProvider :
-    IMapRenderWorldDpvsNormalCameraVisibilityProvider
+internal sealed class MapRenderWorldDpvsNormalCameraVisibilityProvider
 {
-    private readonly IMapRenderWorldDpvsSunShadowFrameProvider
-        _sunShadowFrameProvider;
-    private readonly MapRenderWorldDpvsPortalTraversalSettings
-        _portalTraversalSettings;
+    private readonly string _producerIdentity;
+    private readonly long _sourceRevision;
+    private readonly MapRenderWorldDpvsSunShadowFullSetupState _setup;
     private readonly object _workingSetGate = new();
     private MapRenderWorldDpvsWorkingSet? _workingSet;
 
-    public MapRenderWorldDpvsNormalCameraVisibilityProvider(
-        string producerIdentity,
-        IMapRenderWorldDpvsSunShadowFrameProvider sunShadowFrameProvider,
-        MapRenderWorldDpvsPortalTraversalSettings? portalTraversalSettings =
-            null)
+    internal MapRenderWorldDpvsNormalCameraVisibilityProvider(
+        string producerIdentity, long sourceRevision, MapRenderWorldDpvsSunShadowFullSetupState setup)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(producerIdentity);
-        ArgumentNullException.ThrowIfNull(sunShadowFrameProvider);
-
-        ProducerIdentity = producerIdentity;
-        _sunShadowFrameProvider = sunShadowFrameProvider;
-        _portalTraversalSettings = portalTraversalSettings ??
-            MapRenderWorldDpvsPortalTraversalSettings.Ps3Default;
+        ArgumentOutOfRangeException.ThrowIfNegative(sourceRevision);
+        ArgumentNullException.ThrowIfNull(setup);
+        _producerIdentity = producerIdentity;
+        _sourceRevision = sourceRevision;
+        _setup = setup;
     }
 
-    public string ProducerIdentity { get; }
-
-    public long SourceRevision => _sunShadowFrameProvider.SourceRevision;
-
-    public MapRenderWorldDpvsVisibilityBuildResult Build(
+    internal MapRenderWorldDpvsVisibilityBuildResult Build(
         GfxWorldAsset world,
         RenderCamera camera,
-        MapRenderNormalCameraFramebufferExtent framebufferExtent,
-        MapRenderNormalCameraFarPlaneState farPlane)
+        MapRenderPixelExtent framebufferExtent,
+        MapRenderNormalCameraFarPlaneState farPlane,
+        out MapRenderWorldDpvsSunShadowFrame? sunFrame)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(farPlane);
@@ -57,29 +48,32 @@ public sealed class MapRenderWorldDpvsNormalCameraVisibilityProvider :
                 camera,
                 framebufferExtent,
                 farPlane,
-                _workingSet);
+                _workingSet,
+                out sunFrame);
         }
     }
 
     private MapRenderWorldDpvsVisibilityBuildResult BuildCore(
         GfxWorldAsset world,
         RenderCamera camera,
-        MapRenderNormalCameraFramebufferExtent framebufferExtent,
+        MapRenderPixelExtent framebufferExtent,
         MapRenderNormalCameraFarPlaneState farPlane,
-        MapRenderWorldDpvsWorkingSet workingSet)
+        MapRenderWorldDpvsWorkingSet workingSet,
+        out MapRenderWorldDpvsSunShadowFrame? sunFrame)
     {
+        sunFrame = null;
         MapRenderWorldDpvsCameraTraversalBuildResult cameraResult =
             MapRenderWorldDpvsCameraTraversalProducer.Build(
                 world,
                 camera,
                 framebufferExtent,
                 farPlane,
-                _portalTraversalSettings,
+                MapRenderWorldDpvsPortalTraversalSettings.Ps3Default,
                 workingSet);
-        if (!cameraResult.IsSuccess)
+        if (cameraResult.Traversal is not { } cameraTraversal)
         {
-            MapRenderWorldDpvsCameraTraversalFailure failure =
-                cameraResult.Failure!;
+            var failure = cameraResult.Failure ??
+                throw new InvalidOperationException("Camera traversal returned neither a result nor a failure.");
             return Failed(new(
                 MapRenderWorldDpvsVisibilityFailureKind.CameraTraversalFailed,
                 failure.Detail,
@@ -87,44 +81,13 @@ public sealed class MapRenderWorldDpvsNormalCameraVisibilityProvider :
                 CameraTraversalFailure: failure.Kind));
         }
 
-        string frameProducerIdentity =
-            _sunShadowFrameProvider.ProducerIdentity;
-        long frameSourceRevision = _sunShadowFrameProvider.SourceRevision;
-        if (string.IsNullOrWhiteSpace(frameProducerIdentity) ||
-            frameSourceRevision < 0)
+        MapRenderWorldDpvsSunShadowFrameBuildResult frameResult =
+            MapRenderWorldDpvsSunShadowFullPlaneProducer.Build(
+                _producerIdentity, _sourceRevision, world, cameraTraversal.CameraFrame, _setup);
+        if (frameResult.Frame is not { } frame)
         {
-            return Failed(new(
-                MapRenderWorldDpvsVisibilityFailureKind
-                    .SunShadowFrameProviderContractViolated,
-                $"producer={frameProducerIdentity ?? "<null>"};revision={frameSourceRevision}"));
-        }
-
-        MapRenderWorldDpvsSunShadowFrameBuildResult? frameResult =
-            _sunShadowFrameProvider.Build(
-                world,
-                cameraResult.Traversal!.CameraFrame);
-        if (frameResult is null)
-        {
-            return Failed(new(
-                MapRenderWorldDpvsVisibilityFailureKind
-                    .SunShadowFrameProviderContractViolated,
-                $"Sun-shadow provider '{frameProducerIdentity}' returned no typed result."));
-        }
-        if (!string.Equals(
-                frameProducerIdentity,
-                _sunShadowFrameProvider.ProducerIdentity,
-                StringComparison.Ordinal) ||
-            frameSourceRevision != _sunShadowFrameProvider.SourceRevision)
-        {
-            return Failed(new(
-                MapRenderWorldDpvsVisibilityFailureKind
-                    .SunShadowFrameProviderContractViolated,
-                "Sun-shadow frame provider identity or source revision changed during Build."));
-        }
-        if (!frameResult.IsSuccess)
-        {
-            MapRenderWorldDpvsSunShadowFrameFailure failure =
-                frameResult.Failure!;
+            var failure = frameResult.Failure ??
+                throw new InvalidOperationException("Sun-shadow frame returned neither a result nor a failure.");
             return Failed(new(
                 MapRenderWorldDpvsVisibilityFailureKind
                     .SunShadowFrameBuildFailed,
@@ -133,28 +96,15 @@ public sealed class MapRenderWorldDpvsNormalCameraVisibilityProvider :
                 SunShadowFrameFailure: failure.Kind));
         }
 
-        MapRenderWorldDpvsSunShadowFrame frame = frameResult.Frame!;
-        if (!string.Equals(
-                frame.ProducerIdentity,
-                frameProducerIdentity,
-                StringComparison.Ordinal) ||
-            frame.SourceRevision != frameSourceRevision)
-        {
-            return Failed(new(
-                MapRenderWorldDpvsVisibilityFailureKind
-                    .SunShadowFrameProviderContractViolated,
-                $"provider={frameProducerIdentity}@{frameSourceRevision};frame={frame.ProducerIdentity}@{frame.SourceRevision}"));
-        }
-
         MapRenderWorldDpvsSunShadowTraversalBuildResult shadowResult =
             MapRenderWorldDpvsSunShadowTraversalProducer.Build(
                 world,
                 frame,
                 workingSet);
-        if (!shadowResult.IsSuccess)
+        if (shadowResult.Traversal is not { } shadowTraversal)
         {
-            MapRenderWorldDpvsSunShadowTraversalFailure failure =
-                shadowResult.Failure!;
+            var failure = shadowResult.Failure ??
+                throw new InvalidOperationException("Sun-shadow traversal returned neither a result nor a failure.");
             return Failed(new(
                 MapRenderWorldDpvsVisibilityFailureKind
                     .SunShadowTraversalFailed,
@@ -163,13 +113,16 @@ public sealed class MapRenderWorldDpvsNormalCameraVisibilityProvider :
                 SunShadowTraversalFailure: failure.Kind));
         }
 
-        return MapRenderWorldDpvsVisibilityProducer.Build(
+        var result = MapRenderWorldDpvsVisibilityProducer.Build(
             world,
             camera,
-            cameraResult.Traversal,
-            shadowResult.Traversal!,
+            cameraTraversal,
+            shadowTraversal,
             frame.Projection,
             workingSet);
+        if (result.IsSuccess)
+            sunFrame = frame;
+        return result;
     }
 
     private static MapRenderWorldDpvsVisibilityBuildResult Failed(

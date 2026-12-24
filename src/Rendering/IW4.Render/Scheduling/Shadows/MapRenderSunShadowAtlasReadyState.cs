@@ -15,7 +15,5 @@ public sealed class MapRenderSunShadowAtlasReadyState
         Frame = frame ?? throw new ArgumentNullException(nameof(frame));
     }
 
-    public long Revision => Frame.Revision;
-
     public MapRenderWorldDpvsThreeViewFrame Frame { get; }
 }

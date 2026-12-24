@@ -1,5 +1,4 @@
 using IW4.Render.Techniques;
-using System.Buffers;
 using System.Numerics;
 using IW4.Game.Math;
 using IW4.Game.Assets.GfxMap;
@@ -32,11 +31,6 @@ public sealed partial class MapSceneBuilder
         bool IsGenericFallback,
         bool IsExactTechniquePass,
         MapRenderEditorDepthPrepassPlan? EditorDepthPrepass);
-
-    private sealed record PreparedStaticModelSource(
-        StaticModelPlacement Placement,
-        XModelAsset Model,
-        IReadOnlyList<XModelLodGeometry> LodGeometries);
 
     private sealed record StaticModelTexturedBuildTarget(
         GfxDrawSurfSurfaceType SurfaceType,
@@ -178,8 +172,8 @@ public sealed partial class MapSceneBuilder
     /// then fan out from this stable source catalog without re-reading the
     /// loaded runtime assets.
     /// </summary>
-    private static PreparedStaticModelSource?[] PrepareStaticModelSources(
-        GfxWorldAsset gfxMap)
+    private static PreparedModelSource?[] PrepareStaticModelSources(
+        GfxWorldAsset gfxMap, MapRenderStaticModelLightingAtlas lightingAtlas)
     {
         ArgumentNullException.ThrowIfNull(gfxMap);
         IReadOnlyList<GfxStaticModelDrawInst> drawInsts =
@@ -221,7 +215,7 @@ public sealed partial class MapSceneBuilder
             });
 
         var prepared =
-            new PreparedStaticModelSource?[drawInsts.Count];
+            new PreparedModelSource?[drawInsts.Count];
         for (int drawInstIndex = 0;
              drawInstIndex < drawInsts.Count;
              drawInstIndex++)
@@ -237,10 +231,15 @@ public sealed partial class MapSceneBuilder
                 continue;
             }
 
-            prepared[drawInstIndex] = new PreparedStaticModelSource(
+            prepared[drawInstIndex] = new PreparedModelSource(
                 placement,
                 model,
-                lods);
+                lods,
+                drawInst.PrimaryLightIndex,
+                drawInst.ReflectionProbeIndex,
+                lightingAtlas.LightProbeAmbientRows[drawInstIndex],
+                Vector4.Zero,
+                drawInst);
         }
 
         return prepared;
@@ -277,10 +276,7 @@ public sealed partial class MapSceneBuilder
         }
 
         SelectedColorPass? baseSurfaceSelectedPass =
-            SelectStaticModelBaseSurfaceTexturePass(
-                material,
-                resolvedTechset,
-                lookup);
+            SelectTableColorPass(material, resolvedTechset, lookup, staticModel: true);
         IReadOnlyList<SelectedColorPass> editorTechniqueSelectedPasses =
             forceGenericPreview
                 ? []
@@ -364,8 +360,7 @@ public sealed partial class MapSceneBuilder
 
     private static IReadOnlyList<RenderTextureDecodeRequest>
         PlanStaticModelPrimaryTextureDecodes(
-            GfxWorldAsset gfxMap,
-            IReadOnlyList<PreparedStaticModelSource?> preparedSources,
+            IReadOnlyList<PreparedModelSource?> preparedSources,
             RenderAssetLookup lookup,
             MapRenderDrawMethod? editorPreviewDrawMethod,
             MapRenderSceneLightSelectorAssetState? sceneLightSelector,
@@ -412,13 +407,11 @@ public sealed partial class MapSceneBuilder
             if (preparedSources[drawInstIndex] is not { } preparedSource)
                 continue;
 
-            GfxStaticModelDrawInst drawInst =
-                gfxMap.Dpvs.SModelDrawInsts[drawInstIndex];
             foreach (var variant in variants)
             {
                 int? pageTechniqueSlot =
                     ResolvePreparedEditorTechniqueVariantSlot(
-                        drawInst.PrimaryLightIndex,
+                        preparedSource.PrimaryLightIndex,
                         variant.SurfaceType,
                         editorPreviewDrawMethod,
                         sceneLightSelector,
@@ -442,7 +435,7 @@ public sealed partial class MapSceneBuilder
                             continue;
 
                         int? surfaceTechniqueSlot =
-                            MapRenderOpenGlStaticCameraRegionPolicy
+                            MapRenderStaticCameraRegionPolicy
                                 .ResolveNormalCameraTechniqueSlot(
                                     material.CameraRegion,
                                     pageTechniqueSlot,
@@ -524,7 +517,7 @@ public sealed partial class MapSceneBuilder
             }
 
             XModelAsset? model = drawInst.Model;
-            if (!TrySelectLoadedStaticModelLod(
+            if (model is null || !TrySelectLoadedStaticModelLod(
                     model,
                     out XModelLodInfo? lod,
                     out int preparedLodIndex,
@@ -539,14 +532,14 @@ public sealed partial class MapSceneBuilder
 
             int beforeInstTriangles = emittedTriangles;
             RenderBounds instanceBounds = RenderBounds.Empty;
-            Vector3 color = ColorFor(drawInst.Model?.Name ?? $"smodel_{drawnInsts + skippedInsts}");
+            Vector3 color = ColorFor(model.Name ?? $"smodel_{drawInstIndex}");
             for (int i = 0; i < surfaceCount; i++)
             {
                 int geometrySurfaceIndex = geometrySurfaceStart + i;
                 int materialSurfaceIndex = materialSurfaceStart + i;
                 XSurface surface = modelSurfs.Surfaces[geometrySurfaceIndex];
                 MaterialAsset? material = SelectStaticModelSurfaceMaterial(
-                    drawInst.Model!,
+                    model,
                     materialSurfaceIndex);
                 if (!batches.TryGetValue(surface, out InstancedSolidBatchBuilder? batch))
                 {
@@ -573,19 +566,9 @@ public sealed partial class MapSceneBuilder
                     batches.Add(surface, batch);
                 }
 
-                batch.Instances.Add(CreateStaticModelInstance(
-                    placement,
-                    lightingAtlas,
-                    drawInstIndex,
-                    materialSurfaceIndex,
-                    drawInst.Model?.Name ?? $"smodel_{drawInstIndex}",
-                    material?.Info.Name ?? string.Empty,
-                    material?.CameraRegion ?? (GfxCameraRegionType)byte.MaxValue,
-                    drawInst.PrimaryLightIndex,
-                    drawInst.ReflectionProbeIndex,
-                    drawInst.LightingHandle,
-                    drawInst.GroundLighting,
-                    drawInst.Flags));
+                batch.Instances.Add(PreparedModelSource.CreateInstance(placement, model, drawInstIndex,
+                    materialSurfaceIndex, material, drawInst.PrimaryLightIndex, drawInst.ReflectionProbeIndex,
+                    lightingAtlas.LightProbeAmbientRows[drawInstIndex], Vector4.Zero, drawInst));
                 RenderBounds transformedBounds =
                     TransformStaticInstanceBounds(
                         batch.LocalBounds,
@@ -611,7 +594,7 @@ public sealed partial class MapSceneBuilder
                 ToRenderCoordinates(placement.Origin),
                 drawInst.Placement.Scale,
                 drawInst.CullDist,
-                model!,
+                model,
                 preparedLodIndex,
                 instanceBounds));
         }
@@ -644,52 +627,33 @@ public sealed partial class MapSceneBuilder
         if (sourceVertexCount <= 0)
             return false;
 
-        int[] remappedIndices =
-            ArrayPool<int>.Shared.Rent(sourceVertexCount);
-        Vector3[] decodedPositions =
-            ArrayPool<Vector3>.Shared.Rent(sourceVertexCount);
-        remappedIndices.AsSpan(0, sourceVertexCount).Fill(-2);
-        try
+        using var remap = new XSurfaceVertexRemap(sourceVertexCount);
+        for (int triangle = 0; triangle < surface.TriCount; triangle++)
         {
-            for (int triangle = 0; triangle < surface.TriCount; triangle++)
+            if (!XSurfaceVertexDecoder.TryGetTriangle(surface, triangle, out var sourceIndices))
             {
-                int indexOffset = triangle * 3;
-                if (indexOffset < 0 ||
-                    indexOffset + 2 >= surface.TriIndices.Count)
-                {
-                    skippedTriangles++;
-                    readFailureTriangles++;
-                    continue;
-                }
-
-                int i0 = surface.TriIndices[indexOffset];
-                int i1 = surface.TriIndices[indexOffset + 1];
-                int i2 = surface.TriIndices[indexOffset + 2];
-                if (!TryMaterializeVertex(i0, out uint output0, out Vector3 p0) ||
-                    !TryMaterializeVertex(i1, out uint output1, out Vector3 p1) ||
-                    !TryMaterializeVertex(i2, out uint output2, out Vector3 p2))
-                {
-                    skippedTriangles++;
-                    readFailureTriangles++;
-                    continue;
-                }
-
-                // Retain the XSurface's index sharing. The previous path
-                // expanded every triangle into three duplicate vertices,
-                // repeating native vertex decode for every adjacency.
-                indices.Add(output0);
-                indices.Add(output1);
-                indices.Add(output2);
-                localBounds = localBounds
-                    .Include(p0)
-                    .Include(p1)
-                    .Include(p2);
+                skippedTriangles++;
+                readFailureTriangles++;
+                continue;
             }
-        }
-        finally
-        {
-            ArrayPool<int>.Shared.Return(remappedIndices);
-            ArrayPool<Vector3>.Shared.Return(decodedPositions);
+
+            var (i0, i1, i2) = sourceIndices;
+            if (!TryMaterializeVertex(i0, out uint output0, out Vector3 p0) ||
+                !TryMaterializeVertex(i1, out uint output1, out Vector3 p1) ||
+                !TryMaterializeVertex(i2, out uint output2, out Vector3 p2))
+            {
+                skippedTriangles++;
+                readFailureTriangles++;
+                continue;
+            }
+
+            indices.Add(output0);
+            indices.Add(output1);
+            indices.Add(output2);
+            localBounds = localBounds
+                .Include(p0)
+                .Include(p1)
+                .Include(p2);
         }
 
         return indices.Count > 0;
@@ -699,45 +663,33 @@ public sealed partial class MapSceneBuilder
             out uint outputIndex,
             out Vector3 position)
         {
-            outputIndex = 0;
-            position = default;
-            if ((uint)sourceIndex >= (uint)sourceVertexCount)
+            if (!remap.TryResolve(sourceIndex, out outputIndex, out position, out bool needsDecode))
                 return false;
-
-            int remapped = remappedIndices[sourceIndex];
-            if (remapped == -1)
-                return false;
-            if (remapped >= 0)
-            {
-                outputIndex = checked((uint)remapped);
-                position = decodedPositions[sourceIndex];
+            if (!needsDecode)
                 return true;
-            }
 
             if (!XSurfaceVertexDecoder.TryReadPosition(
                     surface,
                     sourceIndex,
                     out position))
             {
-                remappedIndices[sourceIndex] = -1;
+                remap.MarkFailed(sourceIndex);
                 return false;
             }
 
             outputIndex = checked((uint)(
                 builtVertices.Count / MapRenderScene.VertexFloatCount));
             AddVertex(builtVertices, position, color);
-            decodedPositions[sourceIndex] = position;
-            remappedIndices[sourceIndex] = checked((int)outputIndex);
+            remap.Store(sourceIndex, outputIndex, position);
             return true;
         }
     }
 
     private static IReadOnlyList<StaticModelTexturedBuildResult>
-        AddStaticModelTexturedGeometryVariants(
+        AddModelTexturedGeometryVariants(
             GfxWorldAsset gfxMap,
-            IReadOnlyList<PreparedStaticModelSource?> preparedSources,
+            IReadOnlyList<PreparedModelSource?> preparedSources,
             StaticModelSharedBuildCache sharedCache,
-            MapRenderStaticModelLightingAtlas lightingAtlas,
             RenderAssetLookup lookup,
             IMapRenderWorldTextureBindingResolver worldTextureBindings,
             MapRenderDrawMethod? editorPreviewDrawMethod,
@@ -757,12 +709,6 @@ public sealed partial class MapSceneBuilder
         ArgumentNullException.ThrowIfNull(sharedCache);
         ArgumentNullException.ThrowIfNull(shaderTranslationCache);
         ArgumentNullException.ThrowIfNull(targets);
-        if (preparedSources.Count != gfxMap.Dpvs.SModelDrawInsts.Count)
-        {
-            throw new ArgumentException(
-                "Prepared static-model source count must match the world draw-instance count.",
-                nameof(preparedSources));
-        }
         if (targets.Count == 0)
             return [];
 
@@ -777,16 +723,15 @@ public sealed partial class MapSceneBuilder
         var pageTechniqueSlots = new int?[states.Length];
         var renderReadySurfaceCounts = new int[states.Length];
         for (int drawInstIndex = 0;
-             drawInstIndex < gfxMap.Dpvs.SModelDrawInsts.Count;
+             drawInstIndex < preparedSources.Count;
              drawInstIndex++)
         {
             if (drawInstIndex != 0 && (drawInstIndex & 0xff) == 0)
             {
                 reportProgress?.Invoke(
-                    $"building static-model variants: {drawInstIndex}/{gfxMap.Dpvs.SModelDrawInsts.Count} instances");
+                    $"building model variants: {drawInstIndex}/{preparedSources.Count} instances");
             }
 
-            GfxStaticModelDrawInst drawInst = gfxMap.Dpvs.SModelDrawInsts[drawInstIndex];
             // PrimaryLightIndex is authored per instance. Keep its exact
             // all-clear selector identity through pass fallback and batching;
             // otherwise a shared XModel/material can silently inherit another
@@ -802,11 +747,17 @@ public sealed partial class MapSceneBuilder
                     states[stateIndex].Target;
                 pageTechniqueSlots[stateIndex] =
                     ResolvePreparedEditorTechniqueVariantSlot(
-                        drawInst.PrimaryLightIndex,
+                        preparedSource.PrimaryLightIndex,
                         target.SurfaceType,
                         editorPreviewDrawMethod,
                         sceneLightSelector,
                         target.TechniqueAllocation);
+                if (preparedSource.StaticDraw is null && pageTechniqueSlots[stateIndex] is null)
+                {
+                    pageTechniqueSlots[stateIndex] = ResolvePreparedEditorTechniqueVariantSlot(
+                        preparedSource.PrimaryLightIndex, target.SurfaceType, editorPreviewDrawMethod,
+                        sceneLightSelector, MapRenderTechniqueVariantAllocation.Unshadowed);
+                }
             }
 
             StaticModelPlacement placement = preparedSource.Placement;
@@ -839,20 +790,8 @@ public sealed partial class MapSceneBuilder
                     if (material is null)
                         continue;
 
-                    MapRenderStaticModelInstance instance =
-                        CreateStaticModelInstance(
-                            placement,
-                            lightingAtlas,
-                            drawInstIndex,
-                            materialSurfaceIndex,
-                            model.Name ?? $"smodel_{drawInstIndex}",
-                            material.Info.Name ?? string.Empty,
-                            material.CameraRegion,
-                            drawInst.PrimaryLightIndex,
-                            drawInst.ReflectionProbeIndex,
-                            drawInst.LightingHandle,
-                            drawInst.GroundLighting,
-                            drawInst.Flags);
+                    MapRenderStaticModelInstance instance = preparedSource.CreateInstance(
+                        drawInstIndex, materialSurfaceIndex, material);
 
                     for (int stateIndex = 0;
                          stateIndex < states.Length;
@@ -867,7 +806,7 @@ public sealed partial class MapSceneBuilder
                             target.Batches;
 
                         int? surfaceTechniqueSlot =
-                            MapRenderOpenGlStaticCameraRegionPolicy
+                            MapRenderStaticCameraRegionPolicy
                                 .ResolveNormalCameraTechniqueSlot(
                                     material.CameraRegion,
                                     pageTechniqueSlots[stateIndex],
@@ -906,7 +845,7 @@ public sealed partial class MapSceneBuilder
                                     .BindsReflectionProbe)
                             {
                                 reflectionProbeBatchIndex =
-                                    drawInst.ReflectionProbeIndex;
+                                    preparedSource.ReflectionProbeIndex;
                                 break;
                             }
                         }
@@ -917,7 +856,7 @@ public sealed partial class MapSceneBuilder
                             material,
                             surfaceTechniqueSlot,
                             reflectionProbeBatchIndex,
-                            drawInst.PrimaryLightIndex);
+                            preparedSource.PrimaryLightIndex);
                         if (!state.DrawGroupIds.TryGetValue(
                                 editorDrawGroupKey,
                                 out int editorDrawGroupId))
@@ -954,7 +893,7 @@ public sealed partial class MapSceneBuilder
                                 selectedPass.PrimarySampler.SamplerArgIndex,
                                 selectedPass.PrimarySampler.SamplerHash,
                                 reflectionProbeBatchIndex,
-                                drawInst.PrimaryLightIndex);
+                                preparedSource.PrimaryLightIndex);
                             if (state.FailedBatchKeys.Contains(batchKey))
                             {
                                 selectedGroupReady = false;
@@ -1170,7 +1109,7 @@ public sealed partial class MapSceneBuilder
                                     localBounds,
                                     editorDrawGroupId,
                                     selection.IsExactTechniquePass,
-                                    drawInst.PrimaryLightIndex);
+                                    preparedSource.PrimaryLightIndex);
                                 batches.Add(batchKey, batch);
                             }
 
@@ -1394,55 +1333,37 @@ public sealed partial class MapSceneBuilder
         if (sourceVertexCount <= 0 || colorLayerCount == 0)
             return false;
 
-        int[] remappedIndices =
-            ArrayPool<int>.Shared.Rent(sourceVertexCount);
-        Vector3[] decodedPositions =
-            ArrayPool<Vector3>.Shared.Rent(sourceVertexCount);
-        remappedIndices.AsSpan(0, sourceVertexCount).Fill(-2);
+        using var remap = new XSurfaceVertexRemap(sourceVertexCount);
         var preparedLayerUvs = new Vector2[colorLayerCount];
         var preparedRsxVertexInputs = materializeRsxVertexInputs
             ? new Vector4[RsxVertexInputCount]
             : [];
-        try
+        for (int triangle = 0; triangle < surface.TriCount; triangle++)
         {
-            for (int triangle = 0; triangle < surface.TriCount; triangle++)
+            if (!XSurfaceVertexDecoder.TryGetTriangle(surface, triangle, out var sourceIndices))
             {
-                int indexOffset = triangle * 3;
-                if (indexOffset < 0 ||
-                    indexOffset + 2 >= surface.TriIndices.Count)
-                {
-                    continue;
-                }
-
-                int i0 = surface.TriIndices[indexOffset];
-                int i1 = surface.TriIndices[indexOffset + 1];
-                int i2 = surface.TriIndices[indexOffset + 2];
-                if (!TryMaterializeVertex(i0, out uint output0, out Vector3 p0) ||
-                    !TryMaterializeVertex(i1, out uint output1, out Vector3 p1) ||
-                    !TryMaterializeVertex(i2, out uint output2, out Vector3 p2))
-                {
-                    continue;
-                }
-
-                // Match the former triangle-expanded diagnostic contract:
-                // an RSX payload failure is observable only when all three
-                // geometry vertices are valid and the triangle is retained.
-                RecordRsxVertexFailure(i0);
-                RecordRsxVertexFailure(i1);
-                RecordRsxVertexFailure(i2);
-                indices.Add(output0);
-                indices.Add(output1);
-                indices.Add(output2);
-                localBounds = localBounds
-                    .Include(p0)
-                    .Include(p1)
-                    .Include(p2);
+                continue;
             }
-        }
-        finally
-        {
-            ArrayPool<int>.Shared.Return(remappedIndices);
-            ArrayPool<Vector3>.Shared.Return(decodedPositions);
+
+            var (i0, i1, i2) = sourceIndices;
+            if (!TryMaterializeVertex(i0, out uint output0, out Vector3 p0) ||
+                !TryMaterializeVertex(i1, out uint output1, out Vector3 p1) ||
+                !TryMaterializeVertex(i2, out uint output2, out Vector3 p2))
+            {
+                continue;
+            }
+
+            // Only report RSX payload failures for retained triangles.
+            RecordRsxVertexFailure(i0);
+            RecordRsxVertexFailure(i1);
+            RecordRsxVertexFailure(i2);
+            indices.Add(output0);
+            indices.Add(output1);
+            indices.Add(output2);
+            localBounds = localBounds
+                .Include(p0)
+                .Include(p1)
+                .Include(p2);
         }
 
         if (!payloadReadyState ||
@@ -1472,20 +1393,10 @@ public sealed partial class MapSceneBuilder
             out uint outputIndex,
             out Vector3 position)
         {
-            outputIndex = 0;
-            position = default;
-            if ((uint)sourceIndex >= (uint)sourceVertexCount)
+            if (!remap.TryResolve(sourceIndex, out outputIndex, out position, out bool needsDecode))
                 return false;
-
-            int remapped = remappedIndices[sourceIndex];
-            if (remapped == -1)
-                return false;
-            if (remapped >= 0)
-            {
-                outputIndex = checked((uint)remapped);
-                position = decodedPositions[sourceIndex];
+            if (!needsDecode)
                 return true;
-            }
 
             if (!XSurfaceVertexDecoder.TryReadPosition(
                     surface,
@@ -1497,7 +1408,7 @@ public sealed partial class MapSceneBuilder
                     colorLayers,
                     preparedLayerUvs))
             {
-                remappedIndices[sourceIndex] = -1;
+                remap.MarkFailed(sourceIndex);
                 return false;
             }
 
@@ -1515,8 +1426,7 @@ public sealed partial class MapSceneBuilder
                 preparedLayerUvs,
                 default,
                 normal);
-            decodedPositions[sourceIndex] = position;
-            remappedIndices[sourceIndex] = checked((int)outputIndex);
+            remap.Store(sourceIndex, outputIndex, position);
 
             if (!materializeRsxVertexInputs)
                 return true;
@@ -1652,21 +1562,7 @@ public sealed partial class MapSceneBuilder
             : null;
     }
 
-    internal static bool TrySelectLoadedStaticModelLod(
-        XModelAsset? model,
-        out XModelLodInfo? lod,
-        out int geometrySurfaceStart,
-        out int materialSurfaceStart,
-        out int surfaceCount) =>
-        TrySelectLoadedStaticModelLod(
-            model,
-            out lod,
-            out _,
-            out geometrySurfaceStart,
-            out materialSurfaceStart,
-            out surfaceCount);
-
-    internal static bool TrySelectLoadedStaticModelLod(
+    private static bool TrySelectLoadedStaticModelLod(
         XModelAsset? model,
         out XModelLodInfo? lod,
         out int lodIndex,
@@ -1737,55 +1633,6 @@ public sealed partial class MapSceneBuilder
     private static Vector3 DecodePackedAxis(uint packed)
     {
         return new PackedSigned11_11_10(packed).DecodePlacement();
-    }
-
-    private static MapRenderStaticModelInstance CreateStaticModelInstance(
-        StaticModelPlacement placement,
-        MapRenderStaticModelLightingAtlas lightingAtlas,
-        int objectIndex,
-        int surfaceIndex,
-        string name,
-        string authoredMaterialName,
-        GfxCameraRegionType cameraRegion,
-        int primaryLightIndex,
-        byte reflectionProbeIndex,
-        ushort lightingHandle,
-        GfxColor groundLighting,
-        GfxStaticModelDrawInstFlags flags)
-    {
-        ArgumentNullException.ThrowIfNull(lightingAtlas);
-        if ((uint)objectIndex >=
-            (uint)lightingAtlas.LightProbeAmbientRows.Length)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(objectIndex),
-                objectIndex,
-                "Static-model light-probe ambient rows lost the draw-inst object index.");
-        }
-
-        return new MapRenderStaticModelInstance(
-            new Vector4(placement.Axis0.X, placement.Axis1.X, placement.Axis2.X, placement.Origin.X),
-            new Vector4(placement.Axis0.Z, placement.Axis1.Z, placement.Axis2.Z, placement.Origin.Z),
-            new Vector4(-placement.Axis0.Y, -placement.Axis1.Y, -placement.Axis2.Y, -placement.Origin.Y),
-            objectIndex,
-            surfaceIndex,
-            name,
-            authoredMaterialName,
-            cameraRegion,
-            primaryLightIndex)
-        {
-            ReflectionProbeIndex = reflectionProbeIndex,
-            // Row 0x39 is assigned from the renderer's visibility-driven
-            // physical working set. Object indices are not atlas entries.
-            BaseLightingCoords = Vector4.Zero,
-            LightProbeAmbient =
-                lightingAtlas.LightProbeAmbientRows[objectIndex],
-            AuthoredLightingIdentity =
-                new MapRenderStaticModelLightingIdentity(
-                    lightingHandle,
-                    groundLighting,
-                    flags)
-        };
     }
 
     private static RenderBounds TransformStaticInstanceBounds(

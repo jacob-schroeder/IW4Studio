@@ -20,8 +20,6 @@ public sealed class MapRenderSunShadowCasterCatalogBuildResult
 
     public MapRenderSunShadowCasterCatalogFailure? Failure { get; }
 
-    public bool IsSuccess => Catalog is not null;
-
     internal static MapRenderSunShadowCasterCatalogBuildResult Succeeded(
         MapRenderSunShadowCasterCatalog catalog) => new(catalog, null);
 

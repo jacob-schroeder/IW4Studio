@@ -20,8 +20,6 @@ public readonly record struct RsxTextureSwizzle(
     RsxTextureSwizzleSource Blue,
     RsxTextureSwizzleSource Alpha)
 {
-    public string CacheIdentity => $"{Red},{Green},{Blue},{Alpha}";
-
     /// <summary>Applies the native channel selection to decoded RGBA8 pixels in place.</summary>
     public void ApplyToRgba(Span<byte> pixels)
     {

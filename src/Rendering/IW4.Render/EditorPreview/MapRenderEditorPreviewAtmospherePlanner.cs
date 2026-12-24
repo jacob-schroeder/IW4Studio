@@ -13,6 +13,9 @@ public static class MapRenderEditorPreviewAtmospherePlanner
 
     public const float DefaultMaxOpacity = 0.72f;
 
+    internal static MapRenderEditorPreviewAtmospherePlan NoActiveFog { get; } =
+        Disabled(MapRenderEditorPreviewAtmosphereStatus.NoActiveFog, "No active fog or editor atmosphere.");
+
     public static MapRenderEditorPreviewAtmospherePlan Create(
         RenderBounds bounds,
         MapRenderEditorPreviewAtmosphereSettings? settings = null)
@@ -40,24 +43,6 @@ public static class MapRenderEditorPreviewAtmospherePlanner
             settings is null
                 ? "Live Preview uses a bounded neutral haze preset because active fog is runtime-only state."
                 : "Live Preview uses explicit caller-owned atmosphere settings.");
-    }
-
-    public static float FogFactor(
-        MapRenderEditorPreviewAtmospherePlan plan,
-        float cameraDistance)
-    {
-        ArgumentNullException.ThrowIfNull(plan);
-        if (!float.IsFinite(cameraDistance) || cameraDistance < 0f)
-            throw new ArgumentOutOfRangeException(nameof(cameraDistance));
-        if (!plan.IsEnabled)
-            return 0f;
-
-        float normalized = Math.Clamp(
-            (cameraDistance - plan.StartDistance) /
-            (plan.EndDistance - plan.StartDistance),
-            0f,
-            1f);
-        return normalized * plan.MaxOpacity;
     }
 
     private static MapRenderEditorPreviewAtmosphereSettings

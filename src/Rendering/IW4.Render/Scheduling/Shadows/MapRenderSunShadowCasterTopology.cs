@@ -65,7 +65,7 @@ internal sealed class MapRenderSunShadowCasterTopology
             }
 
             _staticCasterEligibilityMsb[staticModelIndex >> 5] |=
-                0x8000_0000u >> (staticModelIndex & 31);
+                DpvsVisibilityBits.Mask(staticModelIndex);
             staticCasterCapacity++;
         }
         StaticCasterCapacity = staticCasterCapacity;
@@ -168,8 +168,8 @@ internal sealed class MapRenderSunShadowCasterTopology
         // Native surfaceCastsSunShadow is indexed only by brush model zero's
         // static BSP surface prefix. Later world-surface rows belong to brush
         // submodels and are intentionally outside this fast-worker bitset.
-        surfaceWordCount = WordCount(worldCasterSurfaceCount);
-        staticModelWordCount = WordCount(staticModelCount);
+        surfaceWordCount = DpvsVisibilityBits.WordCount(worldCasterSurfaceCount);
+        staticModelWordCount = DpvsVisibilityBits.WordCount(staticModelCount);
         if (world.Dpvs.SurfaceCastsSunShadow.Count < surfaceWordCount)
         {
             return new(
@@ -201,7 +201,4 @@ internal sealed class MapRenderSunShadowCasterTopology
             ? uint.MaxValue
             : uint.MaxValue << (32 - remainder);
     }
-
-    private static int WordCount(int count) =>
-        checked((int)(((long)count + 31) / 32));
 }

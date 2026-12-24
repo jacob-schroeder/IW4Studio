@@ -6,6 +6,7 @@ using IW4.Render.Lighting;
 using IW4.Render.Scheduling.Lighting;
 using IW4.Render.Scheduling.Shadows;
 using IW4.Render.Shaders;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.SceneBuilding;
 
@@ -16,17 +17,13 @@ namespace IW4.Render.SceneBuilding;
 internal static class
     MapRenderWorldEvent20SceneLightDirectCodeConstantProducer
 {
-    internal const string ManagedProducerIdentity =
-        "PS3_R_SET_DRAW_SURFS_SCENE_LIGHT_MANAGED";
-
     internal static IReadOnlyList<DirectCodeConstantRow> ProduceRows(
         MapRenderWorldEvent20SceneLightFrameInput frame,
         int sceneLightIndex,
-        Vector3 eyeOffset,
-        MapRenderSpotShadowAtlasEntry? spotShadowEntry = null)
+        Vector3 eyeOffset)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFinite(eyeOffset))
+        if (!RenderNumerics.IsFinite(eyeOffset))
             throw new ArgumentOutOfRangeException(nameof(eyeOffset));
 
         // Both native setters return without touching the table for index 0.
@@ -40,76 +37,32 @@ internal static class
 
         MapRenderWorldEvent20SceneLight light =
             frame.GetSceneLight(sceneLightIndex);
-        if (light.Type == GfxLightType.Directional)
-        {
-            return
-            [
-                Row(
-                    sceneLightIndex,
-                    0x00,
-                    light.Direction.X,
-                    light.Direction.Y,
-                    light.Direction.Z,
-                    0f),
-                ColorRow(
-                    sceneLightIndex,
-                    0x01,
-                    light,
-                    frame.DynamicInput.DiffuseColorScale),
-                ColorRow(
-                    sceneLightIndex,
-                    0x02,
-                    light,
-                    frame.DynamicInput.SpecularColorScale)
-            ];
-        }
-        ValidateNonDirectionalLight(sceneLightIndex, light);
-        ValidateSpotShadowEntry(
-            sceneLightIndex,
-            light,
-            spotShadowEntry);
+        bool directional = light.Type == GfxLightType.Directional;
+        var direction = Row(sceneLightIndex, directional ? 0x00 : 0x03,
+            light.Direction.X, light.Direction.Y, light.Direction.Z, 0f);
+        var diffuse = ColorRow(sceneLightIndex, 0x01, light, frame.DynamicInput.DiffuseColorScale);
+        var specular = ColorRow(sceneLightIndex, 0x02, light, frame.DynamicInput.SpecularColorScale);
+        if (directional)
+            return [direction, diffuse, specular];
 
-        var rows = new List<DirectCodeConstantRow>(5)
-        {
-            ProducePositionRow(frame, sceneLightIndex, eyeOffset),
-            ColorRow(
-                sceneLightIndex,
-                0x01,
-                light,
-                frame.DynamicInput.DiffuseColorScale),
-            ColorRow(
-                sceneLightIndex,
-                0x02,
-                light,
-                frame.DynamicInput.SpecularColorScale),
-            Row(
-                sceneLightIndex,
-                0x03,
-                light.Direction.X,
-                light.Direction.Y,
-                light.Direction.Z,
-                0f)
-        };
+        var position = new DirectCodeConstantRow(0x00, ProducePositionValue(frame, sceneLightIndex, eyeOffset));
+        if (light.Type is not (GfxLightType.Spot or GfxLightType.Omni))
+            return [position, diffuse, specular, direction];
 
-        // Event20 always writes row 0x04 for spots. Allocation changes only
-        // its fade component and whether row 0x05 replaces source
-        // initialization; those two rows remain dynamic in translated plans.
-        if (light.Type == GfxLightType.Spot)
-        {
-            rows.Add(ProduceSpotFactorsRow(
-                frame,
-                sceneLightIndex,
-                spotShadowEntry));
-            if (spotShadowEntry is not null)
-            {
-                rows.Add(ProduceLightFalloffPlacementRow(
-                    frame,
-                    sceneLightIndex,
-                    spotShadowEntry));
-            }
-        }
+        // TU 1.14 0x3A16E0..0x3A176C writes placement for both local
+        // light types. The ordinary omni pass leaves the cone row untouched.
+        var placement = new DirectCodeConstantRow(FrameDirectCodeConstants.LightFalloffPlacementRowIndex,
+            ProduceLightFalloffPlacementValue(frame, sceneLightIndex));
+        if (light.Type == GfxLightType.Omni)
+            return [position, diffuse, specular, direction, placement];
 
-        return Array.AsReadOnly(rows.ToArray());
+        return
+        [
+            position, diffuse, specular, direction,
+            new DirectCodeConstantRow(FrameDirectCodeConstants.LightSpotFactorsRowIndex,
+                ProduceSpotFactorsValue(frame, sceneLightIndex, null)),
+            placement
+        ];
     }
 
     /// <summary>
@@ -117,22 +70,13 @@ internal static class
     /// Event20 row table. The renderer calls this once for each selected
     /// translated draw so camera motion cannot retain a load-time eye offset.
     /// </summary>
-    internal static DirectCodeConstantRow ProducePositionRow(
-        MapRenderWorldEvent20SceneLightFrameInput frame,
-        int sceneLightIndex,
-        Vector3 eyeOffset) =>
-        new(0x00, ProducePositionValue(
-            frame,
-            sceneLightIndex,
-            eyeOffset));
-
     internal static ShaderConstantValue ProducePositionValue(
         MapRenderWorldEvent20SceneLightFrameInput frame,
         int sceneLightIndex,
         Vector3 eyeOffset)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        if (!IsFinite(eyeOffset))
+        if (!RenderNumerics.IsFinite(eyeOffset))
             throw new ArgumentOutOfRangeException(nameof(eyeOffset));
         if (sceneLightIndex == 0 ||
             (uint)sceneLightIndex >= (uint)frame.SceneLightCount)
@@ -158,29 +102,20 @@ internal static class
             1f / light.Radius);
     }
 
-    internal static DirectCodeConstantRow ProduceSpotFactorsRow(
-        MapRenderWorldEvent20SceneLightFrameInput frame,
-        int sceneLightIndex,
-        MapRenderSpotShadowAtlasEntry? spotShadowEntry) =>
-        new(
-            FrameDirectCodeConstants.LightSpotFactorsRowIndex,
-            ProduceSpotFactorsValue(
-                frame,
-                sceneLightIndex,
-                spotShadowEntry));
-
     internal static ShaderConstantValue ProduceSpotFactorsValue(
         MapRenderWorldEvent20SceneLightFrameInput frame,
         int sceneLightIndex,
         MapRenderSpotShadowAtlasEntry? spotShadowEntry)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        MapRenderWorldEvent20SceneLight light =
-            GetSpotLight(frame, sceneLightIndex);
-        ValidateSpotShadowEntry(
-            sceneLightIndex,
-            light,
-            spotShadowEntry);
+        MapRenderWorldEvent20SceneLight light = GetLocalLight(frame, sceneLightIndex);
+        if (light.Type != GfxLightType.Spot)
+            throw new InvalidOperationException($"Event20 scene light {sceneLightIndex} cannot own spot factors.");
+        if (spotShadowEntry is not null && spotShadowEntry.SceneLightIndex != sceneLightIndex)
+        {
+            throw new InvalidOperationException(
+                $"Event20 scene light {sceneLightIndex} cannot consume spot-shadow entry {spotShadowEntry.SceneLightIndex}.");
+        }
 
         float denominator =
             light.CosHalfFovInner - light.CosHalfFovOuter;
@@ -198,43 +133,17 @@ internal static class
             spotShadowEntry?.Fade ?? 0f);
     }
 
-    internal static DirectCodeConstantRow
-        ProduceLightFalloffPlacementRow(
-            MapRenderWorldEvent20SceneLightFrameInput frame,
-            int sceneLightIndex,
-            MapRenderSpotShadowAtlasEntry? spotShadowEntry) =>
-        new(
-            FrameDirectCodeConstants.LightFalloffPlacementRowIndex,
-            ProduceLightFalloffPlacementValue(
-                frame,
-                sceneLightIndex,
-                spotShadowEntry));
-
-    internal static ShaderConstantValue
-        ProduceLightFalloffPlacementValue(
-            MapRenderWorldEvent20SceneLightFrameInput frame,
-            int sceneLightIndex,
-            MapRenderSpotShadowAtlasEntry? spotShadowEntry)
+    internal static ShaderConstantValue ProduceLightFalloffPlacementValue(
+        MapRenderWorldEvent20SceneLightFrameInput frame,
+        int sceneLightIndex)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        MapRenderWorldEvent20SceneLight light =
-            GetSpotLight(frame, sceneLightIndex);
-        ValidateSpotShadowEntry(
-            sceneLightIndex,
-            light,
-            spotShadowEntry);
-        if (spotShadowEntry is null)
-        {
-            return FrameDirectCodeConstants
-                .ProduceLightFalloffPlacementInitializationRow()
-                .Value;
-        }
-
+        MapRenderWorldEvent20SceneLight light = GetLocalLight(frame, sceneLightIndex);
         if (light.Definition is not { } definition ||
             light.AttenuationImageWidth is not { } imageWidth)
         {
             throw new InvalidOperationException(
-                $"Event20 allocated spot light {sceneLightIndex} has no canonical non-empty LightDef image.");
+                $"Event20 local light {sceneLightIndex} has no canonical non-empty LightDef image.");
         }
         return Value(
             sceneLightIndex,
@@ -245,7 +154,7 @@ internal static class
             0f);
     }
 
-    private static MapRenderWorldEvent20SceneLight GetSpotLight(
+    private static MapRenderWorldEvent20SceneLight GetLocalLight(
         MapRenderWorldEvent20SceneLightFrameInput frame,
         int sceneLightIndex)
     {
@@ -253,15 +162,15 @@ internal static class
             (uint)sceneLightIndex >= (uint)frame.SceneLightCount)
         {
             throw new InvalidOperationException(
-                $"Event20 spot rows selected scene light {sceneLightIndex}, but the adapted runtime table contains {frame.SceneLightCount} rows and row zero is the no-write sentinel.");
+                $"Event20 local light rows selected scene light {sceneLightIndex}, but the adapted runtime table contains {frame.SceneLightCount} rows and row zero is the no-write sentinel.");
         }
 
         MapRenderWorldEvent20SceneLight light =
             frame.GetSceneLight(sceneLightIndex);
-        if (light.Type != GfxLightType.Spot)
+        if (light.Type is not (GfxLightType.Spot or GfxLightType.Omni))
         {
             throw new InvalidOperationException(
-                $"Event20 scene light {sceneLightIndex} is not a spot light and cannot own spot-shadow rows.");
+                $"Event20 scene light {sceneLightIndex} cannot own local light rows.");
         }
         ValidateNonDirectionalLight(sceneLightIndex, light);
         return light;
@@ -280,21 +189,6 @@ internal static class
         {
             throw new InvalidOperationException(
                 $"Event20 scene light {sceneLightIndex} has zero radius; row 0x00 cannot contain a finite reciprocal.");
-        }
-    }
-
-    private static void ValidateSpotShadowEntry(
-        int sceneLightIndex,
-        MapRenderWorldEvent20SceneLight light,
-        MapRenderSpotShadowAtlasEntry? spotShadowEntry)
-    {
-        if (spotShadowEntry is null)
-            return;
-        if (light.Type != GfxLightType.Spot ||
-            spotShadowEntry.SceneLightIndex != sceneLightIndex)
-        {
-            throw new InvalidOperationException(
-                $"Event20 scene light {sceneLightIndex} cannot consume spot-shadow entry {spotShadowEntry.SceneLightIndex}.");
         }
     }
 
@@ -340,9 +234,4 @@ internal static class
 
         return new ShaderConstantValue(x, y, z, w);
     }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 }

@@ -12,7 +12,6 @@ public enum MapRenderWorldDpvsCameraTraversalFailureKind
     PortalHullCapacityExceeded = 7,
     PortalClipCapacityExceeded = 8,
     PortalPlaneCapacityExceeded = 9,
-    PortalWalkLimitReached = 10,
     SkipPvsDisablesCellCommands = 11,
     PortalTraversalCycle = 12
 }

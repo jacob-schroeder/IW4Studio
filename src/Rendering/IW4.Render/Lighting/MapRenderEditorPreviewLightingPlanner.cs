@@ -123,7 +123,7 @@ public static class MapRenderEditorPreviewLightingPlanner
             light.Color.X,
             light.Color.Y,
             light.Color.Z);
-        if (!IsFinite(gameDirection) ||
+        if (!RenderNumerics.IsFinite(gameDirection) ||
             gameDirection.LengthSquared() <= MinimumDirectionLengthSquared ||
             !IsFiniteNonNegative(color))
         {
@@ -141,7 +141,7 @@ public static class MapRenderEditorPreviewLightingPlanner
         }
 
         renderDirection /= MathF.Sqrt(lengthSquared);
-        if (!IsFinite(renderDirection))
+        if (!RenderNumerics.IsFinite(renderDirection))
             return false;
 
         candidate = new DirectionalSunCandidate(
@@ -164,13 +164,8 @@ public static class MapRenderEditorPreviewLightingPlanner
             Vector3.Zero,
             reason);
 
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
-
     private static bool IsFiniteNonNegative(Vector3 value) =>
-        IsFinite(value) && value.X >= 0f && value.Y >= 0f && value.Z >= 0f;
+        RenderNumerics.IsFinite(value) && value.X >= 0f && value.Y >= 0f && value.Z >= 0f;
 
     private readonly record struct DirectionalSunCandidate(
         int PrimaryLightIndex,

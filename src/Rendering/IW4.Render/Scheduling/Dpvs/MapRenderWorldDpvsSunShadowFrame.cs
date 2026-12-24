@@ -55,8 +55,4 @@ public sealed class MapRenderWorldDpvsSunShadowFrame
     /// the two partition clip sets.
     /// </summary>
     public MapRenderWorldDpvsSunShadowFullProjectionState Projection { get; }
-
-    /// <summary>Projection-owned PS3 direct rows 0x1E/0x1F.</summary>
-    public MapRenderWorldDpvsSunShadowProjectionCodeConstants
-        ProjectionCodeConstants => Projection.CodeConstants;
 }

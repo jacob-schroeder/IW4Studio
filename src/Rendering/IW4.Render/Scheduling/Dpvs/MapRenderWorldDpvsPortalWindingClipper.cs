@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Numerics;
 
 namespace IW4.Render.Scheduling.Dpvs;
@@ -8,64 +7,6 @@ internal static class MapRenderWorldDpvsPortalWindingClipper
 {
     private const int MaximumVertexCount = 128;
     private const float EqualEpsilon = 0.001f;
-
-    public static bool TryClip(
-        IReadOnlyList<Vector3> source,
-        MapRenderWorldDpvsClipPlane parentPlane,
-        MapRenderWorldDpvsClipPlane? farPlane,
-        IReadOnlyList<MapRenderWorldDpvsClipPlane> planes,
-        int planeCount,
-        out Vector3[] winding,
-        out string? failure)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(planes);
-        Span<Vector3> sourceBuffer =
-            stackalloc Vector3[MaximumVertexCount];
-        if (source.Count <= MaximumVertexCount)
-        {
-            for (int index = 0; index < source.Count; index++)
-                sourceBuffer[index] = source[index];
-        }
-        Span<Vector3> destination =
-            stackalloc Vector3[MaximumVertexCount];
-        bool succeeded = TryClipInto(
-            source.Count <= MaximumVertexCount
-                ? sourceBuffer[..source.Count]
-                : ReadOnlySpan<Vector3>.Empty,
-            parentPlane,
-            farPlane,
-            planes,
-            planeCount,
-            destination,
-            out int windingCount,
-            out failure,
-            declaredSourceCount: source.Count);
-        winding = succeeded
-            ? destination[..windingCount].ToArray()
-            : [];
-        return succeeded;
-    }
-
-    internal static bool TryClipInto(
-        ReadOnlySpan<Vector3> source,
-        MapRenderWorldDpvsClipPlane parentPlane,
-        MapRenderWorldDpvsClipPlane? farPlane,
-        IReadOnlyList<MapRenderWorldDpvsClipPlane> planes,
-        int planeCount,
-        Span<Vector3> winding,
-        out int windingCount,
-        out string? failure) =>
-        TryClipInto(
-            source,
-            parentPlane,
-            farPlane,
-            planes,
-            planeCount,
-            winding,
-            out windingCount,
-            out failure,
-            declaredSourceCount: source.Length);
 
     internal static bool TryClipInto(
         Vector3[] source,
@@ -90,72 +31,6 @@ internal static class MapRenderWorldDpvsPortalWindingClipper
             winding,
             out windingCount,
             out failure);
-    }
-
-    private static bool TryClipInto(
-        ReadOnlySpan<Vector3> source,
-        MapRenderWorldDpvsClipPlane parentPlane,
-        MapRenderWorldDpvsClipPlane? farPlane,
-        IReadOnlyList<MapRenderWorldDpvsClipPlane> planes,
-        int planeCount,
-        Span<Vector3> winding,
-        out int windingCount,
-        out string? failure,
-        int declaredSourceCount)
-    {
-        ArgumentNullException.ThrowIfNull(planes);
-        if ((uint)planeCount > (uint)planes.Count)
-        {
-            windingCount = 0;
-            failure =
-                $"Portal clip requested {planeCount} planes from {planes.Count} retained rows.";
-            return false;
-        }
-        if (declaredSourceCount is < 3 or > MaximumVertexCount)
-        {
-            windingCount = 0;
-            failure = $"Portal winding has {declaredSourceCount} vertices; the PS3 clip scratch supports three through {MaximumVertexCount}.";
-            return false;
-        }
-        if (source.Length != declaredSourceCount ||
-            winding.Length < MaximumVertexCount)
-        {
-            windingCount = 0;
-            failure =
-                "Portal clip scratch storage does not cover the declared winding.";
-            return false;
-        }
-
-        Vector3[] first =
-            ArrayPool<Vector3>.Shared.Rent(MaximumVertexCount);
-        Vector3[] second =
-            ArrayPool<Vector3>.Shared.Rent(MaximumVertexCount);
-        try
-        {
-            source.CopyTo(first);
-            bool succeeded = TryClipIntoBuffers(
-                first,
-                declaredSourceCount,
-                parentPlane,
-                farPlane,
-                planes,
-                planeCount,
-                second,
-                out windingCount,
-                out failure);
-            if (succeeded)
-                second.AsSpan(0, windingCount).CopyTo(winding);
-            return succeeded;
-        }
-        finally
-        {
-            ArrayPool<Vector3>.Shared.Return(
-                first,
-                clearArray: false);
-            ArrayPool<Vector3>.Shared.Return(
-                second,
-                clearArray: false);
-        }
     }
 
     private static bool TryClipIntoBuffers(

@@ -576,30 +576,6 @@ internal sealed class MapRenderWorldDpvsPortalTraversalContext
         return true;
     }
 
-    /// <summary>
-    /// Creates the storage for a queued portal's already-materialized child
-    /// planes. The native 0x800 value is the logical maximum accepted by
-    /// descendant commands; it is not the number of active planes that must
-    /// be reserved for every queued portal.
-    /// </summary>
-    internal static List<MapRenderWorldDpvsClipPlane>
-        CreateChildPlaneBuffer(
-            IReadOnlyList<MapRenderWorldDpvsClipPlane> childPlanes)
-    {
-        ArgumentNullException.ThrowIfNull(childPlanes);
-        if (childPlanes.Count > ChildPlaneCapacity)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(childPlanes),
-                $"A child plane buffer cannot exceed {ChildPlaneCapacity} planes.");
-        }
-
-        var buffer = new List<MapRenderWorldDpvsClipPlane>(
-            childPlanes.Count);
-        buffer.AddRange(childPlanes);
-        return buffer;
-    }
-
     private static MapRenderWorldDpvsCommandPlaneSet ExactPlaneSet(
         MapRenderWorldDpvsCommandPlaneSet planes,
         int planeCount) =>

@@ -1,6 +1,5 @@
 using System.Numerics;
 using IW4.Formats.SourceFormat.XAnim;
-using IW4.Game.Assets.XModel;
 using IW4.Render.Transforms;
 
 namespace IW4.Render.EditorPreview;
@@ -65,24 +64,7 @@ public sealed class XAnimPreviewScene
 
     public int MatchedTrackCount { get; }
 
-    public int UnmatchedTrackCount => _clip.BoneCount - MatchedTrackCount;
-
     public int TrackCount => _clip.BoneCount;
-
-    public static bool TryCreate(
-        XAnimPlaybackClip clip,
-        XModelAsset model,
-        out XAnimPreviewScene? scene,
-        out string reason)
-    {
-        ArgumentNullException.ThrowIfNull(clip);
-        ArgumentNullException.ThrowIfNull(model);
-        return TryCreate(
-            clip,
-            [new XAnimPreviewModelComponent(model)],
-            out scene,
-            out reason);
-    }
 
     public static bool TryCreate(
         XAnimPlaybackClip clip,

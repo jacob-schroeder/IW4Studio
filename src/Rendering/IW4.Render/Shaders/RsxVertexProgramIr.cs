@@ -14,6 +14,8 @@ public sealed class RsxVertexProgramIr
     /// </summary>
     public const string CurrentDecoderVersion = "rsx-vertex-semantic-ir/4";
 
+    internal const string CurrentSemanticTranslationVersion = "rsx-vertex-translation/3";
+
     internal RsxVertexProgramIr(
         ReadOnlySpan<byte> input,
         string decoderVersion,

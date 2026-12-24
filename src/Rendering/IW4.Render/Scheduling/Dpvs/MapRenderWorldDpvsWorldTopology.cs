@@ -33,10 +33,10 @@ internal sealed class MapRenderWorldDpvsWorldTopology
         SurfaceCount = surfaceCount;
         StaticModelCount = staticModelCount;
         SurfaceWordCount = StaticCullFailure is null
-            ? WordCount(surfaceCount)
+            ? DpvsVisibilityBits.WordCount(surfaceCount)
             : 0;
         StaticModelWordCount = StaticCullFailure is null
-            ? WordCount(staticModelCount)
+            ? DpvsVisibilityBits.WordCount(staticModelCount)
             : 0;
 
         int cellCount = world.DpvsPlanes.CellCount;
@@ -66,7 +66,7 @@ internal sealed class MapRenderWorldDpvsWorldTopology
             world.DpvsPlanes.Nodes.Count;
         SkySurfaceWordCount = world.SurfaceCount < 0
             ? 0
-            : WordCount(world.SurfaceCount);
+            : DpvsVisibilityBits.WordCount(world.SurfaceCount);
     }
 
     public GfxWorldAsset World { get; }
@@ -249,9 +249,6 @@ internal sealed class MapRenderWorldDpvsWorldTopology
 
         return null;
     }
-
-    private static int WordCount(int count) =>
-        checked((int)(((long)count + 31) / 32));
 
     private static bool IsFinite(GfxPortalPlane plane) =>
         float.IsFinite(plane.NormalX) &&

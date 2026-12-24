@@ -34,8 +34,6 @@ public sealed class MapRenderWorldSceneSourceBuildResult
 
     public MapRenderWorldSceneSourceBuildFailure? Failure { get; }
 
-    public bool IsReady => Source is not null;
-
     public static MapRenderWorldSceneSourceBuildResult NoWorld { get; } =
         new(false, null, null);
 

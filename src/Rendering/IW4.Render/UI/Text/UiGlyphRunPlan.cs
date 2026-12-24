@@ -1,5 +1,3 @@
-using IW4.Render.UI;
-
 namespace IW4.Render.UI.Text;
 
 /// <summary>

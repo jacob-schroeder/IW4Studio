@@ -28,8 +28,6 @@ public sealed class MapRenderWorldDpvsCameraOnlyVisibilityBuildResult
 
     public MapRenderWorldDpvsCameraOnlyVisibilityFailure? Failure { get; }
 
-    public bool IsSuccess => Visibility is not null;
-
     internal static MapRenderWorldDpvsCameraOnlyVisibilityBuildResult
         Succeeded(
             MapRenderWorldDpvsViewVisibility visibility,

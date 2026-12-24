@@ -7,7 +7,9 @@ public static class RsxSamplerDecoder
     private const int Ps3SamplerClampMax = 7;
     private const int DefaultAnisotropyMin = 1;
     private const int DefaultAnisotropyMax = 16;
-    private const float DefaultMipLodBias = 0f;
+    // The PS3 filter word ends in 0x3fa0. Its signed fixed-point bias is -96/256.
+    private const int MipLodBias = -96;
+    private const uint FilterBiasBits = MipLodBias & 0x3fff;
 
     public static RsxSamplerState Decode(
         byte samplerState,
@@ -86,7 +88,7 @@ public static class RsxSamplerDecoder
             magFilter,
             mipFilter,
             maxAnisotropy,
-            DefaultMipLodBias,
+            MipLodBias / 256f,
             (samplerState & MaterialSamplerState.ClampU) == 0 ? TextureAddressMode.Wrap : TextureAddressMode.Clamp,
             (samplerState & MaterialSamplerState.ClampV) == 0 ? TextureAddressMode.Wrap : TextureAddressMode.Clamp,
             (samplerState & MaterialSamplerState.ClampW) == 0 ? TextureAddressMode.Wrap : TextureAddressMode.Clamp);
@@ -145,8 +147,8 @@ public static class RsxSamplerDecoder
         if (minLodControl != 0)
         {
             return filterClass == (byte)MaterialSamplerState.FilterNearest
-                ? 0x01053fa0u
-                : 0x02063fa0u;
+                ? 0x01050000u | FilterBiasBits
+                : 0x02060000u | FilterBiasBits;
         }
 
         uint filterBase = filterClass ==
@@ -164,7 +166,7 @@ public static class RsxSamplerDecoder
                  (byte)MaterialSamplerState.MipMapLinear)
             filterIndex += 4u;
 
-        return filterBase | (filterIndex << 16) | 0x3fa0u;
+        return filterBase | (filterIndex << 16) | FilterBiasBits;
     }
 
     private static uint BuildRsxTexWrapPayload(

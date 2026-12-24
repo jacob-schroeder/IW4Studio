@@ -1,10 +1,5 @@
 using IW4.Render.Techniques;
-using System.Numerics;
-using IW4.Game.Assets.ColMap;
-using IW4.Game.Assets.GfxMap;
 using IW4.Game.Assets.TechniqueSet;
-using IW4.Game.Zone;
-using IW4.Runtime.Database;
 
 using IW4.Render.Execution;
 using IW4.Render.Materials;

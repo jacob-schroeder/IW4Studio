@@ -115,9 +115,9 @@ public static class MapRenderDrawMethodInitializer
             };
 
         var table = new byte[
-            MapRenderDrawMethodPageProducer.TechniqueTableLength];
+            MapRenderDrawMethod.TechniqueTableLength];
         for (int pageIndex = 0;
-             pageIndex < MapRenderDrawMethodPageProducer.PageCount;
+             pageIndex < MapRenderDrawMethod.PageCount;
              pageIndex++)
         {
             ReadOnlySpan<byte> row = pageIndex switch
@@ -136,7 +136,7 @@ public static class MapRenderDrawMethodInitializer
                 _ => basic
             };
             row.CopyTo(table.AsSpan(
-                pageIndex * MapRenderDrawMethodPageProducer.VariantCount));
+                pageIndex * MapRenderDrawMethod.VariantCount));
         }
 
         return new MapRenderDrawMethod(
@@ -153,7 +153,7 @@ public static class MapRenderDrawMethodInitializer
         byte tableTechnique)
     {
         var table = new byte[
-            MapRenderDrawMethodPageProducer.TechniqueTableLength];
+            MapRenderDrawMethod.TechniqueTableLength];
         Array.Fill(table, tableTechnique);
         return new MapRenderDrawMethod(
             drawScene,

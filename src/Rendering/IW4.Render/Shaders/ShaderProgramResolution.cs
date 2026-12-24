@@ -75,6 +75,4 @@ public sealed class ShaderProgramResolution
     public ReadOnlyMemory<byte> LoadDefTail { get; }
 
     public bool HasProgramData => _data.Length > 0;
-
-    internal byte[] CloneData() => _data.ToArray();
 }

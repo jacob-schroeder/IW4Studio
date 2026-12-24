@@ -1,4 +1,5 @@
 using System.Numerics;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.Scheduling.Dpvs;
 
@@ -13,7 +14,7 @@ public sealed class MapRenderWorldDpvsSunShadowProjectionCodeConstants
         Vector4 switchPartition,
         Vector4 shadowMapScale)
     {
-        if (!IsFinite(switchPartition) || !IsFinite(shadowMapScale))
+        if (!RenderNumerics.IsFinite(switchPartition) || !RenderNumerics.IsFinite(shadowMapScale))
         {
             throw new ArgumentException(
                 "Sun-shadow projection code constants must be finite.");
@@ -28,10 +29,4 @@ public sealed class MapRenderWorldDpvsSunShadowProjectionCodeConstants
 
     /// <summary>PS3 direct source row 0x1F.</summary>
     public Vector4 ShadowMapScale { get; }
-
-    private static bool IsFinite(Vector4 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z) &&
-        float.IsFinite(value.W);
 }

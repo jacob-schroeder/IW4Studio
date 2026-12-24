@@ -1,4 +1,3 @@
-
 namespace IW4.Render.Textures;
 
 public sealed record Texture(
@@ -22,11 +21,8 @@ public sealed record Texture(
         EffectiveAuthoredSubresources => AuthoredSubresources ?? [];
 
     /// <summary>
-    /// True only when the legacy RGBA compatibility representation is a
-    /// complete, contiguous set for its own declared faces and mips.
-    /// Backend-neutral resource snapshots may retain additional authored mips,
-    /// or an entirely authored-only texture, independently. Compatibility
-    /// backends must check this property before attempting an RGBA upload.
+    /// Checks for contiguous decoded data across all declared faces and mip levels.
+    /// Authored subresources may retain additional mips.
     /// </summary>
     public bool HasCompleteDecodedPayload => Target switch
     {
@@ -61,53 +57,6 @@ public sealed record Texture(
             $"cache={DecodedSamplerState.RsxSamplerCachePayload:X8}"
         ]);
 
-    internal long DecodedFallbackByteCount
-    {
-        get
-        {
-            var payloads = new HashSet<byte[]>(
-                ReferenceEqualityComparer.Instance);
-            VisitDecodedFallbackPayloads(
-                payload =>
-                {
-                    payloads.Add(payload);
-                });
-            return payloads.Sum(payload => (long)payload.Length);
-        }
-    }
-
-    internal void VisitDecodedFallbackPayloads(
-        Action<byte[]> visitor)
-    {
-        ArgumentNullException.ThrowIfNull(visitor);
-        Add(PixelBytes);
-        foreach (TextureMip? mip in MipLevels)
-        {
-            if (mip is not null)
-                Add(mip.PixelBytes);
-        }
-        if (CubeFaces is not null)
-        {
-            foreach (TextureCubeFace? face in CubeFaces)
-            {
-                if (face is null)
-                    continue;
-                Add(face.RgbaBytes);
-                foreach (TextureMip? mip in face.MipLevels)
-                {
-                    if (mip is not null)
-                        Add(mip.PixelBytes);
-                }
-            }
-        }
-
-        void Add(byte[]? payload)
-        {
-            if (payload is { Length: > 0 })
-                visitor(payload);
-        }
-    }
-
     private bool HasCompleteDecodedTwoDimensionalPayload()
     {
         if (!HasPixelLength(PixelBytes, Width, Height) ||
@@ -116,22 +65,7 @@ public sealed record Texture(
             return false;
         }
 
-        int width = Width;
-        int height = Height;
-        foreach (TextureMip? mip in MipLevels)
-        {
-            width = Math.Max(1, width / 2);
-            height = Math.Max(1, height / 2);
-            if (mip is null ||
-                mip.Width != width ||
-                mip.Height != height ||
-                !HasPixelLength(mip.PixelBytes, width, height))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return HasCompleteMipChain(MipLevels, Width, Height);
     }
 
     private bool HasCompleteDecodedCubePayload()
@@ -161,20 +95,8 @@ public sealed record Texture(
                 return false;
             }
 
-            int width = Width;
-            int height = Height;
-            foreach (TextureMip? mip in face.MipLevels)
-            {
-                width = Math.Max(1, width / 2);
-                height = Math.Max(1, height / 2);
-                if (mip is null ||
-                    mip.Width != width ||
-                    mip.Height != height ||
-                    !HasPixelLength(mip.PixelBytes, width, height))
-                {
-                    return false;
-                }
-            }
+            if (!HasCompleteMipChain(face.MipLevels, Width, Height))
+                return false;
         }
 
         TextureCubeFace firstFace = faces[0];
@@ -193,6 +115,24 @@ public sealed record Texture(
                 topMip.Height != faceMip.Height ||
                 topMip.PixelBytes is null ||
                 !topMip.PixelBytes.AsSpan().SequenceEqual(faceMip.PixelBytes))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasCompleteMipChain(IReadOnlyList<TextureMip> mips, int width, int height)
+    {
+        foreach (TextureMip? mip in mips)
+        {
+            width = Math.Max(1, width / 2);
+            height = Math.Max(1, height / 2);
+            if (mip is null ||
+                mip.Width != width ||
+                mip.Height != height ||
+                !HasPixelLength(mip.PixelBytes, width, height))
             {
                 return false;
             }

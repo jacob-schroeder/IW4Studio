@@ -145,7 +145,7 @@ internal sealed class FxPreviewWindow : Window
             ToolTip.SetTip(_status, cameraError);
         }
         else if (cameraError is not null &&
-            cameraError.StartsWith("Camera is waiting for OpenGL", StringComparison.Ordinal))
+            cameraError.StartsWith("Camera is waiting for WebGPU", StringComparison.Ordinal))
         {
             _status.Text = "Preparing camera preview…";
             ToolTip.SetTip(_status, cameraError);

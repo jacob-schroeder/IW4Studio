@@ -4,8 +4,6 @@ public sealed class MapRenderWorldDpvsViewVisibility
 {
     private readonly uint[] _surfaceBits;
     private readonly uint[] _staticModelBits;
-    private IReadOnlyList<uint>? _surfaceBitView;
-    private IReadOnlyList<uint>? _staticModelBitView;
 
     internal MapRenderWorldDpvsViewVisibility(
         MapRenderWorldDpvsViewIndex viewIndex,
@@ -22,8 +20,8 @@ public sealed class MapRenderWorldDpvsViewVisibility
             throw new ArgumentOutOfRangeException(nameof(surfaceCount));
         if (staticModelCount < 0)
             throw new ArgumentOutOfRangeException(nameof(staticModelCount));
-        int requiredSurfaceWords = WordCount(surfaceCount);
-        int requiredStaticModelWords = WordCount(staticModelCount);
+        int requiredSurfaceWords = DpvsVisibilityBits.WordCount(surfaceCount);
+        int requiredStaticModelWords = DpvsVisibilityBits.WordCount(staticModelCount);
         if (surfaceBits.Length < requiredSurfaceWords)
         {
             throw new ArgumentException(
@@ -40,8 +38,8 @@ public sealed class MapRenderWorldDpvsViewVisibility
         ViewIndex = viewIndex;
         SurfaceCount = surfaceCount;
         StaticModelCount = staticModelCount;
-        _surfaceBits = surfaceBits[..requiredSurfaceWords].ToArray();
-        _staticModelBits = staticModelBits[..requiredStaticModelWords].ToArray();
+        _surfaceBits = surfaceBits[..requiredSurfaceWords];
+        _staticModelBits = staticModelBits[..requiredStaticModelWords];
     }
 
     public MapRenderWorldDpvsViewIndex ViewIndex { get; }
@@ -49,16 +47,6 @@ public sealed class MapRenderWorldDpvsViewVisibility
     public int SurfaceCount { get; }
 
     public int StaticModelCount { get; }
-
-    public IReadOnlyList<uint> SurfaceBits =>
-        GetOrCreateReadOnlyView(
-            _surfaceBits,
-            ref _surfaceBitView);
-
-    public IReadOnlyList<uint> StaticModelBits =>
-        GetOrCreateReadOnlyView(
-            _staticModelBits,
-            ref _staticModelBitView);
 
     internal ReadOnlySpan<uint> SurfaceBitSpan => _surfaceBits;
 
@@ -90,24 +78,5 @@ public sealed class MapRenderWorldDpvsViewVisibility
         {
             _surfaceBits[wordIndex] |= skyBits[wordIndex];
         }
-    }
-
-    private static int WordCount(int count) =>
-        checked((int)(((long)count + 31) / 32));
-
-    private static IReadOnlyList<uint> GetOrCreateReadOnlyView(
-        uint[] words,
-        ref IReadOnlyList<uint>? storage)
-    {
-        IReadOnlyList<uint>? view = Volatile.Read(ref storage);
-        if (view is not null)
-            return view;
-
-        IReadOnlyList<uint> created = Array.AsReadOnly(words);
-        return Interlocked.CompareExchange(
-                ref storage,
-                created,
-                comparand: null) ??
-            created;
     }
 }

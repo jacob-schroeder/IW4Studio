@@ -3,7 +3,6 @@ using IW4.Game.Assets.Image;
 using IW4.Game.Assets.Material;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Render.Assets;
-using IW4.Render.Materials;
 using IW4.Render.Shaders;
 using IW4.Render.Textures;
 
@@ -59,8 +58,6 @@ public sealed class MapRenderSunShadowCasterMaterialPlanResult
 
     public MapRenderSunShadowCasterMaterialFailure? Failure { get; }
 
-    public bool IsSuccess => Plan is not null;
-
     internal static MapRenderSunShadowCasterMaterialPlanResult Succeeded(
         MapRenderSunShadowCasterMaterialPlan plan) => new(plan, null);
 
@@ -109,12 +106,6 @@ public abstract class MapRenderSunShadowCasterMaterialPlan
     public SelectedPassProgramSources Sources { get; }
 
     public RenderState State { get; }
-
-    public int TechniqueSlot =>
-        MapRenderSunShadowCasterMaterialPlanner.SunShadowTechniqueSlot;
-
-    public int PassIndex =>
-        MapRenderSunShadowCasterMaterialPlanner.SunShadowPassIndex;
 }
 
 public sealed class MapRenderSunShadowOpaqueCasterMaterialPlan :
@@ -184,8 +175,6 @@ public sealed class MapRenderSunShadowCutoutCasterMaterialPlan :
     /// color by the routed vertex color before fixed-function alpha test.
     /// </summary>
     public bool UsesVertexColor { get; }
-
-    public float NormalizedAlphaReference => State.AlphaRef / 255.0f;
 }
 
 /// <summary>
@@ -202,6 +191,7 @@ public static class MapRenderSunShadowCasterMaterialPlanner
     public const string OpaqueTechniqueName = "build_shadowmap_depth";
     public const string WorldOpaqueNoColorTechniqueName =
         "build_shadowmap_depth_nc";
+    private const string ModelOpaqueTechniqueName = "build_shadowmap_model";
     public const string StaticModelOpaqueTechniqueName =
         "build_shadowmap_model_nc";
     public const string CutoutTechniqueName = "build_shadowmap_depth_test_nc";
@@ -332,7 +322,7 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                     .Slot2TechniqueUnavailable,
                 "Technique slot 2 has no materialized technique.");
         }
-        if (technique.PassCount != 1 || technique.Passes.Count != 1)
+        if (!HasSinglePass(technique))
         {
             return MapRenderSunShadowCasterMaterialPlanResult.Failed(
                 MapRenderSunShadowCasterMaterialFailureKind
@@ -425,8 +415,7 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                     .Slot2TechniqueUnavailable,
                 $"{StaticModelCasterMaterialName} slot 2 is not materialized.");
         }
-        if (technique.PassCount != 1 ||
-            technique.Passes.Count != 1)
+        if (!HasSinglePass(technique))
         {
             return MapRenderSunShadowCasterMaterialPlanResult.Failed(
                 MapRenderSunShadowCasterMaterialFailureKind
@@ -484,7 +473,7 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                     .Slot2TechniqueUnavailable,
                 "Technique slot 2 has no materialized technique.");
         }
-        if (technique.PassCount != 1 || technique.Passes.Count != 1)
+        if (!HasSinglePass(technique))
         {
             return MapRenderSunShadowCasterMaterialPlanResult.Failed(
                 MapRenderSunShadowCasterMaterialFailureKind
@@ -508,12 +497,10 @@ public static class MapRenderSunShadowCasterMaterialPlanner
         string techniqueName = NormalizeName(technique.Name);
         string materialName = NormalizeName(material.Info.Name);
         MaterialPassAsset pass = technique.Passes[0];
-        if (string.Equals(
-                techniqueName,
-                StaticModelOpaqueTechniqueName,
-                StringComparison.Ordinal))
+        if (techniqueName is StaticModelOpaqueTechniqueName or ModelOpaqueTechniqueName)
         {
-            if (!string.Equals(
+            bool fixedCaster = techniqueName == StaticModelOpaqueTechniqueName;
+            if (fixedCaster && !string.Equals(
                     materialName,
                     StaticModelCasterMaterialName,
                     StringComparison.Ordinal))
@@ -535,7 +522,7 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                 return MapRenderSunShadowCasterMaterialPlanResult.Failed(
                     MapRenderSunShadowCasterMaterialFailureKind
                         .VertexDeclarationUnavailable,
-                    "build_shadowmap_model_nc requires its authored one-stream Source0-to-Dest0 declaration; Event22 row 2 independently maps that source to the physical vertex stream.");
+                    $"{techniqueName} requires its authored one-stream Source0-to-Dest0 declaration; Event22 row 2 independently maps that source to the physical vertex stream.");
             }
             if (technique.Flags != MaterialTechniqueFlags.None ||
                 pass.PerPrimArgCount != 1 ||
@@ -548,7 +535,7 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                 return MapRenderSunShadowCasterMaterialPlanResult.Failed(
                     MapRenderSunShadowCasterMaterialFailureKind
                         .ShaderArgumentContractMismatch,
-                    "build_shadowmap_model_nc requires flags 0, argument counts 1/1/0, sampler flags 0, and the ModelUnlit precompiled vertex-shader selector.");
+                    $"{techniqueName} requires flags 0, argument counts 1/1/0, sampler flags 0, and the ModelUnlit precompiled vertex-shader selector.");
             }
             if (!string.Equals(
                     NormalizeName(sources.VertexProgram.Name),
@@ -562,7 +549,7 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                 return MapRenderSunShadowCasterMaterialPlanResult.Failed(
                     MapRenderSunShadowCasterMaterialFailureKind
                         .ShaderProgramContractMismatch,
-                    $"build_shadowmap_model_nc requires transform_only.hlsl and null.hlsl; resolved '{sources.VertexProgram.Name}'/'{sources.PixelProgram.Name}'.");
+                    $"{techniqueName} requires transform_only.hlsl and null.hlsl; resolved '{sources.VertexProgram.Name}'/'{sources.PixelProgram.Name}'.");
             }
             if (sources.Arguments.Count != 2 ||
                 !MatchesCodeConstant(
@@ -577,15 +564,18 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                 return MapRenderSunShadowCasterMaterialPlanResult.Failed(
                     MapRenderSunShadowCasterMaterialFailureKind
                         .ShaderArgumentContractMismatch,
-                    "build_shadowmap_model_nc requires World0 at dest 4 followed by ViewProjection at dest 0.");
+                    $"{techniqueName} requires World0 at dest 4 followed by ViewProjection at dest 0.");
             }
-            if (state.LoadBits0 != 0x00128812u ||
+            // Dynamic slot 2 can select a two-sided surface. The fixed
+            // static replacement always has the front-face cull state.
+            bool twoSided = !fixedCaster && state.LoadBits0 == 0x00124812u;
+            if ((!twoSided && state.LoadBits0 != 0x00128812u) ||
                 state.LoadBits1 != 0x0000003Du ||
                 state.CommandWordCount != 0 ||
                 state.ColorMask != RsxColorMask.None ||
                 state.AlphaTestEnabled ||
-                !state.CullEnabled ||
-                state.CullFace != RsxCullFace.Front ||
+                state.CullEnabled == twoSided ||
+                (!twoSided && state.CullFace != RsxCullFace.Front) ||
                 state.BlendEnabled ||
                 !state.DepthTestEnabled ||
                 !state.DepthWriteEnabled ||
@@ -596,7 +586,7 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                 return MapRenderSunShadowCasterMaterialPlanResult.Failed(
                     MapRenderSunShadowCasterMaterialFailureKind
                         .StateContractMismatch,
-                    "build_shadowmap_model_nc does not retain the required 0x00128812/0x0000003D model-caster state.");
+                    $"{techniqueName} has an unsupported model-caster state.");
             }
 
             return MapRenderSunShadowCasterMaterialPlanResult.Succeeded(
@@ -948,14 +938,13 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                 usesColorRoute = true;
                 acceptedLoadBits0 = [0x00127012u];
                 return true;
-            case StaticModelCutoutTestGcTechniqueName:
-                usesColorRoute = true;
-                acceptedLoadBits0 = [0x0012B012u];
-                return true;
             case StaticModelCutoutATestNcTechniqueName:
                 acceptedLoadBits0 = [0x00127012u];
                 return true;
+            case StaticModelCutoutTestGcTechniqueName:
             case StaticModelCutoutTestNcTechniqueName:
+                // Both programs support two-sided foliage and culled geometry.
+                usesColorRoute = techniqueName == StaticModelCutoutTestGcTechniqueName;
                 acceptedLoadBits0 = [0x00127012u, 0x0012B012u];
                 return true;
             default:
@@ -998,6 +987,9 @@ public static class MapRenderSunShadowCasterMaterialPlanner
                 MaterialStreamDestination.TexCoord0);
     }
 
+    private static bool HasSinglePass(MaterialTechniqueAsset technique) =>
+        technique.PassCount == 1 && technique.Passes.Count == 1;
+
     private static SelectedPassProgramSources
         CreateFixedStaticModelSources(MaterialPassAsset pass)
     {
@@ -1025,28 +1017,6 @@ public static class MapRenderSunShadowCasterMaterialPlanner
             Array.AsReadOnly(pass.Args.ToArray()),
             expected);
     }
-
-}
-
-/// <summary>
-/// Selects the material-sorted-index source used by the static-model sun-shadow
-/// list builder.
-/// </summary>
-public enum MapRenderSunShadowStaticMaterialExecutionPath : byte
-{
-    Ineligible = 0,
-
-    /// <summary>
-    /// Uses the builder's fixed m/shadowcaster key; baseTechType 2 then selects
-    /// build_shadowmap_model_nc.
-    /// </summary>
-    SharedCasterUsingModelShadowCasterKey = 1,
-
-    /// <summary>
-    /// Extracts the source material's sorted index and defers it for sorting
-    /// before grouped emission.
-    /// </summary>
-    AuthoredCasterUsingSourceMaterialSortKey = 2
 }
 
 /// <summary>
@@ -1058,18 +1028,6 @@ public readonly record struct MapRenderSunShadowStaticMaterialEligibility(
     MaterialGameFlags RouteBits)
 {
     public bool IsEligible => RouteBits != 0;
-
-    /// <summary>
-    /// Bit 0x40 has priority when both route bits are set.
-    /// </summary>
-    public MapRenderSunShadowStaticMaterialExecutionPath ExecutionPath =>
-        (RouteBits & MaterialGameFlags.CastsShadow) != 0
-            ? MapRenderSunShadowStaticMaterialExecutionPath
-                .SharedCasterUsingModelShadowCasterKey
-            : (RouteBits & MaterialGameFlags.MaterialSpecificShadowCaster) != 0
-                ? MapRenderSunShadowStaticMaterialExecutionPath
-                    .AuthoredCasterUsingSourceMaterialSortKey
-                : MapRenderSunShadowStaticMaterialExecutionPath.Ineligible;
 }
 
 public static class MapRenderSunShadowStaticMaterialEligibilityClassifier
@@ -1093,7 +1051,4 @@ public static class MapRenderSunShadowStaticMaterialEligibilityClassifier
             materialInfo.GameFlags,
             routeBits);
     }
-
-    public static bool IsEligible(MaterialAsset material) =>
-        Classify(material).IsEligible;
 }

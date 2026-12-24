@@ -1,26 +1,23 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Render.Shaders;
+using static IW4.Render.Geometry.XSurfaceVertexDecoder;
 
 namespace IW4.Render.EditorPreview;
 
 /// <summary>Projects sampled native, Z-up FX vertices into authored RSX input registers.</summary>
-public static class FxRenderVertexPayload
+internal static class FxRenderVertexPayload
 {
-    private const int RegisterCount = 16;
-    private const int ComponentsPerRegister = 4;
-    private const int FloatsPerVertex = RegisterCount * ComponentsPerRegister;
-
-    public static bool Project(
+    internal static bool Project(
         FxPreviewVertex[] vertices,
         IReadOnlyList<ShaderVertexInputBinding> bindings,
         out float[] rsxVertexInputs,
         out string blocker)
     {
         ArgumentNullException.ThrowIfNull(vertices);
-        ArgumentNullException.ThrowIfNull(bindings);
-        var values = new float[checked(vertices.Length * FloatsPerVertex)];
-        if (!Project(vertices, bindings, values, out blocker))
+        var values = new float[checked(vertices.Length * RsxVertexInputCount * RsxVertexInputComponentCount)];
+        if (!Project(vertices, bindings, [], MemoryMarshal.Cast<float, Vector4>(values), out blocker))
         {
             rsxVertexInputs = [];
             return false;
@@ -29,13 +26,15 @@ public static class FxRenderVertexPayload
         return true;
     }
 
-    public static bool Project(
-        FxPreviewVertex[] vertices,
+    // Scene preparation uses the complete register file. Streaming draws
+    // write only the registers read by the selected vertex program.
+    internal static bool Project(
+        ReadOnlySpan<FxPreviewVertex> vertices,
         IReadOnlyList<ShaderVertexInputBinding> bindings,
-        Span<float> destination,
+        ReadOnlySpan<int> registers,
+        Span<Vector4> destination,
         out string blocker)
     {
-        ArgumentNullException.ThrowIfNull(vertices);
         ArgumentNullException.ThrowIfNull(bindings);
         blocker = string.Empty;
         if (vertices.Length % 3 != 0)
@@ -43,7 +42,8 @@ public static class FxRenderVertexPayload
             blocker = "FX vertex count is not a complete triangle list";
             return false;
         }
-        if (destination.Length != checked(vertices.Length * FloatsPerVertex))
+        int stride = registers.IsEmpty ? RsxVertexInputCount : registers.Length;
+        if (destination.Length != checked(vertices.Length * stride))
         {
             blocker = "FX RSX vertex destination length does not match the sampled vertices";
             return false;
@@ -54,13 +54,18 @@ public static class FxRenderVertexPayload
             return false;
         }
 
+        Span<int> slots = stackalloc int[RsxVertexInputCount];
+        for (int register = 0; register < slots.Length; register++)
+            slots[register] = registers.IsEmpty ? register : registers.IndexOf(register);
+
         uint destinationMask = 0;
         bool requiresTangent = false;
-        foreach (ShaderVertexInputBinding binding in bindings)
+        for (int bindingIndex = 0; bindingIndex < bindings.Count; bindingIndex++)
         {
+            ShaderVertexInputBinding binding = bindings[bindingIndex];
             requiresTangent |= binding.Source == MaterialStreamSource.Tangent;
             int destinationIndex = (byte)binding.Destination;
-            uint bit = destinationIndex < RegisterCount ? 1u << destinationIndex : 0u;
+            uint bit = destinationIndex < RsxVertexInputCount ? 1u << destinationIndex : 0u;
             if (bit == 0 || (destinationMask & bit) != 0)
             {
                 blocker = $"FX vertex destination {destinationIndex} is invalid or duplicated";
@@ -88,6 +93,8 @@ public static class FxRenderVertexPayload
             }
         }
 
+        int tintSlot = registers.IndexOf((int)MaterialStreamDestination.Color0);
+        bool streamTint = tintSlot >= 0 && (destinationMask & (1u << (int)MaterialStreamDestination.Color0)) == 0;
         for (int vertexIndex = 0; vertexIndex < vertices.Length; vertexIndex++)
         {
             FxPreviewVertex vertex = vertices[vertexIndex];
@@ -96,18 +103,16 @@ public static class FxRenderVertexPayload
                 blocker = $"FX vertex {vertexIndex} has no authored tangent";
                 return false;
             }
-            int baseIndex = vertexIndex * FloatsPerVertex;
-            for (int register = 0; register < RegisterCount; register++)
+            Span<Vector4> row = destination.Slice(vertexIndex * stride, stride);
+            row.Fill(Vector4.UnitW);
+            if (streamTint) row[tintSlot] = vertex.Color;
+            for (int bindingIndex = 0; bindingIndex < bindings.Count; bindingIndex++)
             {
-                int offset = baseIndex + register * ComponentsPerRegister;
-                destination[offset] = 0f;
-                destination[offset + 1] = 0f;
-                destination[offset + 2] = 0f;
-                destination[offset + 3] = 1f;
-            }
-            foreach (ShaderVertexInputBinding binding in bindings)
-            {
-                Vector4 value = binding.Source switch
+                ShaderVertexInputBinding binding = bindings[bindingIndex];
+                int slot = slots[(byte)binding.Destination];
+                if (slot < 0)
+                    continue;
+                row[slot] = binding.Source switch
                 {
                     MaterialStreamSource.Position => new Vector4(vertex.Position, vertex.PositionW),
                     MaterialStreamSource.Color => vertex.Color,
@@ -116,11 +121,6 @@ public static class FxRenderVertexPayload
                     MaterialStreamSource.Tangent => new Vector4(vertex.Tangent, 1f),
                     _ => default
                 };
-                int offset = baseIndex + (byte)binding.Destination * ComponentsPerRegister;
-                destination[offset] = value.X;
-                destination[offset + 1] = value.Y;
-                destination[offset + 2] = value.Z;
-                destination[offset + 3] = value.W;
             }
         }
         return true;

@@ -101,7 +101,7 @@ internal static class RsxVertexProgramEmbeddedConstantDecoder
                 ReadSingle(data, valueOffset + 4),
                 ReadSingle(data, valueOffset + 8),
                 ReadSingle(data, valueOffset + 12));
-            if (!IsFinite(value))
+            if (!value.IsFinite)
             {
                 blockers.Add($"{prefix}=invalidNonFiniteDefault");
                 continue;
@@ -156,12 +156,6 @@ internal static class RsxVertexProgramEmbeddedConstantDecoder
         value = Encoding.ASCII.GetString(encoded);
         return true;
     }
-
-    private static bool IsFinite(ShaderConstantValue value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z) &&
-        float.IsFinite(value.W);
 }
 
 internal sealed record RsxVertexProgramEmbeddedConstantDecodeResult(

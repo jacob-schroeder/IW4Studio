@@ -12,6 +12,6 @@ public enum MapRenderEditorPreviewCreateArtFogStatus
     SetExpFogMissing,
     SetExpFogAmbiguous,
     SetExpFogMalformed,
-    SetExpFogTransitionUnsupported,
-    SetExpFogValueOutOfRange
+    SetExpFogValueOutOfRange,
+    Disabled
 }

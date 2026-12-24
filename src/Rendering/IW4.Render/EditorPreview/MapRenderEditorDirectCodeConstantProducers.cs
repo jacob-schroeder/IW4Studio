@@ -2,7 +2,6 @@ using IW4.Game.Codecs.GfxMap;
 using System.Numerics;
 
 using IW4.Render.Execution;
-using IW4.Render.Execution.Fog;
 using IW4.Render.Lighting;
 using IW4.Render.Shaders;
 

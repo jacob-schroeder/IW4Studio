@@ -19,8 +19,6 @@ public sealed class MapRenderWorldDpvsSunShadowTraversalBuildResult
 
     public MapRenderWorldDpvsSunShadowTraversalFailure? Failure { get; }
 
-    public bool IsSuccess => Traversal is not null;
-
     internal static MapRenderWorldDpvsSunShadowTraversalBuildResult Succeeded(
         MapRenderWorldDpvsSunShadowTraversal traversal) =>
         new(traversal, null);
@@ -29,4 +27,3 @@ public sealed class MapRenderWorldDpvsSunShadowTraversalBuildResult
         MapRenderWorldDpvsSunShadowTraversalFailure failure) =>
         new(null, failure);
 }
-

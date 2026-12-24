@@ -142,15 +142,15 @@ public sealed partial class MenuPreviewControl
 
     private static bool ClearsAlpha(UiMaterialCpuPreviewCompositeState? state) => state is
     {
-        ColorWriteMask: UiMaterialCpuPreviewColorWriteMask.Alpha,
+        ColorWriteMask: RsxColorMask.Alpha,
         AlphaTest: AlphaTestMode.Disabled,
         CullMode: CullMode.Disabled,
         Blend:
         {
             IsEnabled: true,
-            AlphaEquation: UiMaterialCpuPreviewBlendEquation.Add,
-            SourceAlphaFactor: UiMaterialCpuPreviewBlendFactor.Zero,
-            DestinationAlphaFactor: UiMaterialCpuPreviewBlendFactor.Zero
+            AlphaEquation: RsxBlendEquation.Add,
+            SourceAlphaFactor: RsxBlendFactor.Zero,
+            DestinationAlphaFactor: RsxBlendFactor.Zero
         }
     };
 }

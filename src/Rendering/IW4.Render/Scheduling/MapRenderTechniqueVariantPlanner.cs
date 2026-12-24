@@ -32,7 +32,7 @@ public static class MapRenderTechniqueVariantPlanner
             throw new ArgumentOutOfRangeException(nameof(primaryLightIndex));
 
         int baseVariant = sceneLights.BaseColumnByLight[primaryLightIndex];
-        if ((uint)baseVariant >= MapRenderDrawMethodPageProducer.VariantCount)
+        if ((uint)baseVariant >= MapRenderDrawMethod.VariantCount)
         {
             throw new InvalidDataException(
                 $"Scene light {primaryLightIndex} has invalid base draw-method variant {baseVariant}.");
@@ -43,13 +43,13 @@ public static class MapRenderTechniqueVariantPlanner
         bool canPrepareShadowAllocatedVariant =
             sceneLights.CanPrepareShadowAllocatedVariant(primaryLightIndex);
         int allocatedVariant = checked(
-            baseVariant + MapRenderDrawMethodPageProducer.AlternateVariantDelta);
+            baseVariant + MapRenderDrawMethod.AlternateVariantDelta);
         if (canPrepareShadowAllocatedVariant &&
             (uint)allocatedVariant >=
-            MapRenderDrawMethodPageProducer.VariantCount)
+            MapRenderDrawMethod.VariantCount)
         {
             throw new InvalidDataException(
-                $"Scene light {primaryLightIndex} with a prepared shadow allocation base variant {baseVariant} cannot apply the PS3 +{MapRenderDrawMethodPageProducer.AlternateVariantDelta} transition.");
+                $"Scene light {primaryLightIndex} with a prepared shadow allocation base variant {baseVariant} cannot apply the PS3 +{MapRenderDrawMethod.AlternateVariantDelta} transition.");
         }
 
         return new(

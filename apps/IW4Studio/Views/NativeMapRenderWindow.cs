@@ -1,78 +1,74 @@
-using System.Diagnostics;
 using Avalonia.Threading;
 using IW4.Render;
-using IW4.Render.Resources;
+using IW4.Render.WebGpu.Graphics;
+using IW4.Render.WebGpu.Maps;
 using IW4.Studio.Desktop.Rendering;
+using Silk.NET.Core.Contexts;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 
 namespace IW4.Studio.Desktop.Views;
 
 /// <summary>Owns the Silk window's event loop and Avalonia dispatcher lifetime.</summary>
-internal abstract class NativeMapRenderWindow : IDisposable
+internal sealed class NativeMapRenderWindow : IDisposable
 {
     // A fixed delay is paid on top of rendering and caps the frame rate.
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Render)
     {
         Interval = TimeSpan.Zero
     };
-    private readonly Action<string>? _trace;
+    private readonly MapRenderScene _scene;
+    private readonly NativeMapRenderInteraction _interaction;
+    private readonly RenderBuildMemoryReclaimer _startup = new();
+    private readonly Action<string>? _fxDiagnostic;
+    private CocoaMetalLayerHost? _layer;
+    private GpuDevice? _gpu;
+    private WebGpuMapRenderer? _renderer;
+    private int _reportedFxDiagnostics;
+    private MapRenderSurfaceExtents _extents;
     private IWindow? _window;
     private bool _closeRequested;
     private bool _disposed;
 
-    protected NativeMapRenderWindow(
+    internal NativeMapRenderWindow(
         MapRenderScene scene,
-        RenderSceneSnapshot sceneSnapshot,
-        string? mapEntityString,
+        RenderCamera initialCamera,
         Func<string, Task>? copyTextAsync,
-        Action<string>? trace = null)
+        Action<string>? fxDiagnostic)
     {
-        Scene = scene ?? throw new ArgumentNullException(nameof(scene));
-        SceneSnapshot = sceneSnapshot ?? throw new ArgumentNullException(nameof(sceneSnapshot));
-        Interaction = new NativeMapRenderInteraction(
-            scene,
-            NativeMapRenderCamera.CreateInitial(scene.CameraBounds, mapEntityString),
-            copyTextAsync);
-        _trace = trace;
+        _fxDiagnostic = fxDiagnostic;
+        _scene = scene ?? throw new ArgumentNullException(nameof(scene));
+        _interaction = new NativeMapRenderInteraction(scene, initialCamera, copyTextAsync);
         _timer.Tick += Timer_Tick;
     }
 
-    protected MapRenderScene Scene { get; }
-    protected RenderSceneSnapshot SceneSnapshot { get; }
-    protected NativeMapRenderInteraction Interaction { get; }
-    protected RenderBuildMemoryReclaimer Startup { get; } = new();
+    internal event EventHandler<Exception>? Failed;
+    internal event EventHandler? Stopped;
 
-    public event EventHandler<Exception>? Failed;
-    public event EventHandler? Stopped;
-
-    public void Show()
+    internal void Show()
     {
         if (_disposed)
             throw new ObjectDisposedException(GetType().Name);
         if (_window is not null)
             return;
 
-        IWindow window = CreateWindow();
-        _window = window;
-        window.Load += Window_Load;
-        window.Resize += Window_Resize;
-        window.FramebufferResize += Window_Resize;
-        window.Update += Window_Update;
-        window.Render += Window_Render;
-        window.Closing += Window_Closing;
         try
         {
-            _trace?.Invoke("native window initialization started");
+            IWindow window = CreateWindow();
+            _window = window;
+            window.Load += Window_Load;
+            window.Resize += Window_Resize;
+            window.FramebufferResize += Window_Resize;
+            window.Update += Window_Update;
+            window.Render += Window_Render;
+            window.Closing += Window_Closing;
             window.Initialize();
-            _trace?.Invoke("native window initialization completed");
             _timer.Start();
-            _trace?.Invoke("render timer started");
         }
         catch (Exception exception)
         {
-            _trace?.Invoke($"native window initialization failed: {exception}");
-            Dispose();
+            if (DisposeAfterFailure(exception) is { } combinedFailure)
+                throw combinedFailure;
             throw;
         }
     }
@@ -98,38 +94,49 @@ internal abstract class NativeMapRenderWindow : IDisposable
                 return;
             }
 
-            PresentFrame(window);
+            window.DoRender();
         }
         catch (Exception exception)
         {
-            _trace?.Invoke($"render loop failed: {exception}");
-            try
-            {
-                Failed?.Invoke(this, exception);
-            }
-            finally
-            {
-                Dispose();
-            }
+            Exception failure = DisposeAfterFailure(exception) ?? exception;
+            Failed?.Invoke(this, failure);
         }
     }
 
-    protected void ReclaimAfterFrame(bool settled)
+    private AggregateException? DisposeAfterFailure(Exception failure)
     {
-        if (!Startup.ShouldReclaimAfterFrame(settled))
-            return;
-
-        long start = Stopwatch.GetTimestamp();
-        _trace?.Invoke("settled-startup memory reclaim started");
-        bool reclaimed = RenderBuildMemoryReclaimer.TryReclaimSettledBuildWorkspace();
-        _trace?.Invoke($"settled-startup memory reclaim completed; performed={reclaimed}; " +
-            $"elapsed={Stopwatch.GetElapsedTime(start).TotalMilliseconds:0}ms");
+        try
+        {
+            Dispose();
+            return null;
+        }
+        catch (Exception cleanupFailure)
+        {
+            return new AggregateException(
+                "Live Preview failed and its window could not be released cleanly.",
+                failure,
+                cleanupFailure);
+        }
     }
 
     private void Window_Load()
     {
-        if (_window is { } window)
-            Load(window);
+        if (_window is not { } window) return;
+        INativeWindow native = window.Native ??
+            throw new PlatformNotSupportedException("Silk.NET did not expose a native surface for WebGPU.");
+        nint metalLayer = 0;
+        if (OperatingSystem.IsMacOS())
+        {
+            _layer = new CocoaMetalLayerHost(native.Cocoa ?? 0,
+                Math.Max(1, window.FramebufferSize.X), Math.Max(1, window.FramebufferSize.Y));
+            metalLayer = _layer.Layer;
+        }
+        _gpu = new GpuDevice(native, metalLayer);
+        window.Title = $"Live Preview - {_scene.Name} - WebGPU - {_gpu.Description}";
+        ResizeRendererSurfaces(window);
+        _renderer = new WebGpuMapRenderer(_gpu, _scene);
+        ReportFxDiagnostics();
+        _interaction.Initialize(window);
     }
 
     private void Window_Resize(Vector2D<int> size)
@@ -138,25 +145,40 @@ internal abstract class NativeMapRenderWindow : IDisposable
             ResizeRendererSurfaces(window);
     }
 
-    protected void ResizeRendererSurfaces(IWindow window)
+    private void ResizeRendererSurfaces(IWindow window)
     {
         Vector2D<int> size = window.Size;
         Vector2D<int> framebuffer = window.FramebufferSize;
-        Resize(new MapRenderSurfaceExtents(
+        _extents = new MapRenderSurfaceExtents(
             new MapRenderPixelExtent(Math.Max(1, size.X), Math.Max(1, size.Y)),
-            new MapRenderPixelExtent(Math.Max(1, framebuffer.X), Math.Max(1, framebuffer.Y))));
+            new MapRenderPixelExtent(Math.Max(1, framebuffer.X), Math.Max(1, framebuffer.Y)));
+        if (OperatingSystem.IsMacOS())
+            _layer?.Resize(_extents.HostFramebuffer.Width, _extents.HostFramebuffer.Height);
     }
 
     private void Window_Update(double elapsedSeconds)
     {
-        if (_window is { } window && Interaction.Update(window, elapsedSeconds))
+        if (_window is { } window && _interaction.Update(window, elapsedSeconds))
             _closeRequested = true;
     }
 
     private void Window_Render(double elapsedSeconds)
     {
-        if (_window is { } window)
-            Render(window);
+        if (_window is not { } window || window.FramebufferSize.X <= 0 || window.FramebufferSize.Y <= 0)
+            return;
+        if (_renderer?.Render(_interaction.Camera, _extents) != true)
+            return;
+
+        ReportFxDiagnostics();
+        _startup.FramePresented();
+    }
+
+    private void ReportFxDiagnostics()
+    {
+        if (_renderer is null || _fxDiagnostic is null) return;
+        IReadOnlyList<string> diagnostics = _renderer.FxDiagnostics;
+        while (_reportedFxDiagnostics < diagnostics.Count)
+            _fxDiagnostic(diagnostics[_reportedFxDiagnostics++]);
     }
 
     private void Window_Closing() => _closeRequested = true;
@@ -166,7 +188,6 @@ internal abstract class NativeMapRenderWindow : IDisposable
         if (_disposed)
             return;
 
-        _trace?.Invoke("Live Preview host disposal started");
         _disposed = true;
         _timer.Stop();
         _timer.Tick -= Timer_Tick;
@@ -188,15 +209,34 @@ internal abstract class NativeMapRenderWindow : IDisposable
         }
         finally
         {
-            _trace?.Invoke("Live Preview host disposal completed");
             Stopped?.Invoke(this, EventArgs.Empty);
         }
     }
 
-    protected abstract IWindow CreateWindow();
-    protected abstract void Load(IWindow window);
-    protected abstract void Resize(MapRenderSurfaceExtents extents);
-    protected abstract void PresentFrame(IWindow window);
-    protected abstract void Render(IWindow window);
-    protected abstract void DisposeWindow(IWindow? window);
+    private IWindow CreateWindow()
+    {
+        WindowOptions options = WindowOptions.Default;
+        options.Title = $"Live Preview - {_scene.Name} - IW4 Studio";
+        options.Size = new Vector2D<int>(1280, 720);
+        options.API = GraphicsAPI.None;
+        options.VSync = false;
+        options.ShouldSwapAutomatically = false;
+        return Window.Create(options);
+    }
+
+    private void DisposeWindow(IWindow? window)
+    {
+        try
+        {
+            _renderer?.Dispose();
+            _gpu?.Dispose();
+            if (OperatingSystem.IsMacOS())
+                _layer?.Dispose();
+        }
+        finally
+        {
+            _interaction.Dispose();
+            window?.Reset();
+        }
+    }
 }

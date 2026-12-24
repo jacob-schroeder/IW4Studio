@@ -18,6 +18,4 @@ public sealed class MapRenderWorldSceneLightSourceBuildResult
     public MapRenderWorldSceneLightSource? Source { get; }
 
     public MapRenderWorldSceneLightSourceFailure? Failure { get; }
-
-    public bool IsReady => Source is not null;
 }

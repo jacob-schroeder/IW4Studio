@@ -146,7 +146,7 @@ internal static class MapRenderGenericMaterialColorInputContract
             }
 
             int usesOnInstruction = assignment.ContainsAsterisk
-                ? CountLegacyRegexRgbRegisterOccurrences(
+                ? CountRgbRegisterReads(
                     instruction,
                     assignment.SourceOccurrences,
                     target)
@@ -286,50 +286,32 @@ internal static class MapRenderGenericMaterialColorInputContract
         return true;
     }
 
-    private static int CountLegacyRegexRgbRegisterOccurrences(
+    private static int CountRgbRegisterReads(
         RsxFragmentInstruction instruction,
         SourceOccurrencePattern occurrences,
-        FragmentRegister target) => occurrences switch
+        FragmentRegister target)
     {
-        SourceOccurrencePattern.None => 0,
-        SourceOccurrencePattern.Source0 =>
-            IsLegacyRegexRgbRegisterToken(
-                instruction.Source0Operand,
-                target) ? 1 : 0,
-        SourceOccurrencePattern.Source01 =>
-            (IsLegacyRegexRgbRegisterToken(
-                instruction.Source0Operand,
-                target) ? 1 : 0) +
-            (IsLegacyRegexRgbRegisterToken(
-                instruction.Source1Operand,
-                target) ? 1 : 0),
-        SourceOccurrencePattern.Source012 =>
-            (IsLegacyRegexRgbRegisterToken(
-                instruction.Source0Operand,
-                target) ? 1 : 0) +
-            (IsLegacyRegexRgbRegisterToken(
-                instruction.Source1Operand,
-                target) ? 1 : 0) +
-            (IsLegacyRegexRgbRegisterToken(
-                instruction.Source2Operand,
-                target) ? 1 : 0),
-        SourceOccurrencePattern.Source00 =>
-            IsLegacyRegexRgbRegisterToken(
-                instruction.Source0Operand,
-                target) ? 2 : 0,
-        _ => throw new ArgumentOutOfRangeException(nameof(occurrences))
-    };
+        int Reads(RsxFragmentOperand operand) =>
+            operand.RegisterKind == RsxFragmentRegisterType.Temporary &&
+            operand.Fp16 == target.Fp16 &&
+            operand.RegisterIndex == target.Index &&
+            (operand.SwizzleX != RsxSwizzleComponent.W ||
+             operand.SwizzleY != RsxSwizzleComponent.W ||
+             operand.SwizzleZ != RsxSwizzleComponent.W ||
+             operand.SwizzleW != RsxSwizzleComponent.W) ? 1 : 0;
 
-    private static bool IsLegacyRegexRgbRegisterToken(
-        RsxFragmentOperand operand,
-        FragmentRegister target) =>
-        operand.RegisterKind == RsxFragmentRegisterType.Temporary &&
-        operand.Fp16 == target.Fp16 &&
-        operand.RegisterIndex == target.Index &&
-        (operand.SwizzleX != RsxSwizzleComponent.W ||
-         operand.SwizzleY != RsxSwizzleComponent.W ||
-         operand.SwizzleZ != RsxSwizzleComponent.W ||
-         operand.SwizzleW != RsxSwizzleComponent.W);
+        return occurrences switch
+        {
+            SourceOccurrencePattern.None => 0,
+            SourceOccurrencePattern.Source0 => Reads(instruction.Source0Operand),
+            SourceOccurrencePattern.Source01 =>
+                Reads(instruction.Source0Operand) + Reads(instruction.Source1Operand),
+            SourceOccurrencePattern.Source012 =>
+                Reads(instruction.Source0Operand) + Reads(instruction.Source1Operand) + Reads(instruction.Source2Operand),
+            SourceOccurrencePattern.Source00 => 2 * Reads(instruction.Source0Operand),
+            _ => throw new ArgumentOutOfRangeException(nameof(occurrences))
+        };
+    }
 
     private static bool IsConditionSensitive(
         RsxFragmentInstruction instruction) =>

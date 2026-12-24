@@ -3,11 +3,10 @@ namespace IW4.Render.Textures;
 /// <summary>
 /// Decodes the format-aware low 16 bits of the RSX SET_TEXTURE_CONTROL1
 /// payload. The four two-bit source and control tables are ordered A-R-G-B.
+/// The identity payload is 0x0000AAE4.
 /// </summary>
 public static class RsxTextureSwizzleDecoder
 {
-    public const uint IdentityPayload = 0x0000AAE4;
-
     public static RsxTextureSwizzle Decode(
         RsxTextureCommandState commandState)
     {

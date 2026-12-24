@@ -1,234 +1,104 @@
 using System.Numerics;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Codecs.GfxMap;
-using Silk.NET.OpenGL;
+using IW4.Radiant.Desktop.Compilation;
+using IW4.Radiant.Desktop.Materials;
+using IW4.Render.WebGpu.Graphics;
+using Silk.NET.WebGPU;
+using Buffer = Silk.NET.WebGPU.Buffer;
 
 namespace IW4.Radiant.Desktop.Rendering;
 
-// Cached editor captures or compiled BSP probe cubemaps, owned by the GL context.
-internal sealed class SceneReflections
+internal sealed unsafe class SceneReflections(GpuDevice gpu) : IDisposable
 {
-    private readonly List<uint> _textures = [];
-    private uint _framebuffer, _linearTexture, _depth, _encodeProgram, _vertexArray;
-    internal string? Notice { get; private set; }
+    private const int Edge = GfxReflectionProbeCodec.ReflectionProbeEdgeLength;
+    private readonly GpuResources _images = new(gpu);
+    private readonly Dictionary<byte, nint> _views = [];
 
-    internal void Initialize(GL gl, string header)
-    {
-        _encodeProgram = SceneShaderProgram.Create(gl, header, "water-pass.vert", "reflection-encode.frag");
-        gl.UseProgram(_encodeProgram);
-        gl.Uniform1(gl.GetUniformLocation(_encodeProgram, "uSource"), 0);
-        _framebuffer = gl.GenFramebuffer();
-        _vertexArray = gl.GenVertexArray();
-    }
+    internal TextureView* View(byte probe) => (TextureView*)_views.GetValueOrDefault(probe);
 
-    internal unsafe void Capture(GL gl, IReadOnlyList<GfxReflectionProbe> probes,
-        Action<Matrix4x4, Vector3> drawScene)
+    // Only split ocean tessellation where the authored probe actually changes.
+    internal static IEnumerable<(int Start, int Count, byte Probe)> Ranges(SceneGeometry scene,
+        int start, int count, IReadOnlyList<GfxReflectionProbe> probes)
     {
-        Reload(gl);
-        if (probes.Count <= 1)
+        int end = start + count;
+        byte previous = 0;
+        for (int index = start; index < end; index += 3)
         {
-            Notice = "Add a reflection_probe to preview the water's surroundings.";
-            return;
-        }
-        const int size = GfxReflectionProbeCodec.ReflectionProbeEdgeLength;
-        try
-        {
-            gl.ActiveTexture(TextureUnit.Texture0);
-            gl.BindBuffer(BufferTargetARB.PixelUnpackBuffer, 0);
-            gl.PixelStore(PixelStoreParameter.UnpackRowLength, 0);
-            gl.PixelStore(PixelStoreParameter.UnpackAlignment, 4);
-            if (_linearTexture == 0)
+            if (!scene.SurfaceCenters.TryGetValue(index, out Vector3 center))
+                center = SceneVertex.TriangleCenter(scene.Vertices, index);
+            byte probe = BrushRenderCompiler.NearestProbe(center, probes);
+            if (previous != probe && index > start)
             {
-                _linearTexture = gl.GenTexture();
-                gl.BindTexture(TextureTarget.Texture2D, _linearTexture);
-                gl.TexImage2D(TextureTarget.Texture2D, 0, InternalFormat.Rgba16f, size, size, 0, PixelFormat.Rgba, PixelType.Float, null);
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
-                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
-                _depth = gl.GenRenderbuffer();
-                gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _depth);
-                gl.RenderbufferStorage(RenderbufferTarget.Renderbuffer, InternalFormat.DepthComponent24, size, size);
-                gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, 0);
+                yield return (start, index - start, previous);
+                start = index;
             }
-            _textures.Add(0); // Native index zero is reserved for the default probe.
-            for (int index = 1; index < probes.Count; index++)
+            previous = probe;
+        }
+        if (end > start) yield return (start, end - start, previous);
+    }
+
+    internal void Capture(CommandEncoder* encoder, SceneRenderer scene, Buffer* frameBuffer, FrameUniform camera,
+        IReadOnlyList<GfxReflectionProbe> probes, IReadOnlyList<SceneDraw> draws,
+        Func<string, MaterialSource?>? resolve)
+    {
+        Dispose();
+        if (probes.Count <= 1) return;
+        using var scratch = new GpuResources(gpu);
+        var depth = scratch.View(scratch.Image(Edge, Edge, GpuPipeline.DepthFormat, 1, TextureUsage.RenderAttachment));
+        const float scale = (Edge - 1f) / Edge;
+        var projection = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 2, 1, 0.01f, float.PositiveInfinity);
+        projection.M11 = projection.M22 = scale;
+        FrameUniform frame = camera;
+        frame.FogEnabledMaxSun.X = 0;
+        frame.CubicClip.W = -1;
+        foreach (var draw in draws)
+        {
+            byte index = draw.ReflectionProbeIndex;
+            if (!draw.Water || index == 0 || _views.ContainsKey(index)) continue;
+            var probe = probes[index];
+            var origin = new Vector3(probe.OffsetX, probe.OffsetY, probe.OffsetZ);
+            frame.EyeFogStart = new Vector4(origin, 0);
+            var cube = _images.Image(Edge, Edge, TextureFormat.Rgba8Unorm, 1,
+                TextureUsage.RenderAttachment | TextureUsage.TextureBinding, depth: 6);
+            for (uint face = 0; face < GfxReflectionProbeCodec.ReflectionProbeFaceCount; face++)
             {
-                GfxReflectionProbe probe = probes[index];
-                var origin = new Vector3(probe.OffsetX, probe.OffsetY, probe.OffsetZ);
-                uint cube = gl.GenTexture();
-                _textures.Add(cube);
-                gl.ActiveTexture(TextureUnit.Texture5);
-                gl.BindTexture(TextureTarget.TextureCubeMap, cube);
-                for (int face = 0; face < GfxReflectionProbeCodec.ReflectionProbeFaceCount; face++)
-                    gl.TexImage2D((TextureTarget)((int)TextureTarget.TextureCubeMapPositiveX + face), 0,
-                        InternalFormat.Rgba8, size, size, 0, PixelFormat.Rgba, PixelType.UnsignedByte, null);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureWrapR, (int)TextureWrapMode.ClampToEdge);
-                // Preview uses the base capture; native convolved probe mip levels are not reproduced.
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureMaxLevel, 0);
-                gl.BindTexture(TextureTarget.TextureCubeMap, 0);
-                for (int face = 0; face < GfxReflectionProbeCodec.ReflectionProbeFaceCount; face++)
-                {
-                    gl.BindFramebuffer(FramebufferTarget.Framebuffer, _framebuffer);
-                    gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0,
-                        TextureTarget.Texture2D, _linearTexture, 0);
-                    gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment,
-                        RenderbufferTarget.Renderbuffer, _depth);
-                    RequireFramebuffer(gl);
-                    gl.Viewport(0, 0, size, size);
-                    gl.Disable(EnableCap.ScissorTest);
-                    gl.Disable(EnableCap.Blend);
-                    gl.ColorMask(true, true, true, true);
-                    gl.DepthMask(true);
-                    gl.ClearColor(0, 0, 0, 1);
-                    gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
-                    gl.ColorMask(true, true, true, false);
-                    drawScene(ViewProjection(origin, face), origin);
-                    gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0,
-                        (TextureTarget)((int)TextureTarget.TextureCubeMapPositiveX + face), cube, 0);
-                    gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment,
-                        RenderbufferTarget.Renderbuffer, 0);
-                    gl.Disable(EnableCap.DepthTest);
-                    gl.Disable(EnableCap.Blend);
-                    gl.Disable(EnableCap.CullFace);
-                    gl.Disable(EnableCap.PolygonOffsetFill);
-                    gl.ColorMask(true, true, true, true);
-                    gl.UseProgram(_encodeProgram);
-                    gl.BindVertexArray(_vertexArray);
-                    gl.ActiveTexture(TextureUnit.Texture0);
-                    gl.BindTexture(TextureTarget.Texture2D, _linearTexture);
-                    gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
-                }
+                frame.ViewProjection = CubeView(origin, (int)face) * projection;
+                SelectFrame(frame);
+                scene.DrawScene(encoder, scratch.View(cube, layer: face), resolve, depth);
             }
+            _views.Add(index, (nint)_images.View(cube, dimension: TextureViewDimension.DimensionCube));
         }
-        catch (Exception exception) when (SceneRenderer.IsRenderException(exception))
+        SelectFrame(camera);
+
+        // Queue writes land before the entire submission. Encoded copies keep
+        // each face's uniforms ordered with its pass and reuse camera bindings.
+        void SelectFrame(FrameUniform value)
         {
-            Reload(gl);
-            Notice = $"Water reflection preview unavailable: {exception.Message}";
+            ulong size = (ulong)sizeof(FrameUniform);
+            var source = scratch.Buffer(size, BufferUsage.CopySrc, &value);
+            gpu.Api.CommandEncoderCopyBufferToBuffer(encoder, source, 0, frameBuffer, 0, size);
         }
-        finally
+    }
+
+    internal static Matrix4x4 CubeView(Vector3 origin, int face)
+    {
+        (Vector3 direction, Vector3 up) = face switch
         {
-            gl.BindVertexArray(0);
-            gl.ActiveTexture(TextureUnit.Texture0);
-        }
+            0 => (Vector3.UnitX, -Vector3.UnitY),
+            1 => (-Vector3.UnitX, -Vector3.UnitY),
+            2 => (Vector3.UnitY, Vector3.UnitZ),
+            3 => (-Vector3.UnitY, -Vector3.UnitZ),
+            4 => (Vector3.UnitZ, -Vector3.UnitY),
+            _ => (-Vector3.UnitZ, -Vector3.UnitY)
+        };
+        return Matrix4x4.CreateTranslation(-origin) *
+            Matrix4x4.CreateLookAt(Vector3.Zero, direction, up);
     }
 
-    internal unsafe void UploadCompiled(GL gl, IReadOnlyList<IReadOnlyList<byte[]>?> probes)
+    public void Dispose()
     {
-        Reload(gl);
-        _textures.Add(0); // The native default probe is not a reflected-water source.
-        if (probes.Count <= 1)
-        {
-            Notice = "The compiled BSP has no authored reflection probe for water.";
-            return;
-        }
-        try
-        {
-            gl.ActiveTexture(TextureUnit.Texture5);
-            gl.BindBuffer(BufferTargetARB.PixelUnpackBuffer, 0);
-            gl.PixelStore(PixelStoreParameter.UnpackRowLength, 0);
-            gl.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
-            for (int index = 1; index < probes.Count; index++)
-            {
-                IReadOnlyList<byte[]> mips = probes[index] ??
-                    throw new InvalidDataException($"Compiled reflection probe {index} has no image.");
-                if (mips.Count != GfxReflectionProbeCodec.ReflectionProbeMipCount)
-                    throw new InvalidDataException($"Compiled reflection probe {index} has an incomplete mip chain.");
-                uint cube = gl.GenTexture();
-                _textures.Add(cube);
-                gl.BindTexture(TextureTarget.TextureCubeMap, cube);
-                for (int mip = 0; mip < mips.Count; mip++)
-                {
-                    int edge = Math.Max(1, GfxReflectionProbeCodec.ReflectionProbeEdgeLength >> mip);
-                    int faceBytes = checked(edge * edge * 4);
-                    byte[] pixels = mips[mip];
-                    if (pixels.Length != GfxReflectionProbeCodec.ReflectionProbeFaceCount * faceBytes)
-                        throw new InvalidDataException($"Compiled reflection probe {index} mip {mip} has an invalid size.");
-                    fixed (byte* pointer = pixels)
-                        for (int face = 0; face < GfxReflectionProbeCodec.ReflectionProbeFaceCount; face++)
-                            gl.TexImage2D((TextureTarget)((int)TextureTarget.TextureCubeMapPositiveX + face), mip,
-                                InternalFormat.Rgba8, (uint)edge, (uint)edge, 0, PixelFormat.Rgba,
-                                PixelType.UnsignedByte, pointer + face * faceBytes);
-                }
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureMinFilter,
-                    (int)TextureMinFilter.LinearMipmapLinear);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureMagFilter,
-                    (int)TextureMagFilter.Linear);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureWrapS,
-                    (int)TextureWrapMode.ClampToEdge);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureWrapT,
-                    (int)TextureWrapMode.ClampToEdge);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureWrapR,
-                    (int)TextureWrapMode.ClampToEdge);
-                gl.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureMaxLevel,
-                    GfxReflectionProbeCodec.ReflectionProbeMipCount - 1);
-            }
-        }
-        catch (Exception exception) when (SceneRenderer.IsRenderException(exception) ||
-                                          exception is InvalidDataException)
-        {
-            Reload(gl);
-            Notice = $"Compiled water reflection probes unavailable: {exception.Message}";
-        }
-        finally
-        {
-            gl.ActiveTexture(TextureUnit.Texture5);
-            gl.BindTexture(TextureTarget.TextureCubeMap, 0);
-            gl.ActiveTexture(TextureUnit.Texture0);
-        }
-    }
-
-    internal bool Bind(GL gl, int probe, uint fallbackCube)
-    {
-        uint texture = probe > 0 && probe < _textures.Count ? _textures[probe] : 0;
-        gl.ActiveTexture(TextureUnit.Texture5);
-        gl.BindTexture(TextureTarget.TextureCubeMap, texture != 0 ? texture : fallbackCube);
-        gl.ActiveTexture(TextureUnit.Texture0);
-        return texture != 0;
-    }
-
-    private static void RequireFramebuffer(GL gl)
-    {
-        if (gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
-            throw new NotSupportedException("The GPU reflection capture framebuffer is incomplete.");
-    }
-
-    private static Matrix4x4 ViewProjection(Vector3 origin, int face)
-    {
-        // BrushLightingScene.CubeDirection uses the standard cube axes, sampling face edges.
-        // The 63/64 projection scale places GPU texel centers on those same directions.
-        const float scale = (GfxReflectionProbeCodec.ReflectionProbeEdgeLength - 1f) / GfxReflectionProbeCodec.ReflectionProbeEdgeLength;
-        // Infinite far plane avoids dropping distant authored geometry from captures.
-        var projection = new Matrix4x4(scale, 0, 0, 0, 0, scale, 0, 0,
-            0, 0, -1, -1, 0, 0, -0.02f, 0);
-        return SceneShadows.CubeView(origin, face) * projection;
-    }
-
-    internal void Reload(GL gl)
-    {
-        foreach (uint texture in _textures)
-            if (texture != 0) gl.DeleteTexture(texture);
-        _textures.Clear();
-        Notice = null;
-    }
-
-    internal void Clear(GL gl)
-    {
-        Reload(gl);
-        if (_linearTexture != 0) gl.DeleteTexture(_linearTexture);
-        if (_depth != 0) gl.DeleteRenderbuffer(_depth);
-        if (_framebuffer != 0) gl.DeleteFramebuffer(_framebuffer);
-        if (_encodeProgram != 0) gl.DeleteProgram(_encodeProgram);
-        if (_vertexArray != 0) gl.DeleteVertexArray(_vertexArray);
-        ForgetHandles();
-    }
-
-    internal void ForgetHandles()
-    {
-        _textures.Clear();
-        _framebuffer = _linearTexture = _depth = _encodeProgram = _vertexArray = 0;
-        Notice = null;
+        _views.Clear();
+        _images.Dispose();
     }
 }

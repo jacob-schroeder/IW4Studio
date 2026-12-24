@@ -40,6 +40,4 @@ public sealed class UiMaterialDrawPlan
     internal MaterialTextureDef? BaseColorRow { get; }
 
     public IReadOnlyList<UiMaterialExecutionDiagnostic> Diagnostics { get; }
-
-    public bool IsExecutable => Packet is not null;
 }

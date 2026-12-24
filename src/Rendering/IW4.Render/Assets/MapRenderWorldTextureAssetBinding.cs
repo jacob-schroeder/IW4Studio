@@ -172,13 +172,6 @@ public sealed class MapRenderWorldTextureAssetBinding
 
     public long? AssetPoolRevision => SourceImageProvider?.PoolRevision;
 
-    /// <summary>
-    /// The runtime path can materialize its native RSX descriptor without a
-    /// semantic source-image projection. Image availability remains a separate
-    /// requirement for a managed render-resource snapshot.
-    /// </summary>
-    public bool IsDescriptorReady => Descriptor is not null;
-
     public bool IsReady => Status == MapRenderWorldTextureBindingStatus.Ready;
 
     public bool IsRenderResourceReady =>

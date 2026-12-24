@@ -1,3 +1,4 @@
+using System.Numerics;
 using IW4.Game.Assets.ColMap;
 using IW4.Game.Assets.GfxMap;
 using IW4.Render.Assets;
@@ -36,6 +37,9 @@ public readonly record struct MapRenderInput(
     MapRenderEditorPreviewPostRuntimeSnapshot?
         EditorPreviewPostRuntimeSnapshot = null)
 {
+    // Game coordinates of the selected opening view, before scene bounds are available.
+    internal Vector3? EditorPreviewEye { get; init; }
+
     public IGfxImagePayloadResolver ImagePayloadResolver { get; init; } =
         UnavailableGfxImagePayloadResolver.Instance;
 

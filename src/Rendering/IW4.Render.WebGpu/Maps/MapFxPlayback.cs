@@ -1,0 +1,208 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using IW4.Render.EditorPreview;
+using IW4.Render.Geometry;
+using IW4.Render.Materials;
+using IW4.Render.SceneBuilding;
+using IW4.Render.Techniques;
+using IW4.Render.Transforms;
+using IW4.Render.WebGpu.Graphics;
+using IW4.Render.WebGpu.XModel;
+using Silk.NET.WebGPU;
+using Buffer = Silk.NET.WebGPU.Buffer;
+
+namespace IW4.Render.WebGpu.Maps;
+
+internal sealed unsafe class MapFxPlayback : IDisposable
+{
+    private readonly MapFxScene _scene;
+    private readonly FxSimulation _simulation;
+    private readonly Dictionary<MapFxVariant, (MapFxDraw[] Passes, bool Early)> _materials = [];
+    private readonly Dictionary<MapFxVariant, List<MapFxDraw[]>> _streams = [];
+    private readonly Dictionary<MapFxVariant, int> _streamUse = [];
+    private readonly Dictionary<string, FxDrawBatch> _scratch = new(StringComparer.Ordinal);
+    private readonly List<(MapFxVariant Material, FxDrawBatch Batch)> _runs = [];
+    private readonly FxTriangleFilter _filter = new();
+    private readonly List<MapFxDraw> _early = [];
+    private readonly List<MapFxDraw> _late = [];
+    private readonly List<string> _diagnostics;
+    private readonly HashSet<string> _runtimeBlockers = new(StringComparer.Ordinal);
+    private int _runCount;
+
+    internal bool HasDraws => _materials.Count != 0 || _scene.Placements.Any(item => item.Definition.HasLights);
+    internal IReadOnlyList<FxSceneLight> Lights => _simulation.Lights;
+    internal bool HasLateDraws => _late.Count != 0;
+    internal bool SamplesPostSun => _materials.Values.Any(group =>
+        group.Passes.Any(draw => draw.SamplesPostSun));
+    internal IReadOnlyList<string> Diagnostics => _diagnostics;
+
+    internal MapFxPlayback(GpuDevice gpu, GpuResources resources, MapRsxMaterials materials,
+        MapFxScene scene)
+    {
+        _scene = scene;
+        _simulation = new FxSimulation(scene.Collision);
+        _diagnostics = [.. scene.Diagnostics];
+        var environment = new PreviewEnvironment(resources);
+        var programs = new Dictionary<(XModelRenderAuthoredPass, MapRenderWorldMaterialSamplerBinding?), MapSurfaceDraw?>();
+        try
+        {
+            foreach (XModelRenderSurface surface in scene.Materials.Lods[0].Surfaces)
+            {
+                if (!surface.AuthoredGroupReady || surface.AuthoredPasses.Count == 0)
+                    continue;
+                if (!scene.LitMaterials.Contains(surface.MaterialName))
+                {
+                    Prepare(surface, null);
+                    continue;
+                }
+                foreach (MapFxPlacement placement in scene.Placements)
+                {
+                    if (placement.Lighting is { } lighting && placement.Definition.Materials.Contains(surface.MaterialName))
+                        Prepare(surface, lighting);
+                }
+            }
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+
+        void Prepare(XModelRenderSurface surface, MapFxLighting? lighting)
+        {
+            var variant = new MapFxVariant(surface.MaterialName, lighting);
+            if (_materials.ContainsKey(variant)) return;
+            var passes = new List<MapFxDraw>();
+            RenderState inherited = RenderState.Default;
+            bool early = false;
+            string? blocker = null;
+            try
+            {
+                foreach (XModelRenderAuthoredPass packet in surface.AuthoredPasses.OrderBy(pass => pass.GroupPassIndex))
+                {
+                    inherited = MapPipelines.ResolveState(packet.State, inherited);
+                    early |= inherited.DepthWriteEnabled || inherited.StencilEnabled;
+                    MapRenderWorldMaterialSamplerBinding? probe = lighting?.Reflection;
+                    if (!programs.TryGetValue((packet, probe), out var program))
+                    {
+                        var samplers = packet.MaterialSamplers
+                            .Select(binding => probe is not null && binding.ExternalResourceIdentity ==
+                                XModelRenderAuthoredPass.ViewerReflectionProbeResourceIdentity
+                                    ? probe : new MapRenderWorldMaterialSamplerBinding(binding)).ToArray();
+                        program = materials.Prepare(packet.ShaderExecution, inherited, samplers,
+                            0, world: false, processedDepthAvailable: true, resolvedPostSunAvailable: true, fx: true);
+                        programs.Add((packet, probe), program);
+                    }
+                    if (program?.Inputs is not { Length: > 0 })
+                    {
+                        blocker = $"pass {packet.GroupPassIndex} ({packet.ShaderExecution.PixelProgram.Name}) could not prepare";
+                        break;
+                    }
+                    bool ambient = MapMaterials.Lighting(packet.ShaderExecution) ==
+                        MapRenderStaticInstanceLightingPayload.LightProbeAmbient;
+                    Vector4 row = lighting is null ? Vector4.Zero : ambient ? lighting.Ambient : lighting.Coordinates;
+                    passes.Add(new MapFxDraw(gpu, resources, packet, program, environment.Placement(row), row));
+                }
+            }
+            catch
+            {
+                foreach (MapFxDraw draw in passes) draw.Dispose();
+                throw;
+            }
+            if (blocker is null && early && passes.Any(draw => draw.SamplesDepth || draw.SamplesPostSun))
+                blocker = "depth-writing or stencil pass also samples scene depth or color";
+            if (blocker is not null || passes.Count != surface.AuthoredPasses.Count)
+            {
+                _diagnostics.Add($"FX material '{surface.MaterialName}': {blocker ?? "incomplete authored pass chain"}.");
+                foreach (MapFxDraw draw in passes) draw.Dispose();
+                return;
+            }
+            var group = passes.ToArray();
+            _materials.Add(variant, (group, early));
+            _streams.Add(variant, [group]);
+        }
+    }
+
+    internal void Resize(GpuResources targets, Buffer* constants, TextureView* depth,
+        TextureView* postSun, Sampler* sampler)
+    {
+        foreach (MapFxDraw draw in _streams.Values.SelectMany(groups => groups).SelectMany(group => group))
+            draw.Resize(targets, constants, depth, postSun, sampler);
+    }
+
+    internal void Update(RenderCamera camera, double timeMilliseconds)
+    {
+        _simulation.BeginFrame();
+        _early.Clear();
+        _late.Clear();
+        _streamUse.Clear();
+        foreach (var run in _runs) run.Batch.Clear();
+        _runCount = 0;
+        Vector3 gameEye = RenderCoordinateConverter.RenderToGamePosition(camera.Position);
+        foreach (MapFxPlacement placement in _scene.Placements)
+        {
+            placement.Definition.SampleAtTime(gameEye, placement.Origin, placement.Orientation,
+                timeMilliseconds - placement.DelayMilliseconds, placement.RootLighting,
+                (uint)placement.SourceIndex, _scratch, simulation: _simulation);
+            foreach (var (name, batch) in _scratch)
+            {
+                if (batch.IsEmpty) continue;
+                var material = new MapFxVariant(name, _scene.LitMaterials.Contains(name) ? placement.Lighting : null);
+                if (!_materials.ContainsKey(material)) continue;
+                if (_runCount > 0 && _runs[_runCount - 1].Material == material)
+                    _runs[_runCount - 1].Batch.Append(batch);
+                else
+                {
+                    if (_runCount == _runs.Count)
+                        _runs.Add((material, new FxDrawBatch()));
+                    else if (_runs[_runCount].Material != material)
+                        _runs[_runCount] = (material, _runs[_runCount].Batch);
+                    _runs[_runCount++].Batch.Append(batch);
+                }
+            }
+        }
+
+        for (int i = 0; i < _runCount; i++)
+        {
+            var (material, batch) = _runs[i];
+            var (prototypes, early) = _materials[material];
+            int use = _streamUse.TryGetValue(material, out int prior) ? prior : 0;
+            _streamUse[material] = use + 1;
+            List<MapFxDraw[]> streams = _streams[material];
+            if (use == streams.Count)
+                streams.Add(prototypes.Select(draw => draw.CreateStream()).ToArray());
+            MapFxDraw[] passes = streams[use];
+            if (batch.Models.Count != 0 && (batch.Vertices.Count > 0 || !passes.All(draw => draw.InstancesModels)))
+                batch.ExpandModels();
+            ReadOnlySpan<FxPreviewVertex> source = CollectionsMarshal.AsSpan(batch.Vertices);
+            if (passes.Any(draw => draw.NeedsTangent))
+                source = _filter.WithTangents(source);
+            if (source.IsEmpty && batch.Clouds.Count == 0 && batch.Models.Count == 0) continue;
+            bool complete = true;
+            foreach (MapFxDraw draw in passes)
+            {
+                if (draw.Update(source, batch, camera, out string blocker)) continue;
+                complete = false;
+                if (_runtimeBlockers.Add(material.Name))
+                    _diagnostics.Add($"FX material '{material.Name}' could not upload sampled vertices: {blocker}.");
+            }
+            if (complete) (early ? _early : _late).AddRange(passes);
+        }
+    }
+
+    internal void DrawEarly(RenderPassEncoder* pass)
+    {
+        foreach (MapFxDraw draw in _early) draw.Draw(pass);
+    }
+
+    internal void DrawLate(RenderPassEncoder* pass)
+    {
+        foreach (MapFxDraw draw in _late) draw.Draw(pass);
+    }
+
+    public void Dispose()
+    {
+        foreach (MapFxDraw draw in _streams.Values.SelectMany(groups => groups).SelectMany(group => group))
+            draw.Dispose();
+    }
+}

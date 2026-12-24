@@ -1,15 +1,7 @@
-using System.Buffers.Binary;
-using System.Globalization;
 using System.Numerics;
-using System.Security.Cryptography;
-using IW4.Game.Assets.ColMap;
 using IW4.Game.Assets.GfxMap;
-using IW4.Game.Assets.Image;
-using IW4.Game.Assets.Material;
 using IW4.Game.Assets.TechniqueSet;
-using IW4.Game.Assets.XModel;
 using IW4.Render.Transforms;
-using ModelVec3 = IW4.Game.Math.Vec3;
 
 namespace IW4.Render.Geometry;
 
@@ -22,11 +14,8 @@ internal sealed class WorldVertexDecoder(
     VertexSource? normal = null)
 {
     public bool HasTexCoord => texCoord.HasValue;
-    public bool HasBlendWeights => blendWeights.HasValue;
     public bool HasLightmapTexCoord =>
         lightmapTexCoord is { } source && IsLightmapTexCoordSource(source);
-    public bool HasNormal =>
-        normal is { } source && IsNormalSource(source);
 
     public bool TryReadTexCoord(GfxSurface surface, int surfaceIndex, out Vector2 value)
     {
@@ -106,45 +95,19 @@ internal sealed class WorldVertexDecoder(
             return false;
         }
 
-        var rsxSource = new WorldVertexSource(
-            source.StreamIndex,
-            0,
-            source.FormatByte0,
-            source.FormatByte1);
-        if (!RsxVertexElementDecoder.TryGetEvent20LayerByteWidth(
-                rsxSource,
-                out int byteWidth) ||
-            byteWidth != sizeof(uint))
-        {
-            return false;
-        }
-
         int offset = source.GetOffset(surface.Triangles, surfaceIndex);
         IReadOnlyList<byte>? bytes = GetStream(source.StreamIndex);
-        Span<byte> packedBytes = stackalloc byte[sizeof(uint)];
-        if (bytes is null ||
-            !TryCopyBytes(bytes, offset, byteWidth, packedBytes))
+        if (bytes is null || !RsxVertexElementDecoder.TryDecode(
+                bytes, offset, source.FormatByte0, source.FormatByte1, out Vector4 decoded, out _))
         {
             return false;
         }
 
-        Span<uint> decodedBits = stackalloc uint[4];
-        if (!RsxVertexElementDecoder.TryDecodeEvent20LayerFloat4Bits(
-                packedBytes,
-                rsxSource,
-                decodedBits))
-        {
-            return false;
-        }
-
-        Vector3 gameNormal = new(
-            BitConverter.UInt32BitsToSingle(decodedBits[0]),
-            BitConverter.UInt32BitsToSingle(decodedBits[1]),
-            BitConverter.UInt32BitsToSingle(decodedBits[2]));
+        var gameNormal = new Vector3(decoded.X, decoded.Y, decoded.Z);
         Vector3 renderNormal =
             RenderCoordinateConverter.GameToRenderPosition(gameNormal);
         float lengthSquared = renderNormal.LengthSquared();
-        if (!IsFinite(renderNormal) ||
+        if (!RenderNumerics.IsFinite(renderNormal) ||
             !float.IsFinite(lengthSquared) ||
             lengthSquared <= 1e-12f)
         {
@@ -152,7 +115,7 @@ internal sealed class WorldVertexDecoder(
         }
 
         value = renderNormal / MathF.Sqrt(lengthSquared);
-        return IsFinite(value);
+        return RenderNumerics.IsFinite(value);
     }
 
     public bool TryReadBlendWeights(GfxSurface surface, int surfaceIndex, out Vector4 value)
@@ -186,37 +149,6 @@ internal sealed class WorldVertexDecoder(
             _ => null
         };
     }
-
-    private static bool TryCopyBytes(
-        IReadOnlyList<byte> source,
-        int offset,
-        int length,
-        Span<byte> destination)
-    {
-        if (offset < 0 ||
-            length < 0 ||
-            destination.Length < length ||
-            source.Count < length ||
-            offset > source.Count - length)
-        {
-            return false;
-        }
-
-        if (source is byte[] array)
-        {
-            array.AsSpan(offset, length).CopyTo(destination);
-            return true;
-        }
-
-        for (int index = 0; index < length; index++)
-            destination[index] = source[offset + index];
-        return true;
-    }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 
     private static bool IsLightmapTexCoordSource(VertexSource source) =>
         source.FormatByte0 == 4 &&

@@ -33,20 +33,6 @@ internal static class MapRenderWorldDpvsAabbPlaneTester
         plane.CoefficientW;
 
     public static bool TryGetBounds(
-        IReadOnlyList<float> mins,
-        IReadOnlyList<float> maxs,
-        out MapRenderWorldDpvsBounds bounds)
-    {
-        bounds = default;
-        if (mins.Count < 3 || maxs.Count < 3)
-            return false;
-        bounds = new(
-            mins[0], mins[1], mins[2],
-            maxs[0], maxs[1], maxs[2]);
-        return bounds.IsValid;
-    }
-
-    public static bool TryGetBounds(
         Bounds source,
         out MapRenderWorldDpvsBounds bounds)
     {

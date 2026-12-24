@@ -20,11 +20,11 @@ public static class MapRenderComWorldLightSelectorAdapter
         // through ComWorld+0x0C.
         int primaryLightCount = gfxWorld.PrimaryLightCount;
         if (primaryLightCount < 0 ||
-            primaryLightCount > MapRenderDrawMethodPageProducer.PageLength)
+            primaryLightCount > MapRenderDrawMethod.PageLength)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(gfxWorld),
-                $"GfxWorld primary-light count {primaryLightCount} is outside the PS3 selector-page range 0..{MapRenderDrawMethodPageProducer.PageLength}.");
+                $"GfxWorld primary-light count {primaryLightCount} is outside the PS3 selector-page range 0..{MapRenderDrawMethod.PageLength}.");
         }
 
         if (comWorld.PrimaryLightCount != primaryLightCount ||

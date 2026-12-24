@@ -1,5 +1,6 @@
 using System.Numerics;
 using IW4.Game.Assets.GfxMap;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.Scheduling.Dpvs;
 
@@ -9,11 +10,6 @@ namespace IW4.Render.Scheduling.Dpvs;
 /// </summary>
 public static class MapRenderWorldDpvsCameraCellResolver
 {
-    public static MapRenderWorldDpvsCameraCellResolutionResult Resolve(
-        GfxWorldAsset world,
-        Vector3 cameraOrigin) =>
-        ResolveCore(world, cameraOrigin, workspace: null);
-
     internal static MapRenderWorldDpvsCameraCellResolutionResult Resolve(
         GfxWorldAsset world,
         Vector3 cameraOrigin,
@@ -29,7 +25,7 @@ public static class MapRenderWorldDpvsCameraCellResolver
         MapRenderWorldDpvsCameraCellResolverWorkspace? workspace)
     {
         ArgumentNullException.ThrowIfNull(world);
-        if (!IsFinite(cameraOrigin))
+        if (!RenderNumerics.IsFinite(cameraOrigin))
         {
             return Failed(
                 MapRenderWorldDpvsCameraCellFailureKind.InvalidCameraOrigin,
@@ -158,11 +154,6 @@ public static class MapRenderWorldDpvsCameraCellResolver
             nodeOffset = nextOffset;
         }
     }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 
     private static bool IsFinite(DpvsPlane plane) =>
         float.IsFinite(plane.NormalX) &&

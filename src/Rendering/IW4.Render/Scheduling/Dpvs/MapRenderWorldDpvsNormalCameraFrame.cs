@@ -52,9 +52,6 @@ public sealed class MapRenderWorldDpvsNormalCameraFrame
 
     public MapRenderWorldDpvsCameraSkyCullInput SkyCullInput { get; }
 
-    internal ReadOnlySpan<MapRenderWorldDpvsClipPlane> FrustumPlaneSpan =>
-        _frustumPlanes.Span;
-
     internal MapRenderWorldDpvsCommandPlaneSet CommandPlaneSet =>
         _frustumPlanes;
 }

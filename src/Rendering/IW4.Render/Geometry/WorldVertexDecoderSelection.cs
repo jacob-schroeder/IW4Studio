@@ -1,4 +1,3 @@
-using IW4.Game.Assets.GfxMap;
 using IW4.Render.Materials;
 using IW4.Game.Assets.TechniqueSet;
 

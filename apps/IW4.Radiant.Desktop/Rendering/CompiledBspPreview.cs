@@ -77,7 +77,7 @@ internal sealed class CompiledBspPreview
         Bounds = bounds;
     }
 
-    internal (int LightmapIndex, byte PrimaryLightIndex) LightingAt(int vertexIndex)
+    internal (int LightmapIndex, byte PrimaryLightIndex, byte ReflectionProbeIndex) LightingAt(int vertexIndex)
     {
         int low = 0, high = Batches.Length - 1;
         while (low <= high)
@@ -86,19 +86,7 @@ internal sealed class CompiledBspPreview
             if (Batches[middle].Start > vertexIndex) high = middle - 1;
             else low = middle + 1;
         }
-        return (BatchLightmapIndices[high], BatchPrimaryLightIndices[high]);
-    }
-
-    internal byte ReflectionProbeAt(int vertexIndex)
-    {
-        int low = 0, high = Batches.Length - 1;
-        while (low <= high)
-        {
-            int middle = low + (high - low) / 2;
-            if (Batches[middle].Start > vertexIndex) high = middle - 1;
-            else low = middle + 1;
-        }
-        return BatchReflectionProbeIndices[high];
+        return (BatchLightmapIndices[high], BatchPrimaryLightIndices[high], BatchReflectionProbeIndices[high]);
     }
 
     internal static CompiledBspPreview Read(string path)
@@ -245,7 +233,7 @@ internal sealed class CompiledBspPreview
                 var surface = item.Surface;
                 for (int triangle = 0; triangle < surface.Vertices.Count; triangle += 3)
                 {
-                    // D3DBSP indices use the native clockwise winding; OpenGL uses CCW here.
+                    // D3DBSP indices use native clockwise winding; the editor scene uses CCW.
                     Add(surface.Vertices[triangle]);
                     Add(surface.Vertices[triangle + 2]);
                     Add(surface.Vertices[triangle + 1]);

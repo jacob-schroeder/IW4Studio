@@ -1,11 +1,13 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.OpenGL;
-using Avalonia.OpenGL.Controls;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Rendering;
+using Avalonia.Threading;
 using System.Numerics;
 using IW4.Render.EditorPreview;
+using IW4.Desktop.Rendering;
 using IW4.Radiant.Desktop.Editing;
 using IW4.Radiant.Desktop.Materials;
 using IW4.Radiant.Desktop.MapSource;
@@ -13,12 +15,19 @@ using IW4.Radiant.Desktop.Rendering;
 
 namespace IW4.Radiant.Desktop.Viewports.Camera;
 
-public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
+public sealed partial class CameraViewport : Control, ICustomHitTest
 {
     private EditorSession? _session;
     private readonly CameraNavigation _navigation = new();
     private readonly CameraFlyMovement _flyMovement;
     private readonly SceneRenderer _renderer = new();
+    private readonly DispatcherTimer _frameCompletionTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private WriteableBitmap? _frameBitmap;
+    private PixelSize _frameSize;
+    private EditorSession? _frameSession;
+    private bool _frameDirty = true;
+    private bool _frameAwaitingRead;
+    private bool _rendererInitialized;
     private int _lastFxPlaybackState;
     private bool _lastMapFxFinished;
     private CameraTransformGesture? _transform;
@@ -52,6 +61,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
         _placementTimer.Tick += OnPhysicsPlacementTick;
         _shatterTimer.Tick += OnGlassShatterTick;
         _renderer.StatusChanged += (_, _) => RendererStatusChanged?.Invoke(this, EventArgs.Empty);
+        _frameCompletionTimer.Tick += OnFrameCompletionTick;
         PointerPressed += OnPointerPressed;
         PointerMoved += OnPointerMoved;
         PointerReleased += OnPointerReleased;
@@ -71,7 +81,22 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
         GotFocus += (_, _) => _walkMovement.Start();
         LostFocus += (_, _) => FinishGesture(cancel: true);
         SizeChanged += (_, _) => { FinishGesture(cancel: true); RequestNextFrameRendering(); };
-        DetachedFromVisualTree += (_, _) => { _session?.StopLightSweepPreview(); StopPhysicsPlacement(); StopGlassShatter(); StopWalk(); FinishGesture(cancel: true); _objectMenu?.Close(); };
+        AttachedToVisualTree += (_, _) => RequestNextFrameRendering();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _session?.StopLightSweepPreview();
+            StopPhysicsPlacement();
+            StopGlassShatter();
+            StopWalk();
+            FinishGesture(cancel: true);
+            _objectMenu?.Close();
+            _frameCompletionTimer.Stop();
+            _frameAwaitingRead = false;
+            _renderer.ReleaseResources();
+            _rendererInitialized = false;
+            _frameBitmap?.Dispose();
+            _frameBitmap = null;
+        };
         DragDrop.SetAllowDrop(this, true);
         DragDrop.AddDragOverHandler(this, OnAssetDragOver);
         DragDrop.AddDropHandler(this, OnAssetDrop);
@@ -95,8 +120,14 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
                 _session.LightInfluencePreviewChanged -= OnLightInfluencePreviewChanged;
                 _session.LightSweepPlaybackChanged -= OnLightSweepPlaybackChanged;
             }
-            _renderer.CancelDestructiblePreparation();
+            _renderer.ClearDestructibleModels();
+            _renderer.ReloadTextures();
             _session = value;
+            if (_session is null)
+            {
+                _frameBitmap?.Dispose();
+                _frameBitmap = null;
+            }
             if (_session is not null)
             {
                 _session.LightSweepPreviewAvailable = PreviewLighting && CompiledPreview is null;
@@ -115,7 +146,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
         StopWalk();
         if (_session is { DeferPreviewLighting: true })
         {
-            _renderer.PreviewSelectionTransform(delta);
+            _renderer.RefreshScene();
             RequestNextFrameRendering();
         }
         else RefreshScene();
@@ -123,7 +154,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
 
     private void OnLightInfluencePreviewChanged(MapEntity entity)
     {
-        _renderer.PreviewLightInfluence(entity);
+        _renderer.RefreshScene();
         RequestNextFrameRendering();
     }
 
@@ -416,7 +447,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
 
     internal void RefreshDestructibleAppearance()
     {
-        if (_session is { } session) _renderer.RefreshDestructibleAppearance(session.Scene);
+        _renderer.RefreshScene();
         RequestNextFrameRendering();
     }
 
@@ -429,7 +460,7 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
     internal void ClearDestructibleRenderingCache()
     {
         _session?.Scene.ClearPreparedDestructibleModels();
-        _renderer.CancelDestructiblePreparation();
+        _renderer.ClearDestructibleModels();
         RequestNextFrameRendering();
     }
 
@@ -478,9 +509,9 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
         XModelSource[] missingMeshes = _renderer.DestructibleModelsNeedingMesh(models);
         var meshData = await Task.Run(() =>
         {
-            var data = new Dictionary<XModelSource, SceneRenderer.PreparedPreviewModelMesh>(ReferenceEqualityComparer.Instance);
+            var data = new Dictionary<XModelSource, PreparedPreviewModelMesh>(ReferenceEqualityComparer.Instance);
             foreach (XModelSource model in missingMeshes)
-                data.Add(model, SceneRenderer.BuildDestructibleMesh(model));
+                data.Add(model, PreparedPreviewModelMesh.Build(model));
             return data;
         }, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -604,39 +635,47 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
 
     private float Aspect => (float)(Math.Max(1, Bounds.Width) / Math.Max(1, Bounds.Height));
 
-    // OpenGL is presented through a composition surface, which supplies no control hit area.
+    // The rendered image and the editor gestures share this control's hit area.
     bool ICustomHitTest.HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
 
-    protected override void OnOpenGlInit(GlInterface gl) => _renderer.Initialize(gl);
-    protected override void OnOpenGlDeinit(GlInterface gl)
+    internal void RequestNextFrameRendering()
     {
-        StopPhysicsPlacement();
-        StopGlassShatter();
-        StopWalk();
-        FinishGesture(cancel: true);
-        _renderer.ReleaseResources();
-    }
-    protected override void OnOpenGlLost()
-    {
-        StopPhysicsPlacement();
-        StopGlassShatter();
-        StopWalk();
-        FinishGesture(cancel: true);
-        _renderer.ContextLost();
+        _frameDirty = true;
+        InvalidateVisual();
     }
 
-    protected override void OnOpenGlRender(GlInterface glInterface, int framebuffer)
+    public override void Render(DrawingContext context)
     {
-        if (_session is not { } session) return;
+        base.Render(context);
+        if (_frameBitmap is { } frame)
+            context.DrawImage(frame, new Rect(new Size(frame.PixelSize.Width, frame.PixelSize.Height)), new Rect(Bounds.Size));
+        if (_frameDirty && _session is not null && IsEffectivelyVisible)
+            RenderRequestedFrame();
+    }
+
+    private void RenderRequestedFrame()
+    {
+        if (_frameAwaitingRead || _session is not { } session) return;
+        if (!_rendererInitialized)
+        {
+            _renderer.Initialize();
+            _rendererInitialized = true;
+        }
         bool fxWasActive = HasActiveFxPreview, mapFxWasActive = HasActiveMapFxPreview;
         bool fxWasPlaying = _renderer.HasPlayingFxPreview || _renderer.HasPlayingMapFxPreview;
         string? previousFxNotice = FxPreviewNotice, previousMapFxNotice = MapFxPreviewNotice;
         double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
-        var size = new PixelSize(Math.Max(1, (int)(Bounds.Width * scaling)), Math.Max(1, (int)(Bounds.Height * scaling)));
-        _renderer.Render(size, framebuffer, _navigation.ViewProjection((float)size.Width / size.Height), _navigation.Eye,
+        var size = GpuPreviewBitmap.SizeFor(Bounds.Size, scaling);
+        _frameDirty = false;
+        _frameSize = size;
+        _frameSession = session;
+        _renderer.Render(size, _navigation.ViewProjection((float)size.Width / size.Height), _navigation.Eye,
             session, ResolveMaterial, FilmAdjustment, FogAdjustment,
             WalkMode && ShowWalkPlayer, _walkPlayerSeconds,
             _navigation.Forward, _walkPlayerMotionAmount, _walkPlayerRunning);
+        if (_renderer.HasRenderingError) return;
+        _frameAwaitingRead = true;
+        _frameCompletionTimer.Start();
         NotifyFxPreviewStatusChanged(fxWasActive, previousFxNotice);
         NotifyMapFxPreviewStatusChanged(mapFxWasActive, previousMapFxNotice);
         // Render one final frame when an effect finishes so its last particles disappear.
@@ -644,6 +683,20 @@ public sealed partial class CameraViewport : OpenGlControlBase, ICustomHitTest
             _renderer.HasPlayingFxPreview || _renderer.HasPlayingMapFxPreview ||
             (CompiledPreview is null && PreviewLighting && session.LightSweepPreviewEntity is not null))
             RequestNextFrameRendering();
+    }
+
+    private void OnFrameCompletionTick(object? sender, EventArgs e)
+    {
+        if (!_renderer.TryReadFrame((pixels, stride) =>
+            {
+                if (ReferenceEquals(_frameSession, _session))
+                    _frameBitmap = GpuPreviewBitmap.Copy(_frameBitmap, _frameSize, pixels, stride);
+            }))
+            return;
+        _frameCompletionTimer.Stop();
+        _frameAwaitingRead = false;
+        _frameSession = null;
+        InvalidateVisual();
     }
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)

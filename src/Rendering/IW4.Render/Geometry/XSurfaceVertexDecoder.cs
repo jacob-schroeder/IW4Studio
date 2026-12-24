@@ -1,11 +1,8 @@
 using IW4.Game.Codecs.XModel;
-using System.Buffers.Binary;
-using IW4.Game.Assets.GfxMap;
 using System.Numerics;
-using IW4.Game.Math;
+using IW4.Game.Assets.GfxMap;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Game.Assets.XModel;
-using IW4.Render.Execution;
 using IW4.Render.Materials;
 using IW4.Render.Shaders;
 
@@ -24,7 +21,6 @@ internal sealed class XSurfaceVertexDecoder
     internal const MaterialStreamSource DefaultTexCoordSource =
         MaterialStreamSource.TexCoord0;
 
-    private const int PositionStride = 0x10;
     private const MaterialStreamSource ColorSource =
         MaterialStreamSource.Color;
     private const MaterialStreamSource NormalSource =
@@ -162,7 +158,7 @@ internal sealed class XSurfaceVertexDecoder
             IReadOnlyList<byte> stream = binding.StreamIndex == 0
                 ? surface.Verts0
                 : surface.Verts1;
-            if (!TryDecodeRsxVertexInput(
+            if (!RsxVertexElementDecoder.TryDecode(
                     stream,
                     offset,
                     binding.ComponentCount,
@@ -178,6 +174,36 @@ internal sealed class XSurfaceVertexDecoder
         }
 
         return bindings.Count > 0;
+    }
+
+    internal static bool TryReadTriangleIndices(
+        XSurface surface,
+        int triangleIndex,
+        out (int First, int Second, int Third) indices)
+    {
+        if (!TryGetTriangle(surface, triangleIndex, out indices))
+            return false;
+        return indices.First < surface.VertCount &&
+               indices.Second < surface.VertCount &&
+               indices.Third < surface.VertCount;
+    }
+
+    internal static bool TryGetTriangle(
+        XSurface surface,
+        int triangleIndex,
+        out (int First, int Second, int Third) indices)
+    {
+        indices = default;
+        if ((uint)triangleIndex >= (uint)(surface.TriIndices.Count / 3))
+            return false;
+        int offset = triangleIndex * 3;
+
+        // PS3 default_mp.elf 0x003A5F20-0x003A5F64 submits the authored
+        // index span directly to the RSX draw emitter, including repeated indices.
+        indices = (surface.TriIndices[offset],
+                   surface.TriIndices[offset + 1],
+                   surface.TriIndices[offset + 2]);
+        return true;
     }
 
     internal static bool TryReadPosition(
@@ -331,98 +357,6 @@ internal sealed class XSurfaceVertexDecoder
         return true;
     }
 
-    private static bool TryDecodeRsxVertexInput(
-        IReadOnlyList<byte> stream,
-        int offset,
-        byte componentCount,
-        RsxVertexElementType rsxType,
-        out Vector4 value,
-        out string blocker)
-    {
-        value = new Vector4(0f, 0f, 0f, 1f);
-        blocker = string.Empty;
-        int byteCount = rsxType switch
-        {
-            RsxVertexElementType.Signed16Normalized or
-            RsxVertexElementType.Float16 or
-            RsxVertexElementType.Signed16Unnormalized => componentCount * 2,
-            RsxVertexElementType.Float32 => componentCount * 4,
-            RsxVertexElementType.Unsigned8Normalized or
-            RsxVertexElementType.Unsigned8Unnormalized => componentCount,
-            RsxVertexElementType.Signed11_11_10Normalized => 4,
-            _ => 0
-        };
-        if (byteCount <= 0 || offset < 0)
-        {
-            blocker = $"TYPE0x{(byte)rsxType:X2}_OR_OFFSET_INVALID";
-            return false;
-        }
-        if (offset > stream.Count - byteCount)
-        {
-            blocker =
-                $"STREAM_RANGE_END0x{offset + byteCount:X}_SIZE0x{stream.Count:X}";
-            return false;
-        }
-
-        Span<byte> bytes = byteCount <= 16
-            ? stackalloc byte[byteCount]
-            : new byte[byteCount];
-        if (stream is byte[] array)
-        {
-            array.AsSpan(offset, byteCount).CopyTo(bytes);
-        }
-        else
-        {
-            for (int index = 0; index < byteCount; index++)
-                bytes[index] = stream[offset + index];
-        }
-
-        Span<float> decoded = stackalloc float[4];
-        decoded[3] = 1f;
-        if (rsxType == RsxVertexElementType.Signed11_11_10Normalized)
-        {
-            Vector3 decodedPacked = new PackedSigned11_11_10(
-                BinaryPrimitives.ReadUInt32BigEndian(bytes))
-                .DecodeRsxNormalized();
-            decoded[0] = decodedPacked.X;
-            decoded[1] = decodedPacked.Y;
-            decoded[2] = decodedPacked.Z;
-        }
-        else
-        {
-            for (int component = 0;
-                 component < componentCount && component < 4;
-                 component++)
-            {
-                decoded[component] = rsxType switch
-                {
-                    RsxVertexElementType.Signed16Normalized =>
-                        (BinaryPrimitives.ReadInt16BigEndian(
-                            bytes[(component * 2)..]) + 0.5f) / 32767.5f,
-                    RsxVertexElementType.Float32 =>
-                        BinaryPrimitives.ReadSingleBigEndian(
-                        bytes[(component * 4)..]),
-                    RsxVertexElementType.Float16 =>
-                        (float)BitConverter.UInt16BitsToHalf(
-                        BinaryPrimitives.ReadUInt16BigEndian(
-                            bytes[(component * 2)..])),
-                    RsxVertexElementType.Unsigned8Normalized =>
-                        bytes[component] / 255f,
-                    RsxVertexElementType.Signed16Unnormalized =>
-                        BinaryPrimitives.ReadInt16BigEndian(
-                        bytes[(component * 2)..]),
-                    RsxVertexElementType.Unsigned8Unnormalized =>
-                        bytes[component],
-                    _ => 0f
-                };
-            }
-        }
-
-        value = new Vector4(
-            decoded[0], decoded[1], decoded[2], decoded[3]);
-        return true;
-    }
-
     private static bool TryGetVertexOffset(
         int vertexIndex,
         int stride,
@@ -440,5 +374,4 @@ internal sealed class XSurfaceVertexDecoder
         offset = (int)candidate;
         return true;
     }
-
 }

@@ -24,8 +24,4 @@ public sealed record MapRenderStaticModelSchedulingInfo(
     /// when the current preview cannot prepare every one of its surfaces.
     /// </summary>
     public uint RenderableLodMask { get; init; }
-
-    public bool IsLodRenderReady(int lodIndex) =>
-        (uint)lodIndex < 32u &&
-        (RenderableLodMask & (1u << lodIndex)) != 0;
 }

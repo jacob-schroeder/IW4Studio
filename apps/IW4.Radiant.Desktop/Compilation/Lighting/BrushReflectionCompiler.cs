@@ -2,14 +2,14 @@ using System.Numerics;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Assets.Image;
 using IW4.Game.Codecs.GfxMap;
-using IW4.Render.Geometry;
+using IW4.Render.WebGpu;
 
 namespace IW4.Radiant.Desktop.Compilation.Lighting;
 
 internal static class BrushReflectionCompiler
 {
     internal static (IReadOnlyList<GfxImageAsset> Images, IReadOnlyList<GfxReflectionProbe> Origins)
-        CaptureProbes(BrushLightingScene scene, IReadOnlyList<Vector3> origins, GpuRayTraversal? traversal,
+        CaptureProbes(BrushLightingScene scene, IReadOnlyList<Vector3> origins, WebGpuRayTraversal? traversal,
             IProgress<string>? progress = null)
     {
         // The canonical v22 cell reserves 67 bytes for authored probe indices.

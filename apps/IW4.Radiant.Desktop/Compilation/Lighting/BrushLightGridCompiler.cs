@@ -2,14 +2,14 @@ using System.Collections;
 using System.Numerics;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Codecs.GfxMap;
-using IW4.Render.Geometry;
+using IW4.Render.WebGpu;
 using IW4.Radiant.Desktop.MapSource;
 
 namespace IW4.Radiant.Desktop.Compilation.Lighting;
 
 internal static class BrushLightGridCompiler
 {
-    internal static GfxLightGrid BakeLightGrid(BrushLightingScene scene, GpuRayTraversal? traversal,
+    internal static GfxLightGrid BakeLightGrid(BrushLightingScene scene, WebGpuRayTraversal? traversal,
         IReadOnlyList<MapBrush> lightGridVolumes, IProgress<string>? progress = null)
     {
         var mins = new ushort[3];

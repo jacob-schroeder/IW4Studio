@@ -1,4 +1,3 @@
-using IW4.Game.Assets.Material;
 using IW4.Render.Techniques;
 using System.Diagnostics.CodeAnalysis;
 using IW4.Game.Assets.TechniqueSet;

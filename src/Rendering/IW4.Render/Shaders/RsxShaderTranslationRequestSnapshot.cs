@@ -68,11 +68,6 @@ internal sealed class RsxShaderTranslationRequestSnapshot :
 
     internal RsxShaderTranslationVersionProfile Versions { get; }
 
-    internal string ContentDigest => _cacheKey.ContentDigest;
-
-    internal int RetainedCanonicalByteCount =>
-        _cacheKey.RetainedCanonicalByteCount;
-
     internal RsxShaderTranslationRequestKey CacheKey => _cacheKey;
 
     internal static RsxShaderTranslationRequestSnapshot Capture(
@@ -100,35 +95,6 @@ internal sealed class RsxShaderTranslationRequestSnapshot :
             volumeSamplerDestinations,
             versions ?? RsxShaderTranslationVersionProfile.Current);
     }
-
-    internal static RsxShaderTranslationRequestSnapshot Capture(
-        ReadOnlySpan<byte> vertexProgramData,
-        ReadOnlySpan<byte> pixelProgramData,
-        MaterialPassAsset pass,
-        MaterialAsset? material,
-        IReadOnlySet<int>? cubeSamplerDestinations = null,
-        IReadOnlySet<int>? shadowSamplerDestinations = null,
-        IReadOnlySet<int>? volumeSamplerDestinations = null,
-        RsxShaderTranslationVersionProfile? versions = null)
-    {
-        ArgumentNullException.ThrowIfNull(pass);
-
-        return new RsxShaderTranslationRequestSnapshot(
-            vertexProgramData,
-            pixelProgramData,
-            pass.PerPrimArgCount,
-            pass.PerObjArgCount,
-            pass.StableArgCount,
-            pass.Args,
-            material,
-            cubeSamplerDestinations,
-            shadowSamplerDestinations,
-            volumeSamplerDestinations,
-            versions ?? RsxShaderTranslationVersionProfile.Current);
-    }
-
-    internal byte[] CloneVertexProgramData() =>
-        _vertexProgramData.ToArray();
 
     internal RsxProgramSemanticSnapshot ResolveProgramSemantics(
         RsxProgramSemanticCache cache)
@@ -373,7 +339,6 @@ internal sealed class RsxShaderTranslationRequestSnapshot :
 
     private static float FloatValue(uint bits) =>
         BitConverter.Int32BitsToSingle(unchecked((int)bits));
-
 }
 
 /// <summary>
@@ -397,8 +362,6 @@ internal sealed class RsxShaderTranslationRequestKey :
     }
 
     internal string ContentDigest { get; }
-
-    internal int RetainedCanonicalByteCount => _canonicalContent.Length;
 
     public bool Equals(RsxShaderTranslationRequestKey? other)
     {
@@ -433,7 +396,7 @@ internal readonly record struct RsxShaderTranslationVersionProfile(
     internal static RsxShaderTranslationVersionProfile Current => new(
         RsxShaderTranslator.CurrentSemanticTranslationVersion,
         RsxVertexProgramIr.CurrentDecoderVersion,
-        RsxShaderSemanticIdentity.CurrentVertexSemanticTranslationVersion,
+        RsxVertexProgramIr.CurrentSemanticTranslationVersion,
         RsxFragmentProgramIr.CurrentDecoderVersion,
         RsxFragmentProgramIr.CurrentSemanticTranslationVersion);
 

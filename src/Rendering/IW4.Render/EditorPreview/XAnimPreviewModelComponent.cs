@@ -1,6 +1,7 @@
 using System.Numerics;
 using IW4.Formats.XModel;
 using IW4.Game.Assets.XModel;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.EditorPreview;
 
@@ -260,10 +261,10 @@ internal sealed class XAnimPreviewComposition
         Quaternion localRotation = Normalize(
             Quaternion.CreateFromRotationMatrix(local));
         Matrix4x4 bindGlobal = modelGlobal * attachmentBindTransform;
-        if (!IsFinite(localPosition) ||
-            !IsFinite(modelLocalTranslation) ||
-            !IsFinite(localRotation) ||
-            !IsFinite(bindGlobal))
+        if (!RenderNumerics.IsFinite(localPosition) ||
+            !RenderNumerics.IsFinite(modelLocalTranslation) ||
+            !RenderNumerics.IsFinite(localRotation) ||
+            !RenderNumerics.IsFinite(bindGlobal))
         {
             projected = default!;
             reason = $"Bone '{modelBone.Name}' has a non-finite bind transform.";
@@ -289,7 +290,7 @@ internal sealed class XAnimPreviewComposition
         Quaternion rotation = Normalize(bone.GlobalRotation);
         transform = Matrix4x4.CreateFromQuaternion(rotation);
         transform.Translation = bone.GlobalOffset;
-        return IsFinite(transform);
+        return RenderNumerics.IsFinite(transform);
     }
 
     private static string DisplayName(XModelAsset model) =>
@@ -313,35 +314,6 @@ internal sealed class XAnimPreviewComposition
             value.Z * inverseLength,
             value.W * inverseLength);
     }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
-
-    private static bool IsFinite(Quaternion value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z) &&
-        float.IsFinite(value.W);
-
-    private static bool IsFinite(Matrix4x4 value) =>
-        float.IsFinite(value.M11) &&
-        float.IsFinite(value.M12) &&
-        float.IsFinite(value.M13) &&
-        float.IsFinite(value.M14) &&
-        float.IsFinite(value.M21) &&
-        float.IsFinite(value.M22) &&
-        float.IsFinite(value.M23) &&
-        float.IsFinite(value.M24) &&
-        float.IsFinite(value.M31) &&
-        float.IsFinite(value.M32) &&
-        float.IsFinite(value.M33) &&
-        float.IsFinite(value.M34) &&
-        float.IsFinite(value.M41) &&
-        float.IsFinite(value.M42) &&
-        float.IsFinite(value.M43) &&
-        float.IsFinite(value.M44);
 }
 
 internal sealed record XAnimPreviewCompositionComponent(

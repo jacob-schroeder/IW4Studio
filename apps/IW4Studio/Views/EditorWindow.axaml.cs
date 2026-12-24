@@ -207,7 +207,18 @@ public sealed partial class EditorWindow : Window
         var renderWindow = new MapRenderWindow(
             workbench.Workspace,
             workbench.TargetFileName,
-            renderViewService);
+            renderViewService,
+            message =>
+            {
+                if (_disposed) return;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (!_disposed)
+                        workbench.ConsoleOutput.Append(
+                            Workbench.Tools.ConsoleOutput.ConsoleOutputLevel.Warning,
+                            "Live Preview FX", message);
+                });
+            });
         _livePreviewWindows.Add(renderWindow);
         renderWindow.Closed += LivePreviewWindow_Closed;
         workbench.ConsoleOutput.Append(

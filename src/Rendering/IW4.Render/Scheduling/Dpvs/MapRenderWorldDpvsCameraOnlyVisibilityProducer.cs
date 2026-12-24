@@ -10,30 +10,10 @@ namespace IW4.Render.Scheduling.Dpvs;
 /// </summary>
 public static class MapRenderWorldDpvsCameraOnlyVisibilityProducer
 {
-    public static MapRenderWorldDpvsCameraOnlyVisibilityBuildResult Build(
-        GfxWorldAsset world,
-        RenderCamera camera,
-        MapRenderNormalCameraFramebufferExtent framebufferExtent,
-        MapRenderNormalCameraFarPlaneState farPlane,
-        MapRenderWorldDpvsPortalTraversalSettings? portalTraversalSettings =
-            null,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(world);
-        return Build(
-            world,
-            camera,
-            framebufferExtent,
-            farPlane,
-            portalTraversalSettings,
-            new MapRenderWorldDpvsWorkingSet(world),
-            cancellationToken);
-    }
-
     internal static MapRenderWorldDpvsCameraOnlyVisibilityBuildResult Build(
         GfxWorldAsset world,
         RenderCamera camera,
-        MapRenderNormalCameraFramebufferExtent framebufferExtent,
+        MapRenderPixelExtent framebufferExtent,
         MapRenderNormalCameraFarPlaneState farPlane,
         MapRenderWorldDpvsPortalTraversalSettings? portalTraversalSettings,
         MapRenderWorldDpvsWorkingSet workingSet,
@@ -54,10 +34,10 @@ public static class MapRenderWorldDpvsCameraOnlyVisibilityProducer
                 portalTraversalSettings,
                 workingSet);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!traversalResult.IsSuccess)
+        if (traversalResult.Traversal is not { } traversal)
         {
-            MapRenderWorldDpvsCameraTraversalFailure failure =
-                traversalResult.Failure!;
+            var failure = traversalResult.Failure ??
+                throw new InvalidOperationException("Camera traversal returned neither a result nor a failure.");
             return Failed(new(
                 MapRenderWorldDpvsCameraOnlyVisibilityFailureKind
                     .CameraTraversalFailed,
@@ -65,8 +45,6 @@ public static class MapRenderWorldDpvsCameraOnlyVisibilityProducer
                 CameraTraversalFailure: failure.Kind));
         }
 
-        MapRenderWorldDpvsCameraTraversal traversal =
-            traversalResult.Traversal!;
         MapRenderWorldDpvsStaticCullResult? staticResult = null;
         MapRenderWorldDpvsCameraSkyCullResult? skyResult = null;
         Parallel.Invoke(

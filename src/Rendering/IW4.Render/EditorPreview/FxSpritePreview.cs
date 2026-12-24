@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Numerics;
 using IW4.Formats.SourceFormat.Fx;
 using IW4.Game.Assets.Fx;
+using IW4.Render.Geometry;
+using static IW4.Render.EditorPreview.FxPreviewRandom;
+using static IW4.Render.EditorPreview.FxParticleMotion;
 
 namespace IW4.Render.EditorPreview;
 
@@ -10,15 +13,16 @@ public sealed class FxSpritePreview
 {
     private const int BoundsSampleWindowMilliseconds = 8_000;
     private const int MaximumSprites = 128;
-    private const int MaximumSequencesPerElement = 256;
-    private readonly EffectNode _effect;
+    internal const int MaximumSequencesPerElement = 256;
+    private readonly FxEffectNode _effect;
+    private readonly FxSimulation _preview = new(null);
     private readonly Stopwatch _clock = new();
     private readonly Matrix4x4 _orientation;
     private readonly string[] _materials;
     private double _timelineOffsetMilliseconds;
     private bool _repeat;
 
-    private FxSpritePreview(EffectNode effect, Vector3 origin, Matrix4x4 orientation,
+    private FxSpritePreview(FxEffectNode effect, Vector3 origin, Matrix4x4 orientation,
         IReadOnlyCollection<string> notices)
     {
         _effect = effect;
@@ -26,6 +30,7 @@ public sealed class FxSpritePreview
         _orientation = orientation;
         _materials = effect.Materials.Distinct(StringComparer.Ordinal).ToArray();
         HasDrawableElements = _materials.Length != 0;
+        HasLights = effect.HasLights;
         Notice = string.Join("; ", notices);
         PreviewBounds = EstimateBounds(effect, out RenderBounds focusBounds);
         FocusBounds = focusBounds;
@@ -39,12 +44,15 @@ public sealed class FxSpritePreview
         _materials = prototype._materials;
         Origin = origin;
         HasDrawableElements = prototype.HasDrawableElements;
+        HasLights = prototype.HasLights;
         Notice = prototype.Notice;
         PreviewBounds = prototype.PreviewBounds;
         FocusBounds = prototype.FocusBounds;
         _clock.Start();
     }
 
+    internal bool NeedsCollision => _effect.NeedsCollision;
+    internal bool HasLights { get; }
     public Vector3 Origin { get; }
     public string? Notice { get; }
     public bool HasDrawableElements { get; }
@@ -102,7 +110,7 @@ public sealed class FxSpritePreview
         return LoadGraph(assetName, origin, orientation,
             name => exchange.Link(sourceDirectory, name),
             name => FxModelPreviewGeometry.Load(sourceDirectory, name),
-            includeSimplifiedMaterialNotice: true);
+            fromSourceDirectory: true);
     }
 
     public static FxSpritePreview Load(FxEffectDefAsset effect, Vector3 origin, Matrix4x4 orientation,
@@ -120,65 +128,91 @@ public sealed class FxSpritePreview
         Func<string, FxEffectDefAsset> resolveEffect,
         Func<string, IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)>> resolveModel,
         int? selectedElementIndex = null,
-        bool includeSimplifiedMaterialNotice = false)
+        bool fromSourceDirectory = false)
     {
-        var cache = new Dictionary<string, EffectNode>(StringComparer.Ordinal);
+        var cache = new Dictionary<string, FxEffectNode>(StringComparer.Ordinal);
         var modelCache = new Dictionary<string, IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)>>(StringComparer.Ordinal);
         var notices = new HashSet<string>(StringComparer.Ordinal);
-        EffectNode LoadEffect(string name, HashSet<string> ancestry, bool root = false)
+        FxEffectNode LoadEffect(string name, HashSet<string> ancestry, bool root = false)
         {
-            if (cache.TryGetValue(name, out EffectNode? cached)) return cached;
-            if (ancestry.Count >= 4 || !ancestry.Add(name))
+            if (cache.TryGetValue(name, out FxEffectNode? cached)) return cached;
+            if (!ancestry.Add(name))
             {
-                notices.Add("nested or cyclic runner graph omitted");
-                return new EffectNode([], 0, 0);
+                notices.Add("cyclic FX reference omitted");
+                return new FxEffectNode([], 0, 0);
             }
             FxEffectDefAsset effect = resolveEffect(name);
             ValidateCounts(effect);
-            var elements = new List<ElementNode>();
-            for (int index = 0; index < effect.ElemDefs.Count; index++)
+            var elements = new List<FxElementNode>();
+            FxEffectNode? ResolveChild(string? childName)
+            {
+                if (string.IsNullOrEmpty(childName)) return null;
+                try { return LoadEffect(childName, ancestry); }
+                catch (Exception exception) when (exception is IOException or InvalidDataException or
+                    UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
+                {
+                    ancestry.Remove(childName);
+                    notices.Add($"FX child {childName} unavailable");
+                    return null;
+                }
+            }
+
+            // 0x16194C starts the referenced child. The emission suffix
+            // contains copied templates and must not also spawn at the root.
+            int rootCount = effect.ElemDefCountLooping + effect.ElemDefCountOneShot;
+            for (int index = 0; index < rootCount; index++)
             {
                 if (root && selectedElementIndex is { } selected && index != selected)
                     continue;
                 FxElemDef element = effect.ElemDefs[index];
-                if (index >= effect.ElemDefCountLooping + effect.ElemDefCountOneShot)
+                bool light = element.ElemType is FxElemType.OmniLight or FxElemType.SpotLight;
+                bool looping = index < effect.ElemDefCountLooping;
+                FxTrailDef? trail = null;
+                if (element.ElemType == FxElemType.Trail && !fromSourceDirectory)
                 {
-                    notices.Add("emitted elements omitted");
-                    continue;
+                    // default_mp.elf 0x15E9D0 skips trails in the one-shot dispatcher.
+                    if (!looping) continue;
+                    trail = element.Extended?.TrailDef;
+                    if (!FxTrailSection.IsValid(trail))
+                    {
+                        notices.Add($"invalid trail definition at element {index}");
+                        continue;
+                    }
+                    if (trail.IndCount / 2 > MaximumSprites)
+                    {
+                        notices.Add($"trail at element {index} exceeds the preview vertex limit");
+                        continue;
+                    }
                 }
-                if (element.EffectEmitted.Name is not null || element.EffectOnImpact.Name is not null ||
-                    element.EffectOnDeath.Name is not null)
-                    notices.Add("emission and impact/death child effects omitted");
-                if (element.Flags.UsesCollision)
-                    notices.Add("collision omitted");
-                if (element.Flags.UsesModelPhysics)
-                    notices.Add("model physics omitted");
-                if (element.ElemType is FxElemType.OmniLight or FxElemType.SpotLight)
-                {
-                    notices.Add("FX lights omitted");
-                    continue;
-                }
-                if (element.ElemType is not (FxElemType.SpriteBillboard or FxElemType.SpriteOriented or
+                else if (!light && element.ElemType is not (FxElemType.SpriteBillboard or FxElemType.SpriteOriented or
                     FxElemType.Tail or FxElemType.Cloud or FxElemType.SparkCloud or
-                    FxElemType.Model or FxElemType.Runner))
+                    FxElemType.SparkFountain or FxElemType.Model or FxElemType.Runner))
                 {
                     notices.Add($"{element.ElemType} elements omitted");
                     continue;
                 }
-                if (element.VisualCount == 0 || element.SpawnOrigin.Count != 3 ||
+                if ((!light && element.VisualCount == 0) || element.SpawnOrigin.Count != 3 ||
                     (element.ElemType != FxElemType.Runner && element.VisSamples.Count == 0))
                 {
                     notices.Add($"incomplete {element.ElemType} element omitted");
                     continue;
                 }
-                var visuals = new List<VisualNode>();
+                var impact = ResolveChild(element.EffectOnImpact.Name);
+                var death = ResolveChild(element.EffectOnDeath.Name);
+                var emission = ResolveChild(element.EffectEmitted.Name);
+                if (light)
+                {
+                    elements.Add(new FxElementNode(index, element, looping, [], null, impact, death, emission));
+                    continue;
+                }
+                var visuals = new List<FxVisualNode>();
                 foreach (FxElemDefVisuals visual in element.VisualCount > 1
                     ? element.VisualArray : new[] { element.Visuals })
                 {
                     string? material = visual.Material?.Material?.Info.Name?.TrimStart(',');
                     if (material is { Length: > 0 })
-                        visuals.Add(new VisualNode(material, null, null));
-                    else if (visual.Model?.Model?.Name is { Length: > 0 } modelName)
+                        visuals.Add(new FxVisualNode(material, null, null));
+                    else if (visual.Model?.Model is { Name: { Length: > 0 } modelName } model)
                     {
                         if (!modelCache.TryGetValue(modelName, out var geometry))
                         {
@@ -193,61 +227,95 @@ public sealed class FxSpritePreview
                             modelCache.Add(modelName, geometry);
                         }
                         if (geometry.Count == 0) notices.Add($"model {modelName} unavailable");
-                        visuals.Add(new VisualNode(null, geometry, null));
+                        var body = element.Flags.UsesModelPhysics ? FxModelBody.FromModel(model) : null;
+                        if (element.Flags.UsesModelPhysics && body is null)
+                            notices.Add($"Model {modelName} has no loaded physics preset");
+                        visuals.Add(new FxVisualNode(null, geometry, null, body));
                     }
                     else if (visual.Effect?.EffectDef.Name is { Length: > 0 } childName)
                     {
-                        try { visuals.Add(new VisualNode(null, null, LoadEffect(childName, ancestry))); }
-                        catch (Exception exception) when (exception is IOException or InvalidDataException or
-                            UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
-                        {
-                            ancestry.Remove(childName);
-                            notices.Add($"runner child {childName} unavailable");
-                            visuals.Add(new VisualNode(null, null, null));
-                        }
+                        visuals.Add(new FxVisualNode(null, null, ResolveChild(childName)));
                     }
                     else
-                        visuals.Add(new VisualNode(null, null, null));
+                        visuals.Add(new FxVisualNode(null, null, null));
                 }
                 if (visuals.Count != element.VisualCount)
                     notices.Add($"incomplete {element.ElemType} visual array");
                 if (visuals.Count == 0) continue;
-                elements.Add(new ElementNode(index, element, index < effect.ElemDefCountLooping, visuals));
+                if (trail is not null) notices.Add("Linear trail path");
+                elements.Add(new FxElementNode(index, element, looping, visuals, trail, impact, death, emission));
             }
             ancestry.Remove(name);
             double loopingLife = effect.MsecLoopingLife == int.MaxValue
                 ? double.PositiveInfinity : Math.Max(0, effect.MsecLoopingLife);
-            var node = new EffectNode(elements, CalculateDuration(elements, loopingLife), loopingLife);
+            var node = new FxEffectNode(elements, CalculateDuration(elements, loopingLife), loopingLife);
             cache.Add(name, node);
             return node;
         }
-        EffectNode root = LoadEffect(assetName, new HashSet<string>(StringComparer.Ordinal), root: true);
-        if (root.Elements.Any(node => node.Definition.ElemType is FxElemType.Cloud or FxElemType.SparkCloud))
-            notices.Add("cloud and spark-cloud shapes are editor approximations");
-        if (root.Materials.Any() && includeSimplifiedMaterialNotice)
+        FxEffectNode root = LoadEffect(assetName, new HashSet<string>(StringComparer.Ordinal), root: true);
+        if (root.Materials.Any() && fromSourceDirectory)
             notices.Add("Particle lighting and soft intersections are approximated.");
         return new FxSpritePreview(root, origin, orientation, notices);
     }
 
     public IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)> Sample(Vector3 eye,
         bool applyDistanceFade = false) =>
-        Sample(eye, Origin, _orientation, MaximumSprites, applyDistanceFade);
+        Sample(eye, Origin, _orientation, MaximumSprites, out _, applyDistanceFade);
 
-    public IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)> Sample(
-        Vector3 eye, out float materialTimeSeconds,
-        bool applyDistanceFade = false)
+    internal void Sample(Vector3 eye, Dictionary<string, FxDrawBatch> batches, out float materialTimeSeconds)
     {
         double time = SampleTimeMilliseconds();
         materialTimeSeconds = (float)(time / 1000d);
-        return SampleAtTime(eye, Origin, _orientation, MaximumSprites,
-            applyDistanceFade, variationSeed: 0, time);
+        SampleAtTime(eye, Origin, _orientation, time, Vector3.One, 0, batches, map: false);
     }
 
     public IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)> Sample(Vector3 eye, Vector3 origin,
-        Matrix4x4 orientation, int maximumSprites, bool applyDistanceFade = false,
-        uint variationSeed = 0) =>
-        SampleAtTime(eye, origin, orientation, maximumSprites,
-            applyDistanceFade, variationSeed, SampleTimeMilliseconds());
+        Matrix4x4 orientation, int maximumSprites, out int spritesUsed, bool applyDistanceFade, uint variationSeed = 0)
+    {
+        int limit = Math.Clamp(maximumSprites, 0, MaximumSprites) * 6;
+        spritesUsed = 0;
+        if (limit == 0) return [];
+        var batches = new Dictionary<string, FxDrawBatch>(StringComparer.Ordinal);
+        int remaining = SampleAtTime(eye, origin, orientation, SampleTimeMilliseconds(), Vector3.One, variationSeed,
+            batches, map: false, applyDistanceFade, limit);
+        // A model consumes one spawn even when it spans several materials.
+        // Charge projected clouds for the actual triangles drawn by Radiant.
+        int clouds = batches.Values.Sum(batch => batch.Clouds.Count);
+        remaining += clouds * 6;
+        foreach (FxDrawBatch batch in batches.Values)
+        {
+            batch.ExpandModels();
+            foreach (FxCloudInstance cloud in batch.Clouds)
+            {
+                int before = batch.Vertices.Count;
+                FxCloudGeometry.AppendTriangles(cloud, eye, remaining / clouds, batch.Vertices);
+                clouds--;
+                remaining -= batch.Vertices.Count - before;
+            }
+        }
+        spritesUsed = (limit - remaining + 5) / 6;
+        return batches.Where(batch => batch.Value.Vertices.Count != 0)
+            .Select(batch => (batch.Key, batch.Value.Vertices.ToArray())).ToArray();
+    }
+
+    internal int SampleAtTime(Vector3 eye, Vector3 origin, Matrix4x4 orientation,
+        double timeMilliseconds, Vector3 rootLighting, uint variationSeed,
+        Dictionary<string, FxDrawBatch> batches, bool map = true, bool applyDistanceFade = false,
+        int budget = MaximumSprites * 6, FxSimulation? simulation = null)
+    {
+        if (simulation is null)
+        {
+            simulation = _preview;
+            simulation.BeginFrame();
+        }
+        foreach (FxDrawBatch batch in batches.Values) batch.Clear();
+        if ((!HasDrawableElements && !HasLights) || timeMilliseconds < 0 ||
+            (!IsLooping && timeMilliseconds >= _effect.DurationMilliseconds)) return budget;
+        SampleEffect(_effect, timeMilliseconds, eye, origin, orientation,
+            FxPreviewRandom.Mix(0x46585052u ^ variationSeed), map || applyDistanceFade, map,
+            rootLighting, batches, ref budget, simulation);
+        return budget;
+    }
 
     private double SampleTimeMilliseconds()
     {
@@ -257,28 +325,29 @@ public sealed class FxSpritePreview
         return time;
     }
 
-    private IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)> SampleAtTime(
-        Vector3 eye, Vector3 origin, Matrix4x4 orientation, int maximumSprites,
-        bool applyDistanceFade, uint variationSeed, double time)
-    {
-        int budget = Math.Clamp(maximumSprites, 0, MaximumSprites) * 6;
-        if (budget == 0 || !HasDrawableElements ||
-            (!IsLooping && !Repeat && time >= _effect.DurationMilliseconds)) return [];
-        var batches = new Dictionary<string, List<FxPreviewVertex>>(StringComparer.Ordinal);
-        SampleEffect(_effect, time, eye, origin, orientation, Mix(0x46585052u ^ variationSeed),
-            applyDistanceFade, batches, ref budget);
-        return batches.Select(batch => (batch.Key, batch.Value.ToArray())).ToArray();
-    }
-
-    private static void SampleEffect(EffectNode effect, double time, Vector3 eye, Vector3 origin,
-        Matrix4x4 orientation, uint parentSeed, bool applyDistanceFade,
-        Dictionary<string, List<FxPreviewVertex>> batches, ref int budget)
+    private static void SampleEffect(FxEffectNode effect, double time, Vector3 eye, Vector3 origin,
+        Matrix4x4 orientation, uint parentSeed, bool applyDistanceFade, bool normalView,
+        Vector3 rootLighting,
+        Dictionary<string, FxDrawBatch> batches, ref int budget, FxSimulation? simulation = null)
     {
         for (int elementIndex = 0; elementIndex < effect.Elements.Count; elementIndex++)
         {
             if (budget < 3) return;
-            ElementNode node = effect.Elements[elementIndex];
+            FxElementNode node = effect.Elements[elementIndex];
             FxElemDef element = node.Definition;
+            if (normalView && element.Flags.DrawInThermalViewOnly) continue;
+            int remaining = effect.Elements.Count - elementIndex;
+            if (node.Trail is { } trail)
+            {
+                // A trail step costs one quad for each edge of its cross section.
+                int edges = trail.IndCount / 2;
+                if (budget < 6 * edges) continue;
+                int segments = Math.Max(1, budget / (6 * (edges + remaining - 1)));
+                budget -= SampleTrail(node, trail, time, Math.Min(time, effect.LoopingLifeMilliseconds),
+                    eye, origin, orientation, parentSeed, applyDistanceFade, rootLighting, segments, batches);
+                continue;
+            }
+            double activeDuration = ActiveDuration(node);
             long first, last;
             int interval = 0;
             if (node.Looping)
@@ -289,7 +358,7 @@ public sealed class FxSpritePreview
                 long count = spawn.Count == int.MaxValue ? long.MaxValue : spawn.Count;
                 double lastSpawnTime = Math.Min(time, effect.LoopingLifeMilliseconds);
                 last = Math.Min(count, Math.Max(0, (long)Math.Floor(lastSpawnTime / interval) + 1));
-                double active = Maximum(element.SpawnDelayMsec) + ActiveDuration(node);
+                double active = Maximum(element.SpawnDelayMsec) + activeDuration;
                 first = double.IsPositiveInfinity(active) ? 0 :
                     Math.Max(0, (long)Math.Floor((time - active) / interval));
                 first = Math.Max(first, last - MaximumSequencesPerElement);
@@ -297,155 +366,327 @@ public sealed class FxSpritePreview
             else
             {
                 FxSpawnDefOneShot spawn = element.Spawn.OneShotCount;
-                long count = spawn.Base + (long)(spawn.Amplitude *
-                    Random(parentSeed, (uint)(node.Index + 31)));
+                int count = SampleIntRange(spawn.Base, spawn.Amplitude, Random(parentSeed, 19));
                 first = 0;
                 last = Math.Clamp(count, 0, MaximumSequencesPerElement);
             }
-            int elementBudget = Math.Max(6, budget / (effect.Elements.Count - elementIndex));
+            uint elementSeed = parentSeed ^ ((uint)(node.Index + 1) * 0x9e3779b9u);
+            int elementBudget = Math.Max(6, budget / remaining);
             for (long sequence = first; sequence < last && elementBudget >= 3 && budget >= 3; sequence++)
             {
-                uint seed = Mix(parentSeed ^ ((uint)(node.Index + 1) * 0x9e3779b9u) ^
-                    ((uint)(sequence + 1) * 0x85ebca6bu));
-                double birth = sequence * (double)interval;
-                birth += SampleRange(element.SpawnDelayMsec.Base, element.SpawnDelayMsec.Amplitude,
-                    Random(seed, 0));
+                uint seed = FxPreviewRandom.Mix(elementSeed ^ ((uint)(sequence + 1) * 0x85ebca6bu));
+                double birth = sequence * (double)interval + SpawnDelay(element, seed);
                 double elapsed = time - birth;
-                if (elapsed < 0 || elapsed >= ActiveDuration(node)) continue;
-                VisualNode visual = node.Visuals[Math.Min(node.Visuals.Count - 1,
-                    (int)(Random(seed, 1) * node.Visuals.Count))];
+                if (elapsed < 0 || elapsed >= activeDuration) continue;
+
                 if (element.ElemType == FxElemType.Runner)
                 {
-                    if (visual.Child is null) continue;
+                    if (SelectVisual(node, seed).Child is not { } child) continue;
                     Vector3 childOrigin = SampleOrigin(element, seed, origin, orientation);
                     int childBudget = Math.Min(budget, elementBudget);
-                    SampleEffect(visual.Child, elapsed, eye, childOrigin,
+                    SampleEffect(child, elapsed, eye, childOrigin,
                         ElementOrientation(element, orientation, seed), seed,
-                        applyDistanceFade, batches, ref childBudget);
+                        applyDistanceFade, normalView, rootLighting, batches, ref childBudget, simulation);
                     int used = Math.Min(budget, elementBudget) - childBudget;
                     budget -= used;
                     elementBudget -= used;
                     continue;
                 }
-                float life = SampleRange(element.LifeSpanMsec.Base, element.LifeSpanMsec.Amplitude,
-                    Random(seed, 5));
-                if (life <= 0 || elapsed >= life) continue;
-                float age = (float)elapsed;
-                float fractionLife = Math.Clamp(age / life, 0, MathF.BitDecrement(1));
-                SampleVisual(element, fractionLife, out FxElemVisStateSample state,
-                    out FxElemVisStateSample next, out float fraction);
-                Vector4 color = Vector4.Lerp(SampleColor(state, seed), SampleColor(next, seed), fraction);
-                if (color.W <= 0) continue;
-                Vector3 spawned = SampleOrigin(element, seed, origin, orientation);
-                Vector3 localMotion = SampleDisplacement(element, fractionLife, life, seed, world: false);
-                Vector3 worldMotion = SampleDisplacement(element, fractionLife, life, seed, world: true);
-                float gravity = SampleRange(element.Gravity.Base, element.Gravity.Amplitude, Random(seed, 19));
-                Matrix4x4 elementOrientation = ElementOrientation(element, orientation, seed);
-                Vector3 center = spawned + Vector3.TransformNormal(localMotion, elementOrientation) +
-                    worldMotion - Vector3.UnitZ * (400f * gravity * age * age / 1_000_000f);
-                if (applyDistanceFade)
+                float life = LifeSpan(element, seed);
+                if (life <= 0) continue;
+                float age = Math.Min((float)elapsed, life);
+                FxVisualNode? visual = node.Visuals.Count > 0 ? SelectVisual(node, seed) : null;
+                var motion = CreateMotion(element, seed, life, origin, orientation, visual?.Body);
+                FxMotionState state;
+                FxParticlePath? path = null;
+                if (simulation is not null && (node.Emission is not null ||
+                    (simulation.World is not null && (element.Flags.UsesCollision || motion.Body is not null))))
                 {
-                    color.W *= DistanceFade(element, Vector3.Distance(eye, center));
-                    if (color.W <= 0) continue;
+                    path = simulation.Path(motion);
+                    state = path.Sample(motion, age, simulation.World, node.Emission is not null);
                 }
-                float rotation = SampleRange(element.InitialRotation.Base, element.InitialRotation.Amplitude,
-                    Random(seed, 20));
-                float halfSquared = fraction * fraction * 0.5f;
-                float rotationRandom = Random(seed, 21);
-                rotation += life * (SampleRange(state.Base.RotationTotal, state.Amplitude.RotationTotal,
-                    rotationRandom) + SampleRange(state.Base.RotationDelta, state.Amplitude.RotationDelta,
-                    rotationRandom) * (fraction - halfSquared) +
-                    SampleRange(next.Base.RotationDelta, next.Amplitude.RotationDelta,
-                        rotationRandom) * halfSquared);
-                if (element.ElemType == FxElemType.Model)
+                else
+                    state = new FxMotionState(motion.Position(age)) { Age = age };
+
+                if (simulation is not null && (path is not null || node.Death is not null))
                 {
-                    float scale = VisualSize(state.Base.Scale, state.Amplitude.Scale,
-                        next.Base.Scale, next.Amplitude.Scale, fraction, Random(seed, 7));
-                    int before = budget;
-                    budget = Math.Min(budget, elementBudget);
-                    AddModel(batches, visual.Model, center, elementOrientation, element, age, seed,
-                        scale, color, ref budget);
-                    int modelUsed = Math.Min(before, elementBudget) - budget;
-                    budget = before - modelUsed;
-                    elementBudget -= modelUsed;
+                    int childBudget = Math.Min(budget, elementBudget);
+                    int used = SampleChildren(node, motion, state, path, elapsed, eye, applyDistanceFade,
+                        normalView, rootLighting, batches, childBudget, simulation);
+                    budget -= used;
+                    elementBudget -= used;
+                }
+                if (state.Dead || elapsed >= life) continue;
+                float fractionLife = Math.Clamp(age / life, 0, MathF.BitDecrement(1));
+                var particle = SampleParticle(motion, age, fractionLife, state.Position, eye,
+                    applyDistanceFade, rootLighting);
+                if (element.ElemType is FxElemType.OmniLight or FxElemType.SpotLight)
+                {
+                    if (simulation is not null && simulation.Lights.Count < FxSceneLight.Capacity &&
+                        particle.Size.X > 0 && particle.Scale > 0)
+                    {
+                        // 0x134A28 / 0x134938 use RGB * scale / 255 and size[0].
+                        Vector3 color = new(particle.Color.X, particle.Color.Y, particle.Color.Z);
+                        Vector3 direction = element.ElemType == FxElemType.SpotLight
+                            ? Vector3.TransformNormal(Vector3.UnitX, orientation) : Vector3.Zero;
+                        simulation.Lights.Add(new FxSceneLight(particle.Center, color * particle.Scale,
+                            particle.Size.X, direction));
+                    }
                     continue;
                 }
-                if (visual.Material is null || budget < 6 || elementBudget < 6) continue;
-                float size0 = VisualSize(state.Base.Size0, state.Amplitude.Size0,
-                    next.Base.Size0, next.Amplitude.Size0, fraction, Random(seed, 7));
-                float size1 = element.Flags.HasNonuniformScale
-                    ? VisualSize(state.Base.Size1, state.Amplitude.Size1,
-                        next.Base.Size1, next.Amplitude.Size1, fraction, Random(seed, 8)) : size0;
-                if (element.ElemType == FxElemType.Cloud)
+                if (visual is null || particle.Color.W <= 0 || budget < 6 || elementBudget < 6) continue;
+                if (element.ElemType == FxElemType.Model)
                 {
-                    // Native cloud placement carries the visual scale separately
-                    // from the two visual radii. A quad approximates that volume.
-                    float scale = VisualSize(state.Base.Scale, state.Amplitude.Scale,
-                        next.Base.Scale, next.Amplitude.Scale, fraction, Random(seed, 9));
-                    size0 *= scale;
-                    size1 *= scale;
+                    if (visual.Model is null || !float.IsFinite(particle.Scale) || particle.Scale <= 0) continue;
+                    Matrix4x4 axis = ElementAxis(element, state.Resting ? state.Age : age, seed, particle.Orientation);
+                    var placement = new StaticModelPlacement(particle.Center,
+                        Vector3.TransformNormal(Vector3.UnitX, axis) * particle.Scale,
+                        Vector3.TransformNormal(Vector3.UnitY, axis) * particle.Scale,
+                        Vector3.TransformNormal(Vector3.UnitZ, axis) * particle.Scale);
+                    foreach (var (material, vertices) in visual.Model)
+                        Batch(batches, material).Models.Add(new FxModelInstance(vertices, placement, particle.Color));
+                    budget -= 6;
+                    elementBudget -= 6;
+                    continue;
                 }
-                if (!float.IsFinite(size0) || !float.IsFinite(size1) || size0 <= 0 || size1 <= 0) continue;
-                Vector3 velocity = SampleVelocity(element, fractionLife, seed, elementOrientation);
+                if (visual.Material is null) continue;
+                Vector2 size = particle.Size;
+                if (element.ElemType == FxElemType.SparkFountain)
+                {
+                    int used = FxSparkFountainGeometry.AppendTriangles(element, seed, age, eye,
+                        particle.Center, particle.Orientation, particle.Color, size, simulation?.World,
+                        Math.Min(budget, elementBudget), Batch(batches, visual.Material).Vertices);
+                    budget -= used;
+                    elementBudget -= used;
+                    continue;
+                }
+                Vector3 velocity = state.Resting ? Vector3.Zero : motion.Velocity(age) + state.VelocityOffset;
+                if (element.ElemType is FxElemType.Cloud or FxElemType.SparkCloud)
+                {
+                    if (!float.IsFinite(particle.Scale) || particle.Scale <= 0 || !float.IsFinite(size.X) ||
+                        !float.IsFinite(size.Y) || size.X <= 0 || size.Y < 0) continue;
+                    if (simulation is not null)
+                    {
+                        FxCloudFrame frame = CloudFrame(element, particle, seed, age, velocity);
+                        // 0x132210 samples the spark's 32-frame history. Evaluate the
+                        // same graph at both offsets so seeks do not depend on prior draws.
+                        FxCloudFrame middle = default, oldest = default;
+                        if (element.ElemType == FxElemType.SparkCloud)
+                        {
+                            middle = History(500 * size.Y);
+                            oldest = History(1000 * size.Y);
+                        }
+                        Batch(batches, visual.Material).Clouds.Add(
+                            new FxCloudInstance(element.Flags.CloudShape, element.ElemType == FxElemType.SparkCloud,
+                                frame, middle, oldest));
+
+                        FxCloudFrame History(float offset)
+                        {
+                            float sampleAge = Math.Max(0, age - offset);
+                            float sampleFraction = sampleAge / life;
+                            var sample = SampleParticle(motion, sampleAge, sampleFraction, motion.Position(sampleAge),
+                                eye, applyDistanceFade, rootLighting);
+                            return CloudFrame(element, sample, seed, sampleAge, Vector3.Zero);
+                        }
+
+                        budget -= 6;
+                        elementBudget -= 6;
+                        continue;
+                    }
+                    // The framing pass measures the envelope of the whole cloud.
+                    size = new Vector2(particle.Scale) + size;
+                }
+                if (!float.IsFinite(size.X) || !float.IsFinite(size.Y) || size.X <= 0 || size.Y <= 0) continue;
                 Vector4 uv = AtlasUv(element.Atlas, SampleAtlas(element.Atlas, fractionLife, age,
                     (int)sequence, seed));
                 Matrix4x4 spriteOrientation = element.ElemType == FxElemType.SpriteOriented
-                    ? ElementAxis(element, age, seed, elementOrientation) : elementOrientation;
-                AddParticle(batches, visual.Material, element.ElemType, eye, center, velocity,
-                    spriteOrientation, size0, size1, rotation, color, uv);
+                    ? ElementAxis(element, age, seed, particle.Orientation) : particle.Orientation;
+                AddParticle(batches, visual.Material, element.ElemType, eye, particle.Center, velocity,
+                    spriteOrientation, size.X, size.Y, particle.Rotation, particle.Color, uv);
                 budget -= 6;
                 elementBudget -= 6;
             }
         }
     }
 
-    private static void AddModel(Dictionary<string, List<FxPreviewVertex>> batches,
-        IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)>? geometry, Vector3 center,
-        Matrix4x4 orientation, FxElemDef element, float age, uint seed, float scale,
-        Vector4 color, ref int budget)
+    private static float SpawnDelay(FxElemDef element, uint seed) =>
+        SampleIntRange(element.SpawnDelayMsec.Base, element.SpawnDelayMsec.Amplitude, Random(seed, 18));
+
+    private static float LifeSpan(FxElemDef element, uint seed) =>
+        SampleIntRange(element.LifeSpanMsec.Base, element.LifeSpanMsec.Amplitude, Random(seed, 17));
+
+    private static FxVisualNode SelectVisual(FxElementNode node, uint seed) =>
+        node.Visuals[Math.Min(node.Visuals.Count - 1, (int)(Random(seed, 1) * node.Visuals.Count))];
+
+    private static int SampleChildren(FxElementNode node, in FxParticleMotion motion, FxMotionState state,
+        FxParticlePath? path, double elapsed, Vector3 eye, bool applyDistanceFade, bool normalView,
+        Vector3 lighting, Dictionary<string, FxDrawBatch> batches, int budget, FxSimulation simulation)
     {
-        if (geometry is null || !float.IsFinite(scale) || scale <= 0 || budget < 3 ||
-            geometry.Sum(batch => batch.Vertices.Length) > budget) return;
-        Matrix4x4 rotation = ElementAxis(element, age, seed, orientation);
-        foreach ((string material, FxPreviewVertex[] vertices) in geometry)
+        int remaining = budget;
+        if (path is not null)
         {
-            if (!batches.TryGetValue(material, out List<FxPreviewVertex>? output))
-                batches.Add(material, output = []);
-            int triangles = vertices.Length / 3;
-            for (int index = 0; index < triangles * 3; index++)
+            for (int i = 0; i < path.Events.Count && remaining >= 6; i++)
             {
-                FxPreviewVertex vertex = vertices[index];
-                Vector3 position = center + Vector3.TransformNormal(vertex.Position * scale, rotation);
-                Vector3 normal = Vector3.TransformNormal(vertex.Normal, rotation);
-                if (normal.LengthSquared() > 0.0001f) normal = Vector3.Normalize(normal);
-                Vector3 tangent = vertex.HasTangent
-                    ? Vector3.Normalize(Vector3.TransformNormal(vertex.Tangent, rotation))
-                    : default;
-                output.Add(new FxPreviewVertex(position, normal, vertex.Uv, vertex.Color * color,
-                    tangent, vertex.HasTangent, vertex.PositionW));
+                FxSpawnEvent spawn = path.Events[i];
+                FxEffectNode? child = spawn.Impact ? node.Impact : node.Emission;
+                double time = elapsed - spawn.Age;
+                if (child is null || time < 0 || time >= child.DurationMilliseconds) continue;
+                Matrix4x4 axis = !spawn.Impact && node.Definition.Flags.EmitOrientedByElement
+                    ? ElementAxis(node.Definition, spawn.Age, motion.Seed, motion.Orientation)
+                    : DirectionAxis(spawn.Direction);
+                SampleEffect(child, time, eye, spawn.Origin, axis, FxPreviewRandom.Mix(motion.Seed + (uint)i),
+                    applyDistanceFade, normalView, lighting, batches, ref remaining, simulation);
             }
-            budget -= triangles * 3;
-            if (budget < 3) break;
         }
+        double deathAge = elapsed - (state.Dead ? state.Age : motion.Life);
+        if (node.Death is { } death && deathAge >= 0 && deathAge < death.DurationMilliseconds && remaining >= 6)
+            SampleEffect(death, deathAge, eye, state.Position, motion.Orientation, FxPreviewRandom.Mix(~motion.Seed),
+                applyDistanceFade, normalView, lighting, batches, ref remaining, simulation);
+        return budget - remaining;
     }
 
-    private static Matrix4x4 ElementAxis(FxElemDef element, float age, uint seed,
-        Matrix4x4 orientation)
+    private static FxParticleMotion CreateMotion(FxElemDef element, uint seed, float life,
+        Vector3 origin, Matrix4x4 orientation, FxModelBody? body = null) => new(element, seed, life,
+            SampleOrigin(element, seed, origin, orientation), ElementOrientation(element, orientation, seed), body);
+
+    private static FxParticleSample SampleParticle(in FxParticleMotion motion, float age, float fractionLife,
+        Vector3 center, Vector3 eye, bool applyDistanceFade, Vector3 rootLighting)
     {
-        if (element.SpawnAngles.Count < 3 || element.AngularVelocity.Count < 3)
-            return orientation;
-        Vector3 angles = new(
-            SampleRange(element.SpawnAngles[0].Base, element.SpawnAngles[0].Amplitude, Random(seed, 12)) +
-                age * SampleRange(element.AngularVelocity[0].Base, element.AngularVelocity[0].Amplitude, Random(seed, 3)),
-            SampleRange(element.SpawnAngles[1].Base, element.SpawnAngles[1].Amplitude, Random(seed, 13)) +
-                age * SampleRange(element.AngularVelocity[1].Base, element.AngularVelocity[1].Amplitude, Random(seed, 4)),
-            SampleRange(element.SpawnAngles[2].Base, element.SpawnAngles[2].Amplitude, Random(seed, 14)) +
-                age * SampleRange(element.AngularVelocity[2].Base, element.AngularVelocity[2].Amplitude, Random(seed, 5)));
-        return Matrix4x4.CreateRotationX(angles.Z) *
-            Matrix4x4.CreateRotationY(angles.X) * Matrix4x4.CreateRotationZ(angles.Y) * orientation;
+        FxElemDef element = motion.Element;
+        uint seed = motion.Seed;
+        float life = motion.Life;
+        SampleVisual(element, fractionLife, out FxElemVisStateSample state,
+            out FxElemVisStateSample next, out float fraction);
+        Vector4 color = Vector4.Lerp(SampleColor(state, seed), SampleColor(next, seed), fraction);
+        float lightingFraction = element.LightingFrac / 255f;
+        color.X *= 1f + (rootLighting.X - 1f) * lightingFraction;
+        color.Y *= 1f + (rootLighting.Y - 1f) * lightingFraction;
+        color.Z *= 1f + (rootLighting.Z - 1f) * lightingFraction;
+        if (applyDistanceFade)
+            color.W *= DistanceFade(element, Vector3.Distance(eye, center));
+        float rotation = SampleRange(element.InitialRotation.Base, element.InitialRotation.Amplitude,
+            Random(seed, 20));
+        float halfSquared = fraction * fraction * 0.5f;
+        float rotationRandom = Random(seed, 21);
+        rotation += life * (SampleRange(state.Base.RotationTotal, state.Amplitude.RotationTotal,
+            rotationRandom) + SampleRange(state.Base.RotationDelta, state.Amplitude.RotationDelta,
+            rotationRandom) * (fraction - halfSquared) +
+            SampleRange(next.Base.RotationDelta, next.Amplitude.RotationDelta,
+                rotationRandom) * halfSquared);
+        float size0 = VisualSize(state.Base.Size0, state.Amplitude.Size0,
+            next.Base.Size0, next.Amplitude.Size0, fraction, Random(seed, 7));
+        float size1 = element.Flags.HasNonuniformScale
+            ? VisualSize(state.Base.Size1, state.Amplitude.Size1,
+                next.Base.Size1, next.Amplitude.Size1, fraction, Random(seed, 8)) : size0;
+        float scale = element.ElemType is FxElemType.Cloud or FxElemType.SparkCloud or FxElemType.Model
+            or FxElemType.OmniLight or FxElemType.SpotLight
+            ? VisualSize(state.Base.Scale, state.Amplitude.Scale, next.Base.Scale, next.Amplitude.Scale,
+                fraction, Random(seed, element.ElemType == FxElemType.Model ? 7u : 9u)) : 1;
+        return new FxParticleSample(center, motion.Orientation, color, new Vector2(size0, size1), rotation, scale);
     }
 
-    private static (Vector3 Min, Vector3 Max) EstimateBounds(EffectNode effect, out RenderBounds focusBounds)
+    private static FxCloudFrame CloudFrame(FxElemDef element, FxParticleSample particle, uint seed,
+        float age, Vector3 velocity)
+    {
+        var rotation = Quaternion.CreateFromRotationMatrix(ElementAxis(element, age, seed, particle.Orientation));
+        // 0x132000 writes size[0] to both spark radii. Only ordinary clouds
+        // orient the two independent radii using endpos = origin - velocity.
+        bool spark = element.ElemType == FxElemType.SparkCloud;
+        Vector2 radius = spark ? new Vector2(particle.Size.X) : particle.Size;
+        return new FxCloudFrame(rotation, new Vector4(particle.Center, particle.Scale),
+            radius, velocity, particle.Color);
+    }
+
+    private static int SampleTrail(FxElementNode node, FxTrailDef trail, double time, double headTime,
+        Vector3 eye, Vector3 origin, Matrix4x4 orientation, uint effectSeed, bool applyDistanceFade,
+        Vector3 rootLighting,
+        int maximumSegments, Dictionary<string, FxDrawBatch> batches)
+    {
+        // An isolated asset has no moving owner. Keep the head at the editor origin
+        // and travel one texture repeat per second along the effect's forward axis.
+        // 0x162020-0x162030 adds distance, angular and time progress. This path has no turns.
+        double speed = trail.RepeatDist / 1000d;
+        double rate = speed * trail.InvSplitDist + trail.InvSplitTime;
+        double phase = headTime * rate;
+        if (phase >= long.MaxValue) return 0;
+
+        // 0x15F514 / 0x15F690 start a committed point and a live head. Reconstruct
+        // the intervening split crossings directly so pause and seek need no history.
+        FxElemDef element = node.Definition;
+        long head = (long)phase + 1;
+        double oldest = time - Maximum(element.SpawnDelayMsec) - ActiveDuration(node);
+        if (oldest > headTime) return 0;
+        long first = (long)(Math.Max(0, oldest) * rate);
+        int segments = (int)Math.Min(head - first, maximumSegments);
+        uint headSeed = (uint)FxPreviewRandom.SequenceSeed(effectSeed, head);
+        string? material = SelectVisual(node, headSeed).Material;
+        if (material is null) return 0;
+
+        Vector3 forward = Vector3.TransformNormal(Vector3.UnitX, orientation);
+        Vector3 right = Vector3.TransformNormal(Vector3.UnitY, orientation);
+        Vector3 up = Vector3.TransformNormal(Vector3.UnitZ, orientation);
+        double uOffset = TrailTextureOffset(trail.ScrollTimeMsec, time);
+        List<FxPreviewVertex>? output = null;
+        FxTrailSection? previous = null;
+        float previousFraction = 0;
+        int written = 0;
+        for (int step = 0; step <= segments; step++)
+        {
+            // Keep both ends of a long trail when only some crossings fit the vertex budget.
+            bool liveHead = step == segments;
+            long sequence = liveHead ? head : first + (long)((double)step * (head - first) / segments);
+            double splitTime = sequence == 0 ? 0 : liveHead ? headTime : sequence / rate;
+            uint seed = liveHead ? headSeed : (uint)FxPreviewRandom.SequenceSeed(effectSeed, sequence);
+            double elapsed = time - splitTime - (liveHead ? 0 : SpawnDelay(element, seed));
+            float life = LifeSpan(element, seed);
+            if (elapsed < 0 || life <= 0) continue;
+
+            float fraction = (float)(elapsed / life);
+            Vector3 anchor = origin - forward * (float)((headTime - splitTime) * speed);
+            float age = Math.Min((float)elapsed, life);
+            var motion = CreateMotion(element, seed, life, anchor, orientation);
+            var particle = SampleParticle(motion, age, Math.Min(fraction, 1), motion.Position(age),
+                eye, applyDistanceFade, rootLighting);
+            Vector4 color = particle.Color;
+            if (sequence == 0) color.W = 0;
+            double repeats = splitTime * speed / trail.RepeatDist;
+            if (previous is null) uOffset -= Math.Floor(repeats);
+            var current = new FxTrailSection(particle.Center, right, up, (float)(repeats + uOffset),
+                particle.Size, particle.Rotation, color);
+            if (element.Flags.TrailOrientedByVelocity && previous is { } prior)
+                current = current.OrientAlong(current.Center - prior.Center);
+            if (fraction < 1)
+            {
+                // Clip in the spawn frame before rotating the visible cross section.
+                var rotated = current.Rotate();
+                if (previous is { } start)
+                {
+                    if (previousFraction >= 1)
+                    {
+                        float clip = (previousFraction - 1) / (previousFraction - fraction);
+                        start = start.ClipTo(current, clip).Rotate();
+                    }
+                    output ??= Batch(batches, material).Vertices;
+                    start.AppendSegment(trail, rotated, output);
+                    written += trail.IndCount * 3;
+                }
+                current = rotated;
+            }
+            previous = current;
+            previousFraction = fraction;
+        }
+        return written;
+    }
+
+    // 0x135DC4-0x135E18 and 0x1364E8-0x13652C scroll in opposite directions.
+    private static double TrailTextureOffset(int period, double time)
+    {
+        if (period == 0) return 0;
+        double fraction = Math.Truncate(time) % period / period;
+        return (period < 0 ? 1 : 0) - fraction;
+    }
+
+    private static (Vector3 Min, Vector3 Max) EstimateBounds(FxEffectNode effect, out RenderBounds focusBounds)
     {
         // The map camera uses the travel envelope. The asset editor focuses on the
         // strongest visible moment, so a few falling shards cannot pull it off the burst.
@@ -453,21 +694,49 @@ public sealed class FxSpritePreview
         double window = double.IsPositiveInfinity(effect.DurationMilliseconds)
             ? BoundsSampleWindowMilliseconds : effect.DurationMilliseconds;
         double interval = window / 25;
+        bool fountainOnly = effect.Elements.All(node => node.Definition.ElemType == FxElemType.SparkFountain);
         double focusWeight = 0;
         var framePoints = new List<(Vector3 Position, float Weight)>();
         var focusPoints = new List<(Vector3 Position, float Weight)>();
+        var modelBounds = new Dictionary<FxPreviewVertex[], RenderBounds>();
         for (int frame = 0; frame <= 24; frame++)
         {
             // Include the opening burst even when a long-lived layer dominates the duration.
             double time = frame == 0 ? Math.Min(32, interval * 0.5) : frame * interval;
             int budget = MaximumSprites * 6;
-            var batches = new Dictionary<string, List<FxPreviewVertex>>(StringComparer.Ordinal);
+            var batches = new Dictionary<string, FxDrawBatch>(StringComparer.Ordinal);
             SampleEffect(effect, time, new Vector3(128, -128, 96),
-                Vector3.Zero, Matrix4x4.Identity, Mix(0x46585052u), false, batches, ref budget);
+                Vector3.Zero, Matrix4x4.Identity, FxPreviewRandom.Mix(0x46585052u), false, false,
+                Vector3.One, batches, ref budget);
             framePoints.Clear();
             double frameWeight = 0;
-            foreach (var vertices in batches.Values)
+            foreach (FxDrawBatch batch in batches.Values)
             {
+                foreach (var model in batch.Models)
+                {
+                    if (!modelBounds.TryGetValue(model.Vertices, out var bounds))
+                    {
+                        bounds = RenderBounds.Empty;
+                        foreach (var vertex in model.Vertices) bounds = bounds.Include(vertex.Position);
+                        modelBounds.Add(model.Vertices, bounds);
+                    }
+                    if (!bounds.IsValid) continue;
+                    var placement = model.Placement;
+                    float weight = Vector3.DistanceSquared(bounds.Max, bounds.Min) *
+                        placement.Axis0.LengthSquared() * model.Color.W;
+                    for (int corner = 0; corner < 8; corner++)
+                    {
+                        Vector3 point = new((corner & 1) == 0 ? bounds.Min.X : bounds.Max.X,
+                            (corner & 2) == 0 ? bounds.Min.Y : bounds.Max.Y,
+                            (corner & 4) == 0 ? bounds.Min.Z : bounds.Max.Z);
+                        Vector3 position = placement.Origin + placement.Rotate(point);
+                        min = Vector3.Min(min, position);
+                        max = Vector3.Max(max, position);
+                        framePoints.Add((position, weight));
+                        frameWeight += weight;
+                    }
+                }
+                var vertices = batch.Vertices;
                 for (int i = 0; i < vertices.Count; i += 3)
                 {
                     var a = vertices[i];
@@ -488,8 +757,14 @@ public sealed class FxSpritePreview
                     framePoints.Add((c.Position, weight));
                 }
             }
-            // Prefer the earlier burst when later samples have similar visible area.
-            if (frameWeight > focusWeight * 1.2)
+            // A fountain can leave its emitter completely. Frame its visible
+            // trajectory instead of just the brightest instant at ignition.
+            if (fountainOnly)
+            {
+                focusPoints.AddRange(framePoints);
+                focusWeight += frameWeight;
+            }
+            else if (frameWeight > focusWeight * 1.2)
             {
                 focusWeight = frameWeight;
                 (focusPoints, framePoints) = (framePoints, focusPoints);
@@ -503,6 +778,10 @@ public sealed class FxSpritePreview
             var y = FocusRange(p => p.Y);
             var z = FocusRange(p => p.Z);
             focusBounds = new RenderBounds(new(x.Min, y.Min, z.Min), new(x.Max, y.Max, z.Max));
+            // The live head can be transparent and outside the weighted range.
+            if (effect.Elements.Any(element => element.Trail is not null ||
+                element.Definition.ElemType == FxElemType.SparkFountain))
+                focusBounds = focusBounds.Include(Vector3.Zero);
         }
         return travel;
 
@@ -531,14 +810,16 @@ public sealed class FxSpritePreview
         }
     }
 
-    private static double CalculateDuration(IReadOnlyList<ElementNode> elements, double loopingLife)
+    private static double CalculateDuration(IReadOnlyList<FxElementNode> elements, double loopingLife)
     {
         double duration = 0;
-        foreach (ElementNode node in elements)
+        foreach (FxElementNode node in elements)
         {
             FxElemDef element = node.Definition;
             double active = ActiveDuration(node);
-            if (node.Looping)
+            if (node.Trail is not null)
+                duration = Math.Max(duration, loopingLife + Maximum(element.SpawnDelayMsec) + active);
+            else if (node.Looping)
             {
                 if (element.Spawn.Looping.Count <= 0 || element.Spawn.Looping.IntervalMsec <= 0) continue;
                 double lastSpawn = element.Spawn.Looping.Count == int.MaxValue
@@ -552,15 +833,14 @@ public sealed class FxSpritePreview
         return duration;
     }
 
-    private static double ActiveDuration(ElementNode node)
+    private static double ActiveDuration(FxElementNode node)
     {
         if (node.Definition.ElemType == FxElemType.Runner)
             return node.Visuals.Max(visual => visual.Child?.DurationMilliseconds ?? 0);
-        return Math.Max(0, Maximum(node.Definition.LifeSpanMsec));
+        double childDuration = Math.Max(node.Impact?.DurationMilliseconds ?? 0,
+            Math.Max(node.Death?.DurationMilliseconds ?? 0, node.Emission?.DurationMilliseconds ?? 0));
+        return Math.Max(0, Maximum(node.Definition.LifeSpanMsec)) + childDuration;
     }
-
-    private static long Maximum(FxIntRange range) =>
-        Math.Max(range.Base, (long)range.Base + range.Amplitude);
 
     private static float DistanceFade(FxElemDef element, float distance)
     {
@@ -625,63 +905,21 @@ public sealed class FxSpritePreview
             case FxRunRelativeTo.Offset: // Align the local X axis with the sampled offset.
                 Vector3 forward = SampleOffset(element, seed, orientation);
                 if (forward.LengthSquared() < 0.0001f) return orientation;
-                forward = Vector3.Normalize(forward);
-                Vector3 reference = MathF.Abs(forward.Z) < 0.999f ? Vector3.UnitZ : Vector3.UnitY;
-                Vector3 right = Vector3.Normalize(Vector3.Cross(reference, forward));
-                Vector3 up = Vector3.Cross(forward, right);
-                return new Matrix4x4(forward.X, forward.Y, forward.Z, 0,
-                    right.X, right.Y, right.Z, 0, up.X, up.Y, up.Z, 0, 0, 0, 0, 1);
+                return DirectionAxis(forward);
             default: // world-relative particles retain world axes after spawning
                 return Matrix4x4.Identity;
         }
     }
 
-    private static Vector3 SampleDisplacement(FxElemDef element, float normalizedLife,
-        float life, uint seed, bool world)
+    private static Matrix4x4 DirectionAxis(Vector3 forward)
     {
-        bool hasGraph = world ? element.Flags.HasWorldVelocityGraph : element.Flags.HasLocalVelocityGraph;
-        if (!hasGraph || element.VelSamples.Count < 2) return Vector3.Zero;
-        int segments = element.VelSamples.Count - 1;
-        float progress = normalizedLife * segments;
-        int full = Math.Min(segments - 1, (int)progress);
-        Vector3 displacement = Vector3.Zero;
-        for (int index = 0; index <= full; index++)
-        {
-            float end = index == full ? progress - index : 1;
-            FxElemVelStateInFrame a = world ? element.VelSamples[index].World : element.VelSamples[index].Local;
-            FxElemVelStateInFrame b = world ? element.VelSamples[index + 1].World : element.VelSamples[index + 1].Local;
-            float weightB = end * end * 0.5f;
-            float weightA = end - weightB;
-            displacement += (SampleVector(a.Velocity, seed) * weightA +
-                SampleVector(b.Velocity, seed) * weightB) * (life / segments);
-        }
-        return displacement;
+        forward = Vector3.Normalize(forward);
+        Vector3 reference = MathF.Abs(forward.Z) < 0.999f ? Vector3.UnitZ : Vector3.UnitY;
+        Vector3 right = Vector3.Normalize(Vector3.Cross(reference, forward));
+        Vector3 up = Vector3.Cross(forward, right);
+        return new Matrix4x4(forward.X, forward.Y, forward.Z, 0,
+            right.X, right.Y, right.Z, 0, up.X, up.Y, up.Z, 0, 0, 0, 0, 1);
     }
-
-    private static Vector3 SampleVelocity(FxElemDef element, float normalizedLife, uint seed,
-        Matrix4x4 orientation)
-    {
-        if (element.VelSamples.Count < 2) return Vector3.Zero;
-        float progress = normalizedLife * (element.VelSamples.Count - 1);
-        int index = Math.Min(element.VelSamples.Count - 2, (int)progress);
-        float fraction = progress - index;
-        Vector3 local = element.Flags.HasLocalVelocityGraph
-            ? Vector3.Lerp(SampleVector(element.VelSamples[index].Local.Velocity, seed),
-                SampleVector(element.VelSamples[index + 1].Local.Velocity, seed), fraction)
-            : Vector3.Zero;
-        Vector3 world = element.Flags.HasWorldVelocityGraph
-            ? Vector3.Lerp(SampleVector(element.VelSamples[index].World.Velocity, seed),
-                SampleVector(element.VelSamples[index + 1].World.Velocity, seed), fraction)
-            : Vector3.Zero;
-        return Vector3.TransformNormal(local, orientation) + world;
-    }
-
-    private static Vector3 SampleVector(FxElemVec3Range range, uint seed) => new(
-        SampleRange(range.Base.X, range.Amplitude.X, Random(seed, 11)),
-        SampleRange(range.Base.Y, range.Amplitude.Y, Random(seed, 12)),
-        SampleRange(range.Base.Z, range.Amplitude.Z, Random(seed, 13)));
-
-    private static float SampleRange(float value, float amplitude, float random) => value + amplitude * random;
 
     private static float VisualSize(float firstBase, float firstAmplitude, float lastBase,
         float lastAmplitude, float fraction, float random)
@@ -723,15 +961,23 @@ public sealed class FxSpritePreview
         return ((frame % atlas.EntryCount) + atlas.EntryCount) % atlas.EntryCount;
     }
 
-    private static Vector4 AtlasUv(FxElemAtlas atlas, int index)
+    internal static Vector4 AtlasUv(FxElemAtlas atlas, int index)
     {
         int columns = 1 << atlas.ColIndexBits, rows = 1 << atlas.RowIndexBits;
-        int column = index & (columns - 1), row = index >> atlas.ColIndexBits;
+        int column = index & (columns - 1), row = (index >> atlas.ColIndexBits) & (rows - 1);
         return new Vector4((float)column / columns, (float)row / rows,
             (float)(column + 1) / columns, (float)(row + 1) / rows);
     }
 
-    private static void AddParticle(Dictionary<string, List<FxPreviewVertex>> batches, string material,
+    private static FxDrawBatch Batch(
+        Dictionary<string, FxDrawBatch> batches, string material)
+    {
+        if (!batches.TryGetValue(material, out var batch))
+            batches.Add(material, batch = new FxDrawBatch());
+        return batch;
+    }
+
+    private static void AddParticle(Dictionary<string, FxDrawBatch> batches, string material,
         FxElemType type, Vector3 eye, Vector3 center, Vector3 velocity, Matrix4x4 orientation,
         float size0, float size1, float rotation, Vector4 color, Vector4 uv)
     {
@@ -739,8 +985,8 @@ public sealed class FxSpritePreview
             ? Vector3.TransformNormal(Vector3.UnitX, orientation) : eye - center;
         if (forward.LengthSquared() < 0.0001f) forward = Vector3.UnitY;
         forward = Vector3.Normalize(forward);
-        Vector3 right, up;
-        if (type is FxElemType.Tail or FxElemType.SparkCloud)
+        Vector3 right, up, tangent;
+        if (type == FxElemType.Tail)
         {
             if (velocity.LengthSquared() < 0.0001f) velocity = Vector3.UnitX;
             velocity = Vector3.Normalize(velocity);
@@ -748,10 +994,9 @@ public sealed class FxSpritePreview
             if (right.LengthSquared() < 0.0001f)
                 right = Vector3.Cross(velocity, MathF.Abs(velocity.Z) < 0.9f
                     ? Vector3.UnitZ : Vector3.UnitY);
-            // Spark-cloud vertices are a motion-aligned editor proxy; the
-            // native SparkCloud geometry is not available in this renderer.
-            right = Vector3.Normalize(right) * (type == FxElemType.SparkCloud ? size1 : size0);
-            up = velocity * (type == FxElemType.SparkCloud ? size0 : size1 * 2);
+            tangent = Vector3.Normalize(right);
+            right = tangent * size0;
+            up = velocity * (size1 * 2);
         }
         else
         {
@@ -769,22 +1014,29 @@ public sealed class FxSpritePreview
             }
             float cosine = MathF.Cos(rotation), sine = MathF.Sin(rotation);
             (right, up) = (right * cosine + up * sine, up * cosine - right * sine);
+            tangent = right;
             right *= size0;
             up *= size1;
         }
         Vector3 a = center - right - up, b = center + right - up;
         Vector3 c = type == FxElemType.Tail ? center + right : center + right + up;
         Vector3 d = type == FxElemType.Tail ? center - right : center - right + up;
-        if (!batches.TryGetValue(material, out List<FxPreviewVertex>? vertices))
-            batches.Add(material, vertices = []);
+        var vertices = Batch(batches, material).Vertices;
         // FX code-mesh cards wind clockwise when viewed from the normal.
         // Keep the atlas UV attached to each corner when emitting the triangles.
-        vertices.Add(new FxPreviewVertex(a, forward, new Vector2(uv.X, uv.W), color));
-        vertices.Add(new FxPreviewVertex(d, forward, new Vector2(uv.X, uv.Y), color));
-        vertices.Add(new FxPreviewVertex(c, forward, new Vector2(uv.Z, uv.Y), color));
-        vertices.Add(new FxPreviewVertex(c, forward, new Vector2(uv.Z, uv.Y), color));
-        vertices.Add(new FxPreviewVertex(b, forward, new Vector2(uv.Z, uv.W), color));
-        vertices.Add(new FxPreviewVertex(a, forward, new Vector2(uv.X, uv.W), color));
+        // default_mp.elf 0x134CBC-0x134CF8 keeps the rotated U axis before
+        // scaling. Each corner stores position.w = -1 and the same tangent.
+        FxPreviewVertex Corner(Vector3 point, float u, float v) =>
+            new(point, forward, new Vector2(u, v), color, tangent, hasTangent: true, positionW: -1f);
+
+        var first = Corner(a, uv.X, uv.W);
+        var opposite = Corner(c, uv.Z, uv.Y);
+        vertices.Add(first);
+        vertices.Add(Corner(d, uv.X, uv.Y));
+        vertices.Add(opposite);
+        vertices.Add(opposite);
+        vertices.Add(Corner(b, uv.Z, uv.W));
+        vertices.Add(first);
     }
 
     private static void SampleVisual(FxElemDef element, float normalizedLife,
@@ -801,40 +1053,5 @@ public sealed class FxSpritePreview
         fraction = sample - index;
         visual = element.VisSamples[index];
         next = element.VisSamples[index + 1];
-    }
-
-    private static uint Mix(uint value)
-    {
-        value ^= value >> 16;
-        value *= 0x7feb352du;
-        value ^= value >> 15;
-        value *= 0x846ca68bu;
-        return value ^ (value >> 16);
-    }
-
-    private static float Random(uint seed, uint channel) =>
-        (Mix(seed ^ (channel * 0x9e3779b9u)) >> 8) * (1f / 16777216f);
-
-    private sealed record VisualNode(string? Material,
-        IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)>? Model, EffectNode? Child);
-    private sealed record ElementNode(int Index, FxElemDef Definition, bool Looping, IReadOnlyList<VisualNode> Visuals);
-    private sealed record EffectNode(IReadOnlyList<ElementNode> Elements,
-        double DurationMilliseconds, double LoopingLifeMilliseconds)
-    {
-        public IEnumerable<string> Materials
-        {
-            get
-            {
-                foreach (ElementNode element in Elements)
-                    foreach (VisualNode visual in element.Visuals)
-                    {
-                        if (visual.Material is { } material) yield return material;
-                        if (visual.Model is { } model)
-                            foreach (var batch in model) yield return batch.Material;
-                        if (visual.Child is { } child)
-                            foreach (string childMaterial in child.Materials) yield return childMaterial;
-                    }
-            }
-        }
     }
 }

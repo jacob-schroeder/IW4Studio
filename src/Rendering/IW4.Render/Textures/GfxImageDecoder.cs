@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.IO.Compression;
 using System.Numerics;
 using IW4.Game.Assets.Image;
 
@@ -67,25 +66,8 @@ internal static class GfxImageDecoder
         bool sampleNativeChannels = false)
     {
         decoded = default;
-        reason = string.Empty;
-
-        if (payloadBytes.Count == 0)
-        {
-            reason = "no payload bytes";
+        if (!TryValidatePayloadGeometry(image, payloadBytes, width, height, out reason))
             return false;
-        }
-
-        if (width <= 0 || height <= 0)
-        {
-            reason = $"invalid dimensions {width}x{height}";
-            return false;
-        }
-
-        if (image.Depth > 1)
-        {
-            reason = $"3D/depth textures are not decoded yet (depth={image.Depth})";
-            return false;
-        }
 
         if (!TryResolveDeclaredPixelFormat(
                 image,
@@ -96,11 +78,8 @@ internal static class GfxImageDecoder
         }
 
         int expectedBytes = GetTopMipSize(width, height, pixelFormat);
-        if (payloadBytes.Count < expectedBytes)
-        {
-            reason = $"payload has 0x{payloadBytes.Count:X} byte(s), needs 0x{expectedBytes:X}";
+        if (!TryValidatePayloadLength(payloadBytes, expectedBytes, out reason))
             return false;
-        }
         if ((pixelFormat is ImagePixelFormat.Bgra32 or
                             ImagePixelFormat.Drgb32 or
                             ImagePixelFormat.Rg16Float or
@@ -213,29 +192,12 @@ internal static class GfxImageDecoder
             return true;
         }
 
-        reason = string.Empty;
-        if (payloadBytes.Count == 0)
-        {
-            reason = "no payload bytes";
+        if (!TryValidatePayloadGeometry(image, payloadBytes, width, height, out reason))
             return false;
-        }
-        if (width <= 0 || height <= 0)
-        {
-            reason = $"invalid dimensions {width}x{height}";
-            return false;
-        }
-        if (image.Depth > 1)
-        {
-            reason = $"3D/depth textures are not decoded yet (depth={image.Depth})";
-            return false;
-        }
 
         int expectedBytes = GetTopMipSize(width, height, pixelFormat);
-        if (payloadBytes.Count < expectedBytes)
-        {
-            reason = $"payload has 0x{payloadBytes.Count:X} byte(s), needs 0x{expectedBytes:X}";
+        if (!TryValidatePayloadLength(payloadBytes, expectedBytes, out reason))
             return false;
-        }
         if (IsSwizzledGcmFormat(image.Format) &&
             (!IsPowerOfTwo(width) || !IsPowerOfTwo(height)))
         {
@@ -268,6 +230,46 @@ internal static class GfxImageDecoder
             reason = ex.Message;
             return false;
         }
+    }
+
+    private static bool TryValidatePayloadGeometry(
+        GfxImageAsset image,
+        IReadOnlyList<byte> payloadBytes,
+        int width,
+        int height,
+        out string reason)
+    {
+        reason = string.Empty;
+        if (payloadBytes.Count == 0)
+        {
+            reason = "no payload bytes";
+            return false;
+        }
+        if (width <= 0 || height <= 0)
+        {
+            reason = $"invalid dimensions {width}x{height}";
+            return false;
+        }
+        if (image.Depth > 1)
+        {
+            reason = $"3D/depth textures are not decoded yet (depth={image.Depth})";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool TryValidatePayloadLength(
+        IReadOnlyList<byte> payloadBytes,
+        int expectedBytes,
+        out string reason)
+    {
+        reason = string.Empty;
+        if (payloadBytes.Count >= expectedBytes)
+            return true;
+
+        reason = $"payload has 0x{payloadBytes.Count:X} byte(s), needs 0x{expectedBytes:X}";
+        return false;
     }
 
     public static bool TryDecodeCubeRgba(
@@ -871,8 +873,8 @@ internal static class GfxImageDecoder
             // CELL_GCM_TEXTURE_B8 participates in the same RSX Morton/Z-order
             // storage selected by the absence of CELL_GCM_TEXTURE_LN.  Keeping
             // it on the linear path turns the primary lightmap (the per-texel
-            // sun/occlusion mask) into horizontal bands before OpenGL samples
-            // it.  RPCS3's convert_linear_swizzle<T> handles this exact
+            // sun/occlusion mask) into horizontal bands.
+            // RPCS3's convert_linear_swizzle<T> handles this exact
             // one-byte T case; the PS3 descriptor proves format 0x81 without
             // the linear flag for the authored world primary lightmap.
             ImagePixelFormat.Luminance8 => 1,
@@ -962,8 +964,8 @@ internal static class GfxImageDecoder
         for (int index = 0; index < byteCount; index += 4)
         {
             // PS3 memory is big-endian and CELL_GCM_TEXTURE_Y16_X16_FLOAT
-            // packs Y in the high halfword and X in the low halfword. OpenGL
-            // GL_RG/GL_HALF_FLOAT expects host-endian X, Y components.
+            // packs Y in the high halfword and X in the low halfword. The
+            // RG16Float upload expects little-endian X, Y components.
             ushort y = BinaryPrimitives.ReadUInt16BigEndian(source[index..]);
             ushort x = BinaryPrimitives.ReadUInt16BigEndian(source[(index + 2)..]);
             BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(index), x);
@@ -1313,6 +1315,4 @@ internal static class GfxImageDecoder
     private static bool IsSwizzledGcmFormat(int format) =>
         IsGcmFormat(format) &&
         !new GfxImageFormat((byte)format).IsLinear;
-
-
 }

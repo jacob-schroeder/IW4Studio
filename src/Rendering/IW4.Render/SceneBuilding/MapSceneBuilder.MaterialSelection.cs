@@ -8,7 +8,6 @@ using IW4.Game.Pointers;
 using IW4.Render.Assets;
 using IW4.Render.EditorPreview;
 using IW4.Render.Execution;
-using IW4.Render.Execution.FixedFunction;
 using IW4.Render.Geometry;
 using IW4.Render.Materials;
 using IW4.Render.Scheduling;
@@ -72,32 +71,6 @@ public sealed partial class MapSceneBuilder
             out _)
                 ? plan
                 : null;
-    }
-
-    internal static IReadOnlyList<T> PlanRendererPassSequence<T>(
-        IReadOnlyList<IReadOnlyList<T>> techniquePassGroups,
-        int observedTechniqueSlotCount,
-        bool techniqueSlotsAreSequence)
-    {
-        ArgumentNullException.ThrowIfNull(techniquePassGroups);
-
-        if (observedTechniqueSlotCount <= 0 ||
-            techniquePassGroups.Count != observedTechniqueSlotCount)
-        {
-            return [];
-        }
-
-        if (techniqueSlotsAreSequence)
-            return techniquePassGroups.SelectMany(group => group).ToArray();
-
-        // One selector invocation indexes exactly one technique slot. More than
-        // one unsequenced observation means the reducer combined separate runtime
-        // submissions or captures; there is no engine-backed basis for choosing
-        // one of them. Keep the preceding material preview instead of ranking a
-        // fabricated "best" group.
-        return techniquePassGroups.Count == 1
-            ? techniquePassGroups[0].ToArray()
-            : [];
     }
 
     internal static IReadOnlyList<T> AuthorizeAtomicRendererPassSequence<T>(
@@ -208,20 +181,6 @@ public sealed partial class MapSceneBuilder
         return false;
     }
 
-    internal static IReadOnlyList<T> PlanRendererPassCandidates<T>(
-        IReadOnlyList<T> authoredPasses,
-        IReadOnlyList<T> fallbackPasses)
-    {
-        ArgumentNullException.ThrowIfNull(authoredPasses);
-        ArgumentNullException.ThrowIfNull(fallbackPasses);
-
-        // This is the structural authored-group choice. A retained base preview
-        // is planned separately and never inserted into atomic authorization.
-        return authoredPasses.Count > 0
-            ? authoredPasses.ToArray()
-            : fallbackPasses.ToArray();
-    }
-
     internal static IReadOnlyList<T> RetainCompletedStageAfterAtomicAuthorization<T>(
         IReadOnlyList<T> authorizedAuthoredPasses,
         IReadOnlyList<T> retainedPreviewPasses)
@@ -259,17 +218,8 @@ public sealed partial class MapSceneBuilder
         var result = new List<SelectedColorPass>(selection.Passes.Count);
         foreach (AuthoredCameraColorPassSelection pass in selection.Passes)
         {
-            // The map's legacy SelectedColorPass carrier still requires one
-            // primary texture. Standalone authored packets do not impose this
-            // restriction and retain valid sampler-free camera-color passes.
-            if (!AuthoredMaterialSamplerResolver.TrySelectPrimary(
-                    material,
-                    pass.SourcePass,
-                    pass.Arguments,
-                    lookup,
-                    GenericFallbackTexCoordSource,
-                    out AuthoredMaterialPrimarySamplerSelection? primary) ||
-                primary is null)
+            AuthoredMaterialPrimarySamplerSelection? primary = SelectMapPrimary(material, pass, lookup);
+            if (primary is null)
             {
                 blockReason =
                     $"Selected camera-color group pass {pass.PassIndex} " +
@@ -300,6 +250,27 @@ public sealed partial class MapSceneBuilder
 
         blockReason = string.Empty;
         return result;
+    }
+
+    private static AuthoredMaterialPrimarySamplerSelection? SelectMapPrimary(
+        MaterialAsset material, AuthoredCameraColorPassSelection pass, RenderAssetLookup lookup)
+    {
+        if (AuthoredMaterialSamplerResolver.TrySelectPrimary(
+                material, pass.SourcePass, pass.Arguments, lookup, GenericFallbackTexCoordSource,
+                out AuthoredMaterialPrimarySamplerSelection? primary))
+            return primary;
+
+        // Cinematic programs sample only code images. The map batch still needs
+        // a material image for its UV layer, never as a substitute for a plane.
+        if (pass.Arguments.Any(argument => argument.Type == MaterialShaderArgumentType.MaterialPixelSampler))
+            return null;
+
+        return pass.Arguments.Any(argument =>
+            argument.Type == MaterialShaderArgumentType.CodePixelSampler &&
+            CodePixelSamplerAbi.TryResolve(argument.CodeTextureSource, out var entry) &&
+            entry.RuntimeResourceKind == ShaderRuntimeSamplerResourceKind.CinematicPlane)
+            ? SelectTableColorSampler(material, lookup)
+            : null;
     }
 
     private static IReadOnlyList<SelectedColorPass> SelectEditorMaterialPasses(
@@ -457,98 +428,35 @@ public sealed partial class MapSceneBuilder
             _ => 3
         };
 
-    private static SelectedColorPass? SelectStaticModelBaseSurfaceTexturePass(
-        MaterialAsset material,
-        MaterialTechniqueSetAsset? techset,
-        RenderAssetLookup lookup)
+    private static AuthoredMaterialPrimarySamplerSelection? SelectTableColorSampler(
+        MaterialAsset material, RenderAssetLookup lookup)
     {
         if (!MaterialTextureResolver.TryResolve(
-                material,
-                lookup,
-                preferredHash: null,
-                requireColor: true,
-                out MaterialTextureDef? texture,
-                out GfxImageAsset? image) ||
-            texture is null ||
-            image is null)
-        {
+                material, lookup, preferredHash: null, requireColor: true,
+                out MaterialTextureDef? texture, out GfxImageAsset? image) ||
+            texture is null || image is null)
             return null;
-        }
 
-        // Static XSurface backend source 2 is the routed tc0 input for
-        // MTL_WORLDVERT_TEX_2_NRM_2: Verts1 + 0x04, two big-endian half-floats.
-        // Source 0 is Verts0 position data and must never be used as UVs. Avoid
-        // hydrating/scanning dependency-zone technique graphs for this
-        // explicit generic material route.
-        const MaterialStreamSource staticTexCoordSource =
-            GenericFallbackTexCoordSource;
-        var primarySampler = new MaterialSamplerIdentity(
-            SamplerArgIndex: -1,
-            SamplerDest: 0,
-            texture.NameHash,
-            texture.Semantic);
-        var pass = new MaterialPassIdentity(
-            material.Info.Name ?? string.Empty,
-            new TechniquePassIdentity(
-                techset?.Name ?? string.Empty,
-                -1,
-                "material.texture[semantic=0x02]",
-                BaseSurfaceTexturePassClass,
-                -1,
-                CustomSamplerFlags: 0));
-        return new SelectedColorPass(
-            texture,
-            image,
-            pass,
-            primarySampler,
-            GenericMaterialState,
-            0,
-            staticTexCoordSource,
-            TexCoordSourceIsEngineRouted: true,
-            AuthoredProgramExecutable: false);
+        var identity = new MaterialSamplerIdentity(
+            SamplerArgIndex: -1, SamplerDest: 0, texture.NameHash, texture.Semantic);
+        return new AuthoredMaterialPrimarySamplerSelection(
+            identity, texture, image, GenericFallbackTexCoordSource, TexCoordSourceIsEngineRouted: false);
     }
 
-    private static SelectedColorPass? SelectMaterialColorUvPass(
-        MaterialAsset material,
-        MaterialTechniqueSetAsset? techset,
-        RenderAssetLookup lookup)
+    private static SelectedColorPass? SelectTableColorPass(
+        MaterialAsset material, MaterialTechniqueSetAsset? techset, RenderAssetLookup lookup, bool staticModel)
     {
-        if (!MaterialTextureResolver.TryResolve(
-                material,
-                lookup,
-                preferredHash: null,
-                requireColor: true,
-                out MaterialTextureDef? texture,
-                out GfxImageAsset? image) ||
-            texture is null ||
-            image is null)
-        {
+        AuthoredMaterialPrimarySamplerSelection? primary = SelectTableColorSampler(material, lookup);
+        if (primary is null)
             return null;
-        }
 
-        // The preview texture and UV stay on the completed material-table
-        // route. A ranked authored pass contributes only fixed-function and
-        // output state implemented by the generic path below; it does not
-        // make this an authored-program draw.
-        // World backend source 0x02 is the primary color UV row for every
-        // eligible mp_boneyard surface.
-        const MaterialStreamSource texCoordSource =
-            GenericFallbackTexCoordSource;
-        RenderState fallbackState = GenericMaterialState;
-        if (techset is not null &&
-            TrySelectRoutedBaseSurfaceTexturePass(
-                material,
-                techset,
-                lookup,
-                out SelectedColorPass rankedAuthoredPass))
-        {
-            fallbackState = rankedAuthoredPass.State;
-        }
-        var primarySampler = new MaterialSamplerIdentity(
-            SamplerArgIndex: -1,
-            SamplerDest: 0,
-            texture.NameHash,
-            texture.Semantic);
+        // Static XSurface source 2 is tc0 at Verts1 + 0x04. Only the world
+        // preview consults the authored graph for fixed-function state.
+        RenderState state = GenericMaterialState;
+        if (!staticModel && techset is not null &&
+            TrySelectRoutedBaseSurfaceTexturePass(material, techset, lookup, out SelectedColorPass ranked))
+            state = ranked.State;
+
         var pass = new MaterialPassIdentity(
             material.Info.Name ?? string.Empty,
             new TechniquePassIdentity(
@@ -559,15 +467,29 @@ public sealed partial class MapSceneBuilder
                 -1,
                 CustomSamplerFlags: 0));
         return new SelectedColorPass(
-            texture,
-            image,
-            pass,
-            primarySampler,
-            fallbackState,
-            0,
-            texCoordSource,
-            TexCoordSourceIsEngineRouted: false,
-            AuthoredProgramExecutable: false);
+            primary.Texture, primary.Image, pass, primary.Identity, state, 0,
+            primary.TexCoordSource, TexCoordSourceIsEngineRouted: staticModel, AuthoredProgramExecutable: false);
+    }
+
+    private static (MaterialVertexDeclarationAsset? VertexDeclaration, IReadOnlyList<MaterialShaderArgumentAsset> Arguments)
+        ResolvePassInputs(MaterialPassAsset pass, RenderAssetLookup lookup)
+    {
+        MaterialVertexDeclarationAsset? vertexDeclaration =
+            pass.VertexDeclaration ?? lookup.ResolveVertexDeclaration(pass.VertexDeclPointer);
+        pass.VertexShader ??= lookup.ResolveVertexShader(pass.VertexShaderPointer);
+        pass.PixelShader ??= lookup.ResolvePixelShader(pass.PixelShaderPointer);
+        return (vertexDeclaration, lookup.ResolveShaderArgs(pass));
+    }
+
+    private static Dictionary<uint, MaterialTextureDef> IndexColorTextures(MaterialAsset material)
+    {
+        var textures = new Dictionary<uint, MaterialTextureDef>();
+        foreach (MaterialTextureDef texture in material.Textures)
+        {
+            if (texture.Semantic == ColorTextureSemantic)
+                textures.TryAdd(texture.NameHash, texture);
+        }
+        return textures;
     }
 
     private static bool TrySelectRoutedBaseSurfaceTexturePass(
@@ -576,10 +498,7 @@ public sealed partial class MapSceneBuilder
         RenderAssetLookup lookup,
         out SelectedColorPass selectedPass)
     {
-        Dictionary<uint, MaterialTextureDef> colorTexturesByHash = material.Textures
-            .Where(texture => texture.Semantic == ColorTextureSemantic)
-            .GroupBy(texture => texture.NameHash)
-            .ToDictionary(group => group.Key, group => group.First());
+        var colorTexturesByHash = IndexColorTextures(material);
 
         SelectedColorPass? bestPass = null;
         int bestRank = int.MaxValue;
@@ -589,11 +508,7 @@ public sealed partial class MapSceneBuilder
             for (int passIndex = 0; passIndex < technique.Passes.Count; passIndex++)
             {
                 MaterialPassAsset pass = technique.Passes[passIndex];
-                MaterialVertexDeclarationAsset? vertexDecl =
-                    pass.VertexDeclaration ?? lookup.ResolveVertexDeclaration(pass.VertexDeclPointer);
-                pass.VertexShader ??= lookup.ResolveVertexShader(pass.VertexShaderPointer);
-                pass.PixelShader ??= lookup.ResolvePixelShader(pass.PixelShaderPointer);
-                IReadOnlyList<MaterialShaderArgumentAsset> args = lookup.ResolveShaderArgs(pass);
+                var (vertexDecl, args) = ResolvePassInputs(pass, lookup);
                 int unresolvedCodeSamplerCount = CountUnresolvedCodePixelSamplers(pass);
                 for (int argIndex = 0; argIndex < args.Count; argIndex++)
                 {
@@ -684,7 +599,7 @@ public sealed partial class MapSceneBuilder
         }
 
         if (authoredState.BlendEnabled &&
-            RenderBlendDecoder.TryResolve(authoredState, out _))
+            RenderStateExecutionCapability.SupportsBlend(authoredState))
         {
             result = result with
             {
@@ -731,25 +646,15 @@ public sealed partial class MapSceneBuilder
 
         // Generic-selector and authored-candidate fallbacks retain their
         // source pass identity. Prefer that exact PS3 state row when present.
-        if (techset is not null &&
-            selectedPass.Pass.TechniquePass.TechniqueSlot >= 0 &&
-            selectedPass.Pass.TechniquePass.PassIndex >= 0)
+        if (ShaderExecutionContractFactory.ResolveSelectedSourcePass(
+                techset, lookup, selectedPass.Pass, out _) is not null)
         {
-            MaterialTechniqueSlot? slot = lookup.ResolveTechniqueSlots(techset)
-                .FirstOrDefault(candidate =>
-                    candidate.Index ==
-                        selectedPass.Pass.TechniquePass.TechniqueSlot);
-            if (slot?.Technique is { } technique &&
-                (uint)selectedPass.Pass.TechniquePass.PassIndex <
-                    (uint)technique.Passes.Count)
-            {
-                hasAuthoredState = RenderStateDecoder.TryDecode(
-                    material,
-                    selectedPass.Pass.TechniquePass.TechniqueSlot,
-                    selectedPass.Pass.TechniquePass.PassIndex,
-                    lookup,
-                    out authoredState);
-            }
+            hasAuthoredState = RenderStateDecoder.TryDecode(
+                material,
+                selectedPass.Pass.TechniquePass.TechniqueSlot,
+                selectedPass.Pass.TechniquePass.PassIndex,
+                lookup,
+                out authoredState);
         }
 
         // The base-surface preview is synthetic and therefore has no source
@@ -834,138 +739,24 @@ public sealed partial class MapSceneBuilder
         RenderAssetLookup lookup,
         int? selectedTechniqueSlot)
     {
-        if (techset is not null && selectedTechniqueSlot.HasValue)
-        {
-            MaterialTechniqueSlot? slot = lookup.ResolveTechniqueSlots(techset)
-                .FirstOrDefault(candidate => candidate.Index == selectedTechniqueSlot.Value);
-            if (slot?.Technique is { } technique)
-            {
-                SelectedColorPass? fallbackSelectedPass = null;
-                for (int passIndex = 0; passIndex < technique.Passes.Count; passIndex++)
-                {
-                    MaterialPassAsset pass = technique.Passes[passIndex];
-                    MaterialVertexDeclarationAsset? vertexDecl =
-                        pass.VertexDeclaration ?? lookup.ResolveVertexDeclaration(pass.VertexDeclPointer);
-                    pass.VertexShader ??= lookup.ResolveVertexShader(pass.VertexShaderPointer);
-                    pass.PixelShader ??= lookup.ResolvePixelShader(pass.PixelShaderPointer);
-                    IReadOnlyList<MaterialShaderArgumentAsset> args = lookup.ResolveShaderArgs(pass);
-                    for (int argIndex = 0; argIndex < args.Count; argIndex++)
-                    {
-                        MaterialShaderArgumentAsset arg = args[argIndex];
-                        if (arg.Type != MaterialShaderArgumentType.MaterialPixelSampler)
-                            continue;
-
-                    uint samplerHash = arg.MaterialNameHash;
-                        if (MaterialTextureResolver.TryResolve(material, lookup, samplerHash, requireColor: true, out MaterialTextureDef? texture, out GfxImageAsset? image))
-                        {
-                            bool texCoordSourceIsEngineRouted = RsxShaderInputRouter.TrySelectSamplerSource(
-                                pass,
-                                arg,
-                                vertexDecl,
-                                texture!.Semantic,
-                                out MaterialStreamSource routedTexCoordSource);
-                            MaterialStreamSource texCoordSource = texCoordSourceIsEngineRouted
-                                ? routedTexCoordSource
-                                : GenericFallbackTexCoordSource;
-                            return CreateGenericMaterialFallbackPass(
-                                material,
-                                techset,
-                                slot.Index,
-                                technique.Name ?? string.Empty,
-                                passIndex,
-                                argIndex,
-                                arg.Dest,
-                                samplerHash,
-                                texture!,
-                                image!,
-                                CountUnresolvedCodePixelSamplers(pass),
-                                texCoordSource,
-                                texCoordSourceIsEngineRouted,
-                                false,
-                                pass.CustomSamplerFlags);
-                        }
-
-                        if (fallbackSelectedPass is null &&
-                            MaterialTextureResolver.TryResolve(material, lookup, samplerHash, requireColor: false, out texture, out image))
-                        {
-                            bool texCoordSourceIsEngineRouted = RsxShaderInputRouter.TrySelectSamplerSource(
-                                pass,
-                                arg,
-                                vertexDecl,
-                                texture!.Semantic,
-                                out MaterialStreamSource routedTexCoordSource);
-                            MaterialStreamSource texCoordSource = texCoordSourceIsEngineRouted
-                                ? routedTexCoordSource
-                                : GenericFallbackTexCoordSource;
-                            fallbackSelectedPass = CreateGenericMaterialFallbackPass(
-                                material,
-                                techset,
-                                slot.Index,
-                                technique.Name ?? string.Empty,
-                                passIndex,
-                                argIndex,
-                                arg.Dest,
-                                samplerHash,
-                                texture!,
-                                image!,
-                                CountUnresolvedCodePixelSamplers(pass),
-                                texCoordSource,
-                                texCoordSourceIsEngineRouted,
-                                false,
-                                pass.CustomSamplerFlags);
-                        }
-                    }
-                }
-
-                if (fallbackSelectedPass is not null)
-                    return fallbackSelectedPass;
-            }
-        }
-
         if (techset is not null)
         {
-            foreach (MaterialTechniqueSlot slot in lookup.ResolveTechniqueSlots(techset).Where(slot => slot.Technique is not null))
+            IReadOnlyList<MaterialTechniqueSlot> slots = lookup.ResolveTechniqueSlots(techset);
+            MaterialTechniqueSlot? preferred = selectedTechniqueSlot.HasValue
+                ? slots.FirstOrDefault(slot => slot.Index == selectedTechniqueSlot.Value)
+                : null;
+            if (preferred is not null &&
+                SelectTechniqueFallback(material, techset, lookup, preferred, isPreferred: true) is { } selected)
             {
-                MaterialTechniqueAsset technique = slot.Technique!;
-                for (int passIndex = 0; passIndex < technique.Passes.Count; passIndex++)
-                {
-                    MaterialPassAsset pass = technique.Passes[passIndex];
-                    MaterialVertexDeclarationAsset? vertexDecl =
-                        pass.VertexDeclaration ?? lookup.ResolveVertexDeclaration(pass.VertexDeclPointer);
-                    pass.VertexShader ??= lookup.ResolveVertexShader(pass.VertexShaderPointer);
-                    pass.PixelShader ??= lookup.ResolvePixelShader(pass.PixelShaderPointer);
-                    IReadOnlyList<MaterialShaderArgumentAsset> args = lookup.ResolveShaderArgs(pass);
-                    for (int argIndex = 0; argIndex < args.Count; argIndex++)
-                    {
-                        MaterialShaderArgumentAsset arg = args[argIndex];
-                        if (arg.Type != MaterialShaderArgumentType.MaterialPixelSampler)
-                            continue;
+                return selected;
+            }
 
-                        uint samplerHash = arg.MaterialNameHash;
-                        if (!MaterialTextureResolver.TryResolve(material, lookup, samplerHash, requireColor: true, out MaterialTextureDef? texture, out GfxImageAsset? image) ||
-                            !RsxShaderInputRouter.TrySelectSamplerSource(pass, arg, vertexDecl, texture!.Semantic, out MaterialStreamSource texCoordSource))
-                        {
-                            continue;
-                        }
-
-                        return CreateGenericMaterialFallbackPass(
-                            material,
-                            techset,
-                            slot.Index,
-                            technique.Name ?? string.Empty,
-                            passIndex,
-                            argIndex,
-                            arg.Dest,
-                            samplerHash,
-                            texture,
-                            image!,
-                            CountUnresolvedCodePixelSamplers(pass),
-                            texCoordSource,
-                            true,
-                            false,
-                            pass.CustomSamplerFlags);
-                    }
-                }
+            foreach (MaterialTechniqueSlot slot in slots)
+            {
+                if (slot == preferred)
+                    continue;
+                if (SelectTechniqueFallback(material, techset, lookup, slot, isPreferred: false) is { } fallback)
+                    return fallback;
             }
         }
 
@@ -989,8 +780,62 @@ public sealed partial class MapSceneBuilder
             0,
             GenericFallbackTexCoordSource,
             false,
-            false,
             0);
+    }
+
+    private static SelectedColorPass? SelectTechniqueFallback(
+        MaterialAsset material,
+        MaterialTechniqueSetAsset techset,
+        RenderAssetLookup lookup,
+        MaterialTechniqueSlot slot,
+        bool isPreferred)
+    {
+        if (slot.Technique is not { } technique)
+            return null;
+
+        // Only the requested technique may use an unrouted sampler or a non-color texture.
+        // Keep the first non-color candidate until every color sampler has been checked.
+        SelectedColorPass? firstNonColor = null;
+        for (int passIndex = 0; passIndex < technique.Passes.Count; passIndex++)
+        {
+            MaterialPassAsset pass = technique.Passes[passIndex];
+            var (vertexDecl, args) = ResolvePassInputs(pass, lookup);
+            for (int argIndex = 0; argIndex < args.Count; argIndex++)
+            {
+                MaterialShaderArgumentAsset arg = args[argIndex];
+                if (arg.Type != MaterialShaderArgumentType.MaterialPixelSampler)
+                    continue;
+
+                uint hash = arg.MaterialNameHash;
+                bool hasColor = MaterialTextureResolver.TryResolve(
+                    material, lookup, hash, requireColor: true, out MaterialTextureDef? texture, out GfxImageAsset? image);
+                if (!hasColor && (!isPreferred || firstNonColor is not null ||
+                    !MaterialTextureResolver.TryResolve(material, lookup, hash, requireColor: false, out texture, out image)))
+                {
+                    continue;
+                }
+                if (texture is null || image is null)
+                    continue;
+
+                bool routed = RsxShaderInputRouter.TrySelectSamplerSource(
+                    pass, arg, vertexDecl, texture.Semantic, out MaterialStreamSource source);
+                if (!routed && !isPreferred)
+                    continue;
+
+                SelectedColorPass candidate = CreateGenericMaterialFallbackPass(
+                    material, techset, slot.Index, technique.Name ?? string.Empty,
+                    passIndex, argIndex, arg.Dest, hash, texture, image,
+                    CountUnresolvedCodePixelSamplers(pass),
+                    routed ? source : GenericFallbackTexCoordSource,
+                    routed, pass.CustomSamplerFlags);
+                if (hasColor)
+                    return candidate;
+
+                firstNonColor = candidate;
+            }
+        }
+
+        return firstNonColor;
     }
 
     private static SelectedColorPass CreateGenericMaterialFallbackPass(
@@ -1007,7 +852,6 @@ public sealed partial class MapSceneBuilder
         int unresolvedCodeSamplerCount,
         MaterialStreamSource texCoordSource,
         bool texCoordSourceIsEngineRouted,
-        bool authoredProgramExecutable,
         MaterialCustomSamplerFlags customSamplerFlags)
     {
         var primarySampler = new MaterialSamplerIdentity(
@@ -1034,7 +878,7 @@ public sealed partial class MapSceneBuilder
             unresolvedCodeSamplerCount,
             texCoordSource,
             texCoordSourceIsEngineRouted,
-            authoredProgramExecutable);
+            AuthoredProgramExecutable: false);
     }
 
     private static SelectedColorPass? SelectAuthoredMaterialCandidatePass(
@@ -1042,10 +886,7 @@ public sealed partial class MapSceneBuilder
         MaterialTechniqueSetAsset techset,
         RenderAssetLookup lookup)
     {
-        Dictionary<uint, MaterialTextureDef> texturesByHash = material.Textures
-            .Where(texture => texture.Semantic == ColorTextureSemantic)
-            .GroupBy(texture => texture.NameHash)
-            .ToDictionary(group => group.Key, group => group.First());
+        var texturesByHash = IndexColorTextures(material);
 
         foreach (MaterialTechniqueSlot slot in lookup.ResolveTechniqueSlots(techset).Where(slot => slot.Technique is not null))
         {
@@ -1053,11 +894,7 @@ public sealed partial class MapSceneBuilder
             for (int passIndex = 0; passIndex < technique.Passes.Count; passIndex++)
             {
                 MaterialPassAsset pass = technique.Passes[passIndex];
-                MaterialVertexDeclarationAsset? vertexDecl =
-                    pass.VertexDeclaration ?? lookup.ResolveVertexDeclaration(pass.VertexDeclPointer);
-                pass.VertexShader ??= lookup.ResolveVertexShader(pass.VertexShaderPointer);
-                pass.PixelShader ??= lookup.ResolvePixelShader(pass.PixelShaderPointer);
-                IReadOnlyList<MaterialShaderArgumentAsset> args = lookup.ResolveShaderArgs(pass);
+                var (vertexDecl, args) = ResolvePassInputs(pass, lookup);
                 for (int argIndex = 0; argIndex < args.Count; argIndex++)
                 {
                     MaterialShaderArgumentAsset arg = args[argIndex];

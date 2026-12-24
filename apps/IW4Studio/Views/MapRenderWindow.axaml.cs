@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
+using IW4.Render;
 using IW4.Studio.Documents;
 using IW4.Studio.Desktop.Rendering;
 
@@ -13,12 +14,12 @@ namespace IW4.Studio.Desktop.Views;
 public sealed partial class MapRenderWindow : Window
 {
     private readonly FastFileWorkspace? _workspace;
-    private FastFileRenderViewService? _renderViewService;
+    private readonly FastFileRenderViewService? _renderViewService;
+    private readonly Action<string>? _fxDiagnostic;
     private readonly CancellationTokenSource _buildWaitCancellation = new();
-    private bool _ownsRenderViewService;
+    private bool _acceptBuildProgress;
     private NativeMapRenderWindow? _nativeRenderWindow;
     private bool _closed;
-    private bool _buildStarted;
     private bool _nativeRendererFailed;
 
     public MapRenderWindow()
@@ -31,32 +32,11 @@ public sealed partial class MapRenderWindow : Window
         Closed += MapRenderWindow_Closed;
     }
 
-    public MapRenderWindow(FastFileWorkspace workspace, string documentName)
-        : this(
-            workspace,
-            documentName,
-            new FastFileRenderViewService(),
-            ownsRenderViewService: true)
-    {
-    }
-
     internal MapRenderWindow(
         FastFileWorkspace workspace,
         string documentName,
-        FastFileRenderViewService renderViewService)
-        : this(
-            workspace,
-            documentName,
-            renderViewService,
-            ownsRenderViewService: false)
-    {
-    }
-
-    private MapRenderWindow(
-        FastFileWorkspace workspace,
-        string documentName,
         FastFileRenderViewService renderViewService,
-        bool ownsRenderViewService)
+        Action<string>? fxDiagnostic)
         : this()
     {
         ArgumentNullException.ThrowIfNull(workspace);
@@ -64,17 +44,14 @@ public sealed partial class MapRenderWindow : Window
         ArgumentNullException.ThrowIfNull(renderViewService);
         _workspace = workspace;
         _renderViewService = renderViewService;
-        _ownsRenderViewService = ownsRenderViewService;
+        _fxDiagnostic = fxDiagnostic;
         Title = $"Live Preview — {documentName} — IW4 Studio";
     }
 
     private async void MapRenderWindow_Opened(object? sender, EventArgs e)
     {
-        if (_buildStarted)
-            return;
-
-        _buildStarted = true;
-        if (_workspace is not { } workspace)
+        Opened -= MapRenderWindow_Opened;
+        if (_workspace is not { } workspace || _renderViewService is not { } renderViewService)
         {
             ShowStatus(
                 "No workspace is loaded",
@@ -87,15 +64,19 @@ public sealed partial class MapRenderWindow : Window
             LivePreviewDebugDump.Write(
                 $"Live Preview scene build started; " +
                 $"targetZone={workspace.LoadedZone.Zone.Name}");
-            FastFileRenderViewService renderViewService =
-                _renderViewService ??
-                throw new InvalidOperationException(
-                    "The Live Preview window has no scene service.");
-            RenderViewSceneBuildResult result =
-                await renderViewService.BuildSceneAsync(
+            _acceptBuildProgress = true;
+            RenderViewSceneBuildResult result;
+            try
+            {
+                result = await renderViewService.BuildSceneAsync(
                     workspace,
-                    progress: UpdateBuildProgress,
-                    cancellationToken: _buildWaitCancellation.Token);
+                    UpdateBuildProgress,
+                    _buildWaitCancellation.Token);
+            }
+            finally
+            {
+                _acceptBuildProgress = false;
+            }
             LivePreviewDebugDump.Write(
                 $"Live Preview scene build completed; " +
                 $"renderable={result.IsRenderable}");
@@ -114,10 +95,12 @@ public sealed partial class MapRenderWindow : Window
                 return;
             }
 
-            StartNativeRenderer(
-                result.Scene!,
-                result.SceneSnapshot!,
-                result.ClipMap?.MapEnts?.EntityString);
+            if (!_closed)
+                StartNativeRenderer(result.Scene, result.InitialCamera);
+        }
+        catch (OperationCanceledException) when (_closed)
+        {
+            return;
         }
         catch (Exception exception)
         {
@@ -134,47 +117,38 @@ public sealed partial class MapRenderWindow : Window
 
     private void UpdateBuildProgress(string progress)
     {
-        if (_closed || string.IsNullOrWhiteSpace(progress))
-            return;
-
-        LivePreviewDebugDump.Write(
-            $"Live Preview scene progress: {progress}");
-        if (Dispatcher.UIThread.CheckAccess())
-            StatusMessage.Text = progress;
-        else
-            Dispatcher.UIThread.Post(() => StatusMessage.Text = progress);
+        LivePreviewDebugDump.Write($"Live Preview scene progress: {progress}");
+        try
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_closed && _acceptBuildProgress)
+                    StatusMessage.Text = progress;
+            });
+        }
+        catch (InvalidOperationException exception)
+        {
+            // A shutting-down dispatcher must not fault a shared scene build.
+            LivePreviewDebugDump.Write($"Could not post Live Preview progress: {exception}");
+        }
     }
 
     private void StartNativeRenderer(
         IW4.Render.MapRenderScene scene,
-        IW4.Render.Resources.RenderSceneSnapshot sceneSnapshot,
-        string? mapEntityString)
+        RenderCamera initialCamera)
     {
         ShowStatus(
             "Starting Live Preview",
             "Creating the native Silk.NET render window…");
-        string backend = OperatingSystem.IsMacOS()
-            ? "Metal"
-            : "OpenGL";
         LivePreviewDebugDump.Write(
             $"Live Preview native startup began; " +
-            $"backend={backend}; scene={scene.Name}");
+            $"backend=WebGPU; scene={scene.Name}");
         try
         {
             Func<string, Task> copyTextAsync = text =>
                 Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
-            NativeMapRenderWindow nativeRenderWindow =
-                OperatingSystem.IsMacOS()
-                    ? new SilkMetalMapRenderWindow(
-                        scene,
-                        sceneSnapshot,
-                        mapEntityString,
-                        copyTextAsync)
-                    : new SilkMapRenderWindow(
-                        scene,
-                        sceneSnapshot,
-                        mapEntityString,
-                        copyTextAsync);
+            var nativeRenderWindow = new NativeMapRenderWindow(
+                scene, initialCamera, copyTextAsync, _fxDiagnostic);
             nativeRenderWindow.Failed += NativeRenderWindow_Failed;
             nativeRenderWindow.Stopped += NativeRenderWindow_Stopped;
             LivePreviewDebugDump.Write(
@@ -226,9 +200,7 @@ public sealed partial class MapRenderWindow : Window
             "Live Preview preparation window closed");
         _closed = true;
         _buildWaitCancellation.Cancel();
-        if (_ownsRenderViewService)
-            _renderViewService?.Dispose();
-        _renderViewService = null;
+        _buildWaitCancellation.Dispose();
         _nativeRenderWindow?.Dispose();
         _nativeRenderWindow = null;
     }

@@ -11,6 +11,25 @@ namespace IW4.Render.Execution;
 
 internal static class ShaderExecutionContractFactory
 {
+    internal static MaterialPassAsset? ResolveSelectedSourcePass(
+        MaterialTechniqueSetAsset? techset,
+        IMaterialExecutionLookup lookup,
+        MaterialPassIdentity selectedPass,
+        out MaterialTechniqueAsset? technique)
+    {
+        technique = null;
+        TechniquePassIdentity identity = selectedPass.TechniquePass;
+        if (techset is null || identity.TechniqueSlot < 0 || identity.PassIndex < 0)
+            return null;
+
+        MaterialTechniqueSlot? slot = lookup.ResolveTechniqueSlots(techset)
+            .FirstOrDefault(candidate => candidate.Index == identity.TechniqueSlot);
+        technique = slot?.Technique;
+        return technique is not null && (uint)identity.PassIndex < (uint)technique.Passes.Count
+            ? technique.Passes[identity.PassIndex]
+            : null;
+    }
+
     internal static ShaderExecutionContract Create(
         MaterialAsset? material,
         MaterialTechniqueSetAsset? techset,
@@ -37,34 +56,21 @@ internal static class ShaderExecutionContractFactory
                 "Scoped resource identities must remain aligned with material samplers.",
                 nameof(scopedResourceIdentities));
         }
-        MaterialPassAsset? sourcePass = null;
-        MaterialTechniqueAsset? sourceTechnique = null;
+        MaterialPassAsset? sourcePass = ResolveSelectedSourcePass(
+            techset, lookup, selectedPass.Pass, out MaterialTechniqueAsset? sourceTechnique);
         MaterialVertexDeclarationAsset? vertexDecl = null;
         IReadOnlyList<MaterialShaderArgumentAsset> args = [];
         SelectedPassProgramSources? programSources = null;
 
-        if (techset is not null &&
-            selectedPass.Pass.TechniquePass.TechniqueSlot >= 0 &&
-            selectedPass.Pass.TechniquePass.PassIndex >= 0)
+        if (sourcePass is not null && sourceTechnique is not null && techset is not null)
         {
-            MaterialTechniqueSlot? slot = lookup.ResolveTechniqueSlots(techset)
-                .FirstOrDefault(candidate => candidate.Index ==
-                    selectedPass.Pass.TechniquePass.TechniqueSlot);
-            if (slot?.Technique is { } technique &&
-                (uint)selectedPass.Pass.TechniquePass.PassIndex <
-                    (uint)technique.Passes.Count)
-            {
-                sourceTechnique = technique;
-                sourcePass = technique.Passes[
-                    selectedPass.Pass.TechniquePass.PassIndex];
-                programSources = lookup.ResolveSources(
-                    techset,
-                    technique,
-                    selectedPass.Pass.TechniquePass.PassIndex,
-                    sourcePass);
-                vertexDecl = programSources.VertexDeclaration;
-                args = programSources.Arguments;
-            }
+            programSources = lookup.ResolveSources(
+                techset,
+                sourceTechnique,
+                selectedPass.Pass.TechniquePass.PassIndex,
+                sourcePass);
+            vertexDecl = programSources.VertexDeclaration;
+            args = programSources.Arguments;
         }
 
         // Shadow-only/effect materials are intentionally retained by the
@@ -316,7 +322,7 @@ internal static class ShaderExecutionContractFactory
             {
                 bool hasValue = constant.Value.HasValue;
                 bool hasSupportedDynamicMatrix = constant.CodeMatrix is { } matrix &&
-                                                 DerivedMatrixResolver.Supports(matrix.Semantic);
+                                                 SupportsMatrix(matrix.Semantic);
                 bool hasSupportedDirectCodeRow =
                     constant.CodeConstantSourceRow is { } sourceRow &&
                     TranslatedProgramDirectCodeConstantRows
@@ -424,7 +430,7 @@ internal static class ShaderExecutionContractFactory
         ];
         string cacheMaterial = string.Join(
             '|',
-            "generic-material-fallback/vulkan/1",
+            "generic-material-fallback/1",
             programs.VertexProgram.Identity,
             programs.FragmentProgram.Identity,
             textureIdentity,
@@ -468,7 +474,7 @@ internal static class ShaderExecutionContractFactory
         return new ShaderExecutionContract(
             vertexProgram,
             pixelProgram,
-            "generic-material-fallback.vulkan.compact-rsx-inputs.v1",
+            "generic-material-fallback.compact-rsx-inputs.v1",
             VertexInputs: [],
             MaterialSamplerDestinations: [materialDestination],
             CustomSamplerDestinations: [],
@@ -708,7 +714,7 @@ internal static class ShaderExecutionContractFactory
                     raw,
                     $"{semantic}:{transform}:row{matrixRow}:codeIndex0x{codeIndex:X2}",
                     IsOperationallyResolved:
-                        DerivedMatrixSemanticIsOperationallyResolved(
+                        SupportsMatrix(
                             semantic),
                     CodeMatrix: new ShaderCodeMatrixBinding(
                         semantic,
@@ -753,12 +759,15 @@ internal static class ShaderExecutionContractFactory
         return true;
     }
 
-    internal static bool DerivedMatrixSemanticIsOperationallyResolved(
-        CodeMatrixSemantic semantic) =>
-        // Structural scene readiness and draw-time constant planning must use
-        // one capability authority. ShadowLookup is intentionally populated
-        // only after the same-revision atlas is ready, but it is still a
-        // supported dynamic matrix source rather than an unresolved argument.
-        DerivedMatrixResolver.Supports(semantic);
-
+    internal static bool SupportsMatrix(CodeMatrixSemantic semantic) =>
+        semantic is CodeMatrixSemantic.View or
+            CodeMatrixSemantic.Projection or
+            CodeMatrixSemantic.ViewProjection or
+            CodeMatrixSemantic.ShadowLookup or
+            CodeMatrixSemantic.WorldOutdoorLookup or
+            CodeMatrixSemantic.World0 or
+            CodeMatrixSemantic.WorldView0 or
+            CodeMatrixSemantic.WorldView1 or
+            CodeMatrixSemantic.WorldView2 or
+            CodeMatrixSemantic.WorldViewProjection0;
 }

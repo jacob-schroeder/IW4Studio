@@ -22,7 +22,7 @@ public static class MapRenderWorldDpvsNormalCameraFrameProducer
 
     public static MapRenderWorldDpvsNormalCameraFrameBuildResult Build(
         RenderCamera camera,
-        MapRenderNormalCameraFramebufferExtent framebuffer,
+        MapRenderPixelExtent framebuffer,
         MapRenderNormalCameraFarPlaneState farPlaneState)
     {
         ArgumentNullException.ThrowIfNull(farPlaneState);
@@ -144,11 +144,11 @@ public static class MapRenderWorldDpvsNormalCameraFrameProducer
             normalY * scale,
             normalZ * scale,
             coefficientW * scale);
-        return IsFinite(plane);
+        return plane.IsFinite;
     }
 
     private static bool IsValid(RenderCamera camera) =>
-        IsFinite(camera.Position) &&
+        RenderNumerics.IsFinite(camera.Position) &&
         float.IsFinite(camera.YawRadians) &&
         float.IsFinite(camera.PitchRadians) &&
         camera.FieldOfViewRadians > 0f &&
@@ -156,17 +156,6 @@ public static class MapRenderWorldDpvsNormalCameraFrameProducer
         float.IsFinite(camera.FieldOfViewRadians) &&
         camera.NearPlane > 0f &&
         float.IsFinite(camera.NearPlane);
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
-
-    private static bool IsFinite(MapRenderWorldDpvsClipPlane value) =>
-        float.IsFinite(value.NormalX) &&
-        float.IsFinite(value.NormalY) &&
-        float.IsFinite(value.NormalZ) &&
-        float.IsFinite(value.CoefficientW);
 
     private static MapRenderWorldDpvsNormalCameraFrameBuildResult Failed(
         MapRenderWorldDpvsNormalCameraFrameFailureKind kind,

@@ -81,23 +81,6 @@ internal sealed class FactionModelPreview
         }
     }
 
-    internal Frame RenderHands(string handsName, int size,
-        float yaw = -45, float pitch = 25, float zoom = 1, Vector2 pan = default,
-        string? customRoot = null, int lod = 0)
-    {
-        lock (_renderGate)
-        {
-            var (assets, renderer) = AssetSet(customRoot);
-            IReadOnlyList<int> available = assets.AvailableLods(handsName);
-            if (available.Count == 0)
-                throw new InvalidDataException($"Native XModel '{handsName}' has no previewable LOD geometry.");
-            int framingLod = available.Contains(0) ? 0 : available[0];
-            lod = available.Contains(lod) ? lod : framingLod;
-            return RenderFrame(renderer, assets.LoadSource(handsName, lod), assets.LoadSource(handsName, framingLod), available, lod,
-                size, yaw, pitch, zoom, pan);
-        }
-    }
-
     private static Frame RenderFrame(XModelPreviewRenderer renderer, XModelSource source, XModelSource framingSource,
         IReadOnlyList<int> available, int lod, int size, float yaw, float pitch, float zoom, Vector2 pan)
     {

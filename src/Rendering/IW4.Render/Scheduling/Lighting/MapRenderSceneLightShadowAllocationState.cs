@@ -16,7 +16,7 @@ public sealed class MapRenderSceneLightShadowAllocationState
         long sourceRevision)
     {
         if ((uint)sceneLightCount >
-            MapRenderDrawMethodPageProducer.PageLength)
+            MapRenderDrawMethod.PageLength)
         {
             throw new ArgumentOutOfRangeException(nameof(sceneLightCount));
         }
@@ -54,13 +54,4 @@ public sealed class MapRenderSceneLightShadowAllocationState
             new uint[checked((sceneLightCount + 31) / 32)],
             producerIdentity,
             sourceRevision);
-
-    public bool IsShadowMapAllocated(int sceneLightIndex)
-    {
-        if ((uint)sceneLightIndex >= (uint)SceneLightCount)
-            throw new ArgumentOutOfRangeException(nameof(sceneLightIndex));
-
-        return (_allocatedBits[sceneLightIndex >> 5] &
-                (1u << (sceneLightIndex & 31))) != 0;
-    }
 }

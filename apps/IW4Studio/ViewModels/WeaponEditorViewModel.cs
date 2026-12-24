@@ -13,7 +13,6 @@ using IW4.Game.ScriptStrings;
 using IW4.Game.Zone;
 using IW4.Render;
 using IW4.Render.EditorPreview;
-using IW4.Render.OpenGl.XModel;
 using IW4.Render.SceneBuilding;
 using IW4.Studio.Desktop.Editors;
 using IW4.Studio.Desktop.Editors.AssetReferences;
@@ -796,12 +795,12 @@ public sealed partial class WeaponEditorViewModel : ObservableObject,
         _rendererFailure = failure;
         var issues = new List<AssetValidationIssue>();
         string context = $"{SelectedModelSlot?.RoleLabel ?? "Selected model"}, LOD {SelectedLodIndex}";
-        if (!string.IsNullOrWhiteSpace(failure)) issues.Add(new AssetValidationIssue("weapon.preview.opengl", $"{context}: OpenGL execution: {failure}", AssetValidationSeverity.Error));
-        if (uploadResult is not null) issues.AddRange(uploadResult.Diagnostics.Select(message => new AssetValidationIssue("weapon.preview.opengl", $"{context}: {message}", AssetValidationSeverity.Warning)));
+        if (!string.IsNullOrWhiteSpace(failure)) issues.Add(new AssetValidationIssue("weapon.preview.webgpu", $"{context}: WebGPU execution: {failure}", AssetValidationSeverity.Error));
+        if (uploadResult is not null) issues.AddRange(uploadResult.Diagnostics.Select(message => new AssetValidationIssue("weapon.preview.webgpu", $"{context}: {message}", AssetValidationSeverity.Warning)));
         if (!string.IsNullOrWhiteSpace(failure))
         {
-            PreviewMessage = "OpenGL preview is unavailable";
-            PreviewStatus = Bounded($"OpenGL preview is unavailable: {failure}");
+            PreviewMessage = "WebGPU preview is unavailable";
+            PreviewStatus = Bounded($"WebGPU preview is unavailable: {failure}");
         }
         else if (SelectedModelSlot?.ResolvedModel is { } model && Scene is not null)
         {

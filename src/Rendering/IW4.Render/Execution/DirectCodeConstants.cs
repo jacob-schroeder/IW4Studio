@@ -139,10 +139,6 @@ internal static class FrameDirectCodeConstants
     internal static IReadOnlyList<DirectCodeConstantRow>
         ProduceSourceInitializationRows() => SourceInitializationRows;
 
-    internal static DirectCodeConstantRow
-        ProduceLightFalloffPlacementInitializationRow() =>
-        SourceInitializationRows[0];
-
     internal static ClipSpaceLookupCodeConstants
         ProduceClipSpaceLookup(
             int renderTargetWidth,
@@ -192,10 +188,6 @@ internal static class FrameDirectCodeConstants
                 0.0f,
                 0.0f));
     }
-
-    internal static DirectCodeConstantRow ProduceZNear(
-        float zNear) =>
-        new(ZNearRowIndex, ProduceZNearValue(zNear));
 
     internal static ShaderConstantValue ProduceZNearValue(
         float zNear)
@@ -336,7 +328,7 @@ internal static class FrameDirectCodeConstants
         ushort index,
         ShaderConstantValue value)
     {
-        if (!IsFinite(value))
+        if (!value.IsFinite)
         {
             throw new InvalidOperationException(
                 $"Active fog state produced a nonfinite direct code row 0x{index:X2}.");
@@ -348,12 +340,6 @@ internal static class FrameDirectCodeConstants
     private static IReadOnlyList<DirectCodeConstantRow>
         ReadOnly(List<DirectCodeConstantRow> rows) =>
         Array.AsReadOnly(rows.ToArray());
-
-    private static bool IsFinite(ShaderConstantValue value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z) &&
-        float.IsFinite(value.W);
 
     private static float Float(int bits) =>
         BitConverter.Int32BitsToSingle(bits);

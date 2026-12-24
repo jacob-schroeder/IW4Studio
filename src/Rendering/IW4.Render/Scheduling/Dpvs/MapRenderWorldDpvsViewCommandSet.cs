@@ -7,22 +7,6 @@ namespace IW4.Render.Scheduling.Dpvs;
 public sealed class MapRenderWorldDpvsViewCommandSet
 {
     private readonly MapRenderWorldDpvsCellCullCommandData[] _commandData;
-    private IReadOnlyList<MapRenderWorldDpvsCellCullCommand>? _commands;
-
-    public MapRenderWorldDpvsViewCommandSet(
-        MapRenderWorldDpvsViewIndex viewIndex,
-        MapRenderWorldDpvsCommandOrigin origin,
-        IReadOnlyList<MapRenderWorldDpvsCellCullCommand> commands,
-        int? cameraStartCellIndex = null)
-        : this(
-            viewIndex,
-            origin,
-            CopyPublicCommands(commands, out IReadOnlyList<
-                MapRenderWorldDpvsCellCullCommand> retainedCommands),
-            cameraStartCellIndex)
-    {
-        _commands = retainedCommands;
-    }
 
     internal MapRenderWorldDpvsViewCommandSet(
         MapRenderWorldDpvsViewIndex viewIndex,
@@ -45,29 +29,6 @@ public sealed class MapRenderWorldDpvsViewCommandSet
     public MapRenderWorldDpvsViewIndex ViewIndex { get; }
 
     public MapRenderWorldDpvsCommandOrigin Origin { get; }
-
-    public IReadOnlyList<MapRenderWorldDpvsCellCullCommand> Commands
-    {
-        get
-        {
-            IReadOnlyList<MapRenderWorldDpvsCellCullCommand>? commands =
-                Volatile.Read(ref _commands);
-            if (commands is not null)
-                return commands;
-
-            var materialized =
-                new MapRenderWorldDpvsCellCullCommand[_commandData.Length];
-            for (int index = 0; index < materialized.Length; index++)
-                materialized[index] = new(_commandData[index]);
-            IReadOnlyList<MapRenderWorldDpvsCellCullCommand> immutable =
-                Array.AsReadOnly(materialized);
-            return Interlocked.CompareExchange(
-                    ref _commands,
-                    immutable,
-                    comparand: null) ??
-                immutable;
-        }
-    }
 
     public int? CameraStartCellIndex { get; }
 
@@ -109,30 +70,5 @@ public sealed class MapRenderWorldDpvsViewCommandSet
                 "A secondary frustum traversal has no camera portal start cell.",
                 nameof(cameraStartCellIndex));
         }
-    }
-
-    private static MapRenderWorldDpvsCellCullCommandData[]
-        CopyPublicCommands(
-            IReadOnlyList<MapRenderWorldDpvsCellCullCommand> commands,
-            out IReadOnlyList<MapRenderWorldDpvsCellCullCommand>
-                retainedCommands)
-    {
-        ArgumentNullException.ThrowIfNull(commands);
-        var copied =
-            new MapRenderWorldDpvsCellCullCommand[commands.Count];
-        var data =
-            new MapRenderWorldDpvsCellCullCommandData[commands.Count];
-        for (int index = 0; index < commands.Count; index++)
-        {
-            MapRenderWorldDpvsCellCullCommand command =
-                commands[index] ??
-                throw new ArgumentException(
-                    "A DPVS command set cannot contain null commands.",
-                    nameof(commands));
-            copied[index] = command;
-            data[index] = command.Data;
-        }
-        retainedCommands = Array.AsReadOnly(copied);
-        return data;
     }
 }

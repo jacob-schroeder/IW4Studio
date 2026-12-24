@@ -1,10 +1,7 @@
-using IW4.Game.Assets;
-using IW4.Game.Assets.Material;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
 using IW4.Runtime.Assets;
-using IW4.Runtime.Database;
 using IW4.Game.IO;
 using IW4.Render.Shaders;
 using System.Diagnostics.CodeAnalysis;
@@ -495,5 +492,4 @@ public sealed partial class RenderAssetLookup
             // TEMP-backed shader roots are optional cache entries; unresolved offsets stay diagnostic-only.
         }
     }
-
 }

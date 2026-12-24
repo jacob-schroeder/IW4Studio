@@ -20,12 +20,9 @@ public sealed class MapRenderWorldDpvsSunShadowFrameBuildResult
 
     public MapRenderWorldDpvsSunShadowFrameFailure? Failure { get; }
 
-    public bool IsSuccess => Frame is not null;
-
     public static MapRenderWorldDpvsSunShadowFrameBuildResult Succeeded(
         MapRenderWorldDpvsSunShadowFrame frame) => new(frame, null);
 
     public static MapRenderWorldDpvsSunShadowFrameBuildResult Failed(
         MapRenderWorldDpvsSunShadowFrameFailure failure) => new(null, failure);
 }
-

@@ -18,7 +18,7 @@ public sealed partial class XAnimPreviewUnavailableOverlay : Border
         IsVisible = !string.IsNullOrWhiteSpace(failure);
         if (IsVisible)
         {
-            Title = "OpenGL preview unavailable";
+            Title = "WebGPU preview unavailable";
             Reason = failure;
         }
     }

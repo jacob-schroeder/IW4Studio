@@ -32,11 +32,11 @@ public sealed class MapRenderWorldDpvsSunShadowFullProjectionState
         MapRenderWorldDpvsSunShadowProjectionCodeConstants codeConstants)
     {
         ArgumentNullException.ThrowIfNull(codeConstants);
-        if (!IsFinite(axis0) ||
-            !IsFinite(axis1) ||
-            !IsFinite(axis2) ||
-            !IsFinite(cameraOrigin) ||
-            !IsFinite(cameraForward) ||
+        if (!RenderNumerics.IsFinite(axis0) ||
+            !RenderNumerics.IsFinite(axis1) ||
+            !RenderNumerics.IsFinite(axis2) ||
+            !RenderNumerics.IsFinite(cameraOrigin) ||
+            !RenderNumerics.IsFinite(cameraForward) ||
             !(nearShadowMinDistance > 0f) ||
             !float.IsFinite(nearShadowMinDistance) ||
             !(frustumRayDistanceToEdgeOfNearMap > 0f) ||
@@ -44,17 +44,17 @@ public sealed class MapRenderWorldDpvsSunShadowFullProjectionState
             !float.IsFinite(worldDepthMinimum) ||
             !float.IsFinite(worldDepthMaximum) ||
             !(worldDepthMaximum - worldDepthMinimum + 2f > 0f) ||
-            !IsFinite(shadowOrigin) ||
-            !IsFinite(shadowOriginPixelCenter) ||
-            !IsFinite(partition0SnappedShadowOrigin) ||
-            !IsFinite(partition1SnappedShadowOrigin) ||
+            !RenderNumerics.IsFinite(shadowOrigin) ||
+            !RenderNumerics.IsFinite(shadowOriginPixelCenter) ||
+            !RenderNumerics.IsFinite(partition0SnappedShadowOrigin) ||
+            !RenderNumerics.IsFinite(partition1SnappedShadowOrigin) ||
             !(partition0SampleSize > 0f) ||
             !float.IsFinite(partition0SampleSize) ||
             !(partition1SampleSize > 0f) ||
             !float.IsFinite(partition1SampleSize) ||
-            !RenderMatrixValidation.IsFinite(partition0WorldToClip) ||
-            !RenderMatrixValidation.IsFinite(partition1WorldToClip) ||
-            !RenderMatrixValidation.IsFinite(shadowLookupMatrix))
+            !RenderNumerics.IsFinite(partition0WorldToClip) ||
+            !RenderNumerics.IsFinite(partition1WorldToClip) ||
+            !RenderNumerics.IsFinite(shadowLookupMatrix))
         {
             throw new ArgumentException(
                 "Sun-shadow projection payload must contain finite native axes, spans, origins, sample sizes, and matrices.");
@@ -93,25 +93,11 @@ public sealed class MapRenderWorldDpvsSunShadowFullProjectionState
 
     public float NearShadowMinDistance { get; }
 
-    /// <summary>
-    /// Exact denominator used by the lookup matrix's light/camera-forward
-    /// column. This is retained alongside the producer's established
-    /// near-distance name so consumers never have to reconstruct it.
-    /// </summary>
-    public float NearShadowDepthSpan => NearShadowMinDistance;
-
     public float FrustumRayDistanceToEdgeOfNearMap { get; }
 
     public float WorldDepthMinimum { get; }
 
     public float WorldDepthMaximum { get; }
-
-    /// <summary>
-    /// Exact orthographic depth denominator:
-    /// <c>worldDepthMaximum - worldDepthMinimum + 2</c>.
-    /// </summary>
-    public float WorldDepthSpan =>
-        WorldDepthMaximum - WorldDepthMinimum + 2f;
 
     public Vector2 ShadowOrigin { get; }
 
@@ -163,13 +149,4 @@ public sealed class MapRenderWorldDpvsSunShadowFullProjectionState
             1 => Partition1WorldToClip,
             _ => throw new ArgumentOutOfRangeException(nameof(partitionIndex))
         };
-
-    private static bool IsFinite(Vector2 value) =>
-        float.IsFinite(value.X) && float.IsFinite(value.Y);
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
-
 }

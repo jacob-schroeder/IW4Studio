@@ -2,9 +2,8 @@ namespace IW4.Render.Textures;
 
 /// <summary>
 /// Build-local texture cache plus the payload ownership policy selected for
-/// that build. Neutral projections retain decoded RGBA compatibility payloads;
-/// interactive OpenGL scenes prefer complete proven authored BC chains and
-/// leave any capability fallback to the renderer that owns the GL context.
+/// that build. Neutral projections retain decoded RGBA payloads. Interactive
+/// scenes can preserve complete authored BC chains for GPU upload.
 /// </summary>
 internal sealed class RenderTextureCache
 {

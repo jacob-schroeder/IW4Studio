@@ -1,4 +1,4 @@
-using IW4.Render.Geometry;
+using System.Numerics;
 using Silk.NET.Core.Native;
 using Silk.NET.WebGPU;
 using Buffer = Silk.NET.WebGPU.Buffer;
@@ -7,9 +7,22 @@ namespace IW4.Render.WebGpu;
 
 // Owns one bake's immutable bounds tree and one in-flight GPU ray batch.
 // Exact surface/material evaluation remains with the caller on the CPU.
-public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
+public sealed unsafe class WebGpuRayTraversal : IDisposable
 {
-    public override string Name => "WebGPU compute";
+    public const int MaximumRayCount = 32768;
+    public const int ResultStride = 17; // Count followed by at most sixteen candidate face indices.
+    public string? FailureReason { get; private set; }
+
+    private const float CoordinateLimit = 1073741824f;
+    private const float MinimumDirection = 1f / CoordinateLimit;
+
+    private static bool SupportedCoordinate(Vector3 value) =>
+        float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z) &&
+        MathF.Abs(value.X) <= CoordinateLimit && MathF.Abs(value.Y) <= CoordinateLimit && MathF.Abs(value.Z) <= CoordinateLimit;
+
+    private static bool SupportedDirection(Vector3 value) => Component(value.X) && Component(value.Y) && Component(value.Z);
+    private static bool Component(float value) => value == 0 ||
+        float.IsFinite(value) && MathF.Abs(value) >= MinimumDirection && MathF.Abs(value) <= 1;
 
     private readonly WebGPU _api;
     private readonly delegate* unmanaged[Cdecl]<Device*, uint, ulong*, uint> _pollDevice;
@@ -50,14 +63,14 @@ public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
         _errorCallback = new(OnError);
     }
 
-    public static WebGpuRayTraversal? TryCreate(ReadOnlySpan<BoundsNode> nodes, CancellationToken cancellationToken)
+    public static WebGpuRayTraversal? TryCreate(ReadOnlySpan<LightingBoundsNode> nodes, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Stay within WebGPU's default maximum storage-buffer binding size.
-        if (nodes.IsEmpty || (ulong)nodes.Length * (ulong)sizeof(BoundsNode) > 128 * 1024 * 1024) return null;
+        if (nodes.IsEmpty || (ulong)nodes.Length * (ulong)sizeof(LightingBoundsNode) > 128 * 1024 * 1024) return null;
         for (int index = 0; index < nodes.Length; index++)
         {
-            ref readonly BoundsNode node = ref nodes[index];
+            ref readonly LightingBoundsNode node = ref nodes[index];
             if (node.Escape <= index || node.Escape > nodes.Length ||
                 node.Minimum.X > node.Maximum.X || node.Minimum.Y > node.Maximum.Y || node.Minimum.Z > node.Maximum.Z)
                 throw new ArgumentException("The ray bounds tree has invalid bounds or escape indices.", nameof(nodes));
@@ -95,7 +108,7 @@ public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
         }
     }
 
-    private bool Initialize(ReadOnlySpan<BoundsNode> nodes, CancellationToken cancellationToken)
+    private bool Initialize(ReadOnlySpan<LightingBoundsNode> nodes, CancellationToken cancellationToken)
     {
         var instanceDescriptor = new InstanceDescriptor();
         _instance = _api.CreateInstance(&instanceDescriptor);
@@ -144,15 +157,15 @@ public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
             SilkMarshal.Free(code);
         }
         cancellationToken.ThrowIfCancellationRequested();
-        ulong nodeBytes = checked((ulong)nodes.Length * (ulong)sizeof(BoundsNode));
-        ulong rayBytes = (ulong)MaximumRayCount * (ulong)sizeof(Ray);
+        ulong nodeBytes = checked((ulong)nodes.Length * (ulong)sizeof(LightingBoundsNode));
+        ulong rayBytes = (ulong)MaximumRayCount * (ulong)sizeof(LightingRay);
         ulong resultBytes = (ulong)MaximumRayCount * ResultStride * sizeof(int);
         _nodes = CreateBuffer(nodeBytes, BufferUsage.Storage | BufferUsage.CopyDst);
         _rays = CreateBuffer(rayBytes, BufferUsage.Storage | BufferUsage.CopyDst);
         _results = CreateBuffer(resultBytes, BufferUsage.Storage | BufferUsage.CopySrc);
         _readback = CreateBuffer(resultBytes, BufferUsage.MapRead | BufferUsage.CopyDst);
         _parameters = CreateBuffer(16, BufferUsage.Uniform | BufferUsage.CopyDst);
-        fixed (BoundsNode* pointer = nodes) _api.QueueWriteBuffer(_queue, _nodes, 0, pointer, (nuint)nodeBytes);
+        fixed (LightingBoundsNode* pointer = nodes) _api.QueueWriteBuffer(_queue, _nodes, 0, pointer, (nuint)nodeBytes);
         _layout = _api.ComputePipelineGetBindGroupLayout(_pipeline, 0);
         BindGroupEntry* entries = stackalloc BindGroupEntry[4];
         entries[0] = new BindGroupEntry { Binding = 0, Buffer = _nodes, Size = nodeBytes };
@@ -167,7 +180,7 @@ public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
 
     // Submission allows the caller to shade the preceding batch while this one runs.
     // False means this batch needs the CPU path; only successful submissions need readback.
-    public override bool TrySubmit(ReadOnlySpan<Ray> rays, bool shadow, CancellationToken cancellationToken)
+    public bool TrySubmit(ReadOnlySpan<LightingRay> rays, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
@@ -180,7 +193,7 @@ public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
             FailureReason = deviceLost;
             return false;
         }
-        foreach (ref readonly Ray ray in rays)
+        foreach (ref readonly LightingRay ray in rays)
             if (!SupportedCoordinate(ray.Origin) || !SupportedDirection(ray.Direction)) return false;
         try { return SubmitBatch(rays); }
         catch (Exception exception) when (IsDeviceFailure(exception))
@@ -191,11 +204,11 @@ public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
         }
     }
 
-    private bool SubmitBatch(ReadOnlySpan<Ray> rays)
+    private bool SubmitBatch(ReadOnlySpan<LightingRay> rays)
     {
         nuint outputBytes = checked((nuint)(rays.Length * ResultStride * sizeof(int)));
-        fixed (Ray* pointer = rays)
-            _api.QueueWriteBuffer(_queue, _rays, 0, pointer, checked((nuint)(rays.Length * sizeof(Ray))));
+        fixed (LightingRay* pointer = rays)
+            _api.QueueWriteBuffer(_queue, _rays, 0, pointer, checked((nuint)(rays.Length * sizeof(LightingRay))));
         uint* parameters = stackalloc uint[4] { (uint)rays.Length, ResultStride, 0, 0 };
         _api.QueueWriteBuffer(_queue, _parameters, 0, parameters, 16);
         ThrowIfError();
@@ -233,7 +246,7 @@ public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
     }
 
     // A negative count in a ray's result row means overflow: use the CPU query.
-    public override bool TryRead(Span<Hit> results, CancellationToken cancellationToken)
+    public bool TryRead(Span<int> results, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_pendingRayCount == 0) throw new InvalidOperationException("No GPU ray batch is pending.");
@@ -255,14 +268,7 @@ public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
             if (!mapped) throw new InvalidOperationException($"GPU lighting readback failed: {_mapStatus}.");
             void* pointer = _api.BufferGetConstMappedRange(_readback, 0, (nuint)(resultCount * sizeof(int)));
             if (pointer == null) throw new InvalidOperationException("GPU lighting readback returned no data.");
-            var candidates = new ReadOnlySpan<int>(pointer, resultCount);
-            for (int row = 0; row < resultCount; row += ResultStride)
-            {
-                int count = candidates[row];
-                results[row] = new(count, -1);
-                for (int hit = 1; hit <= count; hit++)
-                    results[row + hit] = new(candidates[row + hit], -1);
-            }
+            new ReadOnlySpan<int>(pointer, resultCount).CopyTo(results);
             return true;
         }
         catch (Exception exception) when (IsDeviceFailure(exception))
@@ -335,7 +341,7 @@ public sealed unsafe class WebGpuRayTraversal : GpuRayTraversal
         Volatile.Write(ref _error, $"{type}: {ReadMessage(message)}");
     private static string? ReadMessage(byte* message) => message == null ? null : SilkMarshal.PtrToString((nint)message);
 
-    public override void Dispose()
+    public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;

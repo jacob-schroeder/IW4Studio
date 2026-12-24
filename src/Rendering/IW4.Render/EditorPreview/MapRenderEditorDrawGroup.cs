@@ -1,4 +1,5 @@
 using System.Numerics;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.EditorPreview;
 
@@ -34,7 +35,7 @@ public sealed class MapRenderEditorDrawGroup<TPass>
             throw new ArgumentException(
                 "An editor draw group requires exactly one sort center or explicit depth.");
         }
-        if (sortCenter is { } center && !IsFinite(center))
+        if (sortCenter is { } center && !RenderNumerics.IsFinite(center))
             throw new ArgumentOutOfRangeException(nameof(sortCenter));
         if (explicitDepth is { } depth && !float.IsFinite(depth))
             throw new ArgumentOutOfRangeException(nameof(explicitDepth));
@@ -76,35 +77,11 @@ public sealed class MapRenderEditorDrawGroup<TPass>
 
     internal ReadOnlySpan<TPass> AuthoredPassSpan => _authoredPasses;
 
-    public Vector3? SortCenter => _sortCenter;
-
-    public float? ExplicitDepth => _explicitDepth;
-
     /// <summary>
     /// Optional cached state/material ordering key for opaque and cutout
     /// submissions. Translucent ordering never consumes this value.
     /// </summary>
     public long? CameraIndependentSortKey { get; }
-
-    /// <summary>
-    /// Reuses this immutable group's authored-pass storage while publishing it
-    /// at a different stable queue ordinal. Progressive resource admission
-    /// uses this to preserve the eager builder's exact source ordering without
-    /// rebuilding bounds, pass arrays, or classifications for every resident
-    /// static group.
-    /// </summary>
-    internal MapRenderEditorDrawGroup<TPass> WithSourceOrdinal(
-        long sourceOrdinal) =>
-        sourceOrdinal == SourceOrdinal
-            ? this
-            : new(
-                sourceOrdinal,
-                Classification,
-                _authoredPasses,
-                _authoredPassView,
-                _sortCenter,
-                _explicitDepth,
-                CameraIndependentSortKey);
 
     public static MapRenderEditorDrawGroup<TPass> FromCenter(
         long sourceOrdinal,
@@ -127,7 +104,7 @@ public sealed class MapRenderEditorDrawGroup<TPass>
         RenderBounds bounds,
         long? cameraIndependentSortKey = null)
     {
-        if (!bounds.IsValid || !IsFinite(bounds.Min) || !IsFinite(bounds.Max))
+        if (!bounds.IsValid || !RenderNumerics.IsFinite(bounds.Min) || !RenderNumerics.IsFinite(bounds.Max))
             throw new ArgumentException("Editor draw bounds must be finite and valid.", nameof(bounds));
 
         return FromCenter(
@@ -154,9 +131,4 @@ public sealed class MapRenderEditorDrawGroup<TPass>
 
     internal float ResolveDepth(Vector3 cameraPosition, Vector3 cameraForward) =>
         _explicitDepth ?? Vector3.Dot(_sortCenter!.Value - cameraPosition, cameraForward);
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 }

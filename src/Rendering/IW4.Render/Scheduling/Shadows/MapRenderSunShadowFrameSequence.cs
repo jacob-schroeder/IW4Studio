@@ -12,15 +12,6 @@ public sealed class MapRenderSunShadowFrameSequence
     private readonly object _gate = new();
     private long _latestRevision = -1;
 
-    public long LatestRevision
-    {
-        get
-        {
-            lock (_gate)
-                return _latestRevision;
-        }
-    }
-
     public MapRenderSunShadowFramePublication BeginFrame(
         long revision,
         MapRenderWorldDpvsViewVisibility camera,

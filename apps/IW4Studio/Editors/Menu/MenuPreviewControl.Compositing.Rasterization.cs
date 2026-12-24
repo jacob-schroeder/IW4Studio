@@ -122,8 +122,8 @@ public sealed partial class MenuPreviewControl
         }
         if (IsMaterialCulled(state.CullMode))
             return true;
-        bool writesRgb = (state.ColorWriteMask & UiMaterialCpuPreviewColorWriteMask.RedGreenBlue) != 0;
-        bool writesAlpha = (state.ColorWriteMask & UiMaterialCpuPreviewColorWriteMask.Alpha) != 0;
+        bool writesRgb = (state.ColorWriteMask & RsxColorMask.Rgb) != 0;
+        bool writesAlpha = (state.ColorWriteMask & RsxColorMask.Alpha) != 0;
         if (writesRgb &&
             !UiMaterialCpuPreviewPlan.CanCompositeRgbOverOpaqueStage(
                 state.Blend))
@@ -315,23 +315,23 @@ public sealed partial class MenuPreviewControl
     }
 
     private static float BlendFactor(
-        UiMaterialCpuPreviewBlendFactor factor,
+        RsxBlendFactor factor,
         float sourceAlpha,
         float destinationAlpha) =>
         factor switch
         {
-            UiMaterialCpuPreviewBlendFactor.Zero => 0f,
-            UiMaterialCpuPreviewBlendFactor.One => 1f,
-            UiMaterialCpuPreviewBlendFactor.SourceColor or
-            UiMaterialCpuPreviewBlendFactor.SourceAlpha => sourceAlpha,
-            UiMaterialCpuPreviewBlendFactor.OneMinusSourceColor or
-            UiMaterialCpuPreviewBlendFactor.OneMinusSourceAlpha =>
+            RsxBlendFactor.Zero => 0f,
+            RsxBlendFactor.One => 1f,
+            RsxBlendFactor.SourceColor or
+            RsxBlendFactor.SourceAlpha => sourceAlpha,
+            RsxBlendFactor.OneMinusSourceColor or
+            RsxBlendFactor.OneMinusSourceAlpha =>
                 1f - sourceAlpha,
-            UiMaterialCpuPreviewBlendFactor.DestinationColor or
-            UiMaterialCpuPreviewBlendFactor.DestinationAlpha =>
+            RsxBlendFactor.DestinationColor or
+            RsxBlendFactor.DestinationAlpha =>
                 destinationAlpha,
-            UiMaterialCpuPreviewBlendFactor.OneMinusDestinationColor or
-            UiMaterialCpuPreviewBlendFactor.OneMinusDestinationAlpha =>
+            RsxBlendFactor.OneMinusDestinationColor or
+            RsxBlendFactor.OneMinusDestinationAlpha =>
                 1f - destinationAlpha,
             _ => throw new ArgumentOutOfRangeException(nameof(factor))
         };
@@ -339,21 +339,21 @@ public sealed partial class MenuPreviewControl
     private static float Blend(
         float source,
         float destination,
-        UiMaterialCpuPreviewBlendEquation equation,
+        RsxBlendEquation equation,
         float sourceFactor,
         float destinationFactor) =>
         equation switch
         {
-            UiMaterialCpuPreviewBlendEquation.Add => ClampUnit(
+            RsxBlendEquation.Add => ClampUnit(
                 source * sourceFactor + destination * destinationFactor),
-            UiMaterialCpuPreviewBlendEquation.Subtract => ClampUnit(
+            RsxBlendEquation.Subtract => ClampUnit(
                 source * sourceFactor - destination * destinationFactor),
-            UiMaterialCpuPreviewBlendEquation.ReverseSubtract => ClampUnit(
+            RsxBlendEquation.ReverseSubtract => ClampUnit(
                 destination * destinationFactor - source * sourceFactor),
-            UiMaterialCpuPreviewBlendEquation.Minimum => Math.Min(
+            RsxBlendEquation.Minimum => Math.Min(
                 source,
                 destination),
-            UiMaterialCpuPreviewBlendEquation.Maximum => Math.Max(
+            RsxBlendEquation.Maximum => Math.Max(
                 source,
                 destination),
             _ => throw new ArgumentOutOfRangeException(nameof(equation))

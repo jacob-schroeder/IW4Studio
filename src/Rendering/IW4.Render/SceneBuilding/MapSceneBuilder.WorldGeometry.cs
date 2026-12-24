@@ -1,12 +1,9 @@
 using IW4.Formats.Codecs.D3dbsp;
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Numerics;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Assets.MapEnts;
 using IW4.Game.Assets.TechniqueSet;
-using IW4.Game.Math;
-using IW4.Formats.D3dbsp;
 using IW4.Render.Geometry;
 using IW4.Render.Shaders;
 using IW4.Render.Transforms;
@@ -27,6 +24,7 @@ public sealed partial class MapSceneBuilder
         CreateWorldSurfacePlacements(
             GfxWorldAsset world,
             MapEntsAsset? mapEnts,
+            PreparedDynamicEntities? dynamicEntities,
             out int staticSurfaceCount)
     {
         ArgumentNullException.ThrowIfNull(world);
@@ -69,11 +67,15 @@ public sealed partial class MapSceneBuilder
             placements[surfaceIndex] = staticPlacement;
         }
 
-        if (mapEnts is null)
+        if (mapEnts is null && dynamicEntities is not { Brushes.Count: > 0 })
             return placements;
 
-        IReadOnlyDictionary<int, Vector3> brushModelOrigins =
-            D3dbspMapEntsCodec.DecodeBrushModelOrigins(mapEnts);
+        IReadOnlyDictionary<int, Vector3> brushModelOrigins = mapEnts is null
+            ? new Dictionary<int, Vector3>()
+            : D3dbspMapEntsCodec.DecodeBrushModelOrigins(mapEnts);
+        if (dynamicEntities is { Brushes.Count: > 0 })
+            brushModelOrigins = dynamicEntities.IncludeBrushOrigins(brushModelOrigins);
+
         foreach ((int modelIndex, Vector3 gameOrigin) in
                  brushModelOrigins.OrderBy(entry => entry.Key))
         {
@@ -181,38 +183,6 @@ public sealed partial class MapSceneBuilder
         }
 
         return prepared;
-    }
-
-    internal static int AddSolidSurface(
-        GfxSurface surface,
-        ReadOnlySpan<byte> vertexBytes,
-        IReadOnlyList<ushort> sourceIndices,
-        List<float> vertices,
-        List<uint> indices,
-        Vector3 color,
-        bool includeInBounds,
-        ref RenderBounds bounds,
-        out int skippedTriangles,
-        out int readFailureTriangles,
-        out int skyboxTriangles)
-    {
-        PreparedWorldSurfaceGeometry prepared =
-            PreparedWorldSurfaceGeometryFactory.Create(
-                -1,
-                surface,
-                vertexBytes,
-                sourceIndices);
-        return AddSolidSurface(
-            prepared,
-            Vector3.Zero,
-            vertices,
-            indices,
-            color,
-            includeInBounds,
-            ref bounds,
-            out skippedTriangles,
-            out readFailureTriangles,
-            out skyboxTriangles);
     }
 
     private static int AddSolidSurface(
@@ -696,15 +666,12 @@ public sealed partial class MapSceneBuilder
                 return false;
             }
             int offset = checked(streamBase + surfaceVertexIndex * binding.Stride + binding.Offset);
-            if (!TryDecodeRsxVertexInput(
-                    stream0,
-                    stream1,
-                    binding.StreamIndex,
-                    offset,
-                    binding.ComponentCount,
-                    binding.RsxType,
-                    out Vector4 value,
-                    out string decodeBlocker))
+            bool decoded = binding.StreamIndex == 0
+                ? RsxVertexElementDecoder.TryDecode(
+                    stream0, offset, binding.ComponentCount, binding.RsxType, out Vector4 value, out string decodeBlocker)
+                : RsxVertexElementDecoder.TryDecode(
+                    stream1, offset, binding.ComponentCount, binding.RsxType, out value, out decodeBlocker, "STREAM1");
+            if (!decoded)
             {
                 blocker = $"dest0x{destination:X2}:{decodeBlocker}:offset0x{offset:X}";
                 return false;
@@ -730,99 +697,6 @@ public sealed partial class MapSceneBuilder
                 bounds.Min + renderOrigin,
                 bounds.Max + renderOrigin)
             : RenderBounds.Empty;
-
-    private static bool TryDecodeRsxVertexInput(
-        ReadOnlySpan<byte> stream0,
-        IReadOnlyList<byte> stream1,
-        byte streamIndex,
-        int offset,
-        byte componentCount,
-        RsxVertexElementType rsxType,
-        out Vector4 value,
-        out string blocker)
-    {
-        value = new Vector4(0f, 0f, 0f, 1f);
-        blocker = string.Empty;
-        int byteCount = rsxType switch
-        {
-            RsxVertexElementType.Signed16Normalized or
-            RsxVertexElementType.Float16 or
-            RsxVertexElementType.Signed16Unnormalized => componentCount * 2,
-            RsxVertexElementType.Float32 => componentCount * 4,
-            RsxVertexElementType.Unsigned8Normalized or
-            RsxVertexElementType.Unsigned8Unnormalized => componentCount,
-            RsxVertexElementType.Signed11_11_10Normalized => 4,
-            _ => 0
-        };
-        if (byteCount <= 0 || offset < 0)
-        {
-            blocker = $"TYPE0x{(byte)rsxType:X2}_OR_OFFSET_INVALID";
-            return false;
-        }
-
-        Span<byte> bytes = byteCount <= 16 ? stackalloc byte[byteCount] : new byte[byteCount];
-        if (streamIndex == 0)
-        {
-            if (offset + byteCount > stream0.Length)
-            {
-                blocker = $"STREAM0_RANGE_END0x{offset + byteCount:X}_SIZE0x{stream0.Length:X}";
-                return false;
-            }
-            stream0.Slice(offset, byteCount).CopyTo(bytes);
-        }
-        else if (streamIndex == 1)
-        {
-            if (offset + byteCount > stream1.Count)
-            {
-                blocker = $"STREAM1_RANGE_END0x{offset + byteCount:X}_SIZE0x{stream1.Count:X}";
-                return false;
-            }
-            for (int index = 0; index < byteCount; index++)
-                bytes[index] = stream1[offset + index];
-        }
-        else
-        {
-            blocker = $"STREAM{streamIndex}_UNAVAILABLE";
-            return false;
-        }
-
-        Span<float> decoded = stackalloc float[4];
-        decoded[3] = 1f;
-        if (rsxType == RsxVertexElementType.Signed11_11_10Normalized)
-        {
-            uint packed = BinaryPrimitives.ReadUInt32BigEndian(bytes);
-            Vector3 decodedPacked =
-                new PackedSigned11_11_10(packed).DecodeRsxNormalized();
-            decoded[0] = decodedPacked.X;
-            decoded[1] = decodedPacked.Y;
-            decoded[2] = decodedPacked.Z;
-        }
-        else
-        {
-            for (int component = 0; component < componentCount && component < 4; component++)
-            {
-                decoded[component] = rsxType switch
-                {
-                    RsxVertexElementType.Signed16Normalized =>
-                        (BinaryPrimitives.ReadInt16BigEndian(bytes[(component * 2)..]) + 0.5f) / 32767.5f,
-                    RsxVertexElementType.Float32 =>
-                        BinaryPrimitives.ReadSingleBigEndian(bytes[(component * 4)..]),
-                    RsxVertexElementType.Float16 =>
-                        (float)BitConverter.UInt16BitsToHalf(
-                            BinaryPrimitives.ReadUInt16BigEndian(bytes[(component * 2)..])),
-                    RsxVertexElementType.Unsigned8Normalized =>
-                        bytes[component] / 255f,
-                    RsxVertexElementType.Signed16Unnormalized =>
-                        BinaryPrimitives.ReadInt16BigEndian(bytes[(component * 2)..]),
-                    RsxVertexElementType.Unsigned8Unnormalized => bytes[component],
-                    _ => 0f
-                };
-            }
-        }
-
-        value = new Vector4(decoded[0], decoded[1], decoded[2], decoded[3]);
-        return true;
-    }
 
     private static void AddRsxVertexInputs(
         List<float> destination,
@@ -862,5 +736,4 @@ public sealed partial class MapSceneBuilder
             (uv1.Y - uv0.Y) * (uv2.X - uv0.X));
         return uvArea2 <= MinTexturedUvTriangleArea2;
     }
-
 }

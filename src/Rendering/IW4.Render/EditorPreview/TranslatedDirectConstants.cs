@@ -6,6 +6,7 @@ using IW4.Render.Execution.Fog;
 using IW4.Render.Scheduling.Lighting;
 using IW4.Render.SceneBuilding;
 using IW4.Render.Shaders;
+using static IW4.Render.Execution.TranslatedProgramDirectCodeConstantRows;
 
 namespace IW4.Render.EditorPreview;
 
@@ -19,18 +20,6 @@ namespace IW4.Render.EditorPreview;
 public static class
     TranslatedProgramDirectCodeConstantPlanner
 {
-    public const ushort FogRowIndex =
-        FrameDirectCodeConstants.FogRowIndex;
-
-    public const ushort SunFogDirectionRowIndex =
-        FrameDirectCodeConstants.SunFogDirectionRowIndex;
-
-    public const ushort SunShadowSwitchPartitionRowIndex =
-        FrameDirectCodeConstants.SunShadowSwitchPartitionRowIndex;
-
-    public const ushort SunShadowMapScaleRowIndex =
-        FrameDirectCodeConstants.SunShadowMapScaleRowIndex;
-
     public const string ProducerIdentity =
         "EDITOR_PREVIEW_PS3_SOURCE_INITIALIZATION_GAME_TIME_THEN_FOG_TEMPLATE_THEN_ACTIVE_R_SET_FRAME_FOG_AND_DIRECTIONAL_SCENE_LIGHT";
 
@@ -48,54 +37,6 @@ public static class
 
     public const string SceneLightSentinelBlocker =
         "editorSceneLightIndex=EDITOR_EVENT20_SENTINEL_DOES_NOT_WRITE_REQUIRED_ROWS";
-
-    public static IReadOnlyList<string> FindBlockers(
-        IReadOnlyList<ShaderConstantDestination>
-            constantDestinations,
-        IReadOnlyList<CodePixelConstantPatchPlan>
-            codePixelConstantPatchPlans)
-    {
-        ArgumentNullException.ThrowIfNull(constantDestinations);
-        ArgumentNullException.ThrowIfNull(codePixelConstantPatchPlans);
-
-        CollectRequirements(
-            constantDestinations,
-            codePixelConstantPatchPlans,
-            out _,
-            out SortedSet<string> blockers);
-        return Array.AsReadOnly(blockers.ToArray());
-    }
-
-    public static
-        TranslatedProgramDirectCodeConstantPlanBuildResult
-        TryPlan(
-            IReadOnlyList<ShaderConstantDestination>
-                constantDestinations,
-            IReadOnlyList<CodePixelConstantPatchPlan>
-                codePixelConstantPatchPlans,
-            MapRenderActiveFogState? activeFog) =>
-        TryPlan(
-            constantDestinations,
-            codePixelConstantPatchPlans,
-            fogRenderingEnabled: true,
-            activeFog: activeFog,
-            directionalSun: null);
-
-    public static
-        TranslatedProgramDirectCodeConstantPlanBuildResult
-        TryPlan(
-            IReadOnlyList<ShaderConstantDestination>
-                constantDestinations,
-            IReadOnlyList<CodePixelConstantPatchPlan>
-                codePixelConstantPatchPlans,
-            bool fogRenderingEnabled,
-            MapRenderActiveFogState? activeFog) =>
-        TryPlan(
-            constantDestinations,
-            codePixelConstantPatchPlans,
-            fogRenderingEnabled,
-            activeFog,
-            directionalSun: null);
 
     public static
         TranslatedProgramDirectCodeConstantPlanBuildResult
@@ -198,6 +139,11 @@ public static class
                 .Append(
                     ModelLightingAtlasDirectCodeConstantProducer
                         .ProduceSamplerRow())
+                .Append(new DirectCodeConstantRow(
+                    (int)MaterialConstantSource.OutdoorFeatherParameters,
+                    // default_mp.elf 0x354248 loads the registered default
+                    // 1.0f from TOC cell 0x72CD60.
+                    new ShaderConstantValue(1f, 1f, 1f, 1f)))
                 .Concat(
                     FrameDirectCodeConstants
                         .ProduceFogTemplateRows())
@@ -260,26 +206,7 @@ public static class
             DirectCodeConstantRow>(requiredRows.Count);
         foreach (ushort requiredRow in requiredRows)
         {
-            // Rows 0x1E/0x1F are owned by the current sun-shadow projection.
-            // Do not manufacture a static zero row: the resulting plan stays
-            // structurally valid while execution remains dependent on an
-            // exact, same-revision runtime projection payload.
-            if (IsSunShadowProjectionSourceRow(requiredRow))
-            {
-                continue;
-            }
-            if (IsPerInstanceStaticModelSourceRow(requiredRow))
-            {
-                continue;
-            }
-            if (IsClipSpaceLookupSourceRow(requiredRow))
-            {
-                continue;
-            }
-            if (IsZNearSourceRow(requiredRow))
-            {
-                continue;
-            }
+            if (IsDrawSourceRow(requiredRow)) continue;
             if (useNonDirectionalSceneLight && requiredRow ==
                 FrameDirectCodeConstants.DirectionalLightDirectionRowIndex)
             {
@@ -307,45 +234,9 @@ public static class
                 Array.AsReadOnly(blockers.ToArray()));
         }
 
-        var dynamicRows = new HashSet<ushort>();
-        if (requiredRows.Contains(
-                FrameDirectCodeConstants.GameTimeRowIndex))
-        {
-            dynamicRows.Add(
-                FrameDirectCodeConstants.GameTimeRowIndex);
-        }
-        foreach (ushort projectionRow in requiredRows.Where(
-                     IsSunShadowProjectionSourceRow))
-        {
-            dynamicRows.Add(projectionRow);
-        }
-        foreach (ushort viewportRow in requiredRows.Where(
-                     IsClipSpaceLookupSourceRow))
-        {
-            dynamicRows.Add(viewportRow);
-        }
-        if (requiredRows.Contains(
-                FrameDirectCodeConstants.ZNearRowIndex))
-        {
-            dynamicRows.Add(
-                FrameDirectCodeConstants.ZNearRowIndex);
-        }
-        if (requiredRows.Contains(
-                FrameDirectCodeConstants
-                    .StaticModelBaseLightingCoordsRowIndex))
-        {
-            dynamicRows.Add(
-                FrameDirectCodeConstants
-                    .StaticModelBaseLightingCoordsRowIndex);
-        }
-        if (requiredRows.Contains(
-                FrameDirectCodeConstants
-                    .StaticModelLightProbeAmbientRowIndex))
-        {
-            dynamicRows.Add(
-                FrameDirectCodeConstants
-                    .StaticModelLightProbeAmbientRowIndex);
-        }
+        var dynamicRows = requiredRows.Where(IsDrawSourceRow).ToHashSet();
+        if (requiredRows.Contains(FrameDirectCodeConstants.GameTimeRowIndex))
+            dynamicRows.Add(FrameDirectCodeConstants.GameTimeRowIndex);
         if (useNonDirectionalSceneLight && requiredRows.Contains(
                 FrameDirectCodeConstants
                     .DirectionalLightDirectionRowIndex))
@@ -381,130 +272,5 @@ public static class
                     ? sceneLightIndex
                     : null),
             []);
-    }
-
-    public static bool IsSupportedSourceRow(ushort sourceRow) =>
-        IsSceneLightSourceRow(sourceRow) ||
-        IsSunShadowProjectionSourceRow(sourceRow) ||
-        sourceRow ==
-            FrameDirectCodeConstants
-                .GameTimeRowIndex ||
-        sourceRow ==
-            FrameDirectCodeConstants.ModelLightingSamplerRowIndex ||
-        IsStaticModelBaseLightingCoordsSourceRow(sourceRow) ||
-        IsStaticModelLightProbeAmbientSourceRow(sourceRow) ||
-        IsClipSpaceLookupSourceRow(sourceRow) ||
-        IsZNearSourceRow(sourceRow) ||
-        sourceRow == FrameDirectCodeConstants.MaterialColorRowIndex ||
-        IsFogSourceRow(sourceRow);
-
-    public static bool IsSunShadowProjectionSourceRow(ushort sourceRow) =>
-        sourceRow is SunShadowSwitchPartitionRowIndex or
-            SunShadowMapScaleRowIndex;
-
-    public static bool IsStaticModelBaseLightingCoordsSourceRow(
-        ushort sourceRow) =>
-        sourceRow == FrameDirectCodeConstants
-            .StaticModelBaseLightingCoordsRowIndex;
-
-    public static bool IsStaticModelLightProbeAmbientSourceRow(
-        ushort sourceRow) =>
-        sourceRow == FrameDirectCodeConstants
-            .StaticModelLightProbeAmbientRowIndex;
-
-    public static bool IsClipSpaceLookupSourceRow(ushort sourceRow) =>
-        sourceRow is
-            FrameDirectCodeConstants.ClipSpaceLookupScaleRowIndex or
-            FrameDirectCodeConstants.ClipSpaceLookupOffsetRowIndex;
-
-    public static bool IsZNearSourceRow(ushort sourceRow) =>
-        sourceRow == FrameDirectCodeConstants.ZNearRowIndex;
-
-    public static bool IsDynamicSceneLightSourceRow(ushort sourceRow) =>
-        sourceRow ==
-            FrameDirectCodeConstants.DirectionalLightDirectionRowIndex ||
-        sourceRow is FrameDirectCodeConstants.LightSpotFactorsRowIndex or
-            FrameDirectCodeConstants.LightFalloffPlacementRowIndex;
-
-    public static bool IsPerInstanceStaticModelSourceRow(
-        ushort sourceRow) =>
-        IsStaticModelBaseLightingCoordsSourceRow(sourceRow) ||
-        IsStaticModelLightProbeAmbientSourceRow(sourceRow);
-
-    public static bool IsRuntimeOwnedSourceRow(ushort sourceRow) =>
-        IsDynamicSceneLightSourceRow(sourceRow) ||
-        IsSunShadowProjectionSourceRow(sourceRow) ||
-        IsPerInstanceStaticModelSourceRow(sourceRow) ||
-        IsClipSpaceLookupSourceRow(sourceRow) ||
-        IsZNearSourceRow(sourceRow);
-
-    public static bool IsSceneLightSourceRow(ushort sourceRow) =>
-        sourceRow is >= (ushort)MaterialConstantSource.LightPosition and
-            <= (ushort)MaterialConstantSource.LightFalloffPlacement;
-
-    private static bool IsFogSourceRow(ushort sourceRow) =>
-        sourceRow is >=
-            FrameDirectCodeConstants.FogRowIndex and <=
-            FrameDirectCodeConstants
-                .SunFogDirectionRowIndex;
-
-    private static void CollectRequirements(
-        IReadOnlyList<ShaderConstantDestination>
-            constantDestinations,
-        IReadOnlyList<CodePixelConstantPatchPlan>
-            codePixelConstantPatchPlans,
-        out SortedSet<ushort> requiredRows,
-        out SortedSet<string> blockers)
-    {
-        blockers = new SortedSet<string>(StringComparer.Ordinal);
-        requiredRows = new SortedSet<ushort>();
-
-        foreach (ShaderConstantDestination constant in
-                 constantDestinations.Where(constant =>
-                     constant.ArgumentType.EndsWith(
-                         "VertexConst",
-                         StringComparison.Ordinal) &&
-                     constant.CodeConstantSourceRow.HasValue))
-        {
-            ushort sourceRow = constant.CodeConstantSourceRow!.Value;
-            if (!IsSupportedSourceRow(sourceRow))
-            {
-                blockers.Add(
-                    $"codeConstantRow0x{sourceRow:X2}=" +
-                    "EDITOR_DIRECT_CODE_ROW_UNSUPPORTED");
-                continue;
-            }
-
-            requiredRows.Add(sourceRow);
-        }
-
-        foreach (CodePixelConstantPatchPlan patchPlan in
-                 codePixelConstantPatchPlans)
-        {
-            if (!patchPlan.IsDirectSourceResolved)
-            {
-                blockers.Add(
-                    $"codePixelArg{patchPlan.ArgumentOrdinal}=" +
-                    $"EDITOR_PATCH_{patchPlan.Status.ToString().ToUpperInvariant()}");
-                continue;
-            }
-            if (!IsSupportedSourceRow(patchPlan.CodeIndex))
-            {
-                blockers.Add(
-                    $"codeConstantRow0x{patchPlan.CodeIndex:X2}=" +
-                    "EDITOR_DIRECT_CODE_ROW_UNSUPPORTED");
-                continue;
-            }
-            if (IsPerInstanceStaticModelSourceRow(
-                    patchPlan.CodeIndex))
-            {
-                blockers.Add(
-                    $"codeConstantRow0x{patchPlan.CodeIndex:X2}=" +
-                    "EDITOR_PER_INSTANCE_VERTEX_ROW_USED_BY_PIXEL_PROGRAM");
-                continue;
-            }
-
-            requiredRows.Add(patchPlan.CodeIndex);
-        }
     }
 }

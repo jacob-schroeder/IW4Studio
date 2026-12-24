@@ -2,10 +2,8 @@ namespace IW4.Render.Scheduling.Lighting;
 
 public enum MapRenderWorldEvent20SceneLightFrameInputFailureKind
 {
-    EyeOffsetInvalid = 0,
-    SceneLightCountMismatch,
-    ShadowAllocationSceneLightCountMismatch,
-    AssetPoolRevisionMismatch,
+    SceneLightCountMismatch = 1,
+    AssetPoolRevisionMismatch = 3,
     PrimaryLightUnavailable,
     PrimaryLightValueInvalid,
     LightDefNameInvalid,
@@ -37,6 +35,4 @@ public sealed class MapRenderWorldEvent20SceneLightFrameInputBuildResult
     public MapRenderWorldEvent20SceneLightFrameInput? Input { get; }
 
     public MapRenderWorldEvent20SceneLightFrameInputFailure? Failure { get; }
-
-    public bool IsSuccess => Input is not null;
 }

@@ -82,9 +82,8 @@ public sealed class MapRenderSunShadowCasterGeometry
 
     public int VertexFloatCount { get; }
 
-    public int VertexCount => _vertices.Length / VertexFloatCount;
-
-    public int TriangleCount => _indices.Length / 3;
+    internal ReadOnlySpan<float> VertexSpan => _vertices;
+    internal ReadOnlySpan<uint> IndexSpan => _indices;
 
     public IReadOnlyList<float> Vertices { get; }
 

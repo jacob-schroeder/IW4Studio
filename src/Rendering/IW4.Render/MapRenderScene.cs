@@ -1,9 +1,3 @@
-using System.Numerics;
-using IW4.Game.Assets.ColMap;
-using IW4.Game.Assets.GfxMap;
-using IW4.Game.Zone;
-using IW4.Runtime.Database;
-
 using IW4.Render.EditorPreview;
 using IW4.Render.Geometry;
 using IW4.Render.Geometry.Shadows;
@@ -46,6 +40,15 @@ public sealed record MapRenderScene(
     public MapRenderWorldSceneSourceBuildResult WorldSourceBuildResult
         { get; init; } = WorldSourceBuildResult ??
             throw new ArgumentNullException(nameof(WorldSourceBuildResult));
+
+    internal MapRenderDynamicEntities? DynamicEntities { get; init; }
+
+    internal MapFxScene? MapFx { get; init; }
+
+    internal MapRenderStageSun? StageSun { get; init; }
+
+    internal Texture? SunSprite { get; init; }
+    internal Texture? SunFlare { get; init; }
 
     public MapRenderWorldSceneSource? WorldSource =>
         WorldSourceBuildResult.Source;
@@ -103,6 +106,9 @@ public sealed record MapRenderScene(
     public IReadOnlyList<Texture?> SceneLightAttenuationTextures
         { get; init; } = [];
 
+    /// <summary>The canonical GfxWorld outdoor lookup image, when decoded.</summary>
+    internal OutdoorLookup? Outdoor { get; init; }
+
     /// <summary>
     /// Exact authored receiver submissions keyed independently by PS3 selector
     /// page and scene-light allocation. Empty channels are intentional and
@@ -113,8 +119,7 @@ public sealed record MapRenderScene(
 
     /// <summary>
     /// Prepared world receiver batches for the shadow-map-allocated selector
-    /// column. They are a sidecar and are never submitted by the legacy
-    /// all-clear batch path.
+    /// column, selected when the corresponding shadow map is ready.
     /// </summary>
     public IReadOnlyList<MapRenderTexturedBatch>
         ShadowAllocatedWorldTexturedBatches { get; init; } = [];

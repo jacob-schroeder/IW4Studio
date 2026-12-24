@@ -9,27 +9,10 @@ namespace IW4.Render.Scheduling.Dpvs;
 /// </summary>
 public static class MapRenderWorldDpvsCameraTraversalProducer
 {
-    public static MapRenderWorldDpvsCameraTraversalBuildResult Build(
-        GfxWorldAsset world,
-        RenderCamera camera,
-        MapRenderNormalCameraFramebufferExtent framebuffer,
-        MapRenderNormalCameraFarPlaneState farPlaneState,
-        MapRenderWorldDpvsPortalTraversalSettings? settings = null)
-    {
-        ArgumentNullException.ThrowIfNull(world);
-        return Build(
-            world,
-            camera,
-            framebuffer,
-            farPlaneState,
-            settings,
-            new MapRenderWorldDpvsWorkingSet(world));
-    }
-
     internal static MapRenderWorldDpvsCameraTraversalBuildResult Build(
         GfxWorldAsset world,
         RenderCamera camera,
-        MapRenderNormalCameraFramebufferExtent framebuffer,
+        MapRenderPixelExtent framebuffer,
         MapRenderNormalCameraFarPlaneState farPlaneState,
         MapRenderWorldDpvsPortalTraversalSettings? settings,
         MapRenderWorldDpvsWorkingSet workingSet)

@@ -1,5 +1,3 @@
-using IW4.Game.Assets.Image;
-
 namespace IW4.Render.Textures;
 
 public sealed record DecodedCubeTexture(

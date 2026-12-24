@@ -8,8 +8,8 @@ using IW4.Render.Assets;
 using IW4.Render.Geometry;
 using IW4.Render.Geometry.Shadows;
 using IW4.Render.Geometry.XModel;
-using IW4.Render.Lighting;
 using IW4.Render.Materials;
+using IW4.Render.SceneBuilding.Batching;
 using IW4.Render.Scheduling.Shadows;
 using IW4.Render.Textures;
 
@@ -17,68 +17,17 @@ namespace IW4.Render.SceneBuilding;
 
 public sealed partial class MapSceneBuilder
 {
-    private sealed class StaticSunShadowCasterBatchBuilder(
-        XModelAsset model,
-        XModelLodInfo lod,
-        int lodIndex,
-        XSurface surface,
-        int surfaceOffset,
-        int materialSurfaceIndex,
-        MapRenderSunShadowStaticMaterialEligibility materialEligibility,
-        MapRenderSunShadowCasterMaterialPlan material,
-        MapRenderSunShadowCasterGeometry geometry,
-        UvRoute? cutoutUvRoute,
-        Texture? cutoutTexture)
-    {
-        internal XModelAsset Model { get; } = model;
-        internal XModelLodInfo Lod { get; } = lod;
-        internal int LodIndex { get; } = lodIndex;
-        internal XSurface Surface { get; } = surface;
-        internal int SurfaceOffset { get; } = surfaceOffset;
-        internal int MaterialSurfaceIndex { get; } = materialSurfaceIndex;
-        internal MapRenderSunShadowStaticMaterialEligibility
-            MaterialEligibility { get; } = materialEligibility;
-        internal MapRenderSunShadowCasterMaterialPlan Material { get; } =
-            material;
-        internal MapRenderSunShadowCasterGeometry Geometry { get; } =
-            geometry;
-        internal UvRoute? CutoutUvRoute { get; } = cutoutUvRoute;
-        internal Texture? CutoutTexture { get; } = cutoutTexture;
-        internal List<MapRenderSunShadowStaticCasterInstance> Instances
-            { get; } = [];
-
-        internal MapRenderStaticSunShadowCasterBatch Materialize() => new(
-            Model,
-            Lod,
-            LodIndex,
-            Surface,
-            SurfaceOffset,
-            MaterialSurfaceIndex,
-            MaterialEligibility,
-            Material,
-            Geometry,
-            CutoutUvRoute,
-            CutoutTexture,
-            Instances);
-    }
-
-    private readonly record struct StaticSunShadowCasterBatchKey(
-        XModelAsset Model,
-        int LodIndex,
-        int SurfaceOffset,
-        int MaterialSurfaceIndex,
-        XSurface Surface,
-        MaterialAsset Material);
-
     private static IReadOnlyList<MapRenderWorldSunShadowCasterBatch>
         BuildWorldSunShadowCasterBatches(
             GfxWorldAsset world,
             IReadOnlyList<PreparedWorldSurfaceGeometry> preparedSurfaces,
             int staticSurfaceCount,
+            IReadOnlyList<WorldSurfacePlacement?> placements,
+            PreparedDynamicEntities? dynamicEntities,
+            List<MapRenderDynamicShadowBatch> dynamicCasters,
             RenderAssetLookup lookup,
             IGfxImagePayloadResolver imageStreams,
-            RenderTextureCache
-                textureCache,
+            RenderTextureCache textureCache,
             HashSet<RenderTextureCacheKey> failedTextureCacheKeys,
             ref int decodedTextureCount,
             ref int skippedTextureCount,
@@ -105,9 +54,15 @@ public sealed partial class MapSceneBuilder
         var rejected = new List<
             MapRenderSunShadowWorldCasterRejection>();
         for (int surfaceIndex = 0;
-             surfaceIndex < staticSurfaceCount;
+             surfaceIndex < placements.Count;
              surfaceIndex++)
         {
+            List<int>? brushOwners = null;
+            if (surfaceIndex >= staticSurfaceCount &&
+                (dynamicEntities is null || placements[surfaceIndex] is not { } placement ||
+                 !dynamicEntities.Brushes.TryGetValue(placement.BrushModelIndex, out brushOwners)))
+                continue;
+
             GfxSurface surface = world.Dpvs.Surfaces[surfaceIndex];
             MaterialAsset? material = surface.Material ??
                 lookup.ResolveMaterial(surface.MaterialPointer);
@@ -165,7 +120,7 @@ public sealed partial class MapSceneBuilder
                     ref skippedTextureCount,
                     out MapRenderSunShadowCasterGeometry? geometry,
                     out UvRoute? cutoutUvRoute,
-                    out Texture? cutoutTexture))
+                    out Texture? cutoutTexture) || geometry is null)
             {
                 rejected.Add(new(
                     surfaceIndex,
@@ -176,11 +131,18 @@ public sealed partial class MapSceneBuilder
                 continue;
             }
 
+            if (brushOwners is not null)
+            {
+                dynamicCasters.Add(new MapRenderDynamicShadowBatch(plan, geometry, cutoutTexture, 0,
+                    brushOwners.ToArray()));
+                continue;
+            }
+
             result.Add(new MapRenderWorldSunShadowCasterBatch(
                 surfaceIndex,
                 surface,
                 plan,
-                geometry!,
+                geometry,
                 cutoutUvRoute,
                 cutoutTexture));
         }
@@ -189,72 +151,40 @@ public sealed partial class MapSceneBuilder
         return Array.AsReadOnly(result.ToArray());
     }
 
-    private static IReadOnlyList<MapRenderStaticSunShadowCasterBatch>
-        BuildStaticSunShadowCasterBatches(
-            GfxWorldAsset world,
-            MapRenderStaticModelLightingAtlas lightingAtlas,
+    private static IEnumerable<ModelShadowCasterBatchBuilder>
+        BuildModelShadowCasterBatches(
+            IReadOnlyList<PreparedModelSource?> sources,
             RenderAssetLookup lookup,
             IGfxImagePayloadResolver imageStreams,
-            RenderTextureCache
-                textureCache,
+            RenderTextureCache textureCache,
             HashSet<RenderTextureCacheKey> failedTextureCacheKeys,
             ref int decodedTextureCount,
             ref int skippedTextureCount,
-            out IReadOnlyList<
-                MapRenderSunShadowStaticCasterExpectation> expectations)
+            out IReadOnlyList<MapRenderSunShadowStaticCasterExpectation> expectations,
+            HashSet<(int Object, int Lod, int Surface)>? dynamicSurfaces = null)
     {
-        ArgumentNullException.ThrowIfNull(world);
+        ArgumentNullException.ThrowIfNull(sources);
         ArgumentNullException.ThrowIfNull(lookup);
 
         var materialPlans = new Dictionary<MaterialAsset,
             MapRenderSunShadowCasterMaterialPlan?>(
                 ReferenceEqualityComparer.Instance);
-        var lodGeometryCache = new Dictionary<XModelAsset,
-            IReadOnlyList<XModelLodGeometry>>(
-                ReferenceEqualityComparer.Instance);
-        var invalidModels = new HashSet<XModelAsset>(
-            ReferenceEqualityComparer.Instance);
         var builders = new Dictionary<
-            StaticSunShadowCasterBatchKey,
-            StaticSunShadowCasterBatchBuilder>();
+            (XModelAsset Model, int Lod, int Surface),
+            ModelShadowCasterBatchBuilder>();
         var expectationRows = new List<
             MapRenderSunShadowStaticCasterExpectation>();
-        MapRenderSunShadowCasterMaterialPlan? sharedModelCasterPlan =
-            MapRenderSunShadowCasterMaterialPlanner
-                .PlanFixedStaticModelCaster(lookup).Plan;
+        MapRenderSunShadowCasterMaterialPlan? sharedModelCasterPlan = dynamicSurfaces is null
+            ? MapRenderSunShadowCasterMaterialPlanner.PlanFixedStaticModelCaster(lookup).Plan
+            : null;
 
-        for (int drawInstIndex = 0;
-             drawInstIndex < world.Dpvs.SModelDrawInsts.Count;
-             drawInstIndex++)
+        for (int drawInstIndex = 0; drawInstIndex < sources.Count; drawInstIndex++)
         {
-            GfxStaticModelDrawInst drawInst =
-                world.Dpvs.SModelDrawInsts[drawInstIndex];
-            if (!TryDecodePackedPlacement(
-                    drawInst.Placement,
-                    out StaticModelPlacement placement) ||
-                drawInst.Model is not { } model ||
-                invalidModels.Contains(model))
-            {
+            if (sources[drawInstIndex] is not { } source)
                 continue;
-            }
 
-            if (!lodGeometryCache.TryGetValue(
-                    model,
-                    out IReadOnlyList<XModelLodGeometry>?
-                        lodGeometries))
-            {
-                if (!XModelLodGeometryCatalog.TryCreate(
-                        model,
-                        out lodGeometries))
-                {
-                    invalidModels.Add(model);
-                    continue;
-                }
-                lodGeometryCache.Add(model, lodGeometries);
-            }
-
-            foreach (XModelLodGeometry lodGeometry in
-                     lodGeometries)
+            XModelAsset model = source.Model;
+            foreach (XModelLodGeometry lodGeometry in source.LodGeometries)
             {
                 for (int surfaceOffset = 0;
                      surfaceOffset < lodGeometry.SurfaceCount;
@@ -262,6 +192,10 @@ public sealed partial class MapSceneBuilder
                 {
                     int materialSurfaceIndex = checked(
                         lodGeometry.MaterialSurfaceStart + surfaceOffset);
+                    if (dynamicSurfaces is not null &&
+                        !dynamicSurfaces.Contains((drawInstIndex, lodGeometry.LodIndex, materialSurfaceIndex)))
+                        continue;
+
                     MaterialAsset? material =
                         SelectStaticModelSurfaceMaterial(
                             model,
@@ -269,21 +203,19 @@ public sealed partial class MapSceneBuilder
                     if (material is null)
                         continue;
 
-                    MapRenderSunShadowStaticMaterialEligibility eligibility =
-                        MapRenderSunShadowStaticMaterialEligibilityClassifier
-                            .Classify(material);
-                    if (!eligibility.IsEligible)
-                        continue;
+                    // Static instances route by gameFlags. FUN_00372B78 instead
+                    // checks the selected dynamic surface's own slot 2.
+                    MapRenderSunShadowStaticMaterialEligibility eligibility = default;
+                    if (source.StaticDraw is { } draw)
+                    {
+                        eligibility = MapRenderSunShadowStaticMaterialEligibilityClassifier.Classify(material);
+                        if (!eligibility.IsEligible)
+                            continue;
 
-                    expectationRows.Add(
-                        new MapRenderSunShadowStaticCasterExpectation(
-                            drawInstIndex,
-                            lodGeometry.LodIndex,
-                            materialSurfaceIndex,
-                            placement.Origin,
-                            drawInst.Placement.Scale,
-                            drawInst.CullDist,
-                            eligibility));
+                        expectationRows.Add(new MapRenderSunShadowStaticCasterExpectation(
+                            drawInstIndex, lodGeometry.LodIndex, materialSurfaceIndex,
+                            source.Placement.Origin, draw.Placement.Scale, draw.CullDist, eligibility));
+                    }
 
                     MapRenderSunShadowCasterMaterialPlan? plan;
                     // Bit 0x40 has priority and selects the shared
@@ -309,18 +241,12 @@ public sealed partial class MapSceneBuilder
 
                     XSurface surface =
                         lodGeometry.ModelSurfs.Surfaces[surfaceOffset];
-                    var key = new StaticSunShadowCasterBatchKey(
-                        model,
-                        lodGeometry.LodIndex,
-                        surfaceOffset,
-                        materialSurfaceIndex,
-                        surface,
-                        plan.Material);
+                    var key = (model, lodGeometry.LodIndex, surfaceOffset);
                     if (!builders.TryGetValue(
                             key,
-                            out StaticSunShadowCasterBatchBuilder? builder))
+                            out ModelShadowCasterBatchBuilder? builder))
                     {
-                        if (!TryPrepareStaticSunShadowCasterPayload(
+                        if (!TryPrepareModelShadowCasterPayload(
                                 surface,
                                 plan,
                                 imageStreams,
@@ -330,56 +256,22 @@ public sealed partial class MapSceneBuilder
                                 ref skippedTextureCount,
                                 out MapRenderSunShadowCasterGeometry? geometry,
                                 out UvRoute? cutoutUvRoute,
-                                out Texture? cutoutTexture))
+                                out Texture? cutoutTexture) || geometry is null)
                         {
                             continue;
                         }
 
-                        builder = new StaticSunShadowCasterBatchBuilder(
-                            model,
-                            lodGeometry.Lod,
-                            lodGeometry.LodIndex,
-                            surface,
-                            surfaceOffset,
-                            materialSurfaceIndex,
-                            eligibility,
-                            plan,
-                            geometry!,
-                            cutoutUvRoute,
-                            cutoutTexture);
+                        builder = new ModelShadowCasterBatchBuilder(
+                            model, lodGeometry, surfaceOffset, eligibility, plan, geometry, cutoutUvRoute, cutoutTexture);
                         builders.Add(key, builder);
                     }
-
-                    MapRenderStaticModelInstance instance =
-                        CreateStaticModelInstance(
-                            placement,
-                            lightingAtlas,
-                            drawInstIndex,
-                            materialSurfaceIndex,
-                            model.Name ?? $"smodel_{drawInstIndex}",
-                            material.Info.Name ?? string.Empty,
-                            material.CameraRegion,
-                            drawInst.PrimaryLightIndex,
-                            drawInst.ReflectionProbeIndex,
-                            drawInst.LightingHandle,
-                            drawInst.GroundLighting,
-                            drawInst.Flags);
-                    builder.Instances.Add(
-                        new MapRenderSunShadowStaticCasterInstance(
-                            instance,
-                            placement.Origin,
-                            drawInst.Placement.Scale,
-                            drawInst.CullDist));
+                    builder.Add(source, drawInstIndex, material);
                 }
             }
         }
 
         expectations = Array.AsReadOnly(expectationRows.ToArray());
-        return Array.AsReadOnly(
-            builders.Values
-                .Where(builder => builder.Instances.Count > 0)
-                .Select(builder => builder.Materialize())
-                .ToArray());
+        return builders.Values;
     }
 
     private static bool TryPrepareSunShadowCasterPayload(
@@ -456,7 +348,7 @@ public sealed partial class MapSceneBuilder
             out geometry);
     }
 
-    private static bool TryPrepareStaticSunShadowCasterPayload(
+    private static bool TryPrepareModelShadowCasterPayload(
         XSurface surface,
         MapRenderSunShadowCasterMaterialPlan plan,
         IGfxImagePayloadResolver imageStreams,
@@ -615,18 +507,7 @@ public sealed partial class MapSceneBuilder
             destinationIndex = checked((uint)(vertices.Count / stride));
             destinationBySourceSlot[sourceSlot] =
                 checked((int)destinationIndex);
-            vertices.Add(position.X);
-            vertices.Add(position.Y);
-            vertices.Add(position.Z);
-            if (cutout)
-            {
-                vertices.Add(vertexColor.X);
-                vertices.Add(vertexColor.Y);
-                vertices.Add(vertexColor.Z);
-                vertices.Add(vertexColor.W);
-                vertices.Add(uv.X);
-                vertices.Add(uv.Y);
-            }
+            AddSunShadowVertex(vertices, position, vertexColor, uv, cutout);
             return true;
         }
     }
@@ -733,20 +614,26 @@ public sealed partial class MapSceneBuilder
             destinationIndex = checked((uint)(vertices.Count / stride));
             destinationBySourceIndex[sourceIndex] =
                 checked((int)destinationIndex);
-            vertices.Add(position.X);
-            vertices.Add(position.Y);
-            vertices.Add(position.Z);
-            if (cutout)
-            {
-                vertices.Add(vertexColor.X);
-                vertices.Add(vertexColor.Y);
-                vertices.Add(vertexColor.Z);
-                vertices.Add(vertexColor.W);
-                vertices.Add(uv.X);
-                vertices.Add(uv.Y);
-            }
+            AddSunShadowVertex(vertices, position, vertexColor, uv, cutout);
             return true;
         }
+    }
+
+    private static void AddSunShadowVertex(List<float> vertices, Vector3 position,
+        Vector4 vertexColor, Vector2 uv, bool cutout)
+    {
+        vertices.Add(position.X);
+        vertices.Add(position.Y);
+        vertices.Add(position.Z);
+        if (!cutout)
+            return;
+
+        vertices.Add(vertexColor.X);
+        vertices.Add(vertexColor.Y);
+        vertices.Add(vertexColor.Z);
+        vertices.Add(vertexColor.W);
+        vertices.Add(uv.X);
+        vertices.Add(uv.Y);
     }
 
     private static bool IsReasonable(Vector2 value) =>

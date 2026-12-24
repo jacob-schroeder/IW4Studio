@@ -5,8 +5,6 @@ using IW4.Game.Assets.TechniqueSet;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
 using IW4.Runtime.Assets;
-using IW4.Runtime.Database;
-using IW4.Render.Materials;
 using System.Diagnostics.CodeAnalysis;
 
 namespace IW4.Render.Assets;
@@ -14,70 +12,6 @@ namespace IW4.Render.Assets;
 public sealed partial class RenderAssetLookup
 {
     public int TechsetCount => _techsetsByAddress.Count;
-    public IEnumerable<GfxImageAsset> Images => _imagesByAddress.Values.Distinct();
-
-    /// <summary>
-    /// Resolves the material table entry addressed by a PS3 draw-group key and
-    /// binds only the technique set and slots owned by that material. Pooled
-    /// identities are revalidated against their current canonical providers on
-    /// every call so zone retirement cannot revive a cached provider graph.
-    /// </summary>
-    public bool TryResolveMaterialTechniqueBinding(
-        int materialSortedIndex,
-        [NotNullWhen(true)] out MaterialTechniqueBinding? binding)
-    {
-        binding = null;
-        if ((uint)materialSortedIndex >= MaterialSortedIndexCount ||
-            _ambiguousMaterialSortedIndices.Contains(materialSortedIndex) ||
-            !_materialsBySortedIndex.TryGetValue(materialSortedIndex, out MaterialAsset? material))
-        {
-            return false;
-        }
-
-        if (!TryResolveCurrentPoolAsset(
-                material,
-                XAssetType.Material,
-                out MaterialAsset? currentMaterial,
-                out _))
-            return false;
-
-        int currentMaterialSortedIndex =
-            currentMaterial.Info.DrawSurf.MaterialSortedIndex;
-        if (currentMaterialSortedIndex != materialSortedIndex)
-            return false;
-
-        if (_assetPool is null && _materialsWithUnresolvedTechniqueSet.Contains(currentMaterial))
-            return false;
-
-        MaterialTechniqueSetAsset? techniqueSet =
-            _techniqueSetsByMaterial.TryGetValue(currentMaterial, out MaterialTechniqueSetAsset? ownedTechniqueSet)
-                ? ownedTechniqueSet
-                : currentMaterial.TechniqueSet ?? ResolveTechniqueSet(currentMaterial.TechniqueSetPointer);
-        if (techniqueSet is null)
-            return false;
-
-        if (!TryResolveCurrentPoolAsset(
-                techniqueSet,
-                XAssetType.Techset,
-                out MaterialTechniqueSetAsset? currentTechniqueSet,
-                out IXAssetSourceMemory? currentTechniqueSetBlocks))
-        {
-            return false;
-        }
-
-        if (currentTechniqueSetBlocks is not null &&
-            !_hydratedDependencyTechsets.Contains(currentTechniqueSet))
-        {
-            AddDependencyTechset(currentTechniqueSet, currentTechniqueSetBlocks);
-            HydrateDependencyTechniqueGraphs();
-        }
-
-        binding = new MaterialTechniqueBinding(
-            currentMaterial,
-            currentTechniqueSet,
-            ResolveTechniqueSlots(currentTechniqueSet));
-        return true;
-    }
 
     private bool TryResolveCurrentPoolAsset<TAsset>(
         TAsset asset,
@@ -318,5 +252,4 @@ public sealed partial class RenderAssetLookup
             return [];
         }
     }
-
 }

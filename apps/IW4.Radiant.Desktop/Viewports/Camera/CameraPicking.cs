@@ -165,7 +165,7 @@ internal static class CameraPicking
         if (!float.IsFinite(clip.W) || clip.W <= 0) return false;
         depth = clip.Z / clip.W;
         double x = clip.X / clip.W, y = clip.Y / clip.W;
-        if (!double.IsFinite(x) || !double.IsFinite(y) || !float.IsFinite(depth) || depth < -1 || depth > 1) return false;
+        if (!double.IsFinite(x) || !double.IsFinite(y) || !float.IsFinite(depth) || depth < 0 || depth > 1) return false;
         point = new Point((x + 1) * size.Width / 2, (1 - y) * size.Height / 2);
         return true;
     }

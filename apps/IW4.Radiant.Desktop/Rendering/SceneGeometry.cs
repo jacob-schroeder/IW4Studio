@@ -289,21 +289,10 @@ internal sealed class SceneGeometry
     internal int OutlineCount { get; }
     internal int AxesStart { get; }
     internal int AxesCount { get; }
-    internal (int Start, int Count) GizmoPreviewRange { get; }
-    internal bool TranslationOnlyPreview { get; }
     internal int LeakPathStart { get; }
     internal int LeakPathCount { get; }
-    internal readonly record struct TransformRange(int Start, int Count, MapEntity? PointEntity,
-        bool SpawnArrow, MapFace? ProjectedFace, Vector3 Origin);
-
-    internal List<TransformRange> TransformPreviewRanges { get; } = [];
-    internal List<(MapEntity Source, MapEntity Target, int Start, int Count)> TransformConnectionRanges { get; } = [];
-    internal List<(MapEntity Source, int Start, int Count)> LightInfluenceRanges { get; } = [];
-    internal List<(MapEntity Source, string Material, int Start, int Count, int WireStart, int WireCount)> DestructibleRanges { get; } = [];
-    internal List<(MapEntity Source, int Start, int Count)> DestructibleOutlines { get; } = [];
     internal List<(MapEntity Owner, string Material, int Start, int Count, int WireStart, int WireCount)> PhysicsBatches { get; } = [];
     internal List<(MapEntity Owner, int Start, int Count)> PhysicsOutlines { get; } = [];
-    internal Dictionary<MapEntity, (Vector3 Min, Vector3 Max)> PhysicsBounds { get; } = new(ReferenceEqualityComparer.Instance);
 
     internal SceneGeometry(EditorScene editor, TransformMode transformMode, EditorTool tool,
         Func<string, MaterialSource?>? resolveMaterial, LeakPath? leakPath, int leakPointIndex,
@@ -321,15 +310,6 @@ internal sealed class SceneGeometry
         var selectedObjects = selection.WholeObjects();
         var selectedFaces = selection.Items.OfType<BrushFaceSelection>().Select(face => face.Face).ToHashSet();
         IReadOnlyDictionary<MapEntity, MapEntity>? physicsPoses = editor.PhysicsPlacementPreview;
-        bool transformPreview = editor.CanPreviewTransformRanges();
-        // Neighbouring smooth patches share normals. A move can split or join a seam.
-        bool changesSharedNormals = transformPreview && document.Entities.Any(entity =>
-            entity.Terrains.Any(t => selectedObjects.Contains(t) && t.Smoothing != "smoothing_hard") &&
-            entity.Terrains.Any(t => !selectedObjects.Contains(t) && t.Smoothing != "smoothing_hard"));
-        var selectedMaterialRanges = new List<(string Material, int TriangleStart, int TriangleCount, int WireStart, int WireCount, MapFace? Face)>();
-        var destructibleRanges = new List<(MapEntity Source, string Material, int TriangleStart, int TriangleCount, int WireStart, int WireCount)>();
-        var destructibleOutlines = new List<(MapEntity Source, int Start, int Count)>();
-        var outlinePreviewRanges = new List<(int Start, int Count, MapEntity? PointEntity)>();
         var materials = new Dictionary<string, (List<SceneVertex> Triangles, List<SceneVertex> Lines, List<(int Start, int Count, Vector3 Center)> Surfaces)>(StringComparer.Ordinal);
         var physicsMaterials = new Dictionary<MapEntity, Dictionary<string, (List<SceneVertex> Triangles, List<SceneVertex> Lines,
             List<(int Start, int Count, Vector3 Center)> Surfaces)>>(ReferenceEqualityComparer.Instance);
@@ -350,15 +330,8 @@ internal sealed class SceneGeometry
             if (editor.IsShatterSource(brush)) continue;
             volumeOwners.TryGetValue(brush, out MapEntity? volumeOwner);
             if (volumeOwner is not null && materialMode == CameraMaterialMode.Game) continue;
-            bool moving = transformPreview && selectedObjects.Contains(brush);
-            int brushOutlineStart = outlines.Count;
             bool glass = BrushGlass.IsGlass(brush);
-            if (moving && glass) TranslationOnlyPreview = true; // Resizing can change the thin axis.
-            if (glass && volumeOwner is null && TryAddGlassPane(brush))
-            {
-                if (moving) AddOutlinePreviewRange(brushOutlineStart, outlines.Count - brushOutlineStart);
-                continue;
-            }
+            if (glass && volumeOwner is null && TryAddGlassPane(brush)) continue;
             BrushMeshCache.Polygon[]? cached = glass || editor.PhysicsPlacementOwner(brush) is not null ||
                 editor.ShatterFragmentOwner(brush) is not null ? null : brushCache.Get(brush);
             IReadOnlyList<MapPolygon> polygons = cached is null ? brush.GetPolygons() :
@@ -375,7 +348,6 @@ internal sealed class SceneGeometry
                 var (source, helperMaterial) = FaceMaterial(material);
                 bool drawAsHelper = volumeOwner is not null && materialMode != CameraMaterialMode.Authoring || helperMaterial;
                 if (drawAsHelper && materialMode == CameraMaterialMode.Game) continue;
-                if (moving && source?.IsWater == true) TranslationOnlyPreview = true;
                 if (faceSelected && physicsOwner is null) AddHighlight(polygon);
                 if (drawAsHelper || !OceanSurfaceGeometry.IsVisibleSurface(polygon, source?.IsWater == true))
                 {
@@ -390,7 +362,7 @@ internal sealed class SceneGeometry
                     continue;
                 }
                 var geometry = GetMaterialGeometry(material, physicsOwner);
-                int start = geometry.Triangles.Count, wireStart = geometry.Lines.Count;
+                int start = geometry.Triangles.Count;
                 IReadOnlyList<(Vector3 A, Vector3 B)>? contacts = null;
                 bool water = previewWater && source?.IsWater == true;
                 if (water && staticBrushes?.Contains(brush) == true)
@@ -420,10 +392,7 @@ internal sealed class SceneGeometry
                     AddPolygon(polygon, geometry.Triangles, Vector3.One, selected ? highlight : null, geometry.Lines,
                         ownerOutlines, previewWater ? source?.Ocean : null, contacts);
                 RecordSurface(polygon, geometry.Triangles, geometry.Surfaces, start, water, Vector3.Zero);
-                if (moving) selectedMaterialRanges.Add((material, start,
-                    geometry.Triangles.Count - start, wireStart, geometry.Lines.Count - wireStart, polygon.Face));
             }
-            if (moving) AddOutlinePreviewRange(brushOutlineStart, outlines.Count - brushOutlineStart);
         }
         long terrainVertexCount = 0;
         foreach (MapEntity entity in document.Entities)
@@ -437,17 +406,12 @@ internal sealed class SceneGeometry
                 if (FaceMaterial(terrain.Material).DrawAsHelper)
                 {
                     if (materialMode == CameraMaterialMode.Game) continue;
-                    int start = outlines.Count;
                     Vector3 color = selectedObjects.Contains(terrain) ? highlight : clipColor;
                     foreach (SceneVertex vertex in part.Lines)
                         outlines.Add(new SceneVertex(vertex.Position, vertex.Normal, vertex.Uv, color));
-                    if (transformPreview && selectedObjects.Contains(terrain))
-                        AddOutlinePreviewRange(start, outlines.Count - start);
                     continue;
                 }
                 var geometry = GetMaterialGeometry(terrain.Material);
-                int triangleStart = geometry.Triangles.Count, wireStart = geometry.Lines.Count;
-                int terrainOutlineStart = outlines.Count;
                 if (stages is null) geometry.Triangles.AddRange(part.Triangles);
                 else for (int index = 0; index < part.Centers.Length; index++)
                 {
@@ -459,25 +423,17 @@ internal sealed class SceneGeometry
                 if (selectedObjects.Contains(terrain))
                     foreach (SceneVertex vertex in part.Lines)
                         outlines.Add(new SceneVertex(vertex.Position, vertex.Normal, vertex.Uv, highlight));
-                if (transformPreview && selectedObjects.Contains(terrain))
-                {
-                    selectedMaterialRanges.Add((terrain.Material, triangleStart,
-                        geometry.Triangles.Count - triangleStart, wireStart, geometry.Lines.Count - wireStart, null));
-                    AddOutlinePreviewRange(terrainOutlineStart, outlines.Count - terrainOutlineStart);
-                }
             }
         }
         foreach (MapEntity entity in document.Entities.Where(XModelGeometry.IsModel))
             if (editor.ResolveModel?.Invoke(entity.Properties["model"]) is { } model)
             {
                 MapEntity? physicsOwner = editor.PhysicsPlacementOwner(entity);
-                MapEntity? destructibleSource = physicsOwner is null && editor.Owner(entity) is MapEntity source &&
-                    DestructiblePresets.HasDiscoveryName(source) ? source : null;
+                if (physicsOwner is null && editor.DestructiblePreviewEntity is not null &&
+                    editor.DestructiblePreviewModel is not null && editor.DestructiblePreviewSource is { } original &&
+                    ReferenceEquals(editor.Owner(entity), original)) continue;
                 List<SceneVertex> ownerOutlines = physicsOwner is null ? outlines : GetPhysicsOutlines(physicsOwner);
-                bool moving = transformPreview && selectedObjects.Contains(entity);
                 bool selectedModel = selectedObjects.Contains(entity);
-                var starts = new Dictionary<string, (int Triangles, int Lines)>(StringComparer.Ordinal);
-                int outlineStart = ownerOutlines.Count;
                 byte modelSunIndex = stages?.SunIndexAt(Vector3.Transform(
                     model.Bounds.Min * 0.5f + model.Bounds.Max * 0.5f, XModelGeometry.Transform(entity))) ?? (byte)1;
                 string? lastMaterial = null;
@@ -500,8 +456,6 @@ internal sealed class SceneGeometry
                         continue;
                     }
                     var geometry = GetMaterialGeometry(triangle.Material, physicsOwner);
-                    if (moving || destructibleSource is not null)
-                        starts.TryAdd(triangle.Material, (geometry.Triangles.Count, geometry.Lines.Count));
                     geometry.Triangles.AddRange([triangle.A.WithSunIndex(modelSunIndex),
                         triangle.B.WithSunIndex(modelSunIndex), triangle.C.WithSunIndex(modelSunIndex)]);
                     AddLine(geometry.Lines, a, b, wireColor);
@@ -514,28 +468,7 @@ internal sealed class SceneGeometry
                         AddLine(ownerOutlines, c, a, highlight);
                     }
                 }
-                if (destructibleSource is not null)
-                {
-                    foreach (var (material, start) in starts)
-                    {
-                        var geometry = materials[material];
-                        destructibleRanges.Add((destructibleSource, material, start.Triangles,
-                            geometry.Triangles.Count - start.Triangles, start.Lines, geometry.Lines.Count - start.Lines));
-                    }
-                    destructibleOutlines.Add((destructibleSource, outlineStart, ownerOutlines.Count - outlineStart));
-                }
-                if (moving)
-                {
-                    foreach (var (material, start) in starts)
-                    {
-                        var geometry = materials[material];
-                        selectedMaterialRanges.Add((material, start.Triangles, geometry.Triangles.Count - start.Triangles,
-                            start.Lines, geometry.Lines.Count - start.Lines, null));
-                    }
-                    AddOutlinePreviewRange(outlineStart, ownerOutlines.Count - outlineStart);
-                }
             }
-        var rangesByMaterial = selectedMaterialRanges.ToLookup(range => range.Material, StringComparer.Ordinal);
         var all = workspace.Overlays;
         int staticCount = 0;
         foreach (var material in materials)
@@ -548,14 +481,6 @@ internal sealed class SceneGeometry
             int wireStart = staticCount;
             staticCount += material.Value.Lines.Count;
             Batches.Add((material.Key, start, material.Value.Triangles.Count, wireStart, material.Value.Lines.Count));
-            foreach (var range in rangesByMaterial[material.Key])
-            {
-                AddTransformPreviewRange(start + range.TriangleStart, range.TriangleCount, projectedFace: range.Face);
-                AddTransformPreviewRange(wireStart + range.WireStart, range.WireCount);
-            }
-            foreach (var range in destructibleRanges.Where(range => range.Material == material.Key))
-                DestructibleRanges.Add((range.Source, material.Key, start + range.TriangleStart,
-                    range.TriangleCount, wireStart + range.WireStart, range.WireCount));
         }
         foreach (var owner in physicsMaterials)
         foreach (var material in owner.Value)
@@ -566,8 +491,6 @@ internal sealed class SceneGeometry
             staticCount += material.Value.Lines.Count;
             PhysicsBatches.Add((owner.Key, material.Key, start, material.Value.Triangles.Count,
                 wireStart, material.Value.Lines.Count));
-            IncludePhysicsBounds(owner.Key, material.Value.Triangles);
-            IncludePhysicsBounds(owner.Key, material.Value.Lines);
         }
         GlyphStart = staticCount + all.Count;
         foreach (var entity in document.Entities.Where(entity => PointEntityGeometry.IsPointEntity(entity) &&
@@ -582,9 +505,6 @@ internal sealed class SceneGeometry
                 continue;
             }
             bool missingModel = XModelGeometry.IsModel(entity);
-            bool moving = transformPreview && selected;
-            MapEntity? movingMarker = moving ? entity : null;
-            int glyphStart = all.Count, outlineStart = outlines.Count;
             Vector3 color = missingModel ? Vector3.UnitX :
                 entity.ClassName == "light" ? new(1, 0.85f, 0.35f) :
                 entity.ClassName == "fx_origin" && entity.Properties.GetValueOrDefault("is_sound") == "1"
@@ -594,7 +514,6 @@ internal sealed class SceneGeometry
             {
                 foreach (var line in PointEntityGeometry.GetRadiusLines(entity))
                     AddLine(outlines, line.A, line.B, selectedObjects.Contains(entity) ? highlight : color);
-                if (moving) AddOutlinePreviewRange(outlineStart, outlines.Count - outlineStart, movingMarker);
                 continue;
             }
             if (selectedObjects.Contains(entity))
@@ -612,14 +531,7 @@ internal sealed class SceneGeometry
                 }
                 else AddPolygon(polygon, all, color, selectedObjects.Contains(entity) ? highlight : color * 0.6f);
             }
-            int arrowStart = all.Count;
             AddSpawnArrow(all, entity);
-            if (moving)
-            {
-                AddTransformPreviewRange(staticCount + glyphStart, arrowStart - glyphStart, movingMarker);
-                AddTransformPreviewRange(staticCount + arrowStart, all.Count - arrowStart, movingMarker, spawnArrow: true);
-                AddOutlinePreviewRange(outlineStart, outlines.Count - outlineStart, movingMarker);
-            }
         }
         GlyphCount = staticCount + all.Count - GlyphStart;
         GridStart = staticCount + all.Count;
@@ -638,28 +550,18 @@ internal sealed class SceneGeometry
         OutlineStart = staticCount + all.Count;
         all.AddRange(outlines);
         OutlineCount = staticCount + all.Count - OutlineStart;
-        foreach (var range in destructibleOutlines)
-            DestructibleOutlines.Add((range.Source, OutlineStart + range.Start, range.Count));
-        foreach (var range in outlinePreviewRanges)
-            AddTransformPreviewRange(OutlineStart + range.Start, range.Count, range.PointEntity);
         foreach (var owner in physicsOutlines)
         {
             int start = staticCount + all.Count;
             all.AddRange(owner.Value);
             PhysicsOutlines.Add((owner.Key, start, owner.Value.Count));
-            IncludePhysicsBounds(owner.Key, owner.Value);
         }
         AxesStart = staticCount + all.Count;
         MapEntity? selectedVehicle = selection.Items.OfType<MapEntity>().FirstOrDefault(VehiclePathPreview.IsNode);
-        AddEntityConnections(all, document, selection, editor, selectedVehicle is not null, transformPreview, staticCount);
+        AddEntityConnections(all, document, selection, editor, selectedVehicle is not null);
         if (selectedVehicle is not null) AddVehiclePathPreview(all, document, selectedVehicle);
         foreach (MapEntity light in selection.Items.OfType<MapEntity>().Where(entity => entity.ClassName == "light"))
-        {
-            int start = staticCount + all.Count;
             AddLightInfluence(all, editor, light);
-            if (editor.Owner(light) is MapEntity { ClassName: "light" } source)
-                LightInfluenceRanges.Add((source, start, staticCount + all.Count - start));
-        }
         if (tool == EditorTool.Vertex)
             foreach (object handle in SelectionGeometry.GetVertexHandles(selection))
             {
@@ -673,12 +575,9 @@ internal sealed class SceneGeometry
                 AddLine(all, point - Vector3.UnitY * radius, point + Vector3.UnitY * radius, color);
                 AddLine(all, point - Vector3.UnitZ * radius, point + Vector3.UnitZ * radius, color);
             }
-        int gizmoStart = staticCount + all.Count;
         if (physicsPoses is null && tool is (EditorTool.Select or EditorTool.Vertex) && selection.Count > 0 &&
             selection.Items.All(SelectionGeometry.CanTransform) && editor.Bounds(selection.Items) is { } selectionBounds)
             AddTransformGizmo(all, selectionBounds, transformMode);
-        GizmoPreviewRange = transformPreview && !changesSharedNormals ?
-            (gizmoStart, staticCount + all.Count - gizmoStart) : default;
         AxesCount = staticCount + all.Count - AxesStart;
         LeakPathStart = staticCount + all.Count;
         if (leakPath is { } path)
@@ -739,18 +638,6 @@ internal sealed class SceneGeometry
                 vertices[index] = vertices[index].WithSunIndex(sunIndex);
         }
 
-        void AddTransformPreviewRange(int start, int count, MapEntity? pointEntity = null, bool spawnArrow = false,
-            MapFace? projectedFace = null)
-        {
-            if (count > 0) TransformPreviewRanges.Add(new(start, count, pointEntity, spawnArrow, projectedFace,
-                pointEntity is null ? Vector3.Zero : EditorSession.EntityOrigin(pointEntity)));
-        }
-
-        void AddOutlinePreviewRange(int start, int count, MapEntity? pointEntity = null)
-        {
-            if (count > 0) outlinePreviewRanges.Add((start, count, pointEntity));
-        }
-
         bool TryAddGlassPane(MapBrush brush)
         {
             MapPolygon pane;
@@ -765,7 +652,7 @@ internal sealed class SceneGeometry
             if (FaceMaterial(pane.Face.Material).DrawAsHelper) return false;
             MapEntity? owner = editor.PhysicsPlacementOwner(brush);
             var geometry = GetMaterialGeometry(pane.Face.Material, owner);
-            int start = geometry.Triangles.Count, wireStart = geometry.Lines.Count;
+            int start = geometry.Triangles.Count;
             Vector3 offset = -pane.Face.Normal * (thickness * 0.5f);
             // Native glass keeps its face UVs on a centered 2D outline, with depth stored separately.
             AddPolygon(pane, geometry.Triangles, Vector3.One, null);
@@ -788,10 +675,6 @@ internal sealed class SceneGeometry
             for (int index = 0; index < pane.Vertices.Length; index++)
                 AddLine(geometry.Lines, pane.Vertices[index] + offset,
                     pane.Vertices[(index + 1) % pane.Vertices.Length] + offset, wireColor);
-            if (transformPreview && selectedObjects.Contains(brush))
-                selectedMaterialRanges.Add((pane.Face.Material, start, geometry.Triangles.Count - start,
-                    wireStart, geometry.Lines.Count - wireStart, null));
-
             // Retain the authored bounds and individual face highlights for brush editing.
             List<SceneVertex> ownerOutlines = owner is null ? outlines : GetPhysicsOutlines(owner);
             foreach (MapPolygon polygon in brush.GetPolygons())
@@ -859,14 +742,6 @@ internal sealed class SceneGeometry
             return vertices;
         }
 
-        void IncludePhysicsBounds(MapEntity owner, List<SceneVertex> vertices)
-        {
-            foreach (SceneVertex vertex in vertices)
-                PhysicsBounds[owner] = PhysicsBounds.TryGetValue(owner, out var bounds)
-                    ? (Vector3.Min(bounds.Min, vertex.Position), Vector3.Max(bounds.Max, vertex.Position))
-                    : (vertex.Position, vertex.Position);
-        }
-
         (List<SceneVertex> Triangles, List<SceneVertex> Lines, List<(int Start, int Count, Vector3 Center)> Surfaces) GetMaterialGeometry(
             string material, MapEntity? physicsOwner = null)
         {
@@ -883,7 +758,7 @@ internal sealed class SceneGeometry
 
     }
 
-    internal static void AddSpawnArrow(List<SceneVertex> vertices, MapEntity entity)
+    private static void AddSpawnArrow(List<SceneVertex> vertices, MapEntity entity)
     {
         Vector3[] arrow = PointEntityGeometry.GetSpawnArrow(entity);
         if (arrow.Length == 0) return;
@@ -894,16 +769,16 @@ internal sealed class SceneGeometry
                 new Vector3(0.035f, 0.065f, 0.1f)));
     }
 
-    internal static void AddLightInfluence(List<SceneVertex> vertices, EditorScene scene, MapEntity light)
+    private static void AddLightInfluence(List<SceneVertex> vertices, EditorScene scene, MapEntity light)
     {
         foreach (var line in LightInfluenceGeometry.GetLines(scene, light))
             AddLine(vertices, line.A, line.B, line.Color);
     }
 
-    internal static Vector2 ProjectUv((Vector3 U, Vector3 V, Vector2 Offset) mapping, Vector3 point) =>
+    private static Vector2 ProjectUv((Vector3 U, Vector3 V, Vector2 Offset) mapping, Vector3 point) =>
         new Vector2(Vector3.Dot(point, mapping.U), Vector3.Dot(point, mapping.V)) + mapping.Offset;
 
-    internal static void AddTransformGizmo(List<SceneVertex> vertices,
+    private static void AddTransformGizmo(List<SceneVertex> vertices,
         (Vector3 Min, Vector3 Max) bounds, TransformMode mode)
     {
         foreach (var line in TransformGizmoGeometry.GetLines(bounds, mode))
@@ -916,8 +791,8 @@ internal sealed class SceneGeometry
         vertices.Add(new SceneVertex(b, Vector3.UnitZ, Vector2.Zero, color));
     }
 
-    private void AddEntityConnections(List<SceneVertex> vertices, MapDocument document, EditorSelection selection,
-        EditorScene editor, bool vehiclePreview, bool trackMove, int vertexOffset)
+    private static void AddEntityConnections(List<SceneVertex> vertices, MapDocument document, EditorSelection selection,
+        EditorScene editor, bool vehiclePreview)
     {
         foreach (MapEntity source in document.Entities)
         {
@@ -925,30 +800,22 @@ internal sealed class SceneGeometry
             foreach (MapEntity destination in editor.ResolveTargets(source))
             {
                 if (!selection.Contains(source) && !selection.Contains(destination)) continue;
-                int start = vertices.Count;
                 AddEntityConnection(vertices, editor, source, destination);
-                if (trackMove && vertices.Count > start)
-                    TransformConnectionRanges.Add((source, destination, vertexOffset + start, vertices.Count - start));
             }
         }
     }
 
-    internal static void AddEntityConnection(List<SceneVertex> vertices, EditorScene editor,
+    private static void AddEntityConnection(List<SceneVertex> vertices, EditorScene editor,
         MapEntity source, MapEntity destination)
     {
         if (editor.Bounds(source) is not { } sourceBounds || editor.Bounds(destination) is not { } destinationBounds) return;
         Vector3 start = sourceBounds.Min / 2 + sourceBounds.Max / 2, end = destinationBounds.Min / 2 + destinationBounds.Max / 2;
         Vector3 direction = end - start;
         float length = direction.Length();
-        if (!float.IsFinite(length)) return;
-        Vector3 side = Vector3.Zero;
-        if (length >= 0.001f)
-        {
-            direction /= length;
-            side = Vector3.Normalize(Vector3.Cross(direction, MathF.Abs(direction.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitY));
-        }
-        else end = start; // Keep the same slots while a dragged light crosses its aim target.
-        float arrow = length >= 0.001f ? Math.Min(12, length * 0.2f) : 0;
+        if (!float.IsFinite(length) || length < 0.001f) return;
+        direction /= length;
+        Vector3 side = Vector3.Normalize(Vector3.Cross(direction, MathF.Abs(direction.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitY));
+        float arrow = Math.Min(12, length * 0.2f);
         Vector3 color = new(0.35f, 0.9f, 0.7f);
         AddLine(vertices, start, end, color);
         AddLine(vertices, end, end - direction * arrow + side * arrow * 0.4f, color);

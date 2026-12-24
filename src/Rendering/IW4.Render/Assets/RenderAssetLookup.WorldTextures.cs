@@ -3,7 +3,6 @@ using IW4.Game.Assets.Image;
 using IW4.Game.Zone;
 using IW4.Runtime.Assets;
 using IW4.Runtime.Assets.Lifecycle.State;
-using IW4.Render.Shaders;
 using IW4.Render.Textures;
 
 namespace IW4.Render.Assets;

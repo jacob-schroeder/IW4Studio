@@ -1,4 +1,5 @@
 using System.Numerics;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.Visibility;
 
@@ -8,43 +9,14 @@ namespace IW4.Render.Visibility;
 /// malformed bounds remain visible so this optimization cannot hide geometry
 /// whose bounds were not reconstructed.
 /// </summary>
-public sealed class MapRenderCameraFrustum
+internal static class MapRenderCameraFrustum
 {
     private const float RelativePlaneTolerance = 0.0001f;
 
     public const int PlaneCount = 6;
 
-    private readonly Vector4[] _planes;
-
-    private MapRenderCameraFrustum(Vector4[] planes)
+    internal static void BuildPlanes(Matrix4x4 viewProjection, Span<Vector4> destination)
     {
-        _planes = planes;
-    }
-
-    public static MapRenderCameraFrustum Create(
-        RenderCamera camera,
-        float aspectRatio)
-    {
-        if (!(aspectRatio > 0f) || !float.IsFinite(aspectRatio))
-            throw new ArgumentOutOfRangeException(nameof(aspectRatio));
-
-        var planes = new Vector4[PlaneCount];
-        BuildPlanes(camera, aspectRatio, planes);
-        return new MapRenderCameraFrustum(planes);
-    }
-
-    /// <summary>
-    /// Rebuilds the six normalized host-camera planes into caller-owned
-    /// storage. This is the allocation-free moving-camera path used by backend
-    /// frame workspaces.
-    /// </summary>
-    public static void BuildPlanes(
-        RenderCamera camera,
-        float aspectRatio,
-        Span<Vector4> destination)
-    {
-        if (!(aspectRatio > 0f) || !float.IsFinite(aspectRatio))
-            throw new ArgumentOutOfRangeException(nameof(aspectRatio));
         if (destination.Length < PlaneCount)
         {
             throw new ArgumentException(
@@ -52,7 +24,6 @@ public sealed class MapRenderCameraFrustum
                 nameof(destination));
         }
 
-        Matrix4x4 viewProjection = camera.ViewProjection(aspectRatio);
         destination[0] =
             // System.Numerics transforms row vectors. Each clip inequality is
             // therefore a sum or difference of matrix columns.
@@ -90,12 +61,9 @@ public sealed class MapRenderCameraFrustum
                 viewProjection.M44 - viewProjection.M43));
     }
 
-    public bool Intersects(RenderBounds bounds) =>
-        Intersects(bounds, _planes);
-
     /// <summary>
     /// Tests bounds against caller-owned normalized planes produced by
-    /// <see cref="BuildPlanes"/>.
+    /// the camera or light view projection.
     /// </summary>
     public static bool Intersects(
         RenderBounds bounds,
@@ -108,8 +76,8 @@ public sealed class MapRenderCameraFrustum
                 nameof(normalizedPlanes));
         }
         if (!bounds.IsValid ||
-            !IsFinite(bounds.Min) ||
-            !IsFinite(bounds.Max))
+            !RenderNumerics.IsFinite(bounds.Min) ||
+            !RenderNumerics.IsFinite(bounds.Max))
         {
             return true;
         }
@@ -139,8 +107,6 @@ public sealed class MapRenderCameraFrustum
         return true;
     }
 
-    public ReadOnlySpan<Vector4> NormalizedPlanes => _planes;
-
     private static Vector4 Normalize(Vector4 plane)
     {
         float length = MathF.Sqrt(
@@ -154,7 +120,7 @@ public sealed class MapRenderCameraFrustum
         }
 
         Vector4 result = plane / length;
-        if (!IsFinite(result))
+        if (!RenderNumerics.IsFinite(result))
         {
             throw new InvalidOperationException(
                 "The camera produced a non-finite frustum plane.");
@@ -162,15 +128,4 @@ public sealed class MapRenderCameraFrustum
 
         return result;
     }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
-
-    private static bool IsFinite(Vector4 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z) &&
-        float.IsFinite(value.W);
 }

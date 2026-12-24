@@ -22,7 +22,7 @@ public sealed class TranslatedProgramDirectCodeConstantPlan
         DirectCodeConstantRow[] copied = rows.Select(row => row is null
             ? throw new ArgumentException("Editor direct-code plans cannot contain null rows.", nameof(rows))
             : new DirectCodeConstantRow(row.SourceRowIndex, row.Value)).ToArray();
-        if (copied.Any(row => !IsFinite(row.Value)))
+        if (copied.Any(row => !row.Value.IsFinite))
             throw new ArgumentException("Editor direct-code plans cannot contain non-finite values.", nameof(rows));
         _rows = new(copied.Length);
         foreach (DirectCodeConstantRow row in copied)
@@ -50,12 +50,10 @@ public sealed class TranslatedProgramDirectCodeConstantPlan
     public int? SceneLightIndex { get; }
     public bool IsDynamicSourceRow(ushort sourceRowIndex) => DynamicSourceRows.Contains(sourceRowIndex);
     public bool TryGetRow(ushort sourceRowIndex, out DirectCodeConstantRow? row) => _rows.TryGetValue(sourceRowIndex, out row);
-    private static bool IsFinite(ShaderConstantValue value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z) && float.IsFinite(value.W);
 }
 
 public sealed record TranslatedProgramDirectCodeConstantPlanBuildResult(
     TranslatedProgramDirectCodeConstantPlan? Plan,
     IReadOnlyList<string> Blockers)
 {
-    public bool IsReady => Plan is not null && Blockers.Count == 0;
 }

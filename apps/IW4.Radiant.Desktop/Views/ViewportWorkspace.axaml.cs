@@ -366,7 +366,7 @@ public partial class ViewportWorkspace : UserControl
 
     private void ApplyLayout()
     {
-        // Keep every view attached: layout changes preserve navigation and GL resources.
+        // Keep every view attached: layout changes preserve navigation and renderer resources.
         if (SelectionPanel.IsVisible && LayoutGrid.ColumnDefinitions.Count == 5)
             _inspectorWidth = LayoutGrid.ColumnDefinitions[4].Width;
         foreach (var entry in _views)

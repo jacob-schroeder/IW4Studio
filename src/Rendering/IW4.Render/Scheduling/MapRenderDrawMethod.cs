@@ -7,7 +7,11 @@ namespace IW4.Render.Scheduling;
 /// </summary>
 public sealed class MapRenderDrawMethod
 {
-    public const int NativeHeaderSize = 0x0C;
+    internal const int PageCount = 13;
+    internal const int VariantCount = 7;
+    internal const int PageLength = 0x100;
+    internal const int TechniqueTableLength = PageCount * VariantCount;
+    internal const int AlternateVariantDelta = 3;
 
     private readonly byte[] _techniqueTable;
 
@@ -18,8 +22,7 @@ public sealed class MapRenderDrawMethod
         byte[] techniqueTable)
     {
         ArgumentNullException.ThrowIfNull(techniqueTable);
-        if (techniqueTable.Length !=
-            MapRenderDrawMethodPageProducer.TechniqueTableLength)
+        if (techniqueTable.Length != TechniqueTableLength)
         {
             throw new ArgumentException(
                 "Invalid draw-method technique-table length.",
@@ -30,7 +33,6 @@ public sealed class MapRenderDrawMethod
         BaseTechnique = baseTechnique;
         EmissiveTechnique = emissiveTechnique;
         _techniqueTable = techniqueTable.ToArray();
-        TechniqueTable = Array.AsReadOnly(_techniqueTable);
     }
 
     public MapRenderDrawSceneMode DrawScene { get; }
@@ -39,19 +41,15 @@ public sealed class MapRenderDrawMethod
 
     public int EmissiveTechnique { get; }
 
-    public IReadOnlyList<byte> TechniqueTable { get; }
-
-    internal ReadOnlySpan<byte> TechniqueTableSpan => _techniqueTable;
-
     public ReadOnlySpan<byte> GetTechniqueRow(
         GfxDrawSurfSurfaceType surfaceType)
     {
         int pageIndex = (int)surfaceType;
-        if ((uint)pageIndex >= MapRenderDrawMethodPageProducer.PageCount)
+        if ((uint)pageIndex >= PageCount)
             throw new ArgumentOutOfRangeException(nameof(surfaceType));
 
         return _techniqueTable.AsSpan(
-            pageIndex * MapRenderDrawMethodPageProducer.VariantCount,
-            MapRenderDrawMethodPageProducer.VariantCount);
+            pageIndex * VariantCount,
+            VariantCount);
     }
 }

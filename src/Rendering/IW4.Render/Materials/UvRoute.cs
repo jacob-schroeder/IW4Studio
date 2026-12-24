@@ -1,4 +1,3 @@
-
 using IW4.Game.Assets.TechniqueSet;
 
 namespace IW4.Render.Materials;
@@ -64,12 +63,6 @@ public sealed record UvRoute(
           $"{ScaleV.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)})+" +
           $"({AddU.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}," +
           $"{AddV.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)})";
-
-    public string BatchKey =>
-        $"{WorldVertexFormat}_{(byte)TexCoordSource:X2}_{StreamIndex}_{Stride}_{Offset}_{FormatByte0:X2}_{(byte)FormatByte1:X2}_" +
-        $"{BaseMode}_{ComponentA}_{ComponentB}_{ScaleU.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}_" +
-        $"{ScaleV.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}_{AddU.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}_" +
-        AddV.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
 
     public static UvRoute StaticModel(MaterialStreamSource texCoordSource) =>
         new(

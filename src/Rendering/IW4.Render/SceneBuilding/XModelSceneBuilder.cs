@@ -120,9 +120,7 @@ public sealed class XModelSceneBuilder
             defaultLodIndex: 0,
             surface.Bounds,
             bones: [],
-            diagnostics,
-            materialPreviewLookup: lookup,
-            materialPreviewAssetPoolRevision: poolRevision);
+            diagnostics);
     }
 
     public XModelRenderScene Build(
@@ -287,7 +285,7 @@ public sealed class XModelSceneBuilder
             if (!lodBounds.IsValid)
             {
                 diagnostics.Add(
-                    $"LOD {lodGeometry.LodIndex} has no visible Fit bounds because every valid triangle was proven alpha-test invisible; authored topology was retained.");
+                    $"LOD {lodGeometry.LodIndex} has no visible Fit bounds. Authored topology was retained.");
             }
 
             var lod = new XModelRenderLod(
@@ -318,18 +316,6 @@ public sealed class XModelSceneBuilder
             }
         }
     }
-
-    public XModelRenderScene BuildComposite(
-        IReadOnlyList<XAnimPreviewModelComponent> components,
-        int preferredLodIndex,
-        RenderAssetSource assetSource,
-        IGfxImagePayloadResolver imagePayloadResolver) =>
-        BuildComposite(
-            components,
-            preferredLodIndex,
-            assetSource,
-            imagePayloadResolver,
-            []);
 
     /// <summary>
     /// Builds one renderable LOD for an ordered, attached XModel composition.
@@ -762,8 +748,7 @@ public sealed class XModelSceneBuilder
         var packets = new List<XModelRenderAuthoredPass>(
             selectedTechnique.Passes.Count);
         var groupBlockers = new List<string>();
-        IReadOnlyList<int> retainedSourceVertices =
-            ResolveRetainedSourceVertices(surface);
+        var retainedSourceVertices = ReadRetainedSourceVertices(surface);
         int passOrdinal = 0;
         foreach (AuthoredCameraColorPassSelection selectedPass in
                  selectedTechnique.Passes)
@@ -881,7 +866,8 @@ public sealed class XModelSceneBuilder
             packets,
             authoredGroupReady,
             status,
-            diagnostics);
+            diagnostics,
+            retainedSourceVertices);
     }
 
     private static XModelRenderSurface ProjectSurface(
@@ -897,7 +883,8 @@ public sealed class XModelSceneBuilder
         IReadOnlyList<XModelRenderAuthoredPass> authoredPasses,
         bool authoredGroupReady,
         string authoredMaterialStatus,
-        List<string> diagnostics)
+        List<string> diagnostics,
+        IReadOnlyList<(int SourceIndex, Vector3 GamePosition)>? retainedSourceVertices = null)
     {
         if (surface.VertCount == 0 || surface.TriCount == 0)
         {
@@ -907,27 +894,7 @@ public sealed class XModelSceneBuilder
                 $"surface {geometrySurfaceIndex} declares no geometry");
         }
 
-        var gamePositions = new Vector3[surface.VertCount];
-        var decodedPositions = new Vector3[surface.VertCount];
-        var decodedVertices = new bool[surface.VertCount];
-        for (int vertexIndex = 0;
-             vertexIndex < surface.VertCount;
-             vertexIndex++)
-        {
-            if (!XSurfaceVertexDecoder.TryReadPosition(
-                    surface,
-                    vertexIndex,
-                    out Vector3 gamePosition))
-            {
-                continue;
-            }
-            gamePositions[vertexIndex] = gamePosition;
-            decodedPositions[vertexIndex] = ToRenderCoordinates(gamePosition);
-            decodedVertices[vertexIndex] = true;
-        }
-
-        IReadOnlyList<int> retainedSourceVertices =
-            ResolveRetainedSourceVertices(surface);
+        retainedSourceVertices ??= ReadRetainedSourceVertices(surface);
         var positions = new List<Vector3>(retainedSourceVertices.Count);
         List<XModelRenderSkinningVertex>? skinningVertices = null;
         XSurfaceVertexDecoder? basisDecoder = null;
@@ -964,12 +931,10 @@ public sealed class XModelSceneBuilder
         }
         var projectedIndexBySource = new int[surface.VertCount];
         Array.Fill(projectedIndexBySource, -1);
-        foreach (int sourceIndex in retainedSourceVertices)
+        foreach (var (sourceIndex, gamePosition) in retainedSourceVertices)
         {
-            if (!decodedVertices[sourceIndex])
-                continue;
             projectedIndexBySource[sourceIndex] = positions.Count;
-            positions.Add(decodedPositions[sourceIndex]);
+            positions.Add(ToRenderCoordinates(gamePosition));
             if (skinningVertices is not null)
             {
                 if (!basisDecoder!.TryReadNormal(
@@ -993,7 +958,7 @@ public sealed class XModelSceneBuilder
                             weight.Weight))
                         .ToArray();
                 skinningVertices.Add(new XModelRenderSkinningVertex(
-                    gamePositions[sourceIndex],
+                    gamePosition,
                     bindNormal,
                     bindTangent,
                     influences));
@@ -1005,6 +970,7 @@ public sealed class XModelSceneBuilder
         RenderBounds topologyBounds = RenderBounds.Empty;
         RenderBounds visibleBounds = RenderBounds.Empty;
         int skippedTriangles = 0;
+        string? firstTriangleError = null;
         int transparentTriangles = 0;
         bool canApplyTransparentFitSemantics =
             authoredGroupReady &&
@@ -1016,51 +982,54 @@ public sealed class XModelSceneBuilder
              triangleIndex < surface.TriCount;
              triangleIndex++)
         {
-            int indexOffset = triangleIndex * 3;
-            if (indexOffset + 2 >= surface.TriIndices.Count)
+            if (!XSurfaceVertexDecoder.TryReadTriangleIndices(
+                    surface, triangleIndex, out var sourceIndices))
             {
+                firstTriangleError ??= $"Triangle {triangleIndex} has missing or out-of-range indices";
                 skippedTriangles++;
                 continue;
             }
-            int i0 = surface.TriIndices[indexOffset];
-            int i1 = surface.TriIndices[indexOffset + 1];
-            int i2 = surface.TriIndices[indexOffset + 2];
-            if ((uint)i0 >= surface.VertCount ||
-                (uint)i1 >= surface.VertCount ||
-                (uint)i2 >= surface.VertCount ||
-                projectedIndexBySource[i0] < 0 ||
-                projectedIndexBySource[i1] < 0 ||
-                projectedIndexBySource[i2] < 0 ||
-                i0 == i1 || i1 == i2 || i2 == i0)
+            var (source0, source1, source2) = sourceIndices;
+            int i0 = projectedIndexBySource[source0];
+            int i1 = projectedIndexBySource[source1];
+            int i2 = projectedIndexBySource[source2];
+            if (i0 < 0 || i1 < 0 || i2 < 0)
             {
+                firstTriangleError ??= $"Triangle {triangleIndex} references an unreadable vertex position";
                 skippedTriangles++;
                 continue;
             }
 
-            indices.Add(checked((uint)projectedIndexBySource[i0]));
-            indices.Add(checked((uint)projectedIndexBySource[i1]));
-            indices.Add(checked((uint)projectedIndexBySource[i2]));
+            indices.Add((uint)i0);
+            indices.Add((uint)i1);
+            indices.Add((uint)i2);
             if (surface.VertList.Any(rigid => rigid.CollisionTree is not null && triangleIndex >= rigid.TriOffset && triangleIndex < rigid.TriOffset + rigid.TriCount))
             {
-                collisionIndices.Add(checked((uint)projectedIndexBySource[i0]));
-                collisionIndices.Add(checked((uint)projectedIndexBySource[i1]));
-                collisionIndices.Add(checked((uint)projectedIndexBySource[i2]));
+                collisionIndices.Add((uint)i0);
+                collisionIndices.Add((uint)i1);
+                collisionIndices.Add((uint)i2);
             }
             topologyBounds = topologyBounds
-                .Include(decodedPositions[i0])
-                .Include(decodedPositions[i1])
-                .Include(decodedPositions[i2]);
+                .Include(positions[i0])
+                .Include(positions[i1])
+                .Include(positions[i2]);
+
+            // Repeated indices cannot enclose visible area, even after skinning.
+            if (i0 == i1 || i1 == i2 || i2 == i0)
+                continue;
+
             if (canApplyTransparentFitSemantics &&
                 colorDecoder is not null &&
-                IsFullyTransparent(colorDecoder, surface, i0, i1, i2))
+                IsFullyTransparent(
+                    colorDecoder, surface, source0, source1, source2))
             {
                 transparentTriangles++;
                 continue;
             }
             visibleBounds = visibleBounds
-                .Include(decodedPositions[i0])
-                .Include(decodedPositions[i1])
-                .Include(decodedPositions[i2]);
+                .Include(positions[i0])
+                .Include(positions[i1])
+                .Include(positions[i2]);
         }
 
         if (indices.Count == 0 || !topologyBounds.IsValid)
@@ -1068,12 +1037,12 @@ public sealed class XModelSceneBuilder
             throw IncompleteLod(
                 modelName,
                 lodIndex,
-                $"surface {geometrySurfaceIndex} has no valid triangles");
+                $"surface {geometrySurfaceIndex} has no valid triangles. {firstTriangleError ?? "Invalid geometry bounds"}");
         }
         if (skippedTriangles > 0)
         {
             diagnostics.Add(
-                $"LOD {lodIndex} surface {geometrySurfaceIndex}: skipped {skippedTriangles} of {surface.TriCount} invalid triangles.");
+                $"LOD {lodIndex} surface {geometrySurfaceIndex}: skipped {skippedTriangles} of {surface.TriCount} triangles. {firstTriangleError}.");
         }
         if (transparentTriangles > 0)
         {
@@ -1097,44 +1066,41 @@ public sealed class XModelSceneBuilder
             authoredMaterialStatus);
     }
 
-    private static IReadOnlyList<int> ResolveRetainedSourceVertices(
+    private static IReadOnlyList<(int SourceIndex, Vector3 GamePosition)> ReadRetainedSourceVertices(
         XSurface surface)
     {
-        var retained = new SortedSet<int>();
+        var positions = new Vector3?[surface.VertCount];
+        for (int vertexIndex = 0; vertexIndex < positions.Length; vertexIndex++)
+        {
+            if (XSurfaceVertexDecoder.TryReadPosition(
+                    surface, vertexIndex, out Vector3 position))
+                positions[vertexIndex] = position;
+        }
+
+        var retained = new bool[surface.VertCount];
         for (int triangleIndex = 0;
              triangleIndex < surface.TriCount;
              triangleIndex++)
         {
-            int indexOffset = triangleIndex * 3;
-            if (indexOffset + 2 >= surface.TriIndices.Count)
+            if (!XSurfaceVertexDecoder.TryReadTriangleIndices(surface, triangleIndex, out var indices))
                 continue;
-            int i0 = surface.TriIndices[indexOffset];
-            int i1 = surface.TriIndices[indexOffset + 1];
-            int i2 = surface.TriIndices[indexOffset + 2];
-            if ((uint)i0 >= surface.VertCount ||
-                (uint)i1 >= surface.VertCount ||
-                (uint)i2 >= surface.VertCount ||
-                i0 == i1 || i1 == i2 || i2 == i0 ||
-                !XSurfaceVertexDecoder.TryReadPosition(
-                    surface,
-                    i0,
-                    out _) ||
-                !XSurfaceVertexDecoder.TryReadPosition(
-                    surface,
-                    i1,
-                    out _) ||
-                !XSurfaceVertexDecoder.TryReadPosition(
-                    surface,
-                    i2,
-                    out _))
-            {
+            var (i0, i1, i2) = indices;
+            if (!positions[i0].HasValue ||
+                !positions[i1].HasValue ||
+                !positions[i2].HasValue)
                 continue;
-            }
-            retained.Add(i0);
-            retained.Add(i1);
-            retained.Add(i2);
+            retained[i0] = true;
+            retained[i1] = true;
+            retained[i2] = true;
         }
-        return retained.ToArray();
+
+        var vertices = new List<(int SourceIndex, Vector3 GamePosition)>();
+        for (int vertexIndex = 0; vertexIndex < retained.Length; vertexIndex++)
+        {
+            if (retained[vertexIndex] && positions[vertexIndex] is Vector3 position)
+                vertices.Add((vertexIndex, position));
+        }
+        return vertices;
     }
 
     private static XSurface CreateMaterialPreviewSphere()
@@ -1279,7 +1245,7 @@ public sealed class XModelSceneBuilder
 
     private static bool TryBuildRsxVertexInputs(
         XSurface surface,
-        IReadOnlyList<int> retainedSourceVertices,
+        IReadOnlyList<(int SourceIndex, Vector3 GamePosition)> retainedSourceVertices,
         IReadOnlyList<ShaderVertexInputBinding> bindings,
         out float[] values,
         out string blocker)
@@ -1298,7 +1264,7 @@ public sealed class XModelSceneBuilder
             XSurfaceVertexDecoder.RsxVertexInputComponentCount));
         Span<Vector4> vertexInputs = stackalloc Vector4[
             XSurfaceVertexDecoder.RsxVertexInputCount];
-        foreach (int sourceIndex in retainedSourceVertices)
+        foreach (var (sourceIndex, _) in retainedSourceVertices)
         {
             if (!XSurfaceVertexDecoder.TryReadRsxVertexInputs(
                     surface,
@@ -1570,7 +1536,7 @@ public sealed class XModelSceneBuilder
                 basePose.Trans.X,
                 basePose.Trans.Y,
                 basePose.Trans.Z);
-            if (!IsFinite(gamePosition))
+            if (!RenderNumerics.IsFinite(gamePosition))
                 continue;
 
             bones.Add(new XModelRenderBone(
@@ -1586,11 +1552,6 @@ public sealed class XModelSceneBuilder
         }
         return bones;
     }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 
     private static Vector3 ToRenderCoordinates(Vector3 value) =>
         RenderCoordinateConverter.GameToRenderPosition(value);

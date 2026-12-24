@@ -182,10 +182,6 @@ public sealed class RsxFragmentProgramIr
 
     public ImmutableArray<RsxFragmentSamplerDataflow> SamplerDataflow { get; }
 
-    public bool DepthExportEnabled => ProgramControl.DepthExportEnabled;
-
-    public string? DepthExportSource => DepthExportEnabled ? "R1.z" : null;
-
     private static string HashIdentityMaterial(IEnumerable<string> values)
     {
         using IncrementalHash hash = IncrementalHash.CreateHash(
@@ -204,7 +200,8 @@ public sealed class RsxFragmentProgramIr
 
 /// <summary>
 /// Exact raw fragment program-control descriptor and the RSX control word
-/// emitted from it by the PS3 path.
+/// emitted from it by the PS3 path. The high byte of the emitted word
+/// holds the temporary register count.
 /// </summary>
 public readonly record struct RsxFragmentProgramControl(
     bool IsValid,
@@ -218,18 +215,8 @@ public readonly record struct RsxFragmentProgramControl(
     public RsxFragmentProgramControlFlags EmittedFlags =>
         (RsxFragmentProgramControlFlags)EmittedControl;
 
-    public byte UsedTemporaryRegisterCount =>
-        checked((byte)(EmittedControl >> 24));
-
     public bool UsesFp32ColorExports =>
         IsValid && HasFlag(RsxFragmentProgramControlFlags.Exports32Bit);
-
-    public bool UsesKill =>
-        IsValid && HasFlag(RsxFragmentProgramControlFlags.UsesKill);
-
-    public bool TexturePerspectiveCorrectionEnabled =>
-        IsValid && HasFlag(
-            RsxFragmentProgramControlFlags.TexturePerspectiveCorrection);
 
     public string ExportPrecision => !IsValid
         ? string.Empty
@@ -255,16 +242,7 @@ public readonly record struct RsxFragmentSamplerUse(
     RsxFragmentInputAttribute SourceAttribute,
     int DestinationRegister,
     bool DestinationFp16,
-    RsxFragmentWriteMask WrittenComponentMask)
-{
-    public bool IsProjected => Opcode is
-        RsxFragmentOpcode.TextureProjective or
-        RsxFragmentOpcode.TextureProjectiveBumpEnvironmentMap;
-
-    public bool HasExplicitLod => Opcode == RsxFragmentOpcode.TextureLod;
-
-    public bool HasBias => Opcode == RsxFragmentOpcode.TextureBias;
-}
+    RsxFragmentWriteMask WrittenComponentMask);
 
 [Flags]
 public enum RsxFragmentSamplerFeatures
@@ -448,10 +426,6 @@ public sealed class RsxFragmentDirectCodeConstantBinding
 
     public CodePixelConstantPatchStatus Status { get; }
 
-    public bool IsDirectSourceResolved =>
-        Status ==
-            CodePixelConstantPatchStatus.DirectSourceResolved;
-
     public ImmutableArray<CodePixelConstantPatchSite> PatchSites
     {
         get;
@@ -497,32 +471,6 @@ public readonly record struct RsxFragmentOperand(int SourceIndex, uint Raw)
 
     public RsxSwizzleComponent SwizzleW =>
         (RsxSwizzleComponent)((Raw >> 15) & 3);
-}
-
-/// <summary>Exact decoded fragment destination word.</summary>
-public readonly record struct RsxFragmentDestination(uint Raw)
-{
-    public bool End => (Raw & 1) != 0;
-
-    public int RegisterIndex => (int)((Raw >> 1) & 0x3f);
-
-    public bool Fp16 => ((Raw >> 7) & 1) != 0;
-
-    public bool ConditionWriteEnabled => ((Raw >> 8) & 1) != 0;
-
-    public RsxFragmentWriteMask WriteMask =>
-        (RsxFragmentWriteMask)((Raw >> 9) & 0x0f);
-
-    public RsxFragmentInputAttribute SourceAttribute =>
-        (RsxFragmentInputAttribute)((Raw >> 13) & 0x0f);
-
-    public int TextureUnit => (int)((Raw >> 17) & 0x0f);
-
-    public byte OpcodeLowBits => (byte)((Raw >> 24) & 0x3f);
-
-    public bool NoDestination => ((Raw >> 30) & 1) != 0;
-
-    public bool Saturate => ((Raw >> 31) & 1) != 0;
 }
 
 /// <summary>
@@ -574,8 +522,6 @@ public readonly record struct RsxFragmentInstruction(
     /// at draw time rather than specializing it into the program image.
     /// </summary>
     public int? StaticPixelConstantArgumentOrdinal { get; init; }
-
-    public RsxFragmentDestination Destination => new(Dst);
 
     public RsxFragmentOperand Source0Operand => new(0, Src0);
 

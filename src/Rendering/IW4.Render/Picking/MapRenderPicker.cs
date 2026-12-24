@@ -77,68 +77,6 @@ public static class MapRenderPicker
         return float.IsFinite(bestDistance);
     }
 
-    /// <summary>
-    /// Picks only the typed collision diagnostic channel. This keeps a
-    /// collision-authoring workspace from selecting a collocated render
-    /// surface merely because the camera-color geometry was traversed first.
-    /// Exact collision triangles and explicitly identified bounds proxies
-    /// share this path; their <see cref="MapRenderPickKind"/> retains the
-    /// semantic source domain used by the editor resolver.
-    /// </summary>
-    public static bool TryPickCollision(
-        MapRenderScene scene,
-        RenderCamera camera,
-        Vector2 screenPosition,
-        Vector2 viewportSize,
-        out MapRenderPickHit hit)
-    {
-        ArgumentNullException.ThrowIfNull(scene);
-        hit = default;
-        if (viewportSize.X <= 0 || viewportSize.Y <= 0)
-            return false;
-        if (!TryMakeRay(
-                camera,
-                screenPosition,
-                viewportSize,
-                out Vector3 origin,
-                out Vector3 direction))
-        {
-            return false;
-        }
-
-        float bestDistance = float.PositiveInfinity;
-        foreach (MapRenderPickTriangle triangle in
-                 scene.CollisionPickTriangles)
-        {
-            if (!IsCollisionKind(triangle.Kind) ||
-                !TryHitTriangle(
-                    origin,
-                    direction,
-                    triangle.P0,
-                    triangle.P1,
-                    triangle.P2,
-                    out float distance) ||
-                distance >= bestDistance)
-            {
-                continue;
-            }
-
-            bestDistance = distance;
-            hit = ToHit(
-                triangle,
-                distance,
-                origin + direction * distance);
-        }
-
-        return float.IsFinite(bestDistance);
-    }
-
-    private static bool IsCollisionKind(MapRenderPickKind kind) =>
-        kind is
-            MapRenderPickKind.CollisionTriangle or
-            MapRenderPickKind.CollisionBrushBounds or
-            MapRenderPickKind.CollisionStaticModelBounds;
-
     public static IReadOnlyList<MapRenderPickCandidate> PickCandidates(
         MapRenderScene scene,
         RenderCamera camera,
@@ -258,17 +196,7 @@ public static class MapRenderPicker
             }
         }
 
-        int searchCount = Math.Max(maxCount, nearestSearchCount);
-        return candidates
-            .OrderBy(candidate => candidate.Hit.Distance)
-            .ThenBy(candidate => candidate.Hit.SurfaceIndex)
-            .Take(searchCount)
-            .Select((candidate, index) => candidate with { DistanceRank = index + 1 })
-            .OrderByDescending(candidate => candidate.Priority)
-            .ThenBy(candidate => candidate.DistanceRank)
-            .ThenBy(candidate => candidate.Hit.SurfaceIndex)
-            .Take(maxCount)
-            .ToArray();
+        return RankCandidates(candidates, maxCount, nearestSearchCount);
     }
 
     public static IReadOnlyList<MapRenderPickCandidate> FindNearbyCandidates(
@@ -381,6 +309,14 @@ public static class MapRenderPicker
             }
         }
 
+        return RankCandidates(candidates, maxCount, nearestSearchCount);
+    }
+
+    private static IReadOnlyList<MapRenderPickCandidate> RankCandidates(
+        List<MapRenderPickCandidate> candidates,
+        int maxCount,
+        int nearestSearchCount)
+    {
         int searchCount = Math.Max(maxCount, nearestSearchCount);
         return candidates
             .OrderBy(candidate => candidate.Hit.Distance)
@@ -440,10 +376,7 @@ public static class MapRenderPicker
 
             bestDistance = distance;
             int triangleIndex = (index - range.FirstIndex) / 3;
-            MapRenderPickTriangleTexCoords? texCoords = vertexFloatCount == MapRenderScene.TexturedVertexFloatCount &&
-                                                         TryReadTriangleTexCoords(vertices, indices, index, out MapRenderPickTriangleTexCoords foundTexCoords)
-                ? foundTexCoords
-                : null;
+            MapRenderPickTriangleTexCoords? texCoords = ReadOptionalTexCoords(vertices, indices, vertexFloatCount, index);
             hit = new MapRenderPickHit(
                 range.Kind,
                 range.ObjectIndex,
@@ -516,10 +449,7 @@ public static class MapRenderPicker
         if (bestIndex < 0)
             return false;
 
-        MapRenderPickTriangleTexCoords? texCoords = vertexFloatCount == MapRenderScene.TexturedVertexFloatCount &&
-                                                     TryReadTriangleTexCoords(vertices, indices, bestIndex, out MapRenderPickTriangleTexCoords foundTexCoords)
-            ? foundTexCoords
-            : null;
+        MapRenderPickTriangleTexCoords? texCoords = ReadOptionalTexCoords(vertices, indices, vertexFloatCount, bestIndex);
         hit = new MapRenderPickHit(
             MapRenderPickKind.StaticModel,
             instance.ObjectIndex,
@@ -544,34 +474,12 @@ public static class MapRenderPicker
         out MapRenderPickHit hit)
     {
         hit = default;
-        float bestDistanceSquared = float.PositiveInfinity;
-        int bestIndex = -1;
-        Vector3 bestPosition = default;
-        for (int index = 0; index + 2 < indices.Length; index += 3)
-        {
-            if (!TryReadTriangle(vertices, indices, vertexFloatCount, index, out Vector3 local0, out Vector3 local1, out Vector3 local2))
-                continue;
-
-            Vector3 p0 = TransformStaticPosition(instance, local0);
-            Vector3 p1 = TransformStaticPosition(instance, local1);
-            Vector3 p2 = TransformStaticPosition(instance, local2);
-            Vector3 closest = ClosestPointOnTriangle(position, p0, p1, p2);
-            float distanceSquared = Vector3.DistanceSquared(position, closest);
-            if (distanceSquared >= bestDistanceSquared)
-                continue;
-
-            bestDistanceSquared = distanceSquared;
-            bestIndex = index;
-            bestPosition = closest;
-        }
-
-        if (bestIndex < 0 || !float.IsFinite(bestDistanceSquared))
+        if (!TryFindClosestTriangle(vertices, indices, vertexFloatCount, 0, indices.Length,
+                position, in instance, transform: true,
+                out int bestIndex, out float bestDistanceSquared, out Vector3 bestPosition))
             return false;
 
-        MapRenderPickTriangleTexCoords? texCoords = vertexFloatCount == MapRenderScene.TexturedVertexFloatCount &&
-                                                     TryReadTriangleTexCoords(vertices, indices, bestIndex, out MapRenderPickTriangleTexCoords foundTexCoords)
-            ? foundTexCoords
-            : null;
+        MapRenderPickTriangleTexCoords? texCoords = ReadOptionalTexCoords(vertices, indices, vertexFloatCount, bestIndex);
         hit = new MapRenderPickHit(
             MapRenderPickKind.StaticModel,
             instance.ObjectIndex,
@@ -586,7 +494,7 @@ public static class MapRenderPicker
         return true;
     }
 
-    private static Vector3 TransformStaticPosition(MapRenderStaticModelInstance instance, Vector3 local)
+    private static Vector3 TransformStaticPosition(in MapRenderStaticModelInstance instance, Vector3 local)
     {
         var position = new Vector4(local, 1f);
         return new Vector3(
@@ -607,35 +515,7 @@ public static class MapRenderPicker
     {
         hit = default;
         float bestDistance = float.PositiveInfinity;
-        int endIndex = Math.Min(indices.Length, range.FirstIndex + range.IndexCount);
-        for (int index = range.FirstIndex; index + 2 < endIndex; index += 3)
-        {
-            if (!TryReadTriangle(vertices, indices, vertexFloatCount, index, out Vector3 p0, out Vector3 p1, out Vector3 p2) ||
-                !TryHitTriangle(origin, direction, p0, p1, p2, out float distance) ||
-                distance >= bestDistance)
-            {
-                continue;
-            }
-
-            bestDistance = distance;
-            int triangleIndex = (index - range.FirstIndex) / 3;
-            MapRenderPickTriangleTexCoords? texCoords = vertexFloatCount == MapRenderScene.TexturedVertexFloatCount &&
-                                                         TryReadTriangleTexCoords(vertices, indices, index, out MapRenderPickTriangleTexCoords foundTexCoords)
-                ? foundTexCoords
-                : null;
-            hit = new MapRenderPickHit(
-                range.Kind,
-                range.ObjectIndex,
-                range.SurfaceIndex,
-                triangleIndex,
-                range.Name,
-                distance,
-                origin + direction * distance,
-                materialInfo,
-                texCoords,
-                range.AuthoredMaterialName);
-        }
-
+        PickRange(vertices, indices, vertexFloatCount, range, materialInfo, origin, direction, ref bestDistance, ref hit);
         return float.IsFinite(bestDistance);
     }
 
@@ -649,32 +529,14 @@ public static class MapRenderPicker
         out MapRenderPickHit hit)
     {
         hit = default;
-        float bestDistanceSquared = float.PositiveInfinity;
-        int bestIndex = -1;
-        Vector3 bestPosition = default;
+        MapRenderStaticModelInstance noInstance = default;
         int endIndex = Math.Min(indices.Length, range.FirstIndex + range.IndexCount);
-        for (int index = range.FirstIndex; index + 2 < endIndex; index += 3)
-        {
-            if (!TryReadTriangle(vertices, indices, vertexFloatCount, index, out Vector3 p0, out Vector3 p1, out Vector3 p2))
-                continue;
-
-            Vector3 closest = ClosestPointOnTriangle(position, p0, p1, p2);
-            float distanceSquared = Vector3.DistanceSquared(position, closest);
-            if (distanceSquared >= bestDistanceSquared)
-                continue;
-
-            bestDistanceSquared = distanceSquared;
-            bestIndex = index;
-            bestPosition = closest;
-        }
-
-        if (bestIndex < 0 || !float.IsFinite(bestDistanceSquared))
+        if (!TryFindClosestTriangle(vertices, indices, vertexFloatCount, range.FirstIndex, endIndex,
+                position, in noInstance, transform: false,
+                out int bestIndex, out float bestDistanceSquared, out Vector3 bestPosition))
             return false;
 
-        MapRenderPickTriangleTexCoords? texCoords = vertexFloatCount == MapRenderScene.TexturedVertexFloatCount &&
-                                                     TryReadTriangleTexCoords(vertices, indices, bestIndex, out MapRenderPickTriangleTexCoords foundTexCoords)
-            ? foundTexCoords
-            : null;
+        MapRenderPickTriangleTexCoords? texCoords = ReadOptionalTexCoords(vertices, indices, vertexFloatCount, bestIndex);
         hit = new MapRenderPickHit(
             range.Kind,
             range.ObjectIndex,
@@ -688,6 +550,57 @@ public static class MapRenderPicker
             range.AuthoredMaterialName);
         return true;
     }
+
+    private static bool TryFindClosestTriangle(
+        float[] vertices,
+        uint[] indices,
+        int vertexFloatCount,
+        int firstIndex,
+        int endIndex,
+        Vector3 position,
+        in MapRenderStaticModelInstance instance,
+        bool transform,
+        out int bestIndex,
+        out float bestDistanceSquared,
+        out Vector3 bestPosition)
+    {
+        bestDistanceSquared = float.PositiveInfinity;
+        bestIndex = -1;
+        bestPosition = default;
+        for (int index = firstIndex; index + 2 < endIndex; index += 3)
+        {
+            if (!TryReadTriangle(vertices, indices, vertexFloatCount, index, out Vector3 p0, out Vector3 p1, out Vector3 p2))
+                continue;
+
+            if (transform)
+            {
+                p0 = TransformStaticPosition(instance, p0);
+                p1 = TransformStaticPosition(instance, p1);
+                p2 = TransformStaticPosition(instance, p2);
+            }
+
+            Vector3 closest = ClosestPointOnTriangle(position, p0, p1, p2);
+            float distanceSquared = Vector3.DistanceSquared(position, closest);
+            if (distanceSquared >= bestDistanceSquared)
+                continue;
+
+            bestDistanceSquared = distanceSquared;
+            bestIndex = index;
+            bestPosition = closest;
+        }
+
+        return bestIndex >= 0 && float.IsFinite(bestDistanceSquared);
+    }
+
+    private static MapRenderPickTriangleTexCoords? ReadOptionalTexCoords(
+        float[] vertices,
+        uint[] indices,
+        int vertexFloatCount,
+        int indexOffset) =>
+        vertexFloatCount == MapRenderScene.TexturedVertexFloatCount &&
+        TryReadTriangleTexCoords(vertices, indices, indexOffset, out MapRenderPickTriangleTexCoords texCoords)
+            ? texCoords
+            : null;
 
     private static bool TryReadTriangle(
         float[] vertices,

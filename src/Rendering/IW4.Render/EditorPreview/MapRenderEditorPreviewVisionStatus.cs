@@ -5,7 +5,6 @@ public enum MapRenderEditorPreviewVisionStatus
     Ready,
     InvalidMapIdentity,
     AssetPoolRevisionMismatch,
-    CreateArtRawFileAbsent,
     CreateArtRawFileInvalid,
     VisionSetCallMissing,
     VisionSetCallAmbiguous,

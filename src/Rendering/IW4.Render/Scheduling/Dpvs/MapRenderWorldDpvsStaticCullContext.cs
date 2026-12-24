@@ -197,7 +197,7 @@ internal sealed class MapRenderWorldDpvsStaticCullContext
                     staticModelIndex);
             }
 
-            if (TestBit(StaticModelBits, staticModelIndex))
+            if (DpvsVisibilityBits.IsSet(StaticModelBits, staticModelIndex))
                 continue;
             if (!markWithoutCull)
             {
@@ -215,7 +215,7 @@ internal sealed class MapRenderWorldDpvsStaticCullContext
                     continue;
             }
 
-            SetBit(StaticModelBits, staticModelIndex);
+            DpvsVisibilityBits.Set(StaticModelBits, staticModelIndex);
         }
         return true;
     }
@@ -248,7 +248,7 @@ internal sealed class MapRenderWorldDpvsStaticCullContext
                     surfaceIndex);
             }
 
-            if (TestBit(SurfaceBits, surfaceIndex))
+            if (DpvsVisibilityBits.IsSet(SurfaceBits, surfaceIndex))
                 continue;
             if (!markWithoutCull)
             {
@@ -267,7 +267,7 @@ internal sealed class MapRenderWorldDpvsStaticCullContext
                     continue;
             }
 
-            SetBit(SurfaceBits, surfaceIndex);
+            DpvsVisibilityBits.Set(SurfaceBits, surfaceIndex);
         }
         return true;
     }
@@ -281,10 +281,4 @@ internal sealed class MapRenderWorldDpvsStaticCullContext
         Failure = new(kind, detail, _cellIndex, treeIndex, elementIndex);
         return false;
     }
-
-    private static bool TestBit(uint[] words, int index) =>
-        (words[index >> 5] & (0x8000_0000u >> (index & 31))) != 0;
-
-    private static void SetBit(uint[] words, int index) =>
-        words[index >> 5] |= 0x8000_0000u >> (index & 31);
 }

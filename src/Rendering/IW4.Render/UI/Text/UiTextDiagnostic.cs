@@ -1,5 +1,3 @@
-using IW4.Render.UI;
-
 namespace IW4.Render.UI.Text;
 
 public enum UiTextDiagnosticCode
@@ -11,7 +9,6 @@ public enum UiTextDiagnosticCode
     InvalidFontPixelHeight = 4,
     FontGlyphTableEmpty = 5,
     FontGlyphCountMismatch = 6,
-    DuplicateGlyph = 7,
     MissingGlyph = 8,
     UnsupportedUnicodeScalar = 9,
     InvalidGlyphTextureCoordinates = 10,

@@ -11,6 +11,4 @@ public sealed record MapRenderTechniqueVariant(
     int SceneLightVariant,
     int TechniqueSlot)
 {
-    public bool HasTechnique =>
-        TechniqueSlot != MapRenderDrawMethodInitializer.NoneTechnique;
 }

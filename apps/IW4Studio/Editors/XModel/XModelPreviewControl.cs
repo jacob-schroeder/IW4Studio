@@ -2,25 +2,18 @@ using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.OpenGL;
-using Avalonia.OpenGL.Controls;
-using Avalonia.Threading;
 using IW4.Render;
 using IW4.Render.EditorPreview;
-using IW4.Render.OpenGl.XModel;
-using IW4.Studio.Desktop.Persistence;
-using Silk.NET.OpenGL;
+using IW4.Render.WebGpu.XModel;
+using Silk.NET.WebGPU;
 using IW4.Studio.Desktop.ViewModels;
 
 namespace IW4.Studio.Desktop.Editors.XModel;
 
-public enum XModelCameraPreset { Model, Character, Vehicle, Side }
-
 /// <summary>
-/// Avalonia host and camera input for the retained Silk.NET XModel
-/// renderer in IW4.Render.OpenGl.
+/// Avalonia host and camera input for the WebGPU XModel renderer.
 /// </summary>
-public sealed class XModelPreviewControl : OpenGlControlBase
+public sealed unsafe class XModelPreviewControl : Avalonia.Controls.Image
 {
     public static readonly StyledProperty<XModelRenderScene?> SceneProperty =
         AvaloniaProperty.Register<XModelPreviewControl, XModelRenderScene?>(
@@ -68,25 +61,33 @@ public sealed class XModelPreviewControl : OpenGlControlBase
 
     private const float FieldOfView = MathF.PI / 4f;
     private readonly PreviewPlaybackClock _materialAnimationClock;
-    private SilkXModelViewerRenderer? _renderer;
+    private readonly GpuPreviewPresenter<WebGpuXModelRenderer> _presenter;
     private XModelRenderLod? _uploadedLod;
-    private bool _uploadRequired = true;
+    private bool _sessionFailed;
     private int _reportedLodIndex = -1;
     private XModelViewerUploadResult? _uploadResult;
     private string? _rendererFailure;
-    private long _rendererStatusRevision;
     private readonly PreviewOrbitCamera _camera;
     private Vector3 _panOffset;
     private IReadOnlyList<ProjectedBoneTag> _projectedBoneTags = [];
-    private readonly PreviewVisibility _visibility;
 
     public XModelPreviewControl()
     {
         ClipToBounds = true;
         Focusable = true;
+        Stretch = Stretch.Fill;
+        _presenter = new(
+            this, static gpu => new(gpu), Draw, OnRenderFailure,
+            () => !_sessionFailed && SelectedLod is not null);
         _camera = new PreviewOrbitCamera(this, (MathF.PI * 0.75f, MathF.PI * 0.18f, 1f), RedrawPreview, Pan);
-        _materialAnimationClock = new PreviewPlaybackClock(RequestNextFrameRendering);
-        _visibility = new PreviewVisibility(this, UpdateMaterialAnimationClock);
+        _materialAnimationClock = new PreviewPlaybackClock(_presenter.RequestRender);
+        _presenter.VisibilityChanged += UpdateMaterialAnimationClock;
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _uploadedLod = null;
+            _sessionFailed = false;
+            PublishRendererStatus(-1, null, null);
+        };
     }
 
     internal event EventHandler? ProjectedBoneTagsChanged;
@@ -95,6 +96,9 @@ public sealed class XModelPreviewControl : OpenGlControlBase
 
     internal IReadOnlyList<ProjectedBoneTag> ProjectedBoneTags =>
         _projectedBoneTags;
+
+    private XModelRenderLod? SelectedLod => Scene?.Lods.FirstOrDefault(lod =>
+        lod.LodIndex == SelectedLodIndex && lod.Surfaces.Count > 0);
 
     internal int ReportedLodIndex => _reportedLodIndex;
 
@@ -170,7 +174,7 @@ public sealed class XModelPreviewControl : OpenGlControlBase
     public void ResetMaterialAnimation()
     {
         _materialAnimationClock.Rebase(0);
-        RequestNextFrameRendering();
+        _presenter.RequestRender();
     }
 
     public void Fit()
@@ -187,120 +191,34 @@ public sealed class XModelPreviewControl : OpenGlControlBase
 
     internal void AttachCameraInput(Control input) => _camera.AttachInput(input);
 
-    protected override void OnOpenGlInit(GlInterface gl)
-    {
-        try
-        {
-            _renderer = new SilkXModelViewerRenderer(
-                GL.GetApi(gl.GetProcAddress),
-                OpenGlProgramBinaryCachePath.GetDirectory());
-            _uploadRequired = true;
-        }
-        catch (Exception exception) when (exception is
-                   InvalidOperationException or
-                   ArgumentException or
-                   NotSupportedException)
-        {
-            _renderer = null;
-            PublishRendererStatus(
-                SelectedLodIndex,
-                null,
-                exception.Message);
-        }
-    }
+    protected override Size ArrangeOverride(Size finalSize) => finalSize;
 
-    protected override void OnOpenGlDeinit(GlInterface gl)
+    private void Draw(CommandEncoder* encoder, TextureView* target, int width, int height)
     {
-        _renderer?.Dispose();
-        _renderer = null;
-        _uploadedLod = null;
-        _uploadRequired = true;
-        PublishRendererStatus(-1, null, null);
-    }
-
-    protected override void OnOpenGlLost()
-    {
-        _renderer = null;
-        _uploadedLod = null;
-        _uploadRequired = true;
-        PublishRendererStatus(-1, null, null);
-    }
-
-    protected override void OnOpenGlRender(GlInterface gl, int framebuffer)
-    {
-        if (_renderer is not { } renderer)
+        if (SelectedLod is not { } lod)
             return;
-        XModelRenderLod? lod = Scene?.Lods.FirstOrDefault(candidate =>
-            candidate.LodIndex == SelectedLodIndex);
-        if (_uploadRequired || !ReferenceEquals(_uploadedLod, lod))
+        var renderer = _presenter.Renderer;
+        var uploadResult = _uploadResult;
+        if (!ReferenceEquals(_uploadedLod, lod))
         {
-            _uploadRequired = false;
             _uploadedLod = lod;
-            try
-            {
-                XModelViewerUploadResult uploadResult =
-                    renderer.Upload(lod, Scene);
-                PublishRendererStatus(
-                    lod?.LodIndex ?? -1,
-                    uploadResult,
-                    null);
-            }
-            catch (Exception exception) when (exception is
-                       InvalidOperationException or
-                       InvalidDataException or
-                       ArgumentException or
-                       NotSupportedException or
-                       OverflowException)
-            {
-                PublishRendererStatus(
-                    lod?.LodIndex ?? -1,
-                    null,
-                    exception.Message);
-            }
+            uploadResult = renderer.Upload(lod);
         }
 
-        double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1d;
-        var pixelSize = new PixelSize(
-            Math.Max(1, (int)(Bounds.Width * scaling)),
-            Math.Max(1, (int)(Bounds.Height * scaling)));
-        RenderCamera camera = lod is not null && lod.Bounds.IsValid
-            ? CreateCamera(lod.Bounds, pixelSize)
+        RenderCamera camera = lod.Bounds.IsValid
+            ? CreateCamera(lod.Bounds, new PixelSize(width, height))
             : CreateEmptyCamera();
-        try
-        {
-            renderer.UpdateAnimationPose(AnimationPose);
-            renderer.Render(
-                framebuffer,
-                pixelSize.Width,
-                pixelSize.Height,
-                camera,
-                materialTimeSeconds: GetMaterialAnimationTimeSeconds(),
-                studioEnvironmentEnabled: UseStudioEnvironment,
-                showWireframe: ShowWireframe,
-                showCollision: ShowCollision,
-                useCheckerboard: UseCheckerboard);
-            if (!ShowWireframe &&
-                _uploadResult is not null &&
-                _rendererFailure is not null)
-            {
-                PublishRendererStatus(
-                    lod?.LodIndex ?? -1,
-                    _uploadResult,
-                    null);
-            }
-        }
-        catch (Exception exception) when (exception is
-                   InvalidOperationException or
-                   InvalidDataException or
-                   ArgumentException or
-                   NotSupportedException or
-                   OverflowException)
-        {
-            PublishRendererStatus(
-                lod?.LodIndex ?? -1,
-                _uploadResult,
-                exception.Message);
-        }
+        PublishRendererStatus(lod.LodIndex, uploadResult, renderer.UpdateAnimationPose(AnimationPose));
+        renderer.Render(encoder, target, width, height, camera, GetMaterialAnimationTimeSeconds(),
+            UseStudioEnvironment, ShowWireframe, ShowCollision, UseCheckerboard);
+    }
+
+    private void OnRenderFailure(Exception error)
+    {
+        _uploadedLod = null;
+        _sessionFailed = true;
+        UpdateMaterialAnimationClock();
+        PublishRendererStatus(SelectedLodIndex, _uploadResult, error.Message);
     }
 
     protected override void OnPropertyChanged(
@@ -311,8 +229,10 @@ public sealed class XModelPreviewControl : OpenGlControlBase
             change.Property == SelectedLodIndexProperty)
         {
             _uploadedLod = null;
-            _uploadRequired = true;
+            _sessionFailed = false;
             PublishRendererStatus(-1, null, null);
+            if (SelectedLod is null)
+                _presenter.Clear();
             Fit();
             UpdateMaterialAnimationClock();
         }
@@ -324,7 +244,7 @@ public sealed class XModelPreviewControl : OpenGlControlBase
                  change.Property == UseCheckerboardProperty ||
                  change.Property == UseStudioEnvironmentProperty)
         {
-            RequestNextFrameRendering();
+            _presenter.RequestRender();
         }
         else if (change.Property == AnimationPoseProperty)
         {
@@ -341,13 +261,13 @@ public sealed class XModelPreviewControl : OpenGlControlBase
             if (!IsMaterialAnimationEnabled)
                 ResetMaterialAnimation();
             else
-                RequestNextFrameRendering();
+                _presenter.RequestRender();
         }
     }
 
     private void UpdateMaterialAnimationClock() =>
-        _materialAnimationClock.SetRunning(_visibility.IsVisible &&
-            IsMaterialAnimationEnabled && !IsMaterialAnimationPaused && Scene is not null);
+        _materialAnimationClock.SetRunning(_presenter.IsVisible &&
+            IsMaterialAnimationEnabled && !IsMaterialAnimationPaused && !_sessionFailed && SelectedLod is not null);
 
     private float GetMaterialAnimationTimeSeconds() =>
         IsMaterialAnimationEnabled ? (float)_materialAnimationClock.Position() : 0;
@@ -355,13 +275,12 @@ public sealed class XModelPreviewControl : OpenGlControlBase
     private void RedrawPreview()
     {
         RefreshProjectedBoneTags();
-        RequestNextFrameRendering();
+        _presenter.RequestRender();
     }
 
     private void Pan(Avalonia.Vector delta)
     {
-        XModelRenderLod? lod = Scene?.Lods.FirstOrDefault(candidate =>
-            candidate.LodIndex == SelectedLodIndex);
+        XModelRenderLod? lod = SelectedLod;
         if (lod is null || !lod.Bounds.IsValid)
             return;
 
@@ -378,6 +297,7 @@ public sealed class XModelPreviewControl : OpenGlControlBase
         _panOffset += (
             camera.Right * (float)-delta.X +
             camera.Up * (float)delta.Y) * worldUnitsPerPixel;
+        RedrawPreview();
     }
 
     private RenderCamera CreateCamera(
@@ -446,8 +366,7 @@ public sealed class XModelPreviewControl : OpenGlControlBase
     private void RefreshProjectedBoneTags()
     {
         XModelRenderScene? scene = Scene;
-        XModelRenderLod? lod = scene?.Lods.FirstOrDefault(candidate =>
-            candidate.LodIndex == SelectedLodIndex);
+        XModelRenderLod? lod = SelectedLod;
         double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1d;
         var pixelSize = new PixelSize(
             Math.Max(1, (int)(Bounds.Width * scaling)),
@@ -469,10 +388,7 @@ public sealed class XModelPreviewControl : OpenGlControlBase
         RenderCamera camera = CreateCamera(lod.Bounds, pixelSize);
         float aspect = pixelSize.Width /
             (float)Math.Max(1, pixelSize.Height);
-        Matrix4x4 viewProjection =
-            SilkXModelViewerRenderer.CreateHostViewProjection(
-                camera,
-                aspect);
+        Matrix4x4 viewProjection = camera.ViewProjection(aspect);
         double logicalWidth = pixelSize.Width / scaling;
         double logicalHeight = pixelSize.Height / scaling;
         var projected = new List<ProjectedBoneTag>(scene.Bones.Count);
@@ -511,7 +427,7 @@ public sealed class XModelPreviewControl : OpenGlControlBase
             float z = clip.Z * reciprocalW;
             if (x is < -1f or > 1f ||
                 y is < -1f or > 1f ||
-                z is < -1f or > 1f)
+                z is < 0f or > 1f)
             {
                 continue;
             }
@@ -553,139 +469,11 @@ public sealed class XModelPreviewControl : OpenGlControlBase
         _reportedLodIndex = lodIndex;
         _uploadResult = uploadResult;
         _rendererFailure = rendererFailure;
-        long revision = Interlocked.Increment(ref _rendererStatusRevision);
-        if (Dispatcher.UIThread.CheckAccess())
-            RendererStatusChanged?.Invoke(this, EventArgs.Empty);
-        else
-            Dispatcher.UIThread.Post(() =>
-            {
-                // A newer upload or scene reset supersedes queued notifications.
-                if (revision == Volatile.Read(ref _rendererStatusRevision))
-                    RendererStatusChanged?.Invoke(this, EventArgs.Empty);
-            });
+        RendererStatusChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private static bool IsFinite(Vector3 value) =>
         float.IsFinite(value.X) &&
         float.IsFinite(value.Y) &&
         float.IsFinite(value.Z);
-
-    internal sealed record ProjectedBoneTag(string Name, Point Position);
-}
-
-public sealed class XModelBoneTagOverlay : Control
-{
-    private static readonly IBrush BoneMarkerBrush =
-        new SolidColorBrush(Color.FromRgb(255, 194, 92));
-    private static readonly IBrush BoneLabelBrush =
-        new SolidColorBrush(Color.FromRgb(238, 242, 247));
-    private static readonly IPen BoneMarkerPen = new Pen(
-        new SolidColorBrush(Color.FromRgb(45, 49, 58)),
-        1);
-    private XModelPreviewControl? _preview;
-    private IReadOnlyList<BoneTagVisual> _boneTags = [];
-
-    internal void Attach(XModelPreviewControl preview)
-    {
-        ArgumentNullException.ThrowIfNull(preview);
-        if (ReferenceEquals(_preview, preview))
-            return;
-
-        if (_preview is not null)
-        {
-            _preview.ProjectedBoneTagsChanged -=
-                Preview_ProjectedBoneTagsChanged;
-        }
-
-        _preview = preview;
-        _preview.ProjectedBoneTagsChanged +=
-            Preview_ProjectedBoneTagsChanged;
-        RefreshBoneTags();
-    }
-
-    internal void Detach()
-    {
-        if (_preview is null)
-            return;
-
-        _preview.ProjectedBoneTagsChanged -=
-            Preview_ProjectedBoneTagsChanged;
-        _preview = null;
-        _boneTags = [];
-        InvalidateVisual();
-    }
-
-    public override void Render(DrawingContext context)
-    {
-        base.Render(context);
-        if (_boneTags.Count == 0)
-            return;
-
-        using (context.PushClip(new Rect(Bounds.Size)))
-        {
-            foreach (BoneTagVisual tag in _boneTags)
-            {
-                context.DrawEllipse(
-                    BoneMarkerBrush,
-                    BoneMarkerPen,
-                    new Rect(
-                        tag.Position.X - 3,
-                        tag.Position.Y - 3,
-                        6,
-                        6));
-                context.DrawText(
-                    tag.Label,
-                    new Point(
-                        tag.Position.X + 6,
-                        tag.Position.Y - tag.Label.Height * 0.5));
-            }
-        }
-    }
-
-    private void Preview_ProjectedBoneTagsChanged(
-        object? sender,
-        EventArgs e) => RefreshBoneTags();
-
-    private void RefreshBoneTags()
-    {
-        if (_preview is null || _preview.ProjectedBoneTags.Count == 0)
-        {
-            _boneTags = [];
-            InvalidateVisual();
-            return;
-        }
-
-        var boneTags = new BoneTagVisual[
-            _preview.ProjectedBoneTags.Count];
-        for (int index = 0; index < boneTags.Length; index++)
-        {
-            XModelPreviewControl.ProjectedBoneTag projected =
-                _preview.ProjectedBoneTags[index];
-            var label = new FormattedText(
-                projected.Name,
-                System.Globalization.CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight,
-                Typeface.Default,
-                10,
-                BoneLabelBrush)
-            {
-                MaxTextWidth = Math.Max(
-                    1,
-                    _preview.Bounds.Width - projected.Position.X - 10),
-                MaxTextHeight = 18,
-                MaxLineCount = 1,
-                Trimming = TextTrimming.CharacterEllipsis
-            };
-            boneTags[index] = new BoneTagVisual(
-                projected.Position,
-                label);
-        }
-
-        _boneTags = boneTags;
-        InvalidateVisual();
-    }
-
-    private sealed record BoneTagVisual(
-        Point Position,
-        FormattedText Label);
 }

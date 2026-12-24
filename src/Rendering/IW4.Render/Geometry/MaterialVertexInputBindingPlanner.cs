@@ -1,7 +1,5 @@
 using IW4.Game.Assets.GfxMap;
-using IW4.Game.Assets.Material;
 using IW4.Game.Assets.TechniqueSet;
-using IW4.Render.Execution;
 using IW4.Render.Shaders;
 using IW4.Render.Assets;
 using IW4.Render.Materials;

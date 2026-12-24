@@ -7,18 +7,6 @@ namespace IW4.Render.Scheduling.Dpvs;
 /// </summary>
 public static class MapRenderWorldDpvsCameraSkyCuller
 {
-    public static MapRenderWorldDpvsCameraSkyCullResult Cull(
-        GfxWorldAsset world,
-        MapRenderWorldDpvsCameraSkyCullInput input)
-    {
-        ArgumentNullException.ThrowIfNull(world);
-        ArgumentNullException.ThrowIfNull(input);
-        uint[] surfaceBits = world.SurfaceCount < 0
-            ? []
-            : new uint[WordCount(world.SurfaceCount)];
-        return CullCore(world, input, surfaceBits);
-    }
-
     internal static MapRenderWorldDpvsCameraSkyCullResult Cull(
         GfxWorldAsset world,
         MapRenderWorldDpvsCameraSkyCullInput input,
@@ -73,7 +61,7 @@ public static class MapRenderWorldDpvsCameraSkyCuller
 
         for (int planeIndex = 0; planeIndex < input.Planes.Count; planeIndex++)
         {
-            if (!IsFinite(input.Planes[planeIndex]))
+            if (!input.Planes[planeIndex].IsFinite)
             {
                 return Failed(
                     MapRenderWorldDpvsCameraSkyCullFailureKind.InvalidClipPlane,
@@ -114,7 +102,7 @@ public static class MapRenderWorldDpvsCameraSkyCuller
                         skyIndex,
                         ordinal);
                 }
-                if (TestBit(surfaceBits, surfaceIndex))
+                if (DpvsVisibilityBits.IsSet(surfaceBits, surfaceIndex))
                     continue;
 
                 GfxSurfaceBounds surfaceBounds = world.Dpvs.SurfaceBounds[surfaceIndex];
@@ -132,7 +120,7 @@ public static class MapRenderWorldDpvsCameraSkyCuller
                         bounds,
                         input.PlaneSpan))
                 {
-                    SetBit(surfaceBits, surfaceIndex);
+                    DpvsVisibilityBits.Set(surfaceBits, surfaceIndex);
                 }
             }
         }
@@ -140,21 +128,6 @@ public static class MapRenderWorldDpvsCameraSkyCuller
         return MapRenderWorldDpvsCameraSkyCullResult.Succeeded(
             new(surfaceBits, world.SurfaceCount));
     }
-
-    private static bool IsFinite(MapRenderWorldDpvsClipPlane plane) =>
-        float.IsFinite(plane.NormalX) &&
-        float.IsFinite(plane.NormalY) &&
-        float.IsFinite(plane.NormalZ) &&
-        float.IsFinite(plane.CoefficientW);
-
-    private static int WordCount(int count) =>
-        checked((int)(((long)count + 31) / 32));
-
-    private static bool TestBit(uint[] words, int index) =>
-        (words[index >> 5] & (0x8000_0000u >> (index & 31))) != 0;
-
-    private static void SetBit(uint[] words, int index) =>
-        words[index >> 5] |= 0x8000_0000u >> (index & 31);
 
     private static MapRenderWorldDpvsCameraSkyCullResult Failed(
         MapRenderWorldDpvsCameraSkyCullFailureKind kind,

@@ -511,7 +511,7 @@ internal static class D3dbspMapEntsCodec
         return new ReadOnlyDictionary<int, Vector3>(origins);
     }
 
-    private static int ParseMapTriggerReference(string value)
+    internal static int ParseMapTriggerReference(string value)
     {
         if (value.Length < 2 || value[0] != '?' ||
             !int.TryParse(
@@ -2072,7 +2072,7 @@ internal static class D3dbspMapEntsCodec
         return value;
     }
 
-    private static Vec3 ParseVec3(string value, string description)
+    internal static Vec3 ParseVec3(string value, string description)
     {
         string[] components = value.Split(
             (char[]?)null,

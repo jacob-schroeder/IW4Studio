@@ -1,3 +1,4 @@
+using IW4.Formats.SourceFormat.Material;
 using IW4.Game.Assets.Material;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Game.Codecs.Material;
@@ -71,6 +72,36 @@ public static class RenderStateDecoder
             loadBits[1],
             source.CommandWordCount);
         return true;
+    }
+
+    // Source previews have one authored RGB equation. Retain coverage alpha for
+    // the desktop compositor and keep the preview geometry's face convention.
+    public static RenderState DecodePreview(MaterialSurfaceState surface)
+    {
+        var (factor, units) = surface.PolygonOffset == GfxPolygonOffset.Inherit
+            ? (0f, 0f) : GfxPolygonOffsetCodec.Decode(surface.PolygonOffset);
+        return RenderState.Default with
+        {
+            HasState = true,
+            CullEnabled = surface.CullFace != GfxCullFace.None,
+            CullFace = surface.CullFace == GfxCullFace.Back ? RsxCullFace.Back : RsxCullFace.Front,
+            DepthTestEnabled = surface.DepthTest.HasValue,
+            DepthWriteEnabled = surface.DepthTest.HasValue && surface.DepthWrite,
+            DepthFunc = surface.DepthTest is { } test ? DecodeDepthTest(test) : RsxCompareFunction.Always,
+            BlendEnabled = surface.IsBlended,
+            BlendEquationRgb = surface.IsBlended ? DecodeBlendOperation(surface.BlendOperation) : RsxBlendEquation.Add,
+            BlendSourceRgb = DecodeBlend(surface.Source),
+            BlendDestinationRgb = DecodeBlend(surface.Destination),
+            BlendDestinationAlpha = RsxBlendFactor.OneMinusSourceAlpha,
+            PolygonOffsetMode = surface.PolygonOffset switch
+            {
+                GfxPolygonOffset.Disabled => RenderPolygonOffsetMode.Disabled,
+                GfxPolygonOffset.Inherit => RenderPolygonOffsetMode.Inherit,
+                _ => RenderPolygonOffsetMode.Explicit
+            },
+            PolygonOffsetFactor = factor,
+            PolygonOffsetUnits = units
+        };
     }
 
     internal static RenderState Decode(

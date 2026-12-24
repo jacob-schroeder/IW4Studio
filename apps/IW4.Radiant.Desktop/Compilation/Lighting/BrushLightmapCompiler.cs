@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Numerics;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Codecs.GfxMap;
-using IW4.Render.Geometry;
+using IW4.Render.WebGpu;
 using IW4.Radiant.Desktop.MapSource;
 
 namespace IW4.Radiant.Desktop.Compilation.Lighting;
@@ -19,10 +19,10 @@ internal static class BrushLightmapCompiler
     // minimum for wide faces and bound scratch space to about one sun batch (16 rays/luxel).
     // Diffuse work retains its own ray-capacity splitting and overlaps CPU shading.
     private static int GpuBandHeight(int width, int height)
-        => Math.Min(height, Math.Max(8, GpuRayTraversal.MaximumRayCount / 16 / width));
+        => Math.Min(height, Math.Max(8, WebGpuRayTraversal.MaximumRayCount / 16 / width));
 
     internal static (IReadOnlyList<GfxLightmapArray> Lightmaps, Vector2[][] FaceUvs, byte[] FaceLightmapIndices)
-        BakeLightmaps(BrushLightingScene scene, GpuRayTraversal? traversal, IProgress<string>? progress = null)
+        BakeLightmaps(BrushLightingScene scene, WebGpuRayTraversal? traversal, IProgress<string>? progress = null)
     {
         var lightmaps = new List<GfxLightmapArray>();
         var rawPages = new List<(byte[] Primary, byte[] Secondary)>();

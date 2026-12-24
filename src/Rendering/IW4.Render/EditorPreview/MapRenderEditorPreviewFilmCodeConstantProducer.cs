@@ -33,7 +33,7 @@ public sealed record MapRenderEditorPreviewFilmDvarState(
             AltShader: true,
             BlackLevel: 0f);
 
-    public bool SelectsPostFxColor2 => !AltShader;
+    public bool SelectsPostFxColor2 => AltShader;
 
     public bool HasFiniteValues =>
         float.IsFinite(Desaturation) &&
@@ -43,8 +43,7 @@ public sealed record MapRenderEditorPreviewFilmDvarState(
 }
 
 /// <summary>
-/// Produces the four direct-code rows consumed by the postfx_color2 fragment
-/// program.
+/// Produces the direct-code rows for the film and glow setup programs.
 /// </summary>
 public static class MapRenderEditorPreviewFilmCodeConstantProducer
 {
@@ -60,10 +59,6 @@ public static class MapRenderEditorPreviewFilmCodeConstantProducer
     private const float MinimumDesaturation = 1f / 4096f;
 
     public static IReadOnlyList<MapRenderEditorPreviewFilmCodeConstantRow>
-        Produce(MapRenderEditorPreviewFilmVisionState film) =>
-        Produce(film, MapRenderEditorPreviewFilmDvarState.RegisteredDefault);
-
-    public static IReadOnlyList<MapRenderEditorPreviewFilmCodeConstantRow>
         Produce(
             MapRenderEditorPreviewFilmVisionState film,
             MapRenderEditorPreviewFilmDvarState dvars)
@@ -72,50 +67,39 @@ public static class MapRenderEditorPreviewFilmCodeConstantProducer
         ArgumentNullException.ThrowIfNull(dvars);
         RequireFinite(dvars);
 
-        if (!film.Enabled)
-        {
-            return
-            [
-                Row(ColorBiasRowIndex, 0f, 0f, 0f, 4095f),
-                Row(
-                    ColorTintBaseRowIndex,
-                    MinimumDesaturation,
-                    MinimumDesaturation,
-                    MinimumDesaturation,
-                    0f),
-                Row(ColorTintDeltaRowIndex, 0f, 0f, 0f, 0f),
-                Row(ColorTintQuadraticRowIndex, 0f, 0f, 0f, 0f)
-            ];
-        }
-
-        float authoredDesaturation = film.Desaturation;
+        // TU 1.14 0x36F550 resets disabled film to neutral inputs before
+        // branching on r_filmAltShader. Both programs still run.
+        float authoredDesaturation = film.Enabled ? film.Desaturation : 0f;
+        float darkDesaturation = film.Enabled && dvars.AltShader ? film.DesaturationDark : 0f;
         float desaturationMix =
             (1f - authoredDesaturation) * dvars.Desaturation +
             authoredDesaturation;
         float processedDesaturation =
             authoredDesaturation * desaturationMix;
         float d = MathF.Max(MinimumDesaturation, processedDesaturation);
-        float contrast = film.Contrast * dvars.Contrast;
-        float brightness = film.Brightness + dvars.Brightness;
+        float contrast = film.Enabled ? film.Contrast * dvars.Contrast : 1f;
+        float brightness = film.Enabled ? film.Brightness + dvars.Brightness : 0f;
         float preScale = dvars.AltShader ? contrast : contrast * d;
-        float denominator = MathF.Max(
-            1f - dvars.BlackLevel,
-            MinimumDesaturation);
+        float denominator = MathF.Max(1f - dvars.BlackLevel, 0.01f);
         float scale = preScale / denominator;
         float bias = brightness + 0.5f - 0.5f * contrast -
                      dvars.BlackLevel / denominator;
-        if (film.Invert)
+        if (film.Enabled && film.Invert)
         {
             scale = -scale;
             bias += 1f;
         }
 
-        Vector3 baseTint = film.DarkTint * scale;
-        Vector3 linearTint =
-            2f * (film.MediumTint - film.DarkTint) * scale;
-        Vector3 quadraticTint =
-            (film.LightTint + film.DarkTint - 2f * film.MediumTint) *
-            scale;
+        Vector3 dark = film.Enabled ? film.DarkTint : Vector3.One;
+        Vector3 light = film.Enabled ? film.LightTint : Vector3.One;
+        Vector3 medium = film.Enabled ? film.MediumTint : Vector3.One;
+        Vector3 baseTint = dark * scale;
+        Vector3 linearTint = dvars.AltShader
+            ? 2f * (medium - dark) * scale
+            : (light - dark) * scale;
+        Vector3 quadraticTint = dvars.AltShader
+            ? (light + dark - 2f * medium) * scale
+            : Vector3.Zero;
         return
         [
             Row(
@@ -129,13 +113,13 @@ public static class MapRenderEditorPreviewFilmCodeConstantProducer
                 baseTint.X,
                 baseTint.Y,
                 baseTint.Z,
-                film.DesaturationDark),
+                darkDesaturation),
             Row(
                 ColorTintDeltaRowIndex,
                 linearTint.X,
                 linearTint.Y,
                 linearTint.Z,
-                processedDesaturation - film.DesaturationDark),
+                dvars.AltShader ? processedDesaturation - darkDesaturation : 0f),
             Row(
                 ColorTintQuadraticRowIndex,
                 quadraticTint.X,

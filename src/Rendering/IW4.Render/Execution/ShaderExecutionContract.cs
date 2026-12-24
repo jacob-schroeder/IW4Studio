@@ -48,42 +48,10 @@ public sealed record ShaderExecutionContract(
     public RsxFragmentProgramIr? FragmentProgramIr { get; init; }
 
     /// <summary>
-    /// Static scene readiness. Runtime-sampler programs remain fail-closed
-    /// until a renderer validates publications with ProgramExecutionReadyFor.
+    /// Programs that depend on runtime samplers require draw-time resource validation.
     /// </summary>
     public bool ProgramExecutionReady =>
         RendererProgramReady && RuntimeSamplerRequirements.Count == 0;
-
-    public bool ProgramExecutionReadyFor(
-        long revision,
-        IReadOnlyList<ShaderRuntimeSamplerBinding> runtimeSamplers)
-    {
-        ArgumentNullException.ThrowIfNull(runtimeSamplers);
-        if (revision < 0 || !RendererProgramReady)
-            return false;
-
-        return RuntimeSamplerRequirements.All(requirement =>
-            runtimeSamplers.Any(binding =>
-                binding.Destination == requirement.Destination &&
-                binding.ResourceKind == requirement.ResourceKind &&
-                (requirement.Status is
-                    ShaderRuntimeSamplerRequirementStatus
-                        .ImmutableSceneAtlasRequired or
-                    ShaderRuntimeSamplerRequirementStatus
-                        .ImmutableSceneTextureRequired ||
-                 (RequiresSameRevision(requirement.Status) &&
-                  binding.Revision == revision)) &&
-                binding.Status ==
-                    ShaderRuntimeSamplerBindingStatus.Ready));
-    }
-
-    private static bool RequiresSameRevision(
-        ShaderRuntimeSamplerRequirementStatus status) =>
-        status is
-            ShaderRuntimeSamplerRequirementStatus
-                .SameRevisionAtlasRequired or
-            ShaderRuntimeSamplerRequirementStatus
-                .SameRevisionTextureRequired;
 
     public string ProgramExecutionStatus => ProgramExecutionReady
         ? "RENDERER_PROGRAM_EXECUTION_READY"

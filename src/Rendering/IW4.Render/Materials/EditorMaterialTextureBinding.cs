@@ -21,12 +21,4 @@ public sealed record EditorMaterialTextureBinding(
     Texture? ResolvedTexture,
     RsxSamplerState DecodedSamplerState)
 {
-    public string Tag => string.Create(
-        2,
-        (NameStart, NameEnd),
-        static (chars, bytes) =>
-        {
-            chars[0] = (char)bytes.NameStart;
-            chars[1] = (char)bytes.NameEnd;
-        });
 }

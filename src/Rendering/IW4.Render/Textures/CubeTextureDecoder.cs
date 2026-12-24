@@ -6,19 +6,6 @@ public static class CubeTextureDecoder
 {
     public static bool TryDecode(
         GfxImageAsset image,
-        out DecodedCubeTexture decoded,
-        out string reason) =>
-        TryDecode(
-            image,
-            image.PayloadBytes,
-            image.Width,
-            image.Height,
-            Math.Max(1, (int)image.LevelCount),
-            out decoded,
-            out reason);
-
-    public static bool TryDecode(
-        GfxImageAsset image,
         IReadOnlyList<byte> payloadBytes,
         int width,
         int height,

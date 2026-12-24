@@ -161,11 +161,11 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
     {
         Vector3 direction = setupState.SunShadowLightDirection;
         float directionLengthSquared = direction.LengthSquared();
-        if (!IsFinite(direction) ||
+        if (!RenderNumerics.IsFinite(direction) ||
             !float.IsFinite(directionLengthSquared) ||
             MathF.Abs(directionLengthSquared - 1f) >
             ArcClassificationEpsilon ||
-            !IsFinite(setupState.SunShadowCenter) ||
+            !RenderNumerics.IsFinite(setupState.SunShadowCenter) ||
             setupState.SunShadowCenter != Vector3.Zero ||
             setupState.ShadowMapResolution <= 0 ||
             setupState.ShadowMapTileCount <= 0 ||
@@ -205,9 +205,9 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
             }
         }
 
-        if (!IsFinite(cameraFrame.Origin) ||
-            !IsFinite(cameraFrame.Forward) ||
-            !RenderMatrixValidation.IsFinite(cameraFrame.InverseViewProjection))
+        if (!RenderNumerics.IsFinite(cameraFrame.Origin) ||
+            !RenderNumerics.IsFinite(cameraFrame.Forward) ||
+            !RenderNumerics.IsFinite(cameraFrame.InverseViewProjection))
         {
             return new(
                 MapRenderWorldDpvsSunShadowFrameFailureKind
@@ -239,7 +239,7 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
         axis0 /= length;
         axis1 = Vector3.Cross(lightDirection, axis0);
         axis2 = lightDirection;
-        return IsFinite(axis0) && IsFinite(axis1);
+        return RenderNumerics.IsFinite(axis0) && RenderNumerics.IsFinite(axis1);
     }
 
     private static bool TryBuildWorldRays(
@@ -257,7 +257,7 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
             Vector4 homogeneous = Vector4.Transform(
                 new Vector4(corner.X, corner.Y, 0f, 1f),
                 cameraFrame.InverseViewProjection);
-            if (!(homogeneous.W > 0f) || !IsFinite(homogeneous))
+            if (!(homogeneous.W > 0f) || !RenderNumerics.IsFinite(homogeneous))
                 return false;
 
             Vector3 nearPoint = new(
@@ -268,7 +268,7 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
             float rayLength = fromOrigin.Length();
             if (!(rayLength > 0f) ||
                 !float.IsFinite(rayLength) ||
-                !IsFinite(nearPoint))
+                !RenderNumerics.IsFinite(nearPoint))
             {
                 return false;
             }
@@ -301,7 +301,7 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
             Vector2 shadowRay = new(
                 Vector3.Dot(worldRay, axis0),
                 Vector3.Dot(worldRay, axis1));
-            if (!IsFinite(shadowRay))
+            if (!RenderNumerics.IsFinite(shadowRay))
             {
                 frustumRays = null;
                 return false;
@@ -428,10 +428,10 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
         if (!(rayDistanceToNearMapEdge > 0f) ||
             !(nearShadowMinDistance > 0f) ||
             !(partition0SampleSize > 0f) ||
-            !IsFinite(shadowOrigin) ||
-            !IsFinite(shadowOriginPixelCenter) ||
-            !IsFinite(snapped0) ||
-            !IsFinite(snapped1))
+            !RenderNumerics.IsFinite(shadowOrigin) ||
+            !RenderNumerics.IsFinite(shadowOriginPixelCenter) ||
+            !RenderNumerics.IsFinite(snapped0) ||
+            !RenderNumerics.IsFinite(snapped1))
         {
             projectionState = null;
             return false;
@@ -555,9 +555,9 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
             cameraFrame.Origin,
             cameraFrame.Forward,
             nearShadowMinDistance);
-        return RenderMatrixValidation.IsFinite(partition0WorldToClip) &&
-               RenderMatrixValidation.IsFinite(partition1WorldToClip) &&
-               RenderMatrixValidation.IsFinite(shadowLookupMatrix);
+        return RenderNumerics.IsFinite(partition0WorldToClip) &&
+               RenderNumerics.IsFinite(partition1WorldToClip) &&
+               RenderNumerics.IsFinite(shadowLookupMatrix);
     }
 
     private static Matrix4x4 BuildWorldToClipMatrix(
@@ -1363,7 +1363,7 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
         int partitionIndex,
         MapRenderWorldDpvsClipPlane plane)
     {
-        if (!IsFinite(plane))
+        if (!plane.IsFinite)
         {
             throw new InvalidOperationException(
                 $"PS3 partition {partitionIndex} produced a non-finite clip plane.");
@@ -1405,26 +1405,6 @@ public static class MapRenderWorldDpvsSunShadowFullPlaneProducer
 
     private static float Cross(Vector2 left, Vector2 right) =>
         left.X * right.Y - left.Y * right.X;
-
-    private static bool IsFinite(Vector2 value) =>
-        float.IsFinite(value.X) && float.IsFinite(value.Y);
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
-
-    private static bool IsFinite(Vector4 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z) &&
-        float.IsFinite(value.W);
-
-    private static bool IsFinite(MapRenderWorldDpvsClipPlane value) =>
-        float.IsFinite(value.NormalX) &&
-        float.IsFinite(value.NormalY) &&
-        float.IsFinite(value.NormalZ) &&
-        float.IsFinite(value.CoefficientW);
 
     private static MapRenderWorldDpvsSunShadowFrameBuildResult Failed(
         string detail) =>

@@ -15,15 +15,6 @@ public static class MapRenderEditorVegetationAnimationPlanner
     public const float DefaultSpatialFrequency = 0.035f;
 
     public static MapRenderEditorVegetationAnimationPlan Create(
-        RenderState state,
-        string? materialName,
-        IReadOnlyList<string> modelNames) =>
-        Create(
-            [state],
-            materialName,
-            modelNames);
-
-    public static MapRenderEditorVegetationAnimationPlan Create(
         IReadOnlyList<RenderState> completePassStates,
         string? materialName,
         IReadOnlyList<string> modelNames)
@@ -60,56 +51,6 @@ public static class MapRenderEditorVegetationAnimationPlanner
             DefaultAngularFrequency,
             DefaultSpatialFrequency,
             "Live Preview applies small deterministic sway to a supported alpha-cutout foliage family; no authored wind state is claimed.");
-    }
-
-    public static float HeightWeight(
-        float localHeight,
-        float localMinimumHeight,
-        float localMaximumHeight)
-    {
-        if (!float.IsFinite(localHeight) ||
-            !float.IsFinite(localMinimumHeight) ||
-            !float.IsFinite(localMaximumHeight) ||
-            localMaximumHeight <= localMinimumHeight)
-        {
-            throw new ArgumentOutOfRangeException(nameof(localMaximumHeight));
-        }
-
-        float normalized = Math.Clamp(
-            (localHeight - localMinimumHeight) /
-            (localMaximumHeight - localMinimumHeight),
-            0f,
-            1f);
-        return normalized * normalized;
-    }
-
-    public static float SwayOffset(
-        MapRenderEditorVegetationAnimationPlan plan,
-        float timeSeconds,
-        float worldX,
-        float worldZ,
-        float heightWeight)
-    {
-        ArgumentNullException.ThrowIfNull(plan);
-        if (!float.IsFinite(timeSeconds) ||
-            !float.IsFinite(worldX) ||
-            !float.IsFinite(worldZ) ||
-            !float.IsFinite(heightWeight) ||
-            heightWeight is < 0f or > 1f)
-        {
-            throw new ArgumentOutOfRangeException(nameof(timeSeconds));
-        }
-        if (!plan.IsEnabled)
-            return 0f;
-
-        float phase =
-            timeSeconds * plan.AngularFrequency +
-            worldX * plan.SpatialFrequency +
-            worldZ * plan.SpatialFrequency * 1.37f;
-        float wave = (
-            MathF.Sin(phase) +
-            0.35f * MathF.Sin(phase * 0.61f + 1.7f)) / 1.35f;
-        return plan.Amplitude * heightWeight * wave;
     }
 
     private static bool IsVegetationModel(string? name)

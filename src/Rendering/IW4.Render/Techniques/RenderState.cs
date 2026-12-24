@@ -72,8 +72,4 @@ public readonly record struct RenderState(
     // MRT color targets have separate RSX state and must be audited through the
     // selected shader execution contract before this can describe all outputs.
     public bool StencilEnabled => Stencil.Enabled;
-
-    // Conservatively counts any enabled stencil state as a possible write.
-    public bool FramebufferWriteEnabled =>
-        ColorMask != RsxColorMask.None || DepthWriteEnabled || StencilEnabled;
 }

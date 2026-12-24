@@ -1,4 +1,5 @@
 using System.Numerics;
+using IW4.Render.Transforms;
 
 namespace IW4.Render.Scheduling.Lighting;
 
@@ -19,7 +20,7 @@ public sealed class MapRenderWorldEvent20SceneLightFrameInput
     {
         ArgumentNullException.ThrowIfNull(sceneLights);
         ArgumentNullException.ThrowIfNull(dynamicInput);
-        if (!IsFinite(eyeOffset))
+        if (!RenderNumerics.IsFinite(eyeOffset))
             throw new ArgumentOutOfRangeException(nameof(eyeOffset));
         if (assetPoolRevision < 0)
             throw new ArgumentOutOfRangeException(nameof(assetPoolRevision));
@@ -64,9 +65,4 @@ public sealed class MapRenderWorldEvent20SceneLightFrameInput
 
         return _sceneLights[sceneLightIndex];
     }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 }

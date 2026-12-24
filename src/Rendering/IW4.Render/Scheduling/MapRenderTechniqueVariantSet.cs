@@ -1,5 +1,3 @@
-using IW4.Game.Assets.Material;
-
 namespace IW4.Render.Scheduling;
 
 /// <summary>
@@ -9,9 +7,6 @@ namespace IW4.Render.Scheduling;
 /// </summary>
 public sealed class MapRenderTechniqueVariantSet
 {
-    private readonly MapRenderTechniqueVariant[] _worldVariants;
-    private readonly MapRenderTechniqueVariant[] _staticModelVariants;
-
     internal MapRenderTechniqueVariantSet(
         int primaryLightIndex,
         int baseSceneLightVariant,
@@ -30,10 +25,8 @@ public sealed class MapRenderTechniqueVariantSet
         RawCanUseShadowMap = rawCanUseShadowMap;
         CanPrepareShadowAllocatedVariant =
             canPrepareShadowAllocatedVariant;
-        _worldVariants = worldVariants.ToArray();
-        _staticModelVariants = staticModelVariants.ToArray();
-        WorldVariants = Array.AsReadOnly(_worldVariants);
-        StaticModelVariants = Array.AsReadOnly(_staticModelVariants);
+        WorldVariants = Array.AsReadOnly(worldVariants.ToArray());
+        StaticModelVariants = Array.AsReadOnly(staticModelVariants.ToArray());
     }
 
     public int PrimaryLightIndex { get; }
@@ -57,41 +50,4 @@ public sealed class MapRenderTechniqueVariantSet
 
     public IReadOnlyList<MapRenderTechniqueVariant> StaticModelVariants
         { get; }
-
-    public MapRenderTechniqueVariant GetWorldVariant(
-        MapRenderWorldSurfacePageMembership page,
-        MapRenderTechniqueVariantAllocation allocation)
-    {
-        GfxDrawSurfSurfaceType surfaceType = page switch
-        {
-            MapRenderWorldSurfacePageMembership.PageZero =>
-                GfxDrawSurfSurfaceType.Triangles,
-            MapRenderWorldSurfacePageMembership.PageOne =>
-                GfxDrawSurfSurfaceType.TrianglesNoSunShadow,
-            _ => throw new ArgumentOutOfRangeException(nameof(page))
-        };
-        return GetVariant(_worldVariants, surfaceType, allocation);
-    }
-
-    public MapRenderTechniqueVariant GetStaticModelVariant(
-        bool noSunShadowPage,
-        MapRenderTechniqueVariantAllocation allocation) =>
-        GetVariant(
-            _staticModelVariants,
-            noSunShadowPage
-                ? GfxDrawSurfSurfaceType.StaticModelRigidNoSunShadow
-                : GfxDrawSurfSurfaceType.StaticModelRigid,
-            allocation);
-
-    private static MapRenderTechniqueVariant GetVariant(
-        IReadOnlyList<MapRenderTechniqueVariant> variants,
-        GfxDrawSurfSurfaceType surfaceType,
-        MapRenderTechniqueVariantAllocation allocation)
-    {
-        MapRenderTechniqueVariant? result = variants.SingleOrDefault(
-            variant => variant.SurfaceType == surfaceType &&
-                       variant.Allocation == allocation);
-        return result ?? throw new InvalidOperationException(
-            $"No {surfaceType}/{allocation} technique variant was retained.");
-    }
 }

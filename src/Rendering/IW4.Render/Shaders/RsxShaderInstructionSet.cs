@@ -319,9 +319,6 @@ public enum RsxSourceSlotMask : byte
 /// </summary>
 public static class RsxShaderInstructionSet
 {
-    public static int FragmentOperandCount(byte opcode) =>
-        FragmentOperandCount((RsxFragmentOpcode)opcode);
-
     public static int FragmentOperandCount(RsxFragmentOpcode opcode) =>
         opcode switch
         {
@@ -405,12 +402,6 @@ public static class RsxShaderInstructionSet
             RsxFragmentOpcode.TextureBumpEnvironmentMap or
             RsxFragmentOpcode.TextureProjectiveBumpEnvironmentMap;
 
-    public static bool IsFragmentTexture(byte opcode) =>
-        IsFragmentTexture((RsxFragmentOpcode)opcode);
-
-    public static RsxSourceSlotMask VertexSourceMask(byte opcode) =>
-        VertexSourceMask((RsxVertexVectorOpcode)opcode);
-
     public static RsxSourceSlotMask VertexSourceMask(
         RsxVertexVectorOpcode opcode) => opcode switch
         {
@@ -434,9 +425,6 @@ public static class RsxShaderInstructionSet
             _ => RsxSourceSlotMask.Source0 | RsxSourceSlotMask.Source1
         };
 
-    public static int VertexScalarOperandCount(byte opcode) =>
-        VertexScalarOperandCount((RsxVertexScalarOpcode)opcode);
-
     public static int VertexScalarOperandCount(
         RsxVertexScalarOpcode opcode) => (byte)opcode switch
         {
@@ -456,12 +444,6 @@ public static class RsxShaderInstructionSet
             RsxVertexScalarOpcode.Push or
             RsxVertexScalarOpcode.Pop;
 
-    public static bool IsVertexScalarControlFlow(byte opcode) =>
-        IsVertexScalarControlFlow((RsxVertexScalarOpcode)opcode);
-
     public static bool IsFragmentControlFlow(RsxFragmentOpcode opcode) =>
         opcode is >= RsxFragmentOpcode.Break and <= RsxFragmentOpcode.Return;
-
-    public static bool IsFragmentControlFlow(byte opcode) =>
-        IsFragmentControlFlow((RsxFragmentOpcode)opcode);
 }

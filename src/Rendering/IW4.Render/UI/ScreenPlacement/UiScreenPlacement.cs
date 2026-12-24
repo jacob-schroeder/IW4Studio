@@ -139,12 +139,6 @@ public sealed class UiScreenPlacement
         OutputWidth - ViewableMaxX,
         OutputHeight - ViewableMaxY);
 
-    public UiScreenInsets AdjustableInsets => new(
-        AdjustableMinX,
-        AdjustableMinY,
-        OutputWidth - AdjustableMaxX,
-        OutputHeight - AdjustableMaxY);
-
     public UiScreenAxisPlacement Resolve(HorizontalAlign alignment) =>
         alignment switch
         {

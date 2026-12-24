@@ -203,8 +203,8 @@ public sealed partial class MapSceneBuilder
                 "Collision bounds require eight corner slots.",
                 nameof(corners));
         }
-        if (!IsFinite(midPoint) ||
-            !IsFinite(halfSize) ||
+        if (!RenderNumerics.IsFinite(midPoint) ||
+            !RenderNumerics.IsFinite(halfSize) ||
             halfSize.X < 0f ||
             halfSize.Y < 0f ||
             halfSize.Z < 0f)
@@ -277,11 +277,6 @@ public sealed partial class MapSceneBuilder
             collisionBounds = collisionBounds.Include(corner);
         }
     }
-
-    private static bool IsFinite(Vector3 value) =>
-        float.IsFinite(value.X) &&
-        float.IsFinite(value.Y) &&
-        float.IsFinite(value.Z);
 
     private static void AddPickRange(
         List<MapRenderPickRange> ranges,
@@ -446,5 +441,4 @@ public sealed partial class MapSceneBuilder
             ? bounds.Include(other.Min).Include(other.Max)
             : bounds;
     }
-
 }

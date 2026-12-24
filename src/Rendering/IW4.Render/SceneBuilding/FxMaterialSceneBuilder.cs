@@ -20,17 +20,17 @@ namespace IW4.Render.SceneBuilding;
 /// one FX preview. Geometry on these surfaces is a reference triangle for
 /// renderer resource preparation; each draw uses the sampled FX vertices.
 /// </summary>
-public sealed class FxMaterialSceneBuilder
+internal static class FxMaterialSceneBuilder
 {
     private const int FxBackendRow = (int)MaterialVertexDeclarationType.Generic;
     private static readonly FxPreviewVertex[] ReferenceTriangle =
     [
         new(Vector3.Zero, -Vector3.UnitY, new Vector2(0f, 1f), Vector4.One,
-            Vector3.UnitX, true),
+            Vector3.UnitX, hasTangent: true, positionW: -1f),
         new(Vector3.UnitX, -Vector3.UnitY, new Vector2(1f, 1f), Vector4.One,
-            Vector3.UnitX, true),
+            Vector3.UnitX, hasTangent: true, positionW: -1f),
         new(Vector3.UnitZ, -Vector3.UnitY, new Vector2(0f, 0f), Vector4.One,
-            Vector3.UnitX, true)
+            Vector3.UnitX, hasTangent: true, positionW: -1f)
     ];
     private static readonly Vector3[] ReferencePositions =
         ReferenceTriangle.Select(vertex =>
@@ -38,11 +38,11 @@ public sealed class FxMaterialSceneBuilder
     private static readonly RenderBounds ReferenceBounds =
         ReferencePositions.Aggregate(RenderBounds.Empty, (bounds, point) => bounds.Include(point));
 
-    public XModelRenderScene Build(
+    internal static XModelRenderScene Build(
         IReadOnlyList<string> materialNames,
         RenderAssetSource assetSource,
         IGfxImagePayloadResolver imagePayloadResolver,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, OutdoorLookup? outdoor = null)
     {
         ArgumentNullException.ThrowIfNull(materialNames);
         ArgumentNullException.ThrowIfNull(assetSource);
@@ -177,10 +177,22 @@ public sealed class FxMaterialSceneBuilder
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (outdoor is null && surfaces.SelectMany(surface => surface.AuthoredPasses)
+            .Any(pass => pass.ShaderExecution.RuntimeSamplerRequirements.Any(requirement =>
+                requirement.ResourceKind == ShaderRuntimeSamplerResourceKind.Outdoor)))
+        {
+            GfxWorldAsset? world = assetSource.LoadedAssets.Select(asset => asset.Asset)
+                .OfType<GfxWorldAsset>().FirstOrDefault();
+            int decoded = 0, skipped = 0;
+            outdoor = MapSceneBuilder.BuildOutdoorLookup(world, lookup, imagePayloadResolver, textureCache,
+                failedTextureCacheKeys, ref decoded, ref skipped);
+            if (outdoor is null)
+                diagnostics.Add("Outdoor FX requires the map's outdoor image and lookup matrix.");
+        }
         EnsurePoolRevision();
-        var lod = new XModelRenderLod(0, 0f, ReferenceBounds, surfaces);
+        var lod = new XModelRenderLod(0, 0f, ReferenceBounds, surfaces) { Outdoor = outdoor };
         return new XModelRenderScene("FX material passes", [lod], 0,
-            ReferenceBounds, [], diagnostics, lookup, poolRevision);
+            ReferenceBounds, [], diagnostics);
 
         void EnsurePoolRevision()
         {
