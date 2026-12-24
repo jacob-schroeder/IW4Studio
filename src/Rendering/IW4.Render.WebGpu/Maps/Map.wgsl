@@ -454,9 +454,10 @@ struct SimpleVertex {
 }
 
 @vertex fn skyVertex(@location(0) position: vec3<f32>) -> SimpleVertex {
-    let clip = frame.viewProjection * vec4<f32>(position, 1.0);
-    // Scene axes are game X, Z, -Y. wc_sky routes the game position to TEX0.
-    return SimpleVertex(clip.xyww, vec3<f32>(position.x, -position.z, position.y));
+    // wc_sky uses the eye-relative World0 direction for both TEX0 and projection.
+    let direction = gameDirection(position - frame.camera.xyz);
+    let clip = frame.gameViewProjection * vec4f(direction, 0.0);
+    return SimpleVertex(clip.xyww, direction);
 }
 
 @fragment fn skyFragment(v: SimpleVertex) -> @location(0) vec4<f32> {
