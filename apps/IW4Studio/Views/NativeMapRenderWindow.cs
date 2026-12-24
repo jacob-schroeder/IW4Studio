@@ -12,8 +12,10 @@ namespace IW4.Studio.Desktop.Views;
 /// <summary>Owns the Silk window's event loop and Avalonia dispatcher lifetime.</summary>
 internal sealed class NativeMapRenderWindow : IDisposable
 {
-    // A fixed delay is paid on top of rendering and caps the frame rate.
-    private readonly DispatcherTimer _timer = new(DispatcherPriority.Render)
+    // A zero-delay render-priority timer starves Cocoa events. Input priority
+    // lets Avalonia dispatch them without adding a fixed delay to each frame.
+    private readonly DispatcherTimer _timer = new(
+        OperatingSystem.IsMacOS() ? DispatcherPriority.Input : DispatcherPriority.Render)
     {
         Interval = TimeSpan.Zero
     };
@@ -99,7 +101,10 @@ internal sealed class NativeMapRenderWindow : IDisposable
 
         try
         {
-            window.DoEvents();
+            // Avalonia already dispatches Cocoa events. Polling again can run Quit
+            // inside Silk's event loop, where the window cannot be reset.
+            if (!OperatingSystem.IsMacOS())
+                window.DoEvents();
             if (_closeRequested || window.IsClosing)
             {
                 Dispose();
@@ -235,7 +240,23 @@ internal sealed class NativeMapRenderWindow : IDisposable
         options.API = GraphicsAPI.None;
         options.VSync = false;
         options.ShouldSwapAutomatically = false;
-        return Window.Create(options);
+        if (!OperatingSystem.IsMacOS())
+            return Window.Create(options);
+
+        // GLFW replaces the process-wide delegate on first use. Avalonia needs
+        // its delegate for quit requests and to release its native callbacks.
+        nint appDelegate = CocoaMetalLayerNative.ApplicationDelegate;
+        CocoaMetalLayerNative.Retain(appDelegate);
+        try
+        {
+            return Window.Create(options);
+        }
+        finally
+        {
+            if (CocoaMetalLayerNative.ApplicationDelegate != appDelegate)
+                CocoaMetalLayerNative.ApplicationDelegate = appDelegate;
+            CocoaMetalLayerNative.Release(appDelegate);
+        }
     }
 
     private void DisposeWindow(IWindow? window)

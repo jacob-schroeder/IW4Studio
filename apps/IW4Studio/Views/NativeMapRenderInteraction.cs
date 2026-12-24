@@ -1,4 +1,7 @@
 using System.Numerics;
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
 using IW4.Render;
 using IW4.Render.Picking;
 using Silk.NET.Input;
@@ -51,6 +54,22 @@ internal sealed class NativeMapRenderInteraction : IDisposable
         _input = window.CreateInput();
         _keyboard = _input.Keyboards.FirstOrDefault();
         _mouse = _input.Mice.FirstOrDefault();
+        if (OperatingSystem.IsMacOS() && _keyboard is not null)
+            _keyboard.KeyDown += HandleQuitShortcut;
+    }
+
+    private static void HandleQuitShortcut(IKeyboard keyboard, Key key, int scanCode)
+    {
+        if (key != Key.Q ||
+            !(keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight)) ||
+            keyboard.IsKeyPressed(Key.SuperLeft) || keyboard.IsKeyPressed(Key.SuperRight) ||
+            keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight) ||
+            keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight))
+            return;
+
+        // Leave the native key callback before asking Studio to confirm and close its windows.
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            Dispatcher.UIThread.Post(() => desktop.TryShutdown());
     }
 
     internal bool Update(IWindow window, double elapsedSeconds)
@@ -205,6 +224,8 @@ internal sealed class NativeMapRenderInteraction : IDisposable
 
     public void Dispose()
     {
+        if (OperatingSystem.IsMacOS() && _keyboard is not null)
+            _keyboard.KeyDown -= HandleQuitShortcut;
         _input?.Dispose();
         _input = null;
         _keyboard = null;

@@ -39,6 +39,14 @@ internal static partial class CocoaMetalLayerNative
 
     internal static nint CreateDefaultDevice() => MTLCreateSystemDefaultDevice();
 
+    private static nint Application => Send(objc_getClass("NSApplication"), Selector("sharedApplication"));
+
+    internal static nint ApplicationDelegate
+    {
+        get => Send(Application, Selector("delegate"));
+        set => SendPointer(Application, Selector("setDelegate:"), value);
+    }
+
     internal static nint CreateLayer()
     {
         nint layerClass = objc_getClass("CAMetalLayer");
