@@ -13,13 +13,8 @@ internal static class GscWorkspaceResolver
         IReadOnlyDictionary<string, GscSourceText> animationTrees,
         CancellationToken cancellationToken)
     {
-        var animationReferences = sources.ToDictionary(pair => pair.Key,
-            pair => FindAnimationReferences(
-                pair.Value.Snapshot.Source,
-                pair.Value.Analysis.SemanticModel,
-                cancellationToken).ToArray());
         var parsedTrees = new Dictionary<string, GscAnimationTree>(StringComparer.OrdinalIgnoreCase);
-        foreach (var group in animationReferences.Values.SelectMany(references => references).GroupBy(reference => reference.Tree))
+        foreach (var group in sources.Values.SelectMany(source => source.AnimationReferences).GroupBy(reference => reference.Tree))
             if (animationTrees.TryGetValue($"animtrees/{group.Key}.atr", out GscSourceText? treeSource))
                 parsedTrees[group.Key] = new GscAnimationTree(treeSource,
                     group.Select(reference => reference.Name).OfType<string>()
@@ -38,7 +33,7 @@ internal static class GscWorkspaceResolver
             {
                 if (!includes.Add(include.TargetPath)) continue;
                 if (!sources.TryGetValue(include.TargetPath, out GscWorkspaceSourceDocument? imported) ||
-                    imported.Analysis.SemanticModel is null)
+                    !imported.HasSemanticModel)
                 {
                     unavailableInclude = true;
                     if (imported is null)
@@ -73,7 +68,7 @@ internal static class GscWorkspaceResolver
                     if (pending.QualifiedTarget is { } path)
                     {
                         if (sources.TryGetValue(path, out GscWorkspaceSourceDocument? target) &&
-                            target.Analysis.SemanticModel is not null)
+                            target.HasSemanticModel)
                             candidates = target.Functions.Where(function => function.Name == pending.Name);
                         else
                         {
@@ -97,7 +92,7 @@ internal static class GscWorkspaceResolver
                     pending.Kind, targets.Select(target => target.Symbol.Id), pending.QualifiedTarget, pending.BuiltInTargets));
             }
 
-            foreach (var reference in animationReferences[source.Snapshot.Path])
+            foreach (var reference in source.AnimationReferences)
             {
                 if (!parsedTrees.TryGetValue(reference.Tree, out GscAnimationTree? tree))
                 {
@@ -118,10 +113,9 @@ internal static class GscWorkspaceResolver
                     Error(GscDiagnosticCodes.AnimationTreeError, reference.Span,
                         $"animation '{name}' not defined in anim tree '{reference.Tree}'");
             }
-            var analysis = new GscAnalysisResult(source.Analysis.Tokens,
+            var analysis = new GscAnalysisResult(source.Analysis,
                 diagnostics.DistinctBy(diagnostic => (diagnostic.Code, diagnostic.Span, diagnostic.Message))
-                    .OrderBy(diagnostic => diagnostic.Span.Start).ThenBy(diagnostic => diagnostic.Code, StringComparer.Ordinal),
-                source.Analysis.SemanticModel);
+                    .OrderBy(diagnostic => diagnostic.Span.Start).ThenBy(diagnostic => diagnostic.Code, StringComparer.Ordinal));
             result.Add(source.Snapshot.Path, new GscIndexedDocument(source.Snapshot, analysis,
                 source.Definitions, references, source.Includes, source.Functions, source.ObservedFields));
 

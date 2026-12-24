@@ -151,6 +151,18 @@ public sealed partial class XAssetPool
     public IReadOnlyCollection<XAssetPoolEntry> Entries => Array.AsReadOnly(Ordered.Select(slot => slot.ToActiveEntry()).ToArray());
     public IReadOnlyCollection<XAssetSlot> Slots => Array.AsReadOnly(Ordered.ToArray());
 
+    internal int CountFullProviders(XAssetType type)
+    {
+        int count = 0;
+        foreach (var slot in pointers.Values)
+        {
+            if (slot.AssetType != type) continue;
+            foreach (var provider in slot.Providers)
+                if (!provider.IsReferencePlaceholder) count++;
+        }
+        return count;
+    }
+
     internal IReadOnlyCollection<XAssetPoolEntry> CaptureBindingEntries() =>
         Array.AsReadOnly(pointers.Values.Where(slot => slot.AssetType is XAssetType.Material or XAssetType.GfxMap)
             .OrderBy(slot => slot.Address.Slot)

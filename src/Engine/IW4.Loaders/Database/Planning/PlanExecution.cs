@@ -52,10 +52,11 @@ public static class DbLoadPlanExecutor
                 {
                     if (!(row.IsLoad && row.FileExists)) continue;
                     var info = new XZoneInfo(row.ZoneInfo.Name, row.ZoneInfo.AllocFlags, XZoneFlags.None);
+                    bool capture = captureTargetZoneObject && row.IsTarget;
                     var result = session.DB_LoadXZone(row.FastFilePath!, info,
-                        captureZoneObject: captureTargetZoneObject && row.IsTarget,
+                        captureZoneObject: capture,
                         shareBlockPayloads: !deferDependencyPayloads && !row.IsTarget && (info.AllocFlags & laterFreeFlags) == 0,
-                        deferPayloads: deferDependencyPayloads && !row.IsTarget);
+                        deferPayloads: deferDependencyPayloads && !capture);
                     zones.Add(result);
                     onZoneLoaded?.Invoke(row, result);
                     if (row.IsTarget) target = result;
@@ -160,6 +161,16 @@ public static class DbDefaultZoneDependencyLoader
         return new(results.AsReadOnly(), statuses.AsReadOnly());
     }
 
+    public static LoadedXZone LoadIsolatedCandidateForValidation(DbLoadSession session, string candidatePath)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var file = Path.GetFileName(candidatePath);
+        var zone = session.DB_LoadXZone(candidatePath, new XZoneInfo(file, XZoneFlags.DB_ZONE_DEV, XZoneFlags.None),
+            captureZoneObject: false, shareBlockPayloads: false, deferPayloads: true);
+        ValidatePs3VertexShaderCapacity(session, zone.Zone.Name);
+        return zone;
+    }
+
     public static LoadedXZone LoadDefaultMpCandidateForValidation(DbLoadSession session, string targetZoneName,
         string candidatePath, string dependencyDirectory, IEnumerable<string> additionalDependencyDirectories)
     {
@@ -171,15 +182,15 @@ public static class DbDefaultZoneDependencyLoader
         var planner = new DefaultMpZoneLoadPlanner(new(dependencyDirectory, additionalDependencyDirectories));
         var candidate = planner.BuildWithTargetOverride(targetZoneName, candidatePath, DbZonePlanScope.StableRuntime);
         return DbLoadPlanExecutor.Execute(candidate, session,
-            (_, zone) => ValidatePs3VertexShaderCapacity(session, zone.Zone.Name), false).Target;
+            (_, zone) => ValidatePs3VertexShaderCapacity(session, zone.Zone.Name),
+            captureTargetZoneObject: false, deferDependencyPayloads: true).Target;
     }
 
     public static void ValidatePs3VertexShaderCapacity(DbLoadSession session, string loadedZoneName)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentException.ThrowIfNullOrWhiteSpace(loadedZoneName);
-        int total = session.AssetPool.Slots.Sum(slot => slot.Providers.Count(provider =>
-            !provider.IsReferencePlaceholder && provider.AssetType == XAssetType.VertexShader));
+        int total = session.AssetPool.CountFullProviders(XAssetType.VertexShader);
         if (total > 1024)
             throw new InvalidDataException($"PS3 vertex-shader asset capacity was exceeded after loading zone '{loadedZoneName}': {total} full providers are resident; the limit is 1024.");
     }

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using IW4.Game.Database;
 using IW4.Game.Database.Streaming;
 using IW4.Game.IO;
@@ -22,6 +23,7 @@ public sealed record LoadedXZone(string SourceName, XZone Zone, DbLoadContext Co
     IReadOnlyList<string> Warnings, ZoneObjectObservation? Observation)
 {
     public ReadOnlyMemory<byte> DecodedZone => Context.DecodedZoneBytes.GetValueOrDefault();
+    public ReadOnlyMemory<byte> SourceSha256 { get; init; }
     public ReadOnlySpan<byte> ZoneBytes => DecodedZone.Span;
     public IGfxImagePayloadResolver ImagePayloadResolver { get; init; } = UnavailableGfxImagePayloadResolver.Instance;
     public ISoundPayloadResolver SoundPayloadResolver { get; init; } = UnavailableSoundPayloadResolver.Instance;
@@ -171,6 +173,12 @@ public sealed class DbLoadSession : IDisposable
         {
             if (deferPayloads) ctx.Blocks.Dependency = new(handle);
             var zone = read(new DbFile(handle.File, Path.GetFileNameWithoutExtension(logicalName)), handle, ctx);
+            if (capture)
+            {
+                // Fingerprint the same open file for byte-preserving saves, without retaining packed data.
+                handle.Handle.Position = 0;
+                zone = zone with { SourceSha256 = SHA256.HashData(handle.Handle) };
+            }
             if (ctx.Blocks.Dependency is { HasPayloads: false }) ctx.Blocks.Dependency = null;
             zone = BindExternalPayloads(zone, path);
             Remember(zone);

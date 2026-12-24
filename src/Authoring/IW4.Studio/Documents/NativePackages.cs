@@ -29,10 +29,11 @@ public sealed partial class FastFileEditingSession
             ? NativeStreamPackageBase.Empty : NativeStreamPackageBase.Capture(Workspace.SourcePath, out _streamSnapshot);
     }
 
-    internal (FastFileSaveRevision Revision, NativeStreamPackageBase Streams) CaptureSaveInputs()
+    internal (FastFileSaveRevision Revision, NativeStreamPackageBase Streams,
+        (string Path, ReadOnlyMemory<byte> Digest)? UnchangedFile) CaptureSaveInputs()
     {
         lock (_gate)
-            return (CaptureRevision(), CurrentSidecars());
+            return (CaptureRevision(), CurrentSidecars(), IsDirty ? null : _savedFile);
     }
 }
 

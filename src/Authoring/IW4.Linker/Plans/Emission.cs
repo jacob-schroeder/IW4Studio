@@ -12,10 +12,12 @@ namespace IW4.Linker.Plans;
 internal sealed class ZoneEmissionWriter
 {
     private const int Temp = (int)Block.TEMP;
-    private readonly MemoryStream tape = new();
+    private readonly MemoryStream tape;
     private readonly Stack<int> marks = new();
     private readonly int[] cursors = new int[XFile.BlockCount];
     private readonly uint[] extents = new uint[XFile.BlockCount];
+
+    public ZoneEmissionWriter(int sourceCapacityHint = 0) => tape = new MemoryStream(sourceCapacityHint);
 
     public int SourceLength => (int)tape.Length;
     public void WriteBytes(ReadOnlySpan<byte> bytes) => tape.Write(bytes);
@@ -91,7 +93,14 @@ internal sealed class ZoneEmissionWriter
     {
         CheckDepth();
         Validate(alignment);
-        var result = new byte[Round(SourceLength, alignment)];
+        int length = Round(SourceLength, alignment);
+        if (tape.Capacity == length)
+        {
+            // The tape owns the exact padded buffer, so no second decoded-zone copy is needed.
+            tape.SetLength(length);
+            return tape.GetBuffer();
+        }
+        var result = new byte[length];
         At(0, SourceLength).CopyTo(result);
         return result;
     }

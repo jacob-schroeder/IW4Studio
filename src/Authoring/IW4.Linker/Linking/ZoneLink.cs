@@ -223,7 +223,8 @@ public sealed class ZoneLinker
         }
 
         internal ZoneLinkRequest WithOrder(List<LinkRoot> list) => Roots.SequenceEqual(list) ? Input :
-            new(Input.Assets, list, Input.LanguageMask, Input.SelectedLanguageMask, Input.ScriptStrings);
+            new(Input.Assets, list, Input.LanguageMask, Input.SelectedLanguageMask, Input.ScriptStrings,
+                Input.DecodedByteCapacityHint);
 
         internal void Schedule(bool project)
         {
@@ -406,7 +407,7 @@ public sealed class ZoneLinker
     {
         const XFileBlockType large = XFileBlockType.LARGE;
         var request = graph.Input;
-        var writer = new ZoneEmissionWriter();
+        var writer = new ZoneEmissionWriter(request.DecodedByteCapacityHint);
         if (writer.ReserveSource(XFile.SerializedSize) != 0)
             throw new InvalidOperationException("XFile header was not emitted at source offset zero.");
 

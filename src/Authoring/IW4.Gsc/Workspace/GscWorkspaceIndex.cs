@@ -74,7 +74,7 @@ public sealed class GscWorkspaceIndex
     }
 
     /// <summary>
-    /// Returns a new index in which <paramref name="document"/> adds or
+    /// Returns an index in which <paramref name="document"/> adds or
     /// replaces exactly one normalized path. Unchanged documents are not
     /// parsed or bound again.
     /// </summary>
@@ -84,7 +84,7 @@ public sealed class GscWorkspaceIndex
         WithDocuments([document], cancellationToken);
 
     /// <summary>
-    /// Returns a new index in which each supplied document adds or replaces
+    /// Returns an index in which each supplied document adds or replaces
     /// one normalized path. All replacements are indexed before the workspace
     /// is resolved, avoiding one full resolution pass per document.
     /// </summary>
@@ -95,8 +95,7 @@ public sealed class GscWorkspaceIndex
         ArgumentNullException.ThrowIfNull(documents);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var sources = new Dictionary<GscScriptPath, GscWorkspaceSourceDocument>(
-            _sources);
+        Dictionary<GscScriptPath, GscWorkspaceSourceDocument>? sources = null;
         foreach (GscDocumentSnapshot document in documents)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -107,11 +106,18 @@ public sealed class GscWorkspaceIndex
                     nameof(documents));
             }
 
-            sources[document.Path] =
-                GscDocumentIndexer.Build(document, cancellationToken);
+            if ((sources ?? _sources).TryGetValue(document.Path, out GscWorkspaceSourceDocument? current) &&
+                string.Equals(current.Snapshot.Source.Text, document.Source.Text, StringComparison.Ordinal) &&
+                current.Snapshot.Source.Bytes.SequenceEqual(document.Source.Bytes))
+            {
+                continue;
+            }
+
+            sources ??= new(_sources);
+            sources[document.Path] = GscDocumentIndexer.Build(document, cancellationToken);
         }
 
-        return new GscWorkspaceIndex(sources, _animationTrees, cancellationToken);
+        return sources is null ? this : new GscWorkspaceIndex(sources, _animationTrees, cancellationToken);
     }
 
     public GscWorkspaceIndex WithAnimationTrees(IReadOnlyDictionary<string, GscSourceText> replacements,

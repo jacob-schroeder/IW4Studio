@@ -29,15 +29,16 @@ public sealed class ZoneLinkRequest
     public IReadOnlyList<string?> ScriptStrings { get; }
     public uint LanguageMask { get; }
     public uint SelectedLanguageMask { get; }
+    public int DecodedByteCapacityHint { get; }
     internal int LanguageCount => BitOperations.PopCount(LanguageMask);
 
     public ZoneLinkRequest(LinkAssetPool assets, IEnumerable<LinkRoot> roots, uint languageMask,
-        uint selectedLanguageMask, IEnumerable<string?> scriptStrings)
+        uint selectedLanguageMask, IEnumerable<string?> scriptStrings, int decodedByteCapacityHint = 0)
         : this(new Lazy<LinkAssetPool>(assets ?? throw new ArgumentNullException(nameof(assets))),
-            roots, languageMask, selectedLanguageMask, scriptStrings) { }
+            roots, languageMask, selectedLanguageMask, scriptStrings, decodedByteCapacityHint) { }
 
     public ZoneLinkRequest(Lazy<LinkAssetPool> assets, IEnumerable<LinkRoot> roots, uint languageMask,
-        uint selectedLanguageMask, IEnumerable<string?> scriptStrings)
+        uint selectedLanguageMask, IEnumerable<string?> scriptStrings, int decodedByteCapacityHint = 0)
     {
         pool = assets ?? throw new ArgumentNullException(nameof(assets));
         ArgumentNullException.ThrowIfNull(roots);
@@ -47,6 +48,8 @@ public sealed class ZoneLinkRequest
         SelectedLanguageMask = DbLanguageMask.IsSingleLanguage(selectedLanguageMask) && (languageMask & selectedLanguageMask) != 0
             ? selectedLanguageMask
             : throw new ArgumentOutOfRangeException(nameof(selectedLanguageMask), "Selected language must be one bit present in the language mask.");
+        DecodedByteCapacityHint = decodedByteCapacityHint >= 0 ? decodedByteCapacityHint :
+            throw new ArgumentOutOfRangeException(nameof(decodedByteCapacityHint));
 
         Roots = Array.AsReadOnly(LinkInput.Copy(roots, "Link roots cannot contain null."));
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -59,7 +62,7 @@ public sealed class ZoneLinkRequest
     }
 
     public ZoneLinkRequest WithMetadata(uint languageMask, uint selectedLanguageMask, IEnumerable<string?> scriptStrings)
-        => new(pool, Roots, languageMask, selectedLanguageMask, scriptStrings);
+        => new(pool, Roots, languageMask, selectedLanguageMask, scriptStrings, DecodedByteCapacityHint);
 }
 
 public enum LinkAssetProviderSourceDisposition { PreserveImportedIdentity, AuthoredDetached }

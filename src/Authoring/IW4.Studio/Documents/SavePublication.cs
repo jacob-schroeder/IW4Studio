@@ -1,6 +1,5 @@
 using IW4.Game.Database;
 using IW4.Game.Database.Streaming;
-using IW4.Game.Zone;
 using IW4.Linker.Linking;
 using IW4.Linker.Packaging;
 using IW4.Loaders.Database;
@@ -34,7 +33,7 @@ public sealed class SaveAsResult
     }
 }
 
-// Links one immutable revision and publishes the fastfile with its sidecars
+// Publishes one immutable revision of the fastfile and its sidecars
 // through a staged, rollback-capable filesystem transaction.
 public sealed class TransactionalSaveAsService
 {
@@ -195,30 +194,55 @@ public sealed class TransactionalSaveAsService
             progress?.Report(new(stage, message));
         }
 
-        private string? Save(ZoneLinker linker, FastFilePackager packager, string path)
+        private TransactionalSaveFile? WriteLinked(ZoneLinker linker, FastFilePackager packager,
+            FastFileSaveRevision revision, DbHeaderAuthoringMetadata header,
+            TransactionalSaveDirectory directory, string name)
         {
-            token.ThrowIfCancellationRequested();
-            var (revision, streams) = session.CaptureSaveInputs();
             Report(SaveAsStage.Linking, $"Canonically linking semantic revision {revision.Revision}.");
             var link = linker.Link(revision.LinkRequest);
             messages.AddRange(link.Errors);
             if (!link.Succeeded || link.DecodedBytes is not { } zone) return null;
 
             Report(SaveAsStage.Packaging, "Packaging the linked zone.");
-            var header = revision.HeaderMetadata with { FileCreationTimeRaw = checked((ulong)DateTime.UtcNow.ToFileTimeUtc()) };
             var packed = packager.PackageGreenfield(zone, link.LanguageMask, link.SelectedLanguageMask,
                 link.ImageStreamLanguageTables, headerMetadata: header);
             foreach (var error in packed.Errors) messages.Add($"{error.Code}: {error.Message}");
             if (!packed.Succeeded || packed.Bytes is not { } data) return null;
 
             Report(SaveAsStage.WritingTemporary, "Writing and flushing the staged fastfile candidate.");
+            return fs.WriteTemporaryFile(directory, name, data.Span);
+        }
+
+        private string? Save(ZoneLinker linker, FastFilePackager packager, string path)
+        {
+            token.ThrowIfCancellationRequested();
+            var (revision, streams, unchanged) = session.CaptureSaveInputs();
+            var header = revision.HeaderMetadata;
+            var name = Path.GetFileName(path);
             staging = fs.CreateTemporarySiblingDirectory(path);
-            candidate = fs.WriteTemporaryFile(staging, Path.GetFileName(path), data.Span);
+            if (unchanged is { } source && fs.FileExists(source.Path))
+            {
+                // Preserve the file's own script-string order, independent of runtime dependency handles.
+                Report(SaveAsStage.WritingTemporary, "Copying the unchanged fastfile into staging.");
+                candidate = fs.WriteTemporaryCopy(staging, name, source.Path);
+                if (!candidate.ContentSha256.Span.SequenceEqual(source.Digest.Span))
+                {
+                    // The path now names different content. Reconstruct from the open revision instead.
+                    fs.RollbackFile(candidate);
+                    candidate = null;
+                }
+            }
+            if (candidate is null)
+            {
+                header = header with { FileCreationTimeRaw = checked((ulong)DateTime.UtcNow.ToFileTimeUtc()) };
+                candidate = WriteLinked(linker, packager, revision, header, staging, name);
+                if (candidate is null) return null;
+            }
             string image = NativeStreamPackageBuilder.ImageName(path), sound = NativeStreamPackageBuilder.SoundName(path);
             Stage(staging, path, "image", image, streams.ImagePath);
             Stage(staging, path, "sound", sound, streams.SoundPath);
 
-            Report(SaveAsStage.VerifyingCandidate, "Fresh-loading the flushed canonical candidate.");
+            Report(SaveAsStage.VerifyingCandidate, "Fresh-loading the flushed fastfile candidate.");
             Reload(session.Workspace, path, candidate.Path);
             if (request.CandidateValidator is { } validator)
             {
@@ -240,7 +264,7 @@ public sealed class TransactionalSaveAsService
                 var changes = sidecars.Select(item => SaveFileChange.Capture(item.Pending, item.Previous)).ToArray();
                 journal = new(staging.Id, SaveFileChange.Capture(candidate, previous), changes);
             }
-            if (session.CommitSaveIfCurrentRevision(revision.Revision, header,
+            if (session.CommitSaveIfCurrentRevision(revision.Revision, header, (path, candidate.ContentSha256),
                 () => Publish(path, candidate, recovery, journal))) return path;
             messages.Add($"Semantic revision {revision.Revision} became stale before publication.");
             return null;
@@ -299,8 +323,7 @@ public sealed class TransactionalSaveAsService
             LoadedXZone zone;
             if (root == null)
             {
-                zone = loader.DB_LoadXZone(candidatePath, XZoneFlags.DB_ZONE_DEV, captureZoneObject: false);
-                DbDefaultZoneDependencyLoader.ValidatePs3VertexShaderCapacity(loader, name);
+                zone = DbDefaultZoneDependencyLoader.LoadIsolatedCandidateForValidation(loader, candidatePath);
             }
             else
             {

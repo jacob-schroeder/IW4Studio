@@ -25,6 +25,8 @@ internal static class GscDocumentIndexer
                 [],
                 [],
                 [],
+                [],
+                false,
                 []);
         }
 
@@ -122,7 +124,7 @@ internal static class GscDocumentIndexer
 
         return new GscWorkspaceSourceDocument(
             snapshot,
-            analysis,
+            new GscAnalysisResult(analysis),
             definitions,
             references,
             ExtractIncludes(snapshot, model.SyntaxTree).ToArray(),
@@ -133,7 +135,10 @@ internal static class GscDocumentIndexer
                     definitionBySymbol,
                     cancellationToken)
                 .ToArray(),
-            ExtractFunctionReferences(snapshot, model.SyntaxTree).ToArray());
+            ExtractFunctionReferences(snapshot, model.SyntaxTree).ToArray(),
+            true,
+            GscWorkspaceResolver.FindAnimationReferences(
+                snapshot.Source, model, cancellationToken).ToArray());
 
         GscSymbolDefinition AddDefinition(
             GscSymbol symbol,

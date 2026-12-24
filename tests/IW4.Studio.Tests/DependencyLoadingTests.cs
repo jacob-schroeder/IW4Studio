@@ -47,6 +47,70 @@ public sealed class DependencyLoadingTests : IDisposable
     }
 
     [Fact]
+    public void Unchanged_save_preserves_the_packed_map_without_initializing_the_linker()
+    {
+        WriteMapWithSharedPreloadTitle();
+        string source = Path("mp_dependency.ff");
+        using var workspace = new FastFileDocumentService().OpenWithDefaultProfile(source);
+        using var session = new FastFileEditingSession(workspace);
+        string destination = Path("mp_saved.ff");
+        var result = new TransactionalSaveAsService().SaveAs(session, new(destination, false));
+
+        Assert.True(result.Succeeded, string.Join(Environment.NewLine, result.Diagnostics));
+        Assert.False(session.IsDirty);
+        Assert.False(PoolInitialized(workspace.InitialLinkRequest));
+        Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(destination));
+    }
+
+    [Fact]
+    public void Replaced_source_cannot_change_an_unchanged_save()
+    {
+        WriteZone("source.ff", [Localize("title", "original")]);
+        var service = new FastFileDocumentService();
+        using var workspace = service.Open(new(Path("source.ff"), Isolated.Instance));
+        using var session = new FastFileEditingSession(workspace);
+        WriteZone("source.ff", [Localize("title", "replaced")]);
+        var result = new TransactionalSaveAsService().SaveAs(session, new(Path("saved.ff"), false));
+        Assert.True(result.Succeeded, string.Join(Environment.NewLine, result.Diagnostics));
+        using var saved = service.Open(new(Path("saved.ff"), Isolated.Instance));
+        Assert.Equal("original", saved.GetSingleTargetAsset<LocalizeAsset>()?.Value);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Fresh_validation_streams_the_candidate_and_still_checks_its_final_frame(bool dependencies)
+    {
+        WriteRequiredZones();
+        WriteZone("common_mp.ff", []);
+        var content = new byte[150_001];
+        new Random(43).NextBytes(content.AsSpan(0, content.Length - 1));
+        string name = dependencies ? "mp_dependency" : "isolated.copy";
+        WriteZone(name + ".ff", [new RawFileAsset { Name = "large.bin", Len = content.Length - 1, Buffer = content }]);
+        string path = Path(name + ".ff");
+        LoadedXZone Load(DbLoadSession loader) => dependencies
+            ? DbDefaultZoneDependencyLoader.LoadDefaultMpCandidateForValidation(loader, name, path,
+                _directory.FullName, [])
+            : DbDefaultZoneDependencyLoader.LoadIsolatedCandidateForValidation(loader, path);
+        using (var loader = new DbLoadSession())
+        {
+            var zone = Load(loader);
+            Assert.Equal(name, zone.Zone.Name);
+            Assert.Null(zone.Observation);
+            Assert.True(zone.DecodedZone.IsEmpty);
+            var asset = Assert.IsType<RawFileAsset>(Assert.Single(zone.LoadedAssets).Asset);
+            var bytes = asset.CaptureBuffer().GetValueOrDefault();
+            Assert.False(MemoryMarshal.TryGetArray(bytes, out _));
+            Assert.Equal(content, bytes.ToArray());
+        }
+
+        byte[] packed = File.ReadAllBytes(path);
+        File.WriteAllBytes(path, packed[..^1024]);
+        using var invalid = new DbLoadSession();
+        Assert.Throws<InvalidDataException>(() => Load(invalid));
+    }
+
+    [Fact]
     public void Retired_preload_target_keeps_its_own_link_input_when_the_map_loads()
     {
         WriteMapWithSharedPreloadTitle();
@@ -151,7 +215,7 @@ public sealed class DependencyLoadingTests : IDisposable
             Localize("unrelated", "entry")]);
         using var workspace = new FastFileDocumentService().Open(new(Path("target.ff"), Isolated.Instance));
         var zone = workspace.LoadedZone;
-        var resolver = ZoneObjectObservationTranslator.Translate(Assert.IsType<ZoneObjectObservation>(zone.Observation)).Resolver;
+        var resolver = ZoneObjectObservationTranslator.Translate(Assert.IsType<ZoneObjectObservation>(zone.Observation));
         var files = zone.LoadedAssets.Select(row => row.Asset).OfType<RawFileAsset>().ToArray();
         Assert.Equal(3, files.Length);
         var pointer = Assert.Single(files.Select(file => file.BufferPointer.Untyped).Distinct());
@@ -324,6 +388,11 @@ public sealed class DependencyLoadingTests : IDisposable
         string savedPath = Path("mp_dependency_saved.ff");
         var saved = new TransactionalSaveAsService().SaveAs(session, new(savedPath, false));
         Assert.True(saved.Succeeded, string.Join(Environment.NewLine, saved.Diagnostics));
+        Assert.False(session.IsDirty);
+        string copyPath = Path("mp_copy.ff");
+        var copied = new TransactionalSaveAsService().SaveAs(session, new(copyPath, false));
+        Assert.True(copied.Succeeded, string.Join(Environment.NewLine, copied.Diagnostics));
+        Assert.Equal(File.ReadAllBytes(savedPath), File.ReadAllBytes(copyPath));
 
         using var reopened = service.Open(new(savedPath, new ZonePlan("default_mp")));
         Assert.Equal("edited target", Assert.IsType<LocalizeAsset>(

@@ -89,6 +89,7 @@ public sealed partial class FastFileEditingSession : IDisposable
     private DbHeaderAuthoringMetadata _savedHeaderMetadata;
     private uint _savedLanguageMask;
     private IReadOnlyList<string?> _savedScriptStrings;
+    private (string Path, ReadOnlyMemory<byte> Digest)? _savedFile;
     private FastFileSaveRevision _revision;
     private bool _disposed;
 
@@ -101,6 +102,8 @@ public sealed partial class FastFileEditingSession : IDisposable
         _savedHeaderMetadata = workspace.Document.InitialHeaderMetadata;
         _savedLanguageMask = workspace.InitialLinkRequest.LanguageMask;
         _savedScriptStrings = workspace.InitialLinkRequest.ScriptStrings;
+        if (!workspace.IsBlank && !workspace.LoadedZone.SourceSha256.IsEmpty)
+            _savedFile = (workspace.SourcePath, workspace.LoadedZone.SourceSha256);
         _revision = new FastFileSaveRevision(
             Revision: 0,
             HeaderMetadata: workspace.Document.InitialHeaderMetadata,
@@ -2575,6 +2578,7 @@ public sealed partial class FastFileEditingSession : IDisposable
     internal bool CommitSaveIfCurrentRevision(
         long revision,
         DbHeaderAuthoringMetadata savedHeader,
+        (string Path, ReadOnlyMemory<byte> Digest) savedFile,
         Action commit)
     {
         ArgumentNullException.ThrowIfNull(savedHeader);
@@ -2593,6 +2597,7 @@ public sealed partial class FastFileEditingSession : IDisposable
             };
             commit();
             _revision = savedRevision;
+            _savedFile = savedFile;
             foreach (DraftState state in _drafts.Values)
                 state.AcknowledgeSaved();
             foreach (DraftState state in _providerDrafts.Values.Where(state =>
@@ -2742,7 +2747,8 @@ public sealed partial class FastFileEditingSession : IDisposable
             roots,
             previous.LanguageMask,
             previous.SelectedLanguageMask,
-            previous.ScriptStrings);
+            previous.ScriptStrings,
+            previous.DecodedByteCapacityHint);
         if (validateRootOrder)
             _ = ZoneLinker.ProjectDependencyRootOrder(request);
         var revision = new FastFileSaveRevision(
@@ -2869,7 +2875,8 @@ public sealed partial class FastFileEditingSession : IDisposable
         ZoneLinkRequest previous = _revision.LinkRequest;
         var request = new ZoneLinkRequest(
             new Lazy<LinkAssetPool>(() => original.Assets.WithHighestPrecedencePool(edits)),
-            previous.Roots, previous.LanguageMask, previous.SelectedLanguageMask, previous.ScriptStrings);
+            previous.Roots, previous.LanguageMask, previous.SelectedLanguageMask, previous.ScriptStrings,
+            previous.DecodedByteCapacityHint);
         _revision = new FastFileSaveRevision(checked(_revision.Revision + 1), _revision.HeaderMetadata, request);
         _detachedEdits = edits;
     }

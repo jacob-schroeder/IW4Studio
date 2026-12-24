@@ -279,9 +279,9 @@ public sealed class StockFastFileRoundTripTests
             ZoneLinkResult actual = new ZoneLinker().Link(candidateRequest);
             AssertLinkSucceeded(actual, $"Canonical candidate relink failed for '{sourcePath}'");
 
-            // Save As already linked sourceRequest. The loaded candidate is
-            // that first link's persisted output; this relink proves the
-            // canonical linker has reached the same semantic fixed point.
+            // A clean save must preserve the packed input. Independently relink
+            // the reopened candidate to check the canonical decoded fixed point.
+            Assert.Equal(sourceBefore.Sha256, CaptureFingerprint(destinationPath).Sha256);
             Assert.Equal(sourceRequest.LanguageMask, candidateRequest.LanguageMask);
             Assert.Equal(sourceRequest.SelectedLanguageMask, candidateRequest.SelectedLanguageMask);
             Assert.Equal(candidate.LoadedZone.Header.LanguageMask, actual.LanguageMask);
@@ -483,8 +483,10 @@ public sealed class StockFastFileRoundTripTests
         }
     }
 
-    [Fact]
-    public void Save_as_rejects_a_stale_revision_and_removes_staged_files()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Save_as_rejects_a_stale_revision_and_removes_staged_files(bool copyPreviousSave)
     {
         string temporaryDirectory = CreateTemporaryDirectory();
         try
@@ -495,6 +497,9 @@ public sealed class StockFastFileRoundTripTests
             var documentService = new FastFileDocumentService();
             using FastFileWorkspace blank = documentService.CreateBlank(1, 1);
             using var editingSession = new FastFileEditingSession(blank);
+            string previousPath = Path.Combine(temporaryDirectory, "previous.ff");
+            if (copyPreviousSave)
+                AssertSaveSucceeded(editingSession, previousPath);
             var validator = new CallbackCandidateValidator((_, _) =>
             {
                 _ = AssetAuthoringAdapterRegistry.CreateDefault().AddAsset(
@@ -517,7 +522,10 @@ public sealed class StockFastFileRoundTripTests
                 result.Diagnostics,
                 value => value.Contains("became stale", StringComparison.Ordinal));
             Assert.False(File.Exists(destinationPath));
-            Assert.Empty(Directory.EnumerateFileSystemEntries(temporaryDirectory));
+            if (copyPreviousSave)
+                Assert.Equal(previousPath, Assert.Single(Directory.EnumerateFileSystemEntries(temporaryDirectory)));
+            else
+                Assert.Empty(Directory.EnumerateFileSystemEntries(temporaryDirectory));
         }
         finally
         {

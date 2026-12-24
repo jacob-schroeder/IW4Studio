@@ -9,22 +9,13 @@ using IW4.Loaders.Database;
 
 namespace IW4.Linker.Capture;
 
-public sealed class ZoneObjectImport
-{
-    public ZoneObjectFile ObjectFile { get; }
-    public ILinkAssetImportResolver Resolver { get; }
-
-    internal ZoneObjectImport(ZoneObjectFile objectFile, ZoneObjectLinkImportResolver resolver)
-        => (ObjectFile, Resolver) = (objectFile, resolver);
-}
-
 // Each load event gets its own identity so two uses of a TEMP address remain distinguishable.
 public static class ZoneObjectObservationTranslator
 {
-    private static readonly ConditionalWeakTable<ZoneObjectObservation, ZoneObjectImport> cache = new();
+    private static readonly ConditionalWeakTable<ZoneObjectObservation, ZoneObjectImportCache> cache = new();
 
     public static ZoneObjectImport Translate(ZoneObjectObservation observation) =>
-        cache.GetValue(observation, Build);
+        cache.GetValue(observation, static _ => new ZoneObjectImportCache()).GetOrCreate(observation, Build);
 
     private static MaterializationKind Kind(ZoneMaterializationKind value) => value switch
     {
@@ -36,24 +27,25 @@ public static class ZoneObjectObservationTranslator
         _ => throw new InvalidDataException("Unknown zone materialization kind.")
     };
 
-    private static ZoneObjectImport Build(ZoneObjectObservation source)
+    private static ZoneObjectImport Build(ZoneObjectObservation source, LinkAssetImportIdentityScope identityScope)
     {
         var log = new ZoneObjectCapture(source);
-        var ids = new Dictionary<long, CaptureOccurrence>();
+        // The loader issues one-based, consecutive IDs for reads and materializations.
+        var ids = new CaptureOccurrence[source.Events.Count + 1];
         var roots = new Dictionary<BaseAsset, CaptureOccurrence>(ReferenceEqualityComparer.Instance);
         foreach (var fact in source.Events)
         {
             switch (fact)
             {
                 case ZoneMaterialized materialized:
-                    ids.Add(materialized.Id, log.RecordMaterialization(materialized.DecodedOffset,
-                        materialized.Length, materialized.Destination, materialized.Alignment, Kind(materialized.Kind), materialized.TempEpoch));
+                    ids[materialized.Id] = log.RecordMaterialization(materialized.DecodedOffset,
+                        materialized.Length, materialized.Destination, materialized.Alignment, Kind(materialized.Kind), materialized.TempEpoch);
                     break;
                 case ZonePointerRead pointerRead:
                     var offset = pointerRead.DecodedOffset;
                     if (pointerRead.Cell is { } address) offset ??= log.FindTapeOffset(address, pointerRead.CellTempEpoch);
-                    ids.Add(pointerRead.Id, log.RecordPointer(offset, pointerRead.Cell, pointerRead.Raw,
-                        pointerRead.ResolutionMode, pointerRead.TemporalEpoch, pointerRead.CellTempEpoch));
+                    ids[pointerRead.Id] = log.RecordPointer(offset, pointerRead.Cell, pointerRead.Raw,
+                        pointerRead.ResolutionMode, pointerRead.TemporalEpoch, pointerRead.CellTempEpoch);
                     break;
                 case ZoneValidatedTargetBound validated:
                     log.BindValidatedTarget(ids[validated.PointerId], validated.Target, validated.Length, validated.TargetTempEpoch);
@@ -86,13 +78,13 @@ public static class ZoneObjectObservationTranslator
             }
         }
         var file = log.Freeze();
-        return new(file, new ZoneObjectLinkImportResolver(file, roots));
+        return new(file, roots, identityScope);
     }
 }
 
 // Physical coordinates are only lookup data for pointer occurrences. They
 // never become identities in the canonical link request.
-internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
+public sealed class ZoneObjectImport : ILinkAssetImportResolver
 {
     private sealed class Node
     {
@@ -101,7 +93,8 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
         public HashSet<AllocationSymbol>? Closure;
     }
 
-    public LinkAssetImportIdentityScope IdentityScope { get; } = new();
+    public ZoneObjectFile ObjectFile { get; }
+    public LinkAssetImportIdentityScope IdentityScope { get; }
     private readonly Dictionary<BaseAsset, LocalAssetProviderSymbol> roots = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<AllocationSymbol, Node> graph = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<AliasCellSymbol, PointerRelocationCandidates> writes = new(ReferenceEqualityComparer.Instance);
@@ -120,11 +113,13 @@ internal sealed class ZoneObjectLinkImportResolver : ILinkAssetImportResolver
         where TKey : notnull =>
         CollectionsMarshal.GetValueRefOrAddDefault(map, key, out _).Add(value);
 
-    public ZoneObjectLinkImportResolver(ZoneObjectFile objectFile,
-        IReadOnlyDictionary<BaseAsset, CaptureOccurrence> providerOccurrences)
+    internal ZoneObjectImport(ZoneObjectFile objectFile,
+        IReadOnlyDictionary<BaseAsset, CaptureOccurrence> providerOccurrences,
+        LinkAssetImportIdentityScope identityScope)
     {
-        ArgumentNullException.ThrowIfNull(objectFile);
+        ObjectFile = objectFile ?? throw new ArgumentNullException(nameof(objectFile));
         ArgumentNullException.ThrowIfNull(providerOccurrences);
+        IdentityScope = identityScope ?? throw new ArgumentNullException(nameof(identityScope));
         events = new(objectFile.Relocations.Count);
         fields = new(objectFile.Relocations.Count);
         spans = new(objectFile.Allocations.Count);
