@@ -191,6 +191,9 @@ public sealed unsafe class XModelPreviewControl : Avalonia.Controls.Image
 
     internal void AttachCameraInput(Control input) => _camera.AttachInput(input);
 
+    // The parent sizes the viewport. Measuring the last GPU frame feeds its pixel size back into layout.
+    protected override Size MeasureOverride(Size availableSize) => default;
+
     protected override Size ArrangeOverride(Size finalSize) => finalSize;
 
     private void Draw(CommandEncoder* encoder, TextureView* target, int width, int height)

@@ -1,5 +1,6 @@
 using IW4.Game.Codecs.XModel;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using IW4.Formats.XModel;
 using IW4.Game.Assets;
 using IW4.Game.Assets.Material;
@@ -486,6 +487,9 @@ public sealed class XModelSceneBuilder
         return nextGroupId++;
     }
 
+    // On .NET 11 ARM64, switching to optimized code mid-loop can overwrite the authored
+    // pass array reference with a 16-byte store for bounds.Max. Compile optimized from entry.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static XModelRenderSurface ComposeSurface(
         XModelRenderSurface source,
         int geometrySurfaceIndex,
