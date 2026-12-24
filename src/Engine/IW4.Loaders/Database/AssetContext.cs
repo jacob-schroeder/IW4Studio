@@ -42,6 +42,24 @@ public partial class DbLoadExecutionContext
     public ZoneScriptStringTable ZoneScriptStrings => AssetLoadSessionCore.ZoneScriptStrings;
     protected XAssetLoadSession AssetLoadSessionCore { get; }
     protected MaterialTechniqueStateCache MaterialTechniqueStateCacheCore { get; }
+
+    internal void ReleaseMaterializations()
+    {
+        registry.Clear();
+        Release(menuNodes);
+        Release(materials);
+        Release(planes);
+        Release(techniques);
+        Release(declarations);
+        Release(states);
+
+        static void Release<T>(Dictionary<XBlockAddress, T> entries)
+        {
+            entries.Clear();
+            entries.TrimExcess();
+        }
+    }
+
     internal T RegisterMaterialized<T>(XBlockAddress address, T value, string targetName) where T : class =>
         registry.Register(address, value, targetName);
 

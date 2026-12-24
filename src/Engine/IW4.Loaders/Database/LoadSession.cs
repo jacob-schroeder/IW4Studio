@@ -78,6 +78,18 @@ public sealed class DbLoadSession : IDisposable
     public IReadOnlyList<DbLoadedXZone> ActiveZones => Runtime.Zones;
     internal int LoadHistoryCount => Zones.Count;
 
+    internal LoadedXZone ReleaseRetiredAssets(LoadedXZone zone)
+    {
+        int index = history.FindIndex(item => ReferenceEquals(item, zone));
+        if (index < 0 || !zone.Zone.Memory.IsReleased || zone.Observation != null)
+            throw new InvalidOperationException("Only a retired, uncaptured dependency can release its loaded assets.");
+
+        zone.Context.ReleaseMaterializations();
+        var retired = zone with { LoadedAssets = [] };
+        history[index] = retired;
+        return retired;
+    }
+
     internal void RollbackLoadHistory(int count)
     {
         var historyCount = LoadHistoryCount;

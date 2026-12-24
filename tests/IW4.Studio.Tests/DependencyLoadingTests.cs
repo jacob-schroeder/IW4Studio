@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using IW4.Game.Assets;
 using IW4.Game.Assets.Localize;
@@ -19,6 +20,71 @@ namespace IW4.Studio.Tests;
 public sealed class DependencyLoadingTests : IDisposable
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("IW4.DependencyLoading.");
+
+    [Fact]
+    public void Map_defers_linking_until_first_use_and_keeps_the_promoted_target_definition()
+    {
+        WriteMapWithSharedPreloadTitle();
+        var service = new FastFileDocumentService();
+        using var workspace = service.OpenWithDefaultProfile(Path("mp_dependency.ff"));
+        using var session = new FastFileEditingSession(workspace);
+        var request = workspace.InitialLinkRequest;
+        Assert.False(PoolInitialized(request));
+        var entry = Assert.Single(workspace.AssetCatalog.TargetEntries);
+        Assert.True(entry.ResolvedProviderZone?.IsTarget);
+        Assert.True(session.TryGetCurrentLocalizeValue(entry, out var text));
+        Assert.Equal("map", text);
+        Assert.False(PoolInitialized(request));
+
+        string saved = Path("map.ff");
+        File.WriteAllBytes(saved, AssetPackageFixture.FastFile(request));
+        Assert.True(PoolInitialized(request));
+        Assert.Same(request.Assets, session.LinkRequest.Assets);
+        using var reopened = service.Open(new(saved, Isolated.Instance));
+        Assert.Equal("map", reopened.GetSingleTargetAsset<LocalizeAsset>()?.Value);
+    }
+
+    [Fact]
+    public void Retired_preload_target_keeps_its_own_link_input_when_the_map_loads()
+    {
+        WriteMapWithSharedPreloadTitle();
+        var service = new FastFileDocumentService();
+        using var workspace = service.OpenWithDefaultProfile(Path("mp_dependency_load.ff"));
+        Assert.True(workspace.LoadedZone.Zone.Memory.IsReleased);
+        Assert.True(PoolInitialized(workspace.InitialLinkRequest));
+        string saved = Path("preload.ff");
+        File.WriteAllBytes(saved, AssetPackageFixture.FastFile(workspace.InitialLinkRequest));
+        using var reopened = service.Open(new(saved, Isolated.Instance));
+        Assert.Equal("preload", reopened.GetSingleTargetAsset<LocalizeAsset>()?.Value);
+    }
+
+    [Fact]
+    public void Only_retired_ui_dependencies_release_parsed_rows_and_keep_their_zone_metadata()
+    {
+        WriteRequiredZones();
+        WriteZone("ui_mp.ff", [Localize("ui/title", "menu")]);
+        WriteZone("common_mp.ff", []);
+        WriteZone("mp_dependency.ff", [Localize("target/title", "map")]);
+
+        var service = new FastFileDocumentService();
+        using (var startup = service.OpenWithDefaultProfile(Path("common_mp.ff")))
+        {
+            var active = Assert.Single(startup.ActiveZones, zone => zone.LogicalZoneName == "ui_mp");
+            Assert.Equal("menu", Assert.IsType<LocalizeAsset>(Assert.Single(active.LoadResult.LoadedAssets).Asset).Value);
+        }
+        using var workspace = service.OpenWithDefaultProfile(Path("mp_dependency.ff"));
+        var ui = Assert.Single(workspace.LoadedZones, zone => zone.LogicalZoneName == "ui_mp");
+        Assert.False(ui.IsActive);
+        Assert.True(ui.LoadResult.Zone.Memory.IsReleased);
+        Assert.Empty(ui.LoadResult.LoadedAssets);
+        Assert.Equal(XAssetType.Localize, Assert.Single(ui.LoadResult.XAssetList.Assets).Type);
+        Assert.DoesNotContain(workspace.AssetCatalog.Entries, entry => entry.NormalizedName == "ui/title");
+        Assert.Equal("map", workspace.GetSingleTargetAsset<LocalizeAsset>()?.Value);
+    }
+
+    private static bool PoolInitialized(ZoneLinkRequest request) =>
+        Assert.IsType<Lazy<LinkAssetPool>>(typeof(ZoneLinkRequest)
+            .GetField("pool", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(request)).IsValueCreated;
 
     [Fact]
     public void Dependency_buffers_are_deferred_across_frames_and_stay_bound_to_the_open_file()
@@ -233,6 +299,14 @@ public sealed class DependencyLoadingTests : IDisposable
     {
         WriteZone("code_post_gfx_mp.ff", []);
         WriteZone("ui_mp.ff", []);
+    }
+
+    private void WriteMapWithSharedPreloadTitle()
+    {
+        WriteRequiredZones();
+        WriteZone("common_mp.ff", []);
+        WriteZone("mp_dependency_load.ff", [Localize("shared/title", "preload")]);
+        WriteZone("mp_dependency.ff", [Localize("shared/title", "map")]);
     }
 
     private string WriteCrossFrameDependency()

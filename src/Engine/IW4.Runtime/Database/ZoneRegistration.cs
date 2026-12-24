@@ -102,7 +102,14 @@ internal sealed class DbZoneContributionBuilder
     {
         CheckOpen();
         published = true;
-        return new(Zone, providers.Values, claims.Keys);
+        // The published ledger owns the ordered snapshot. Keeping a second set of
+        // references here would pin retired providers through the load context.
+        var contributions = new DbZoneContributions(Zone, providers.Values, claims.Keys);
+        providers.Clear();
+        providers.TrimExcess();
+        claims.Clear();
+        claims.TrimExcess();
+        return contributions;
     }
 }
 

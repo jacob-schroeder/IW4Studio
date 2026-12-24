@@ -87,14 +87,14 @@ public static class DbDefaultZoneDependencyLoader
 
     public static DbDependencyLoadExecution Execute(DbLoadSession session, string targetPath,
         string profileName, string dependencyDirectory, IEnumerable<string> additionalDependencyDirectories,
-        Action<LoadedXZone> onTargetLoaded, bool onlyBeforeFurtherZoneChanges = false)
+        Action<LoadedXZone> beforeTargetChanges)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(profileName);
         ArgumentException.ThrowIfNullOrWhiteSpace(dependencyDirectory);
         ArgumentNullException.ThrowIfNull(additionalDependencyDirectories);
-        ArgumentNullException.ThrowIfNull(onTargetLoaded);
+        ArgumentNullException.ThrowIfNull(beforeTargetChanges);
 
         var files = new DbZoneCatalog(dependencyDirectory, additionalDependencyDirectories);
         const DbZonePlanScope scope = DbZonePlanScope.StableRuntime;
@@ -105,12 +105,15 @@ public static class DbDefaultZoneDependencyLoader
             _ => throw new NotSupportedException($"Studio dependency profile '{profileName}' is not available.")
         };
         var rows = plan.RequestsInScope;
-        bool notify = !onlyBeforeFurtherZoneChanges || rows.Any(request =>
+        // Later loads can replace providers, and a retired target loses its registration.
+        // Retiring just the map preload leaves the game zone's own providers intact.
+        bool freezeTarget = rows.Any(request =>
             request.Position == DbZonePlanPosition.AfterTarget &&
-            (request.ZoneInfo.FreeFlags != XZoneFlags.None || request.IsLoad && request.FileExists));
+            ((request.ZoneInfo.FreeFlags & plan.Target.ZoneInfo.AllocFlags) != 0 ||
+             request.IsLoad && request.FileExists));
         var run = DbLoadPlanExecutor.Execute(plan, session, (request, zone) =>
         {
-            if (request.IsTarget && notify) onTargetLoaded(zone);
+            if (request.IsTarget && freezeTarget) beforeTargetChanges(zone);
         }, deferDependencyPayloads: true);
 
         if (rows.Count(request => request.IsLoad && request.FileExists) != run.LoadedZones.Count)
@@ -125,7 +128,13 @@ public static class DbDefaultZoneDependencyLoader
             if (row.FileExists)
             {
                 var zone = run.LoadedZones[results.Count];
-                results.Add(new(zone, path, ReferenceEquals(zone, run.Target), active.Contains(zone.Context.ZoneOwner)));
+                bool isTarget = ReferenceEquals(zone, run.Target);
+                bool isActive = active.Contains(zone.Context.ZoneOwner);
+                // Retired preload rows still supply the map briefing. UI zones only need
+                // their history, diagnostics and streamed-image index after retirement.
+                if (!isTarget && !isActive && zone.Zone.Flags == XZoneFlags.DB_ZONE_UI)
+                    zone = session.ReleaseRetiredAssets(zone);
+                results.Add(new(zone, path, isTarget, isActive));
             }
             else if (!row.MissingIsNonFatal)
                 throw new InvalidDataException("A completed dependency plan contains a missing required request.");

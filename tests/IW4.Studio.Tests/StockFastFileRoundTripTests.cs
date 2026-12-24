@@ -41,6 +41,35 @@ public sealed class StockFastFileRoundTripTests
     public static IEnumerable<object[]> StockFastFiles =>
         DiscoverStockFastFiles().Select(path => new object[] { path });
 
+    [Fact]
+    public void Terminal_link_output_matches_the_pool_frozen_before_preload_retirement()
+    {
+        string path = Path.Combine(StockFastFilesDirectory, "mp_terminal.ff");
+        var catalog = new DbZoneCatalog(StockFastFilesDirectory,
+            DbZoneCatalog.ResolveAdditionalDependencyDirectories(StockFastFilesDirectory));
+        var plan = new DefaultMpZoneLoadPlanner(catalog).Build(path, DbZonePlanScope.StableRuntime);
+        byte[] expected;
+        using (var session = new DbLoadSession())
+        {
+            LinkAssetPool? captured = null;
+            var result = DbLoadPlanExecutor.Execute(plan, session, (request, zone) =>
+            {
+                if (request.IsTarget) captured = session.FreezeLinkAssetPool(zone);
+            }, deferDependencyPayloads: true);
+            var target = result.Target;
+            var eager = new ZoneLinkRequest(Assert.IsType<LinkAssetPool>(captured), target.FreezeLinkRoots(),
+                target.Header.LanguageMask, target.Header.SelectedLanguageMask, target.Context.ZoneScriptStrings.UnreferencedValues);
+            var linked = new ZoneLinker().Link(eager);
+            AssertLinkSucceeded(linked, "Terminal link with pre-retirement provider snapshot");
+            expected = SHA256.HashData(GetDecodedBytes(linked).Span);
+        }
+
+        using var workspace = new FastFileDocumentService().OpenWithDefaultProfile(path);
+        var actual = new ZoneLinker().Link(workspace.InitialLinkRequest);
+        AssertLinkSucceeded(actual, "Terminal link after preload retirement");
+        Assert.Equal(expected, SHA256.HashData(GetDecodedBytes(actual).Span));
+    }
+
     [Theory]
     [InlineData("mp_terminal.ff", "common_mp")]
     [InlineData("boneyard.ff", "common")]
