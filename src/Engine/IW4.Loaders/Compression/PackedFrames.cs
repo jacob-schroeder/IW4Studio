@@ -49,7 +49,7 @@ internal static class Deflate
         }
     }
 
-    static uint Checksum(ReadOnlySpan<byte> frame)
+    internal static uint Checksum(ReadOnlySpan<byte> frame)
     {
         // zlib's NMAX bound keeps both Adler accumulators within 32 bits between reductions.
         uint sum = 1, cumulative = 0;

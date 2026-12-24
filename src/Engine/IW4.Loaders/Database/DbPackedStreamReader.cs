@@ -12,7 +12,7 @@ namespace IW4.Loaders.Database;
 public sealed class DbPackedStreamReader
 {
     private const ushort ZoneBlockTerminator = 1;
-    private const int FullBlockSize = 0x10000;
+    internal const int FullBlockSize = 0x10000;
 
     public byte[] ReadZone(
         FastFileCursor cursor,
@@ -31,7 +31,8 @@ public sealed class DbPackedStreamReader
     internal ReadOnlyMemory<byte> ReadZoneMemory(
         FastFileCursor cursor,
         uint declaredFileSize,
-        LoadDiagnostics diagnostics)
+        LoadDiagnostics diagnostics,
+        DependencyPayloadSource? dependency = null)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);
 
@@ -93,6 +94,8 @@ public sealed class DbPackedStreamReader
 
             if (blockSize == 0)
             {
+                dependency?.Index(output.WrittenCount, FullBlockSize, frameOffset + sizeof(ushort),
+                    compressedSize, Deflate.Checksum(compressed.Span));
                 compressed.Span.CopyTo(output.GetSpan(FullBlockSize));
                 output.Advance(FullBlockSize);
                 continue;
@@ -106,6 +109,8 @@ public sealed class DbPackedStreamReader
                     decoder,
                     out uint storedAdler,
                     out uint calculatedAdler);
+                dependency?.Index(output.WrittenCount, decompressedSize, frameOffset + sizeof(ushort),
+                    compressedSize, calculatedAdler);
                 output.Advance(decompressedSize);
                 if (calculatedAdler != storedAdler)
                 {
@@ -130,8 +135,10 @@ public sealed class DbPackedStreamReader
                 $"Packed stream has no terminator in the available file range ending at 0x{availableEnd:X}; " +
                 "continuing with all complete packed blocks.");
         }
-        // Keep final partial pages without retaining a large, unused growth buffer.
-        return output.FreeCapacity > FullBlockSize ? output.WrittenSpan.ToArray() : output.WrittenMemory;
+        // The dependency tape is discarded after registration. Avoid a full-size
+        // trimming copy for that temporary buffer.
+        return dependency == null && output.FreeCapacity > FullBlockSize
+            ? output.WrittenSpan.ToArray() : output.WrittenMemory;
     }
 
     private static void ReserveDecodedLength(ArrayBufferWriter<byte> output, int packedLength)

@@ -69,7 +69,9 @@ namespace IW4.Game.Assets.TechniqueSet
         public XPointer<MaterialShaderBytecode> DataPointer { get; init; }  public uint DataSize { get; init; }
         // Preserve pixel shader bytes +0x0C through +0x17 verbatim. Vertex roots end after DataSize.
         public byte[] LoadDefTail { get; init; } = [];
-        public byte[]? Data { get; init; }
+        private AssetByteBuffer _data;
+        public byte[]? Data { get => _data.GetWritableBytes(); init => _data = new(value); }
+        internal ReadOnlyMemory<byte>? DataMemory { get => _data.Memory; init => _data = new(value); }
 
         public static XAssetType GetAssetType(MaterialShaderKind kind)
         {

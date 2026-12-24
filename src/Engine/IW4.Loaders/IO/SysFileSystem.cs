@@ -2,7 +2,7 @@ namespace IW4.Loaders.IO;
 
 public sealed class SysFileSystem
 {
-    public SysFileHandle Sys_OpenFile(string path)
+    public SysFileHandle Sys_OpenFile(string path, FileShare share = FileShare.Read)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
@@ -10,7 +10,7 @@ public sealed class SysFileSystem
             path,
             FileMode.Open,
             FileAccess.Read,
-            FileShare.Read,
+            share,
             bufferSize: 64 * 1024,
             FileOptions.SequentialScan);
         try

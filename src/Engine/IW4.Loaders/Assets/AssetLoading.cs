@@ -38,7 +38,7 @@ internal static class AssetData
         if (field.Type == PointerType.Insert)
             insert = db.Blocks.AllocateInsertPointerCell();
         start = db.PointerReader.PatchInlinePointerCell(field, alignment);
-        var data = db.Blocks.LoadPayload(input, size, retain);
+        var data = retain ? db.Blocks.LoadPayload(input, size) : db.Blocks.LoadMemory(input, size, out _);
         if (insert is { } destination)
             db.Blocks.WriteInt32(destination, XPointerCodec.Encode(start));
         return data;

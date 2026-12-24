@@ -22,7 +22,7 @@ public sealed class DbZoneMemoryAllocator
         return placement;
     }
 
-    public XZoneMemory DB_AllocXZoneMemory(XFile xfile, string zoneName)
+    public XZoneMemory DB_AllocXZoneMemory(XFile xfile, string zoneName, bool deferPayloads = false)
     {
         ArgumentNullException.ThrowIfNull(xfile);
         ArgumentException.ThrowIfNullOrWhiteSpace(zoneName);
@@ -46,7 +46,9 @@ public sealed class DbZoneMemoryAllocator
                     address = Reserve(ref next.main, size, Location.Main);
                 if (size > 0 && type == XFileBlockType.PHYSICAL)
                     address = Reserve(ref next.local, size, Location.Local);
-                memory[block] = new(type, new byte[checked((int)size)], address);
+                memory[block] = deferPayloads && type is XFileBlockType.LARGE or XFileBlockType.PHYSICAL
+                    ? new(type, (int)size, address)
+                    : new(type, new byte[(int)size], address);
             }
             cursor = next;
             return new(memory);

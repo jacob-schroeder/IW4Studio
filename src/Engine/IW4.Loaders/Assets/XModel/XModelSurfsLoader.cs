@@ -303,16 +303,11 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
             return [];
 
         RequireExactByteCount(bytes, count, XSurfaceCollisionNode.SerializedSize, nameof(XSurfaceCollisionNode));
-        var values = new XSurfaceCollisionNode[count];
-        for (int i = 0; i < values.Length; i++)
-            values[i] = ReadXSurfaceCollisionNode(bytes, i * XSurfaceCollisionNode.SerializedSize);
-
-        return values;
+        return DependencyArray<XSurfaceCollisionNode>.Read(bytes, count, ReadXSurfaceCollisionNode);
     }
 
-    private static XSurfaceCollisionNode ReadXSurfaceCollisionNode(ReadOnlyMemory<byte> bytes, int offset)
+    private static XSurfaceCollisionNode ReadXSurfaceCollisionNode(FastFileCursor cursor)
     {
-        var cursor = new FastFileCursor(bytes.Slice(offset, XSurfaceCollisionNode.SerializedSize));
         var aabb = new XSurfaceCollisionAabb(
             cursor.ReadUInt16(),
             cursor.ReadUInt16(),
@@ -331,8 +326,8 @@ public sealed class XModelSurfsLoader : XAssetLoader<XModelSurfsAssetModel>
         DbLoadExecutionContext context,
         out XBlockAddress? runtimeAddress)
     {
-        return ReadUInt16Array(cursor, pointer, count, context, out runtimeAddress)
-            .Select(value => new XSurfaceCollisionLeaf(value))
-            .ToArray();
+        var bytes = ReadRawBytes(cursor, pointer, checked(count * XSurfaceCollisionLeaf.SerializedSize), 2,
+            context, out runtimeAddress);
+        return bytes.IsEmpty ? [] : DependencyArray<XSurfaceCollisionLeaf>.Read(bytes, count, static row => new(row.ReadUInt16()));
     }
 }

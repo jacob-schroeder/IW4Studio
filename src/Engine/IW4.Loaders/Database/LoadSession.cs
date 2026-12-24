@@ -82,7 +82,11 @@ public sealed class DbLoadSession : IDisposable
     {
         var historyCount = LoadHistoryCount;
         if (count < 0 || count > historyCount) throw new ArgumentOutOfRangeException(nameof(count));
-        if (historyCount > count) history.RemoveRange(count, historyCount - count);
+        if (historyCount > count)
+        {
+            foreach (var zone in history.Skip(count)) zone.Context.Blocks.Dependency?.Dispose();
+            history.RemoveRange(count, historyCount - count);
+        }
     }
 
     DbLoadContext Start(string source, bool capture = true)
@@ -127,7 +131,8 @@ public sealed class DbLoadSession : IDisposable
     public LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo) =>
         DB_LoadXZone(path, zoneInfo, captureZoneObject: true, shareBlockPayloads: false);
 
-    internal LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo, bool captureZoneObject, bool shareBlockPayloads)
+    internal LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo, bool captureZoneObject, bool shareBlockPayloads,
+        bool deferPayloads = false)
     {
         ValidatePath(path);
         ArgumentException.ThrowIfNullOrWhiteSpace(zoneInfo.Name);
@@ -135,7 +140,7 @@ public sealed class DbLoadSession : IDisposable
         {
             context.Blocks.ShareBlockPayloads = shareBlockPayloads;
             return loader.DB_LoadXZone(file, handle, zoneInfo, context, Runtime);
-        });
+        }, deferPayloads);
     }
 
     void ValidatePath(string path)
@@ -145,11 +150,30 @@ public sealed class DbLoadSession : IDisposable
     }
 
     LoadedXZone FromDisk(string path, string logicalName, bool capture,
-        Func<DbFile, SysFileHandle, DbLoadContext, LoadedXZone> read)
+        Func<DbFile, SysFileHandle, DbLoadContext, LoadedXZone> read, bool deferPayloads = false)
     {
         var ctx = Start(Path.GetFileName(path), capture);
-        using var handle = files.Sys_OpenFile(path);
-        var zone = read(new DbFile(handle.File, Path.GetFileNameWithoutExtension(logicalName)), handle, ctx);
+        var handle = files.Sys_OpenFile(path, deferPayloads ? FileShare.Read | FileShare.Delete : FileShare.Read);
+        bool retained = false;
+        try
+        {
+            if (deferPayloads) ctx.Blocks.Dependency = new(handle);
+            var zone = read(new DbFile(handle.File, Path.GetFileNameWithoutExtension(logicalName)), handle, ctx);
+            if (deferPayloads) ctx.DecodedZoneBytes = null;
+            if (ctx.Blocks.Dependency is { HasPayloads: false }) ctx.Blocks.Dependency = null;
+            zone = BindExternalPayloads(zone, path);
+            Remember(zone);
+            retained = ctx.Blocks.Dependency != null;
+            return zone;
+        }
+        finally
+        {
+            if (!retained) handle.Dispose();
+        }
+    }
+
+    LoadedXZone BindExternalPayloads(LoadedXZone zone, string path)
+    {
         var images = new GfxImageStreamResolver(zone.Header, path);
         var sounds = new StreamedSoundResolver(path);
         try
@@ -160,6 +184,7 @@ public sealed class DbLoadSession : IDisposable
                 SoundPayloadResolver = new StreamedSoundPayloadResolver(sounds)
             };
             payloads.Add((images, sounds));
+            return zone;
         }
         catch
         {
@@ -167,7 +192,6 @@ public sealed class DbLoadSession : IDisposable
             images.Dispose();
             throw;
         }
-        return Remember(zone);
     }
 
     public void Dispose()
@@ -180,6 +204,7 @@ public sealed class DbLoadSession : IDisposable
         }
         finally
         {
+            foreach (var zone in history) zone.Context.Blocks.Dependency?.Dispose();
             foreach (var pair in payloads) pair.Sounds.Dispose();
             foreach (var pair in payloads) pair.Images.Dispose();
             payloads.Clear();

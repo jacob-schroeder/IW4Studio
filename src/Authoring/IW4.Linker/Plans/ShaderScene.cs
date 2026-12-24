@@ -29,7 +29,7 @@ internal sealed class MaterialShaderLinkPlan : AssetLinkPlan
         if (size != tail.Length)
             throw new InvalidDataException($"{label} requires exactly {size} trailing program byte(s).");
 
-        var code = definition.Data?.ToArray();
+        var code = definition.DataMemory?.ToArray();
         bool hasPointer = definition.DataPointer.Type != PointerType.Null;
         string name = originalSerializedName;
         if (name.StartsWith(','))

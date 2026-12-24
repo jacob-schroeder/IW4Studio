@@ -62,13 +62,8 @@ internal static class XModelPayloadReader
         int count, DbLoadExecutionContext context, out XBlockAddress? runtimeAddress) =>
         ReadUInt16Values(ReadRawBytes(cursor, pointer, checked(2 * count), 2, context, out runtimeAddress));
 
-    internal static IReadOnlyList<ushort> ReadUInt16Values(ReadOnlyMemory<byte> bytes)
-    {
-        var source = new FastFileCursor(bytes);
-        var data = new ushort[bytes.Length / 2];
-        for (int index = 0; index < data.Length; ++index) data[index] = source.ReadUInt16();
-        return data;
-    }
+    internal static IReadOnlyList<ushort> ReadUInt16Values(ReadOnlyMemory<byte> bytes) =>
+        DependencyArray<ushort>.Read(bytes, bytes.Length / 2, static row => row.ReadUInt16());
 }
 
 // The canonical XModel receives LOD surface fixups after registration and before its TEMP staging scope ends.
@@ -118,20 +113,12 @@ public sealed class XModelLoader() : XAssetLoader<XModelAsset>(XAssetType.XModel
         int parts = Math.Max(0, bones - roots);
         IReadOnlyList<byte> Payload(XPointerReference pointer, int size) =>
             DbStreamState.ReadOnlyBytes(ReadRawBytes(cursor, pointer, size, 1, context, out _, retain: true));
-        T[] Rows<T>(XPointerReference pointer, int length, int stride, Func<FastFileCursor, T> decode, int align = 4)
+        IReadOnlyList<T> Rows<T>(XPointerReference pointer, int length, int stride, Func<FastFileCursor, T> decode, int align = 4)
         {
             var data = ReadRawBytes(cursor, pointer, checked(length * stride), align, context, out _);
             if (data.IsEmpty) return [];
             RequireExactByteCount(data, length, stride, typeof(T).Name);
-            var rows = new T[length];
-            var stream = new FastFileCursor(data);
-            for (int i = 0; i < length; ++i)
-            {
-                rows[i] = decode(stream);
-                int end = stride * (i + 1);
-                if (stream.Offset < end) stream.Skip(end - stream.Offset);
-            }
-            return rows;
+            return DependencyArray<T>.Read(data, length, decode);
         }
 
         var name = ReadXString(cursor, title, context);

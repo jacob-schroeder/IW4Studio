@@ -107,7 +107,8 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
         return Atomic(context, db, () =>
         {
             var state = DB_InitLoadXFile(file, sysFile, context);
-            var storage = db.ZoneMemoryAllocator.DB_AllocXZoneMemory(state.XFile, file.Name);
+            var storage = db.ZoneMemoryAllocator.DB_AllocXZoneMemory(state.XFile, file.Name,
+                context.Blocks.Dependency != null);
             context.Blocks.DB_InitStreams(storage);
             var pending = new XZone(file, unknown48, flags, DB_GetZoneAllocType(flags), storage);
             db.BeginXZoneLoad(pending, context);
@@ -125,7 +126,8 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
             throw new ArgumentException("The DBFile descriptor does not match the open handle.", nameof(sysFile));
         var input = new FastFileCursor(fs.Sys_ReadToEnd(sysFile));
         var header = headers.Read(input, context);
-        ReadOnlyMemory<byte> tape = compression.ReadZoneMemory(input, header.FileSize, context.Diagnostics);
+        ReadOnlyMemory<byte> tape = compression.ReadZoneMemory(input, header.FileSize, context.Diagnostics,
+            context.Blocks.Dependency);
         context.DecodedZoneBytes = tape;
         var decoded = new FastFileCursor(tape, decodedTapeBaseOffset: 0);
         var layout = layouts.Read(decoded);

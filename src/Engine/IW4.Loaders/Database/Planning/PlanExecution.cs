@@ -9,7 +9,8 @@ public sealed record DbZonePlanExecutionResult(IReadOnlyList<LoadedXZone> Loaded
 public static class DbLoadPlanExecutor
 {
     public static DbZonePlanExecutionResult Execute(DbZoneLoadPlan plan, DbLoadSession session,
-        Action<DbZonePlanRequest, LoadedXZone>? onZoneLoaded = null, bool captureTargetZoneObject = true)
+        Action<DbZonePlanRequest, LoadedXZone>? onZoneLoaded = null, bool captureTargetZoneObject = true,
+        bool deferDependencyPayloads = false)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(session);
@@ -46,7 +47,8 @@ public static class DbLoadPlanExecutor
                     var info = new XZoneInfo(row.ZoneInfo.Name, row.ZoneInfo.AllocFlags, XZoneFlags.None);
                     var result = session.DB_LoadXZone(row.FastFilePath!, info,
                         captureZoneObject: captureTargetZoneObject && row.IsTarget,
-                        shareBlockPayloads: !row.IsTarget && (info.AllocFlags & laterFreeFlags) == 0);
+                        shareBlockPayloads: !deferDependencyPayloads && !row.IsTarget && (info.AllocFlags & laterFreeFlags) == 0,
+                        deferPayloads: deferDependencyPayloads && !row.IsTarget);
                     zones.Add(result);
                     onZoneLoaded?.Invoke(row, result);
                     if (row.IsTarget) target = result;
@@ -108,9 +110,8 @@ public static class DbDefaultZoneDependencyLoader
             (request.ZoneInfo.FreeFlags != XZoneFlags.None || request.IsLoad && request.FileExists));
         var run = DbLoadPlanExecutor.Execute(plan, session, (request, zone) =>
         {
-            if (!request.IsTarget) zone.Context.DecodedZoneBytes = null;
-            else if (notify) onTargetLoaded(zone);
-        });
+            if (request.IsTarget && notify) onTargetLoaded(zone);
+        }, deferDependencyPayloads: true);
 
         if (rows.Count(request => request.IsLoad && request.FileExists) != run.LoadedZones.Count)
             throw new InvalidDataException("The dependency-plan execution did not preserve one physical source path for every loaded zone.");

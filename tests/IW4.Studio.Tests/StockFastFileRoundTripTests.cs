@@ -3,10 +3,14 @@ using IW4.Game.Assets;
 using IW4.Game.Assets.Image;
 using IW4.Game.Assets.LightDef;
 using IW4.Game.Assets.Localize;
+using IW4.Game.Assets.Sound;
+using IW4.Game.Assets.TechniqueSet;
 using IW4.Game.Assets.XAnim;
+using IW4.Game.Assets.XModel;
 using IW4.Game.Database;
 using IW4.Game.Database.Streaming;
 using IW4.Loaders.Database;
+using IW4.Loaders.Database.Planning;
 using IW4.Game.Pointers;
 using IW4.Game.ScriptStrings;
 using IW4.Game.Zone;
@@ -36,6 +40,67 @@ public sealed class StockFastFileRoundTripTests
 
     public static IEnumerable<object[]> StockFastFiles =>
         DiscoverStockFastFiles().Select(path => new object[] { path });
+
+    [Theory]
+    [InlineData("mp_terminal.ff", "common_mp")]
+    [InlineData("boneyard.ff", "common")]
+    public void Dependency_payloads_and_runtime_blocks_match_the_eager_plan(string target, string dependencyName)
+    {
+        string path = Path.Combine(StockFastFilesDirectory, target);
+        var catalog = new DbZoneCatalog(StockFastFilesDirectory,
+            DbZoneCatalog.ResolveAdditionalDependencyDirectories(StockFastFilesDirectory));
+        var plan = DefaultMpZoneLoadPlanner.SupportsTarget(path)
+            ? new DefaultMpZoneLoadPlanner(catalog).Build(path, DbZonePlanScope.StableRuntime)
+            : new DefaultSpZoneLoadPlanner(catalog).Build(path, DbZonePlanScope.StableRuntime);
+
+        static BaseAsset[] Providers(LoadedXZone zone) => zone.Context.AssetPool.Slots
+            .Select(slot => slot.ActiveProvider)
+            .Where(provider => provider.Owner == zone.Context.ZoneOwner && !provider.IsReferencePlaceholder)
+            .Select(provider => provider.Asset).ToArray();
+
+        static short[] Animation(BaseAsset[] assets) => assets.OfType<XAnimPartsAsset>()
+            .Select(asset => asset.PackedDataStreams.RandomizedQuantizedShorts)
+            .First(values => values.Count >= 1024).ToArray();
+        static ushort[] Triangles(BaseAsset[] assets) => assets.OfType<XModelSurfsAsset>()
+            .SelectMany(asset => asset.Surfaces).First(surface => surface.TriIndices.Count >= 1024)
+            .TriIndices.ToArray();
+        static byte[] Pixels(BaseAsset[] assets) => assets.OfType<GfxImageAsset>()
+            .First(image => image.PayloadByteCount >= 1024).PayloadBytes.ToArray();
+        static byte[] Shader(BaseAsset[] assets) => Assert.IsType<byte[]>(assets.OfType<MaterialShaderAsset>()
+            .First(program => program.DataSize >= 1024).Data);
+        static byte[] Samples(BaseAsset[] assets) => assets.OfType<LoadedSound>()
+            .First(sound => sound.PhysicalDataMemory is { Length: >= 1024 }).PhysicalDataMemory.GetValueOrDefault().ToArray();
+
+        short[] animation;
+        ushort[] triangles;
+        byte[] pixels, shader, samples;
+        XFileBlockType[] blocks = [XFileBlockType.LARGE, XFileBlockType.PHYSICAL];
+        var hashes = new Dictionary<XFileBlockType, byte[]>();
+        using (var eager = new DbLoadSession())
+        {
+            var result = DbLoadPlanExecutor.Execute(plan, eager, captureTargetZoneObject: false);
+            var common = result.LoadedZones.Single(zone => zone.Zone.Name == dependencyName);
+            var providers = Providers(common);
+            animation = Animation(providers);
+            triangles = Triangles(providers);
+            pixels = Pixels(providers);
+            shader = Shader(providers);
+            samples = Samples(providers);
+            foreach (var block in blocks)
+                hashes.Add(block, SHA256.HashData(common.Zone.Memory[block].Data));
+        }
+
+        using var workspace = new FastFileDocumentService().OpenWithDefaultProfile(path);
+        var dependency = workspace.ActiveZones.Single(zone => zone.LogicalZoneName == dependencyName).LoadResult;
+        var loaded = Providers(dependency);
+        Assert.Equal(animation, Animation(loaded));
+        Assert.Equal(triangles, Triangles(loaded));
+        Assert.Equal(pixels, Pixels(loaded));
+        Assert.Equal(shader, Shader(loaded));
+        Assert.Equal(samples, Samples(loaded));
+        foreach (var block in blocks)
+            Assert.Equal(hashes[block], SHA256.HashData(dependency.Zone.Memory[block].Data));
+    }
 
     [Theory]
     [MemberData(nameof(StockFastFiles), DisableDiscoveryEnumeration = true)]
