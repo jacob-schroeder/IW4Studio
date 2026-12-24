@@ -200,7 +200,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
             if (Current.Memory.Sparse is { } sparse)
             {
                 int start = Current.Position;
-                cursor.ReadMemory(byteCount);
+                cursor.Skip(byteCount);
                 Advance(byteCount);
                 sparse.Defer(start, payload);
             }
@@ -218,7 +218,8 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     private ReadOnlyMemory<byte> RetainPayload(ReadOnlyMemory<byte> source, XBlockAddress address)
     {
         if (source.IsEmpty) return ReadOnlyMemory<byte>.Empty;
-        if (CaptureBridge != null || address.BlockType is XFileBlockType.RUNTIME or XFileBlockType.VIRTUAL)
+        // Streaming cursors already detach small reads from their reusable frame.
+        if (Dependency != null || CaptureBridge != null || address.BlockType is XFileBlockType.RUNTIME or XFileBlockType.VIRTUAL)
             return source;
         if (ShareBlockPayloads && address.BlockType is XFileBlockType.LARGE or XFileBlockType.PHYSICAL)
             return Lookup(address.BlockType).Memory.Data.AsMemory(address.Offset, source.Length);
@@ -270,7 +271,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
 
     string MaterializeString(FastFileCursor cursor, int start, XBlockAddress address, out CStringMaterializationHandle? captureHandle)
     {
-        var result = cursor.ReadCString(out ReadOnlyMemory<byte> encoded);
+        var result = cursor.ReadBorrowedCString(out ReadOnlyMemory<byte> encoded);
         Write(encoded.Span);
         var id = CaptureBridge?.RecordLoad(cursor, start, encoded.Length, address, Current.TakeAlignment(1), ZoneMaterializationKind.CString);
         captureHandle = id.HasValue ? new CStringMaterializationHandle(id.Value) : null;

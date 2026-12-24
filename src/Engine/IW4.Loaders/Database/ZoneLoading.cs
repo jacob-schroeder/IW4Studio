@@ -93,6 +93,8 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
         ArgumentNullException.ThrowIfNull(file);
         ArgumentNullException.ThrowIfNull(sysFile);
         ArgumentNullException.ThrowIfNull(context);
+        if (!ReferenceEquals(sysFile.File, file.SysFile))
+            throw new ArgumentException("The DBFile descriptor does not match the open handle.", nameof(sysFile));
     }
 
     public LoadedXZone DB_LoadXZone(DbFile file, SysFileHandle sysFile, DbLoadContext context,
@@ -106,13 +108,15 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
 
         return Atomic(context, db, () =>
         {
-            var state = DB_InitLoadXFile(file, sysFile, context);
+            using var scan = context.Blocks.Dependency is { } source
+                ? new DependencyScan(sysFile, source, context) : null;
+            var state = scan?.ReadHeader(headers, layouts) ?? DB_InitLoadXFile(file, sysFile, context);
             var storage = db.ZoneMemoryAllocator.DB_AllocXZoneMemory(state.XFile, file.Name,
                 context.Blocks.Dependency != null);
             context.Blocks.DB_InitStreams(storage);
             var pending = new XZone(file, unknown48, flags, DB_GetZoneAllocType(flags), storage);
             db.BeginXZoneLoad(pending, context);
-            var result = Materialize(storage, file, state, context, pending);
+            var result = Materialize(storage, file, state, context, pending, scan);
             db.StageXZone(pending, context);
             db.DB_PostLoadXZone();
             return result;
@@ -122,12 +126,9 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
     public XFileLoadState DB_InitLoadXFile(DbFile file, SysFileHandle sysFile, DbLoadContext context)
     {
         CheckArguments(file, sysFile, context);
-        if (!ReferenceEquals(sysFile.File, file.SysFile))
-            throw new ArgumentException("The DBFile descriptor does not match the open handle.", nameof(sysFile));
         var input = new FastFileCursor(fs.Sys_ReadToEnd(sysFile));
         var header = headers.Read(input, context);
-        ReadOnlyMemory<byte> tape = compression.ReadZoneMemory(input, header.FileSize, context.Diagnostics,
-            context.Blocks.Dependency);
+        ReadOnlyMemory<byte> tape = compression.ReadZoneMemory(input, header.FileSize, context.Diagnostics);
         context.DecodedZoneBytes = tape;
         var decoded = new FastFileCursor(tape, decodedTapeBaseOffset: 0);
         var layout = layouts.Read(decoded);
@@ -162,7 +163,7 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
     }
 
     LoadedXZone Materialize(XZoneMemory zoneMemory, DbFile file, XFileLoadState loadState,
-        DbLoadContext context, XZone zone)
+        DbLoadContext context, XZone zone, DependencyScan? scan = null)
     {
         ArgumentNullException.ThrowIfNull(zoneMemory);
         ArgumentNullException.ThrowIfNull(file);
@@ -172,9 +173,9 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
             throw new InvalidOperationException("DB_InitStreams was not called for the supplied XZoneMemory.");
         if (!ReferenceEquals(file, zone.File) || !ReferenceEquals(zoneMemory, zone.Memory))
             throw new InvalidOperationException("DB_LoadXFile received mismatched XZone, XZoneMemory, and DBFile state.");
-        var tape = loadState.ZoneBytes;
         var layout = loadState.XFile;
-        if (context.Header != loadState.Header || !Nullable.Equals(context.DecodedZoneBytes, tape))
+        if (context.Header != loadState.Header || !Nullable.Equals(context.DecodedZoneBytes, loadState.ZoneBytes)
+            || (scan == null) != loadState.ZoneBytes.HasValue)
             throw new InvalidOperationException("DB_LoadXFile received state from a different DB_InitLoadXFile operation.");
         for (int i = 0; i < XZoneMemory.BlockCount; ++i)
         {
@@ -183,7 +184,8 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
                 throw new InvalidDataException($"XZoneMemory block {(XFileBlockType)i} has size 0x{length:X}; XFile declares 0x{layout.BlockSizes[i]:X}.");
         }
 
-        var data = new FastFileCursor(tape, decodedTapeBaseOffset: 0);
+        var tape = loadState.ZoneBytes.GetValueOrDefault();
+        var data = scan?.OpenData(layout) ?? new FastFileCursor(tape, decodedTapeBaseOffset: 0);
         data.Skip(loadState.XFileDataOffset);
         var rows = lists.Read(data, context);
         IReadOnlyList<XAssetLoadResult> assets = dispatcher.LoadAll(data, rows, context);
@@ -193,9 +195,11 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
         int end = checked(XFile.SerializedSize + (int)layout.Size);
         if (end != data.Offset)
             throw new InvalidDataException($"Decoded zone semantic traversal ended at 0x{data.Offset:X}, but XFile.Size declares the meaningful end at 0x{end:X}.");
-        if (end > tape.Length)
+        if (scan != null)
+            scan.ValidateTail(end);
+        else if (end > tape.Length)
             throw new InvalidDataException($"Zone cursor ended at 0x{end:X}, beyond decoded zone length 0x{tape.Length:X}.");
-        if (tape.Span[end..].ContainsAnyExcept((byte)0))
+        else if (tape.Span[end..].ContainsAnyExcept((byte)0))
             throw new InvalidDataException($"Decoded zone has non-zero unparsed tail bytes at 0x{end:X}..0x{tape.Length:X}; an incomplete XZone cannot be registered.");
 
         var trace = context.ZoneObjectCapture == null ? null : context.FreezeZoneObjectObservation();

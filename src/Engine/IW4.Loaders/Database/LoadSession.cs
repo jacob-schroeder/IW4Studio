@@ -16,7 +16,7 @@ using static IW4.Game.Zone.XZoneFlags;
 
 namespace IW4.Loaders.Database;
 
-// The context owns the decoded bytes. Studio releases them for dependencies after loading.
+// Captured targets own the decoded tape. Streamed dependencies keep only their frame index.
 public sealed record LoadedXZone(string SourceName, XZone Zone, DbLoadContext Context, DbHeader Header,
     XFile XFile, XAssetListSnapshot XAssetList, IReadOnlyList<XAssetLoadResult> LoadedAssets,
     IReadOnlyList<string> Warnings, ZoneObjectObservation? Observation)
@@ -159,7 +159,6 @@ public sealed class DbLoadSession : IDisposable
         {
             if (deferPayloads) ctx.Blocks.Dependency = new(handle);
             var zone = read(new DbFile(handle.File, Path.GetFileNameWithoutExtension(logicalName)), handle, ctx);
-            if (deferPayloads) ctx.DecodedZoneBytes = null;
             if (ctx.Blocks.Dependency is { HasPayloads: false }) ctx.Blocks.Dependency = null;
             zone = BindExternalPayloads(zone, path);
             Remember(zone);

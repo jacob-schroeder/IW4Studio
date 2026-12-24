@@ -5,10 +5,12 @@ using IW4.Game.Assets.Localize;
 using IW4.Game.Assets.Material;
 using IW4.Game.Assets.RawFile;
 using IW4.Game.Assets.TechniqueSet;
+using IW4.Game.IO;
 using IW4.Game.Pointers;
 using IW4.Game.Zone;
 using IW4.Linker.Contracts;
 using IW4.Linker.Packaging;
+using IW4.Loaders.Database;
 using IW4.Studio.Documents;
 using Xunit;
 
@@ -70,6 +72,57 @@ public sealed class DependencyLoadingTests : IDisposable
             Assert.Equal(content[0], buffer.Span[0]);
         }
         Assert.Throws<ObjectDisposedException>(() => unopened.ToArray());
+    }
+
+    [Fact]
+    public void Dependency_scan_reads_script_string_across_packed_frames_before_asset_rows()
+    {
+        string scriptString = WriteCrossFrameDependency();
+
+        using var workspace = new FastFileDocumentService().Open(
+            new(Path("mp_dependency.ff"), new ZonePlan("default_mp")));
+        var dependency = Assert.Single(workspace.LoadedZones,
+            zone => zone.LogicalZoneName == "common_mp").LoadResult;
+        Assert.Equal(scriptString, Assert.Single(dependency.XAssetList.ScriptStrings).Value);
+        Assert.Contains(workspace.AssetCatalog.DependencyEntries,
+            entry => entry.AssetType == XAssetType.Localize &&
+                entry.NormalizedName == "after/frame-boundary" && entry.HasDefinition);
+    }
+
+    [Fact]
+    public void Dependency_scan_rejects_truncated_packed_frame()
+    {
+        WriteCrossFrameDependency();
+        byte[] fastFile = File.ReadAllBytes(Path("common_mp.ff"));
+        var cursor = new FastFileCursor(fastFile);
+        new DbHeaderReader().Read(cursor, new DbLoadContext());
+        int secondFrame = cursor.Offset + sizeof(ushort) + cursor.PeekUInt16();
+        int secondFrameLength = BinaryPrimitives.ReadUInt16BigEndian(fastFile.AsSpan(secondFrame));
+        Assert.True(secondFrameLength > 1);
+        File.WriteAllBytes(Path("common_mp.ff"), fastFile[..(secondFrame + sizeof(ushort) + secondFrameLength / 2)]);
+
+        Assert.Throws<InvalidDataException>(() => new FastFileDocumentService().Open(
+            new(Path("mp_dependency.ff"), new ZonePlan("default_mp"))));
+    }
+
+    [Fact]
+    public void Dependency_scan_validates_padding_frames_after_the_last_deferred_payload()
+    {
+        WriteRequiredZones();
+        WriteZone("common_mp.ff", [new RawFileAsset { Name = "last.bin", Len = 8191, Buffer = new byte[8192] }]);
+        WriteZone("mp_dependency.ff", [Localize("target/title", "target")]);
+        var service = new FastFileDocumentService();
+        byte[] padded = new byte[2 * 65536 + 1];
+        using (var isolated = service.Open(new(Path("common_mp.ff"), Isolated.Instance)))
+            isolated.LoadedZone.ZoneBytes.CopyTo(padded);
+        padded[^1] = 1;
+        var package = new FastFilePackager().PackageGreenfield(padded, 1, 1);
+        Assert.True(package.Succeeded, string.Join(Environment.NewLine, package.Errors));
+        File.WriteAllBytes(Path("common_mp.ff"), package.Bytes.GetValueOrDefault().ToArray());
+
+        var error = Assert.Throws<InvalidDataException>(() =>
+            service.Open(new(Path("mp_dependency.ff"), new ZonePlan("default_mp"))));
+        Assert.Contains("non-zero unparsed tail", error.Message);
     }
 
     [Fact]
@@ -180,6 +233,20 @@ public sealed class DependencyLoadingTests : IDisposable
     {
         WriteZone("code_post_gfx_mp.ff", []);
         WriteZone("ui_mp.ff", []);
+    }
+
+    private string WriteCrossFrameDependency()
+    {
+        WriteRequiredZones();
+        string scriptString = new('s', 65_500);
+        var asset = Localize("after/frame-boundary", "dependency value");
+        var pool = new LinkAssetPool([new LinkAssetProviderSource(asset)]);
+        var root = new LinkRoot("dependency", asset.SerializedAssetType, LinkRootIntent.Owned,
+            AssetKey.FromDefinition(asset), asset.SerializedAssetName, null);
+        File.WriteAllBytes(Path("common_mp.ff"), AssetPackageFixture.FastFile(
+            new ZoneLinkRequest(pool, [root], 1, 1, [scriptString])));
+        WriteZone("mp_dependency.ff", [Localize("target/title", "target")]);
+        return scriptString;
     }
 
     private static BaseAsset[] MaterialDefinitions()

@@ -31,114 +31,104 @@ public sealed class DbPackedStreamReader
     internal ReadOnlyMemory<byte> ReadZoneMemory(
         FastFileCursor cursor,
         uint declaredFileSize,
-        LoadDiagnostics diagnostics,
-        DependencyPayloadSource? dependency = null)
+        LoadDiagnostics diagnostics)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);
-
         var output = new ArrayBufferWriter<byte>();
         bool readSizeHint = false;
-        int availableEnd = cursor.Length;
-        if (availableEnd < cursor.Offset + sizeof(ushort))
-        {
-            throw new InvalidDataException(
-                $"Packed stream has no complete block-size word in the available file range " +
-                $"0x{cursor.Offset:X}..0x{availableEnd:X}.");
-        }
-
-        bool sawTerminator = false;
         using var decoder = new DeflateDecoder();
-        while (cursor.Offset < availableEnd)
+        while (true)
         {
-            if (cursor.Offset > availableEnd - sizeof(ushort))
-                throw new InvalidDataException("Packed stream ends in a truncated block-size word.");
             int frameOffset = cursor.Offset;
-            ushort blockSize = cursor.ReadUInt16();
-
-            if (blockSize == ZoneBlockTerminator)
-            {
-                if ((uint)cursor.Offset != declaredFileSize)
-                    diagnostics.Warn(
-                        $"DB header FileSize 0x{declaredFileSize:X} does not match " +
-                        $"the actual packed stream end 0x{cursor.Offset:X}.");
-                sawTerminator = true;
-                TryConsumeTrailingTerminatorWord(cursor);
-                break;
-            }
-
-            int compressedSize = blockSize == 0 ? FullBlockSize : blockSize;
-            if (compressedSize > cursor.Remaining)
-            {
-                if (blockSize == 0 && output.WrittenCount > 0 &&
-                    HasPaddedTerminator(cursor.ReadMemory(cursor.Remaining)))
-                {
-                    // The zone loader still validates that the decoded blocks contain all declared assets.
-                    diagnostics.Warn(
-                        $"Packed block at 0x{frameOffset:X} declares a 0x{FullBlockSize:X}-byte raw page, " +
-                        $"but the file ends at 0x{availableEnd:X} after padding and a packed-stream terminator. " +
-                        "Continuing with the complete packed blocks.");
-                    sawTerminator = true;
-                    break;
-                }
-
-                throw new InvalidDataException(
-                    $"Packed block at 0x{frameOffset:X} declares 0x{compressedSize:X} " +
-                    $"payload byte(s) past the actual file end 0x{availableEnd:X}.");
-            }
-            ReadOnlyMemory<byte> compressed = cursor.ReadMemory(compressedSize);
+            var compressed = ReadFrame(cursor, declaredFileSize, diagnostics, output.WrittenCount);
+            if (compressed.IsEmpty) break;
             if (!readSizeHint && output.WrittenCount >= sizeof(uint))
             {
                 readSizeHint = true;
-                ReserveDecodedLength(output, availableEnd);
+                ReserveDecodedLength(output, cursor.Length);
             }
-
-            if (blockSize == 0)
-            {
-                dependency?.Index(output.WrittenCount, FullBlockSize, frameOffset + sizeof(ushort),
-                    compressedSize, Deflate.Checksum(compressed.Span));
-                compressed.Span.CopyTo(output.GetSpan(FullBlockSize));
-                output.Advance(FullBlockSize);
-                continue;
-            }
-
-            try
-            {
-                int decompressedSize = Deflate.DecompressPs3HeaderlessZlib(
-                    compressed.Span,
-                    output.GetSpan(FullBlockSize)[..FullBlockSize],
-                    decoder,
-                    out uint storedAdler,
-                    out uint calculatedAdler);
-                dependency?.Index(output.WrittenCount, decompressedSize, frameOffset + sizeof(ushort),
-                    compressedSize, calculatedAdler);
-                output.Advance(decompressedSize);
-                if (calculatedAdler != storedAdler)
-                {
-                    diagnostics.Warn(
-                        $"Compressed PS3 packed-zone frame at 0x{frameOffset:X} has an Adler-32 mismatch: " +
-                        $"stored 0x{storedAdler:X8}, calculated 0x{calculatedAdler:X8}; " +
-                        "continuing with inflated data.");
-                }
-            }
-            catch (InvalidDataException exception)
-            {
-                throw new InvalidDataException(
-                    $"Compressed PS3 packed-zone frame at 0x{frameOffset:X} is invalid: " +
-                    exception.Message,
-                    exception);
-            }
+            int length = DecodeFrame(compressed, output.GetSpan(FullBlockSize), decoder, frameOffset,
+                diagnostics, out _);
+            output.Advance(length);
         }
+        return output.FreeCapacity > FullBlockSize ? output.WrittenSpan.ToArray() : output.WrittenMemory;
+    }
 
-        if (!sawTerminator)
+    // An empty span denotes the end of the packed stream. A zero length word
+    // on disk denotes a full uncompressed page.
+    internal static ReadOnlySpan<byte> ReadFrame(FastFileCursor cursor, uint declaredFileSize,
+        LoadDiagnostics diagnostics, int decodedLength)
+    {
+        int availableEnd = cursor.Length;
+        if (cursor.Remaining < sizeof(ushort))
         {
+            if (decodedLength == 0)
+                throw new InvalidDataException(
+                    $"Packed stream has no complete block-size word in the available file range " +
+                    $"0x{cursor.Offset:X}..0x{availableEnd:X}.");
+            if (cursor.Remaining != 0)
+                throw new InvalidDataException("Packed stream ends in a truncated block-size word.");
             diagnostics.Warn(
                 $"Packed stream has no terminator in the available file range ending at 0x{availableEnd:X}; " +
                 "continuing with all complete packed blocks.");
+            return [];
         }
-        // The dependency tape is discarded after registration. Avoid a full-size
-        // trimming copy for that temporary buffer.
-        return dependency == null && output.FreeCapacity > FullBlockSize
-            ? output.WrittenSpan.ToArray() : output.WrittenMemory;
+
+        int frameOffset = cursor.Offset;
+        ushort blockSize = cursor.ReadUInt16();
+        if (blockSize == ZoneBlockTerminator)
+        {
+            if ((uint)cursor.Offset != declaredFileSize)
+                diagnostics.Warn(
+                    $"DB header FileSize 0x{declaredFileSize:X} does not match " +
+                    $"the actual packed stream end 0x{cursor.Offset:X}.");
+            TryConsumeTrailingTerminatorWord(cursor);
+            return [];
+        }
+
+        int compressedSize = blockSize == 0 ? FullBlockSize : blockSize;
+        if (compressedSize <= cursor.Remaining) return cursor.ReadSpan(compressedSize);
+        if (blockSize == 0 && decodedLength > 0 && HasPaddedTerminator(cursor.ReadMemory(cursor.Remaining)))
+        {
+            diagnostics.Warn(
+                $"Packed block at 0x{frameOffset:X} declares a 0x{FullBlockSize:X}-byte raw page, " +
+                $"but the file ends at 0x{availableEnd:X} after padding and a packed-stream terminator. " +
+                "Continuing with the complete packed blocks.");
+            return [];
+        }
+        throw new InvalidDataException(
+            $"Packed block at 0x{frameOffset:X} declares 0x{compressedSize:X} " +
+            $"payload byte(s) past the actual file end 0x{availableEnd:X}.");
+    }
+
+    internal static int DecodeFrame(ReadOnlySpan<byte> compressed, Span<byte> output,
+        DeflateDecoder decoder, int frameOffset, LoadDiagnostics diagnostics, out uint calculatedAdler)
+    {
+        if (compressed.Length == FullBlockSize)
+        {
+            compressed.CopyTo(output);
+            calculatedAdler = Deflate.Checksum(compressed);
+            return FullBlockSize;
+        }
+
+        try
+        {
+            int length = Deflate.DecompressPs3HeaderlessZlib(compressed, output, decoder,
+                out uint storedAdler, out calculatedAdler);
+            if (calculatedAdler != storedAdler)
+                diagnostics.Warn(
+                    $"Compressed PS3 packed-zone frame at 0x{frameOffset:X} has an Adler-32 mismatch: " +
+                    $"stored 0x{storedAdler:X8}, calculated 0x{calculatedAdler:X8}; " +
+                    "continuing with inflated data.");
+            return length;
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new InvalidDataException(
+                $"Compressed PS3 packed-zone frame at 0x{frameOffset:X} is invalid: " +
+                exception.Message,
+                exception);
+        }
     }
 
     private static void ReserveDecodedLength(ArrayBufferWriter<byte> output, int packedLength)
