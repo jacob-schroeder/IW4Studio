@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using IW4.Studio.Desktop.Editors.Sound;
 using IW4.Studio.Desktop.Lifecycle;
 using IW4.Studio.Desktop.Persistence;
@@ -77,6 +78,7 @@ public sealed partial class App : Application
             _desktop.MainWindow = editorWindow;
             editorWindow.Show();
             welcomeWindow.Close();
+            ScheduleWorkspaceReclamation(editorWindow);
             editorWindow = null;
         }
         catch
@@ -105,6 +107,16 @@ public sealed partial class App : Application
 
             throw;
         }
+    }
+
+    private void ScheduleWorkspaceReclamation(EditorWindow editor)
+    {
+        // Let the opening stack unwind and give the first frame and pending input priority.
+        editor.RequestAnimationFrame(_ => Dispatcher.UIThread.Post(() =>
+        {
+            if (editor.IsVisible && ReferenceEquals(_desktop?.MainWindow, editor))
+                LoadMemoryReclaimer.ReclaimIfNeeded(checkLargeObjectHeap: true);
+        }, DispatcherPriority.ApplicationIdle));
     }
 
     private void ReturnToWelcome(EditorWindow editorWindow)

@@ -2,7 +2,7 @@ using Avalonia.Threading;
 using IW4.Render;
 using IW4.Render.WebGpu.Graphics;
 using IW4.Render.WebGpu.Maps;
-using IW4.Studio.Desktop.Rendering;
+using IW4.Studio.Desktop.Lifecycle;
 using Silk.NET.Core.Contexts;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
@@ -19,7 +19,7 @@ internal sealed class NativeMapRenderWindow : IDisposable
     };
     private readonly MapRenderScene _scene;
     private readonly NativeMapRenderInteraction _interaction;
-    private readonly RenderBuildMemoryReclaimer _startup = new();
+    private int _framesUntilReclaim = 2;
     private readonly Action<string>? _fxDiagnostic;
     private CocoaMetalLayerHost? _layer;
     private GpuDevice? _gpu;
@@ -170,7 +170,9 @@ internal sealed class NativeMapRenderWindow : IDisposable
             return;
 
         ReportFxDiagnostics();
-        _startup.FramePresented();
+        // Give the renderer one reclamation attempt after two successful presents.
+        if (_framesUntilReclaim > 0 && --_framesUntilReclaim == 0)
+            LoadMemoryReclaimer.ReclaimIfNeeded(checkLargeObjectHeap: false);
     }
 
     private void ReportFxDiagnostics()
