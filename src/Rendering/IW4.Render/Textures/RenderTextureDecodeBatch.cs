@@ -77,7 +77,8 @@ internal static class RenderTextureDecodeBatch
         RenderTextureCache textureCache,
         HashSet<RenderTextureCacheKey> failedTextureCacheKeys,
         ref int decodedTextureCount,
-        ref int skippedTextureCount)
+        ref int skippedTextureCount,
+        IEnumerable<RenderTextureDecodeRequest>? prefetch = null)
     {
         ArgumentNullException.ThrowIfNull(requests);
         ArgumentNullException.ThrowIfNull(imageStreams);
@@ -85,14 +86,14 @@ internal static class RenderTextureDecodeBatch
         ArgumentNullException.ThrowIfNull(failedTextureCacheKeys);
 
         var seen = new HashSet<RenderTextureCacheKey>();
-        RenderTextureDecodeRequest[] pending = requests
-            .Where(request =>
-                !textureCache.ContainsKey(request.Key) &&
-                !failedTextureCacheKeys.Contains(request.Key) &&
-                seen.Add(request.Key))
-            .ToArray();
-        if (pending.Length == 0)
-            return;
+        bool IsPending(RenderTextureDecodeRequest request) =>
+            !textureCache.ContainsKey(request.Key) && !failedTextureCacheKeys.Contains(request.Key) &&
+            seen.Add(request.Key);
+        var pending = requests.Where(IsPending).ToList();
+        int requiredCount = pending.Count;
+        if (prefetch is not null)
+            pending.AddRange(prefetch.Where(IsPending));
+        if (pending.Count == 0) return;
 
         foreach (RenderTextureDecodeRequest request in pending)
             ValidateTwoDimensionalRequest(request);
@@ -127,12 +128,9 @@ internal static class RenderTextureDecodeBatch
                 pixelKeys.Count,
                 new ParallelOptions
                 {
-                    // RGBA decode expands compressed input substantially. Four
-                    // workers keep useful CPU overlap without multiplying the
-                    // already-large scene working set by every host core.
-                    MaxDegreeOfParallelism = Math.Min(
-                        Environment.ProcessorCount,
-                        4)
+                    // Live sampler prefetch can keep authored compressed mip chains.
+                    // Limit concurrency more tightly for full RGBA expansion.
+                    MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, prefetch is null ? 4 : 8)
                 },
                 index => pixelResults[index] = DecodePixelsSafely(
                     pixelKeys[index],
@@ -143,7 +141,7 @@ internal static class RenderTextureDecodeBatch
 
         // Worker completion order is deliberately irrelevant. Publish cache
         // entries, diagnostics, and exceptions in first-request order.
-        for (int index = 0; index < pending.Length; index++)
+        for (int index = 0; index < pending.Count; index++)
         {
             RenderTextureDecodeRequest request = pending[index];
             var pixelKey = new PixelDecodeKey(
@@ -151,6 +149,14 @@ internal static class RenderTextureDecodeBatch
                 request.Key.IncludeAuthoredMipChain);
             PixelDecodeResult pixelResult =
                 pixelResults[pixelOrdinalByKey[pixelKey]];
+            // A selected secondary sampler may never be bound. Keep successful
+            // work until first use and leave failures and counters to that request.
+            if (index >= requiredCount)
+            {
+                if (pixelResult.Pixels is { } prepared)
+                    textureCache.Prefetch(request.Key, MaterializeTexture(request.Key, prepared));
+                continue;
+            }
             pixelResult.Exception?.Throw();
             if (pixelResult.Pixels is { } pixels)
             {

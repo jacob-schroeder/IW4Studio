@@ -46,7 +46,7 @@
             <materialIcons:MaterialIcon Grid.Column="2" Kind="ChevronDown" Width="13" Height="13" />
           </Grid>
         </Button>
-        <TextBlock x:Name="SaveProgressText" Grid.Column="4" Margin="6,0"
+        <TextBlock x:Name="ToolbarStatusText" Grid.Column="4" Margin="6,0"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" />
 
         <StackPanel Grid.Column="5" VerticalAlignment="Center"

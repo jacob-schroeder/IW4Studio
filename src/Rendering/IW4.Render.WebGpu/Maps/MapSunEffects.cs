@@ -152,9 +152,9 @@ internal sealed unsafe class MapSunEffects
         api.RenderPassEncoderDraw(pass, 4, 1, 0, 0);
     }
 
-    internal void Composite(CommandEncoder* encoder, TextureView* resolved)
+    internal void Composite(CommandEncoder* encoder, TextureView* resolved, GpuFrameTimer? timer)
     {
-        GpuPipeline.DrawFullscreen(_gpu.Api, encoder, _intensities, _visibility, _visibilityBindings);
+        GpuPipeline.DrawFullscreen(_gpu.Api, encoder, _intensities, _visibility, _visibilityBindings, timer: timer);
         GpuPipeline.DrawFullscreen(_gpu.Api, encoder, resolved, _composite, _compositeBindings, _flareMaterial);
     }
 }

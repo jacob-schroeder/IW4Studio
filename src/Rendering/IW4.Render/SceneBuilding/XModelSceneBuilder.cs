@@ -761,7 +761,7 @@ public sealed class XModelSceneBuilder
                 XSurfaceVertexDecoder.DefaultTexCoordSource,
                 out AuthoredMaterialPrimarySamplerSelection? primarySampler);
             var materialPass = new MaterialPassIdentity(
-                material.Info.Name ?? string.Empty,
+                material.Info,
                 new TechniquePassIdentity(
                     techniqueSet.Name ?? string.Empty,
                     selectedTechnique.TechniqueSlot,

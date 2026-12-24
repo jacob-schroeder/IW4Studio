@@ -26,7 +26,10 @@ internal sealed unsafe class GpuDevice : IDisposable
     internal string Description { get; private set; } = "";
     internal TextureFormat SurfaceFormat { get; private set; } = TextureFormat.Rgba8Unorm;
     internal uint Samples { get; private set; } = 4;
+    internal bool IsAppleSiliconMetal { get; private set; }
     internal bool SupportsBc { get; private set; }
+    internal bool SupportsGpuTimestamps { get; private set; }
+    internal bool NanosecondTimestamps => IsAppleSiliconMetal;
 
     internal GpuDevice(INativeWindow? native = null, nint metalLayer = 0)
     {
@@ -127,16 +130,18 @@ internal sealed unsafe class GpuDevice : IDisposable
             throw new PlatformNotSupportedException("A hardware adapter is required.");
 
         SupportsBc = Api.AdapterHasFeature(_adapter, FeatureName.TextureCompressionBC);
+        IsAppleSiliconMetal = OperatingSystem.IsMacOS() &&
+            RuntimeInformation.ProcessArchitecture == Architecture.Arm64 &&
+            properties.BackendType == BackendType.Metal;
+        SupportsGpuTimestamps = _surface != null && Api.AdapterHasFeature(_adapter, FeatureName.TimestampQuery);
         FeatureName nativeFormats = (FeatureName)NativeFeature.TextureAdapterSpecificFormatFeatures;
         // The audited Apple silicon Metal path supports 2x RGBA8 and depth/stencil.
-        bool native2x = OperatingSystem.IsMacOS() &&
-            RuntimeInformation.ProcessArchitecture == Architecture.Arm64 &&
-            properties.BackendType == BackendType.Metal &&
-            Api.AdapterHasFeature(_adapter, nativeFormats);
-        FeatureName* features = stackalloc FeatureName[2];
+        bool native2x = IsAppleSiliconMetal && Api.AdapterHasFeature(_adapter, nativeFormats);
+        FeatureName* features = stackalloc FeatureName[3];
         uint featureCount = 0;
         if (SupportsBc) features[featureCount++] = FeatureName.TextureCompressionBC;
         if (native2x) features[featureCount++] = nativeFormats;
+        if (SupportsGpuTimestamps) features[featureCount++] = FeatureName.TimestampQuery;
         using var deviceCallback = new PfnRequestDeviceCallback((status, device, message, _) =>
         {
             if (status == RequestDeviceStatus.Success) Device = device;
@@ -158,18 +163,56 @@ internal sealed unsafe class GpuDevice : IDisposable
         Description = $"wgpu-native {properties.BackendType} {Text(properties.Name)}";
     }
 
+    internal bool TryAttachSurface(INativeWindow native, nint metalLayer)
+    {
+        if (_disposed || Volatile.Read(ref _failure) is not null)
+            return false;
+        if (_surface != null)
+            throw new InvalidOperationException("The preview device is already attached.");
+
+        CreateSurface(native, metalLayer);
+        var caps = new SurfaceCapabilities();
+        Api.SurfaceGetCapabilities(_surface, _adapter, &caps);
+        try
+        {
+            return Volatile.Read(ref _failure) is null && SelectFormat(caps) != TextureFormat.Undefined;
+        }
+        finally
+        {
+            Api.SurfaceCapabilitiesFreeMembers(caps);
+        }
+    }
+
+    internal void DetachSurface()
+    {
+        Release(_acquired);
+        _acquired = null;
+        if (_configured) Api.SurfaceUnconfigure(_surface);
+        if (_surface != null) Api.SurfaceRelease(_surface);
+        _surface = null;
+        _configured = false;
+        SurfaceFormat = TextureFormat.Rgba8Unorm;
+    }
+
+    private static TextureFormat SelectFormat(SurfaceCapabilities caps)
+    {
+        var formats = new ReadOnlySpan<TextureFormat>(caps.Formats, checked((int)caps.FormatCount));
+        return formats.Contains(TextureFormat.Bgra8Unorm) ? TextureFormat.Bgra8Unorm
+            : formats.Contains(TextureFormat.Rgba8Unorm) ? TextureFormat.Rgba8Unorm
+            : formats.Contains(TextureFormat.Bgra8UnormSrgb) ? TextureFormat.Bgra8UnormSrgb
+            : formats.Contains(TextureFormat.Rgba8UnormSrgb) ? TextureFormat.Rgba8UnormSrgb
+            : TextureFormat.Undefined;
+    }
+
     private void ConfigureSurface(uint width, uint height)
     {
         var caps = new SurfaceCapabilities();
         Api.SurfaceGetCapabilities(_surface, _adapter, &caps);
         try
         {
-            var formats = new ReadOnlySpan<TextureFormat>(caps.Formats, checked((int)caps.FormatCount));
-            SurfaceFormat = formats.Contains(TextureFormat.Bgra8Unorm) ? TextureFormat.Bgra8Unorm
-                : formats.Contains(TextureFormat.Rgba8Unorm) ? TextureFormat.Rgba8Unorm
-                : formats.Contains(TextureFormat.Bgra8UnormSrgb) ? TextureFormat.Bgra8UnormSrgb
-                : formats.Contains(TextureFormat.Rgba8UnormSrgb) ? TextureFormat.Rgba8UnormSrgb
-                : throw new PlatformNotSupportedException("No supported 8-bit RGBA or BGRA surface format.");
+            SurfaceFormat = SelectFormat(caps);
+            if (SurfaceFormat == TextureFormat.Undefined)
+                throw new PlatformNotSupportedException("No supported 8-bit RGBA or BGRA surface format.");
             var modes = new ReadOnlySpan<PresentMode>(caps.PresentModes, checked((int)caps.PresentModeCount));
             var config = new SurfaceConfiguration
             {
@@ -301,10 +344,7 @@ internal sealed unsafe class GpuDevice : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Release(_acquired);
-        _acquired = null;
-        if (_configured) Api.SurfaceUnconfigure(_surface);
-        if (_surface != null) Api.SurfaceRelease(_surface);
+        DetachSurface();
         if (Queue != null) Api.QueueRelease(Queue);
         if (Device != null)
         {

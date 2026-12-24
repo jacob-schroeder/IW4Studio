@@ -18,6 +18,7 @@ struct Filter {
 @group(0) @binding(2) var<uniform> post: Post;
 @group(0) @binding(3) var glow: texture_2d<f32>;
 @group(0) @binding(4) var<uniform> gaussian: Filter;
+@group(1) @binding(0) var overlay: texture_2d<f32>;
 
 fn luma(color: vec3f) -> f32 {
     return dot(color, vec3f(0.29907227, 0.58691406, 0.11401367));
@@ -60,7 +61,8 @@ fn glowSample(uv: vec2f) -> vec3f {
     return vec4f(sum, 1.0);
 }
 
-fn displayColor(uv: vec2f) -> vec3f {
+fn displayColor(v: VertexOutput) -> vec3f {
+    let uv = v.uv;
     let color = textureSampleLevel(source, linearSampler, uv, 0.0).rgb;
     var rgb = saturate(film(color, luma(color)));
     if (post.options.y != 0.0) {
@@ -68,17 +70,23 @@ fn displayColor(uv: vec2f) -> vec3f {
         let bloom = textureSampleLevel(glow, linearSampler, uv, 0.0).rgb;
         rgb += (1.0 - rgb) * bloom * post.options.y;
     }
+    // The host draws premultiplied text in physical pixels after film and bloom.
+    let pixel = vec2u(v.position.xy);
+    if (all(pixel < textureDimensions(overlay))) {
+        let label = textureLoad(overlay, pixel, 0);
+        rgb = label.rgb + rgb * (1.0 - label.a);
+    }
     return rgb;
 }
 
 @fragment fn display(v: VertexOutput) -> @location(0) vec4f {
-    return vec4f(displayColor(v.uv), 1.0);
+    return vec4f(displayColor(v), 1.0);
 }
 
 @fragment fn displaySrgb(v: VertexOutput) -> @location(0) vec4f {
     // Film and bloom already produce display values. Undo the extra transfer
     // that an sRGB-only surface applies on write.
-    let rgb = saturate(displayColor(v.uv));
+    let rgb = saturate(displayColor(v));
     let high = pow((rgb + 0.055) / 1.055, vec3f(2.4));
     return vec4f(select(high, rgb / 12.92, rgb <= vec3f(0.04045)), 1.0);
 }

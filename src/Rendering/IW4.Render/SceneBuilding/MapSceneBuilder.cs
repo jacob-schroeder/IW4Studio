@@ -33,8 +33,6 @@ public sealed partial class MapSceneBuilder
     private const int RsxVertexInputComponentCount = 4;
     private const float MaxReasonableCoordinate = 1_000_000f;
     private const float MaxReasonableTexCoord = 1_000_000f;
-    private const float MinTexturedWorldTriangleArea2 = 0.000001f;
-    private const float MinTexturedUvTriangleArea2 = 0.000001f;
     private const TextureSemantic ColorTextureSemantic =
         TextureSemantic.ColorMap;
     private const MaterialStreamSource GenericFallbackTexCoordSource =
@@ -57,9 +55,6 @@ public sealed partial class MapSceneBuilder
     /// two full world traversals.
     /// </summary>
     private sealed record PreparedWorldSurfaceMaterialPlan(
-        int SurfaceIndex,
-        GfxSurface Surface,
-        WorldSurfacePlacement Placement,
         int? PageZeroUnshadowedTechniqueSlot,
         int? PageZeroShadowAllocatedTechniqueSlot,
         int? PageOneUnshadowedTechniqueSlot,
@@ -69,17 +64,24 @@ public sealed partial class MapSceneBuilder
         MapRenderEditorDepthPrepassPlan? EditorDepthPrepass,
         bool IsSkyMaterial,
         bool HasDedicatedSkySubmission,
+        bool IsolateTranslucentPasses,
         IReadOnlyList<SelectedColorPass> PageZeroUnshadowedPasses,
         IReadOnlyList<SelectedColorPass> PageZeroShadowAllocatedPasses,
         IReadOnlyList<SelectedColorPass> PageOneUnshadowedPasses,
         IReadOnlyList<SelectedColorPass> PageOneShadowAllocatedPasses,
-        SelectedColorPass? BasePreviewPass,
         IReadOnlyList<PreparedWorldSurfacePassPlan> PreparedPasses);
 
-    private readonly record struct PreparedWorldSurfacePassPlan(
+    private sealed record PreparedWorldSurfacePassPlan(
         SelectedColorPass SelectedPass,
         WorldVertexLayoutSelection VertexLayout,
-        WorldVertexDecoderSelection VertexDecoder);
+        WorldVertexDecoderSelection VertexDecoder,
+        WorldMaterialSamplerPlan SamplerPlan,
+        bool IsRetainedBasePreview,
+        bool HasAuthoredSourcePass,
+        ShaderVertexInputBinding[] VertexInputs,
+        SelectedColorPass? DepthPrepass,
+        bool DepthInputsCompatible,
+        string DepthInputBlocker);
 
     public MapRenderScene Build(MapRenderInput input)
     {
@@ -666,6 +668,19 @@ public sealed partial class MapSceneBuilder
         OutdoorLookup? outdoor = BuildOutdoorLookup(worldSourceBuildResult.Source?.World, lookup,
             imageStreams, textureCache, failedTextureCacheKeys,
             ref textureDecodedCount, ref textureDecodeSkippedCount);
+        var publishedWorldPrograms = input.ShaderCandidate is null ? null :
+            new HashSet<ShaderExecutionContract>(ReferenceEqualityComparer.Instance);
+        var shaderEnvironment = input.ShaderCandidate is null ? null :
+            new MapShaderEnvironment(editorPreviewActiveFog, editorPreviewLighting, editorPreviewVision,
+                MapRenderWorldEvent20SceneLightFrameInputProducer.BuildUnshadowed(
+                    worldSourceBuildResult.Source, sceneLightAttenuationTextures)?.Input, outdoor);
+        void PublishShader(ShaderExecutionContract execution, RenderState state,
+            MapRenderEditorDepthPrepassPlan? depth, byte light, bool world)
+        {
+            if (shaderEnvironment is not null && execution.RendererProgramReady)
+                input.ShaderCandidate?.Invoke(new MapShaderCandidate(shaderEnvironment, execution, state, depth, light, world));
+        }
+
         int renderStateDecodedCount = 0;
         int unresolvedCodeSamplerSurfaceCount = 0;
         int staticModelDrawInstCount = 0;
@@ -739,12 +754,6 @@ public sealed partial class MapSceneBuilder
                     brushOrigins,
                     dynamicEntities,
                     out int staticWorldSurfaceCount);
-            int[] renderableWorldSurfaceIndices = Enumerable.Range(
-                    0,
-                    worldSurfacePlacements.Length)
-                .Where(surfaceIndex =>
-                    worldSurfacePlacements[surfaceIndex].HasValue)
-                .ToArray();
             var worldVertexDecoderCache = new Dictionary<
                 WorldVertexDecoderCacheKey,
                 WorldVertexDecoderSelection>();
@@ -896,14 +905,29 @@ public sealed partial class MapSceneBuilder
                 new List<RenderTextureDecodeRequest>();
             var plannedWorldPrimaryTextureKeys =
                 new HashSet<RenderTextureCacheKey>();
-            var preparedWorldSurfaceMaterialPlans =
-                new List<PreparedWorldSurfaceMaterialPlan>(
-                    renderableWorldSurfaceIndices.Length);
-            foreach (int surfaceIndex in renderableWorldSurfaceIndices)
+            var materialPlans = new Dictionary<
+                (MaterialAsset? Material, byte PrimaryLightIndex, bool StaticDpvs, bool DedicatedSky),
+                PreparedWorldSurfaceMaterialPlan>();
+            var preparedSurfaces = new List<(
+                int SurfaceIndex, WorldSurfacePlacement Placement, PreparedWorldSurfaceMaterialPlan Plan)>(
+                    worldSurfacePlacements.Length);
+            for (int surfaceIndex = 0; surfaceIndex < worldSurfacePlacements.Length; surfaceIndex++)
             {
+                if (worldSurfacePlacements[surfaceIndex] is not { } placement)
+                    continue;
+
                 GfxSurface surface = gfxMap.Dpvs.Surfaces[surfaceIndex];
-                WorldSurfacePlacement placement =
-                    worldSurfacePlacements[surfaceIndex]!.Value;
+                MaterialAsset? material = surface.Material ??
+                    lookup.ResolveMaterial(surface.MaterialPointer);
+                bool hasDedicatedSkySubmission =
+                    submittedSkySurfaceIndices.Contains(surfaceIndex);
+                var key = (material, surface.PrimaryLightIndex, placement.IsStaticDpvsSurface, hasDedicatedSkySubmission);
+                if (materialPlans.TryGetValue(key, out var cachedPlan))
+                {
+                    preparedSurfaces.Add((surfaceIndex, placement, cachedPlan));
+                    continue;
+                }
+
                 GfxDrawSurfSurfaceType surfaceType =
                     placement.IsStaticDpvsSurface
                         ? GfxDrawSurfSurfaceType.Triangles
@@ -948,8 +972,6 @@ public sealed partial class MapSceneBuilder
                         MapRenderTechniqueVariantAllocation
                             .ShadowMapAllocated)
                         : null;
-                MaterialAsset? material = surface.Material ??
-                    lookup.ResolveMaterial(surface.MaterialPointer);
                 MaterialTechniqueSetAsset? techset = material is null
                     ? null
                     : ResolveCachedTechniqueSet(material);
@@ -996,8 +1018,6 @@ public sealed partial class MapSceneBuilder
                             techset,
                             selectedTechniqueSlot,
                             rendererPasses.Count > 0);
-                bool hasDedicatedSkySubmission =
-                    submittedSkySurfaceIndices.Contains(surfaceIndex);
                 // Preserve the four native selector groups contiguously and in
                 // their original order; later atomic authorization uses these
                 // exact boundaries. The base preview is a separate completed
@@ -1011,6 +1031,9 @@ public sealed partial class MapSceneBuilder
                 selectedPasses.AddRange(shadowAllocatedPasses);
                 selectedPasses.AddRange(pageOneUnshadowedPasses);
                 selectedPasses.AddRange(pageOneShadowAllocatedPasses);
+                int selectorPassCount = selectedPasses.Count;
+                bool isolateTranslucentPasses = selectedPasses.Any(
+                    pass => pass.State.HasState && pass.State.BlendEnabled);
                 if (basePreviewPass is not null &&
                     cameraColorPhase?.SuppressGenericCameraColorFallback != true)
                 {
@@ -1022,6 +1045,9 @@ public sealed partial class MapSceneBuilder
                 if (hasDedicatedSkySubmission)
                     selectedPasses.Clear();
 
+                MapRenderEditorDepthPrepassPlan? editorDepthPrepass = material is null
+                    ? null
+                    : ResolveCachedEditorDepthPrepass(material, techset);
                 var preparedPasses =
                     new PreparedWorldSurfacePassPlan[selectedPasses.Count];
                 for (int selectedPassIndex = 0;
@@ -1034,15 +1060,33 @@ public sealed partial class MapSceneBuilder
                         ResolveCachedWorldVertexLayout(
                             techset,
                             selectedPass);
-                    WorldVertexDecoderSelection decoderSelection =
-                        ResolveCachedWorldVertexDecoder(
+                    WorldVertexDecoderSelection decoderSelection = ResolveCachedWorldVertexDecoder(
                         worldVertexLayout,
                         selectedPass.TexCoordSource,
                         selectedPass.TexCoordSourceIsEngineRouted);
+                    bool retainedPreview = selectedPassIndex == selectorPassCount && rendererPasses.Count > 0;
+                    bool authored = !retainedPreview && selectedPass.AuthoredProgramExecutable;
+                    SelectedColorPass? depthPass = authored && editorDepthPrepass is not null
+                        ? CreateStandardDepthPrepassSelection(selectedPass, editorDepthPrepass)
+                        : null;
+                    bool depthInputsCompatible = TryMergeVertexInputBindings(
+                        authored ? ResolveCachedSelectedVertexInputs(techset, selectedPass) : [],
+                        depthPass is null ? [] : ResolveCachedSelectedVertexInputs(techset, depthPass),
+                        out ShaderVertexInputBinding[] vertexInputs,
+                        out string depthInputBlocker);
                     preparedPasses[selectedPassIndex] = new(
                         selectedPass,
                         worldVertexLayout,
-                        decoderSelection);
+                        decoderSelection,
+                        retainedPreview
+                            ? WorldMaterialSamplerPlan.Empty
+                            : ResolveCachedWorldMaterialSamplerPlan(material, techset, selectedPass),
+                        retainedPreview,
+                        authored,
+                        vertexInputs,
+                        depthPass,
+                        depthInputsCompatible,
+                        depthInputBlocker);
                     WorldVertexDecoder? decoder = decoderSelection.Decoder;
                     if (decoder is null || !decoder.HasTexCoord)
                         continue;
@@ -1056,30 +1100,27 @@ public sealed partial class MapSceneBuilder
                         worldPrimaryTextureRequests.Add(request);
                 }
 
-                preparedWorldSurfaceMaterialPlans.Add(new(
-                    surfaceIndex,
-                    surface,
-                    placement,
+                var plan = new PreparedWorldSurfaceMaterialPlan(
                     selectedTechniqueSlot,
                     shadowAllocatedTechniqueSlot,
                     pageOneUnshadowedTechniqueSlot,
                     pageOneShadowAllocatedTechniqueSlot,
                     material,
                     techset,
-                    material is null
-                        ? null
-                        : ResolveCachedEditorDepthPrepass(material, techset),
+                    editorDepthPrepass,
                     string.Equals(
                         techset?.Name,
                         "wc_sky",
                         StringComparison.Ordinal),
                     hasDedicatedSkySubmission,
+                    isolateTranslucentPasses,
                     rendererPasses,
                     shadowAllocatedPasses,
                     pageOneUnshadowedPasses,
                     pageOneShadowAllocatedPasses,
-                    basePreviewPass,
-                    preparedPasses));
+                    preparedPasses);
+                materialPlans.Add(key, plan);
+                preparedSurfaces.Add((surfaceIndex, placement, plan));
             }
 
             long worldPrimaryTextureBatchStart =
@@ -1090,7 +1131,10 @@ public sealed partial class MapSceneBuilder
                 textureCache,
                 failedTextureCacheKeys,
                 ref textureDecodedCount,
-                ref textureDecodeSkippedCount);
+                ref textureDecodeSkippedCount,
+                textureCache.PreferProvenAuthoredPayloads
+                    ? SamplerTextures(worldMaterialSamplerPlanCache.Values)
+                    : null);
             if (reportProgress is not null)
             {
                 double decodeSeconds =
@@ -1103,10 +1147,9 @@ public sealed partial class MapSceneBuilder
                     $"{decodeSeconds:0.00}s parallel decode");
             }
 
-            foreach (PreparedWorldSurfaceMaterialPlan materialPlan in
-                     preparedWorldSurfaceMaterialPlans)
+            var pendingPasses = new List<PreparedWorldTexturedSubmission>();
+            foreach (var (surfaceIndex, placement, materialPlan) in preparedSurfaces)
             {
-                int surfaceIndex = materialPlan.SurfaceIndex;
                 long surfaceProfileStart = collectBuildProfiles
                     ? System.Diagnostics.Stopwatch.GetTimestamp()
                     : 0;
@@ -1114,8 +1157,7 @@ public sealed partial class MapSceneBuilder
                     reportProgress?.Invoke(
                         $"building world surfaces {surfaceIndex}/{gfxMap.Dpvs.Surfaces.Count}");
 
-                GfxSurface surface = materialPlan.Surface;
-                WorldSurfacePlacement placement = materialPlan.Placement;
+                GfxSurface surface = gfxMap.Dpvs.Surfaces[surfaceIndex];
                 MapRenderPickKind surfacePickKind =
                     placement.IsStaticDpvsSurface
                         ? MapRenderPickKind.GfxSurface
@@ -1323,8 +1365,6 @@ public sealed partial class MapSceneBuilder
                     worldReceiverRequirements[surfaceIndex] = requirement;
                 }
 
-                SelectedColorPass? materialColorUvSelectedPass =
-                    materialPlan.BasePreviewPass;
                 IReadOnlyList<PreparedWorldSurfacePassPlan> selectedPasses =
                     materialPlan.PreparedPasses;
 
@@ -1401,28 +1441,10 @@ public sealed partial class MapSceneBuilder
                 bool rendererStateDecoded = false;
                 bool rendererHasUnresolvedCodeSampler = false;
                 int rendererUvFailedTriangleCount = 0;
-                var pendingSelectorSubmissions = new List<PreparedWorldTexturedSubmission>(rendererSelectedPasses.Count);
-                var pendingShadowAllocatedSubmissions =
-                    new List<PreparedWorldTexturedSubmission>(
-                        shadowAllocatedRendererSelectedPasses.Count);
-                var pendingPageOneUnshadowedSubmissions =
-                    new List<PreparedWorldTexturedSubmission>(
-                        pageOneUnshadowedRendererSelectedPasses.Count);
-                var pendingPageOneShadowAllocatedSubmissions =
-                    new List<PreparedWorldTexturedSubmission>(
-                        pageOneShadowAllocatedRendererSelectedPasses.Count);
-                var pendingRetainedPreviewSubmissions = new List<PreparedWorldTexturedSubmission>(1);
                 Dictionary<WorldTexturedBatchKey, TexturedBatchBuilder>
                     baseTexturedBatchBuilders = placement.IsStaticDpvsSurface
                         ? texturedBatchBuilders
                         : inlineBrushTexturedBatchBuilders;
-                bool isolateEditorTranslucentPassGroup =
-                    rendererSelectedPasses
-                        .Concat(shadowAllocatedRendererSelectedPasses)
-                        .Concat(pageOneUnshadowedRendererSelectedPasses)
-                        .Concat(pageOneShadowAllocatedRendererSelectedPasses)
-                        .Any(pass =>
-                        pass.State.HasState && pass.State.BlendEnabled);
 
                 void CommitPreparedSubmission(
                     PreparedWorldTexturedSubmission submission,
@@ -1445,11 +1467,11 @@ public sealed partial class MapSceneBuilder
                         submission.EditorDepthPrepass,
                         submission.DepthPrepassShaderExecution,
                         selectedPass.UnresolvedCodeSamplerCount,
-                        submission.Vertices,
-                        submission.RsxVertexInputs,
-                        submission.Indices,
+                        submission.Mesh.Vertices,
+                        submission.Mesh.RsxVertexInputs,
+                        submission.Mesh.Indices,
                         submission.PickRange,
-                        isolateEditorTranslucentPassGroup
+                        materialPlan.IsolateTranslucentPasses
                             ? surfaceIndex
                             : null,
                         surface.PrimaryLightIndex);
@@ -1466,15 +1488,10 @@ public sealed partial class MapSceneBuilder
                             countedSelectorTexturedSurface = true;
                         }
                     }
-                    else if (submission.IsFallbackPass)
+                    else
                     {
                         genericFallbackTexturedSurfaceCount++;
                         genericFallbackTexturedTriangleCount += submission.TexturedTriangleCount;
-                    }
-                    else
-                    {
-                        authoredCandidateTexturedSurfaceCount++;
-                        authoredCandidateTexturedTriangleCount += submission.TexturedTriangleCount;
                     }
 
                     rendererTextureApplied = true;
@@ -1482,87 +1499,56 @@ public sealed partial class MapSceneBuilder
                     rendererHasUnresolvedCodeSampler |= selectedPass.UnresolvedCodeSamplerCount > 0;
                 }
 
+                void CommitSelectorGroup(
+                    int expectedCount,
+                    MapRenderTechniqueVariantAllocation allocation,
+                    Dictionary<WorldTexturedBatchKey, TexturedBatchBuilder> target,
+                    bool ownsPreview = false)
+                {
+                    // A partial or blocked group must leave the preview fallback
+                    // available. Each receiver group is authorized independently.
+                    if (pendingPasses.Count != expectedCount)
+                        return;
+                    foreach (var submission in pendingPasses)
+                    {
+                        if (!ReceiverVariantProgramReadyForBuild(submission.ShaderExecution, allocation))
+                            return;
+                    }
+                    foreach (var submission in pendingPasses)
+                    {
+                        if (placement.IsStaticDpvsSurface)
+                            CommitPreparedSubmission(submission, target, updatePreviewDiagnostics: false);
+                        if (ownsPreview)
+                            CommitPreparedSubmission(submission, baseTexturedBatchBuilders, updatePreviewDiagnostics: true);
+                    }
+                }
+
+                int previewEnd = rendererSelectedPasses.Count;
+                int shadowEnd = previewEnd + shadowAllocatedRendererSelectedPasses.Count;
+                int pageOneEnd = shadowEnd + pageOneUnshadowedRendererSelectedPasses.Count;
+                int selectorEnd = pageOneEnd + pageOneShadowAllocatedRendererSelectedPasses.Count;
+                (PreparedWorldSurfacePassPlan Pass, IReadOnlyList<PreparedColorLayer> Layers,
+                    PreparedWorldSurfaceMesh Mesh)? previousMesh = null;
                 for (int selectedPassIndex = 0; selectedPassIndex < selectedPasses.Count; selectedPassIndex++)
                 {
-                    int pageZeroUnshadowedEnd =
-                        rendererSelectedPasses.Count;
-                    int pageZeroShadowAllocatedEnd =
-                        pageZeroUnshadowedEnd +
-                        shadowAllocatedRendererSelectedPasses.Count;
-                    int pageOneUnshadowedEnd =
-                        pageZeroShadowAllocatedEnd +
-                        pageOneUnshadowedRendererSelectedPasses.Count;
-                    int pageOneShadowAllocatedEnd =
-                        pageOneUnshadowedEnd +
-                        pageOneShadowAllocatedRendererSelectedPasses.Count;
-                    bool isPreviewSelectorPass =
-                        selectedPassIndex < pageZeroUnshadowedEnd;
-                    bool isShadowAllocatedSelectorPass =
-                        selectedPassIndex >= pageZeroUnshadowedEnd &&
-                        selectedPassIndex < pageZeroShadowAllocatedEnd;
-                    bool isPageOneUnshadowedSelectorPass =
-                        selectedPassIndex >= pageZeroShadowAllocatedEnd &&
-                        selectedPassIndex < pageOneUnshadowedEnd;
-                    bool isPageOneShadowAllocatedSelectorPass =
-                        selectedPassIndex >= pageOneUnshadowedEnd &&
-                        selectedPassIndex < pageOneShadowAllocatedEnd;
-                    bool isSelectorPass =
-                        isPreviewSelectorPass ||
-                        isShadowAllocatedSelectorPass ||
-                        isPageOneUnshadowedSelectorPass ||
-                        isPageOneShadowAllocatedSelectorPass;
-                    bool isSidecarSelectorPass =
-                        isShadowAllocatedSelectorPass ||
-                        isPageOneUnshadowedSelectorPass ||
-                        isPageOneShadowAllocatedSelectorPass;
+                    bool isSelectorPass = selectedPassIndex < selectorEnd;
+                    bool isSidecarSelectorPass = isSelectorPass && selectedPassIndex >= previewEnd;
                     if (!isSelectorPass && rendererTextureApplied)
                         break;
+                    if (selectedPassIndex == 0 || selectedPassIndex == previewEnd ||
+                        selectedPassIndex == shadowEnd || selectedPassIndex == pageOneEnd)
+                    {
+                        pendingPasses.Clear();
+                    }
 
                     PreparedWorldSurfacePassPlan preparedPass =
                         selectedPasses[selectedPassIndex];
                     SelectedColorPass selectedPass =
                         preparedPass.SelectedPass;
-                    bool isBaseSurfaceSelectedPass = !isSelectorPass &&
-                        ReferenceEquals(selectedPass, materialColorUvSelectedPass);
-                    bool isFallbackSelectedPass = isBaseSurfaceSelectedPass;
-                    bool isRetainedBasePreview = isFallbackSelectedPass && rendererSelectedPasses.Count > 0;
-                    WorldVertexLayoutSelection worldVertexLayout =
-                        preparedPass.VertexLayout;
-                    WorldMaterialSamplerPlan materialSamplerPlan =
-                        !isRetainedBasePreview
-                            ? ResolveCachedWorldMaterialSamplerPlan(
-                                material,
-                                techset,
-                                selectedPass)
-                            : WorldMaterialSamplerPlan.Empty;
-                    IReadOnlyList<PreparedColorLayer> preparedColorLayers = [];
+                    bool isRetainedBasePreview = preparedPass.IsRetainedBasePreview;
+                    WorldVertexLayoutSelection worldVertexLayout = preparedPass.VertexLayout;
+                    WorldMaterialSamplerPlan materialSamplerPlan = preparedPass.SamplerPlan;
                     Texture? texture = null;
-                    // Every authored pass follows the same preparation path. Diagnostic
-                    // quality is audited separately and never suppresses capabilities.
-                    bool hasAuthoredSourcePass = !isRetainedBasePreview &&
-                                                 selectedPass.AuthoredProgramExecutable;
-                    ShaderVertexInputBinding[] selectedVertexInputs = hasAuthoredSourcePass
-                        ? ResolveCachedSelectedVertexInputs(techset, selectedPass)
-                        : [];
-                    SelectedColorPass? depthPrepassSelection =
-                        hasAuthoredSourcePass && editorDepthPrepass is not null
-                            ? CreateStandardDepthPrepassSelection(
-                                selectedPass,
-                                editorDepthPrepass)
-                            : null;
-                    ShaderVertexInputBinding[] depthPrepassVertexInputs =
-                        depthPrepassSelection is not null
-                            ? ResolveCachedSelectedVertexInputs(
-                                techset,
-                                depthPrepassSelection)
-                            : [];
-                    bool depthPrepassVertexInputsCompatible =
-                        TryMergeVertexInputBindings(
-                            selectedVertexInputs,
-                            depthPrepassVertexInputs,
-                            out ShaderVertexInputBinding[]
-                                materializedVertexInputs,
-                            out string depthPrepassVertexInputBlocker);
                     WorldVertexDecoderSelection materialVertexSelection =
                         preparedPass.VertexDecoder;
                     WorldVertexDecoder? materialVertexDecoder =
@@ -1589,59 +1575,55 @@ public sealed partial class MapSceneBuilder
                         if (!isSidecarSelectorPass)
                             rendererTextureDecodeFailed = true;
                     }
-                    else if (TryBuildTexturedSurface(
-                                 surface,
-                                 surfaceGeometry,
-                                 placement.GameOrigin,
-                                 placement.RenderOrigin,
-                                 vertexBytes,
-                                 preparedColorLayers = Profile(
-                                     collectBuildProfiles,
-                                     ref colorLayerProfileTicks,
-                                     () => PrepareWorldColorLayers(
-                                     enableEditorMultiTexture:
-                                         isSelectorPass,
-                                     material,
-                                     isSelectorPass
-                                         ? materialSamplerPlan
-                                         : WorldMaterialSamplerPlan.Empty,
-                                     material is null
-                                         ? null
-                                         : ResolveCachedEditorMaterialTexturePlan(material),
-                                     selectedPass,
-                                     worldVertexLayout,
-                                     ResolveCachedWorldVertexDecoder,
-                                     texture,
-                                     uvRoute,
-                                     materialVertexDecoder,
-                                     imageStreams,
-                                     textureCache,
-                                     failedTextureCacheKeys,
-                                     ref textureDecodedCount,
-                                     ref textureDecodeSkippedCount)),
-                                 materializedVertexInputs,
-                                 gfxMap.WorldDraw.VertexLayerData.PackedLayerData,
-                                 allowUvValueSanitization: true,
-                                 out List<float> surfaceVertices,
-                                 out List<float> surfaceRsxVertexInputs,
-                                 out bool surfaceRsxVertexInputsReady,
-                                 out string surfaceRsxVertexInputBlocker,
-                                 out List<uint> surfaceIndices,
-                                 out int surfaceTexturedTriangles,
-                                 out int surfaceSkippedTriangles,
-                                 out int surfaceReadFailureTriangles,
-                                 out int surfaceSkyboxTriangles,
-                                 out int surfaceUvFailedTriangles,
-                                 out int surfaceDegenerateUvTriangles,
-                                 out bool surfaceLightmapUvReady,
-                                 out RenderBounds surfaceBounds,
-                                 useGenericFallback: !hasAuthoredSourcePass))
+                    else
                     {
-                        // Degenerate UVs are legal vertex payloads (for example a
-                        // constant-color or reflection-driven material). Record them,
-                        // but never discard otherwise valid geometry at the CPU stage.
-                        // The old whole-surface rejection primarily masked decoder-row
-                        // mistakes and created framebuffer-clear holes.
+                        var preparedColorLayers = Profile(
+                            collectBuildProfiles,
+                            ref colorLayerProfileTicks,
+                            () => PrepareWorldColorLayers(
+                                isSelectorPass,
+                                material,
+                                isSelectorPass ? materialSamplerPlan : WorldMaterialSamplerPlan.Empty,
+                                material is null ? null : ResolveCachedEditorMaterialTexturePlan(material),
+                                selectedPass,
+                                worldVertexLayout,
+                                ResolveCachedWorldVertexDecoder,
+                                texture,
+                                uvRoute,
+                                materialVertexDecoder,
+                                imageStreams,
+                                textureCache,
+                                failedTextureCacheKeys,
+                                ref textureDecodedCount,
+                                ref textureDecodeSkippedCount));
+                        PreparedWorldSurfaceMesh mesh;
+                        if (previousMesh is { } previous &&
+                            CanReuseSurfaceMesh(previous.Pass, preparedPass, previous.Layers, preparedColorLayers))
+                        {
+                            mesh = previous.Mesh;
+                        }
+                        else
+                        {
+                            mesh = BuildTexturedSurface(
+                                surface,
+                                surfaceGeometry,
+                                placement.GameOrigin,
+                                placement.RenderOrigin,
+                                vertexBytes,
+                                preparedColorLayers,
+                                preparedPass.VertexInputs,
+                                gfxMap.WorldDraw.VertexLayerData.PackedLayerData,
+                                useGenericFallback: !preparedPass.HasAuthoredSourcePass);
+                            previousMesh = (preparedPass, preparedColorLayers, mesh);
+                        }
+                        if (!isSidecarSelectorPass)
+                        {
+                            rendererUvFailedTriangleCount += mesh.UvFailedTriangles;
+                            rendererGeometryBuildFailed |= mesh.Indices.Count == 0;
+                        }
+                        if (mesh.Indices.Count == 0)
+                            continue;
+
                         RenderState renderState = selectedPass.State;
                         long samplerBindingStart = collectBuildProfiles
                             ? System.Diagnostics.Stopwatch.GetTimestamp()
@@ -1685,7 +1667,7 @@ public sealed partial class MapSceneBuilder
                             samplerBindingProfileTicks +=
                                 System.Diagnostics.Stopwatch.GetTimestamp() - samplerBindingStart;
                         }
-                        Texture? lightmapTexture = surfaceLightmapUvReady
+                        Texture? lightmapTexture = mesh.LightmapUvReady
                             ? materialSamplers.FirstOrDefault(binding =>
                                 binding.RuntimeTextureIdentity?.Kind ==
                                     MapRenderWorldRuntimeTextureKind.PrimaryLightmap &&
@@ -1696,22 +1678,22 @@ public sealed partial class MapSceneBuilder
                             !isRetainedBasePreview ? techset : null,
                             selectedPass,
                             materialSamplers,
-                            surfaceRsxVertexInputsReady,
-                            surfaceRsxVertexInputBlocker,
-                            authoredSourcePassAvailable: hasAuthoredSourcePass,
+                            mesh.RsxVertexInputsReady,
+                            mesh.RsxVertexInputBlocker,
+                            authoredSourcePassAvailable: preparedPass.HasAuthoredSourcePass,
                             samplerBindingsIdentity:
                                 preparedMaterialSamplers.Identity);
                         ShaderExecutionContract?
                             depthPrepassShaderExecution = null;
-                        if (depthPrepassSelection is not null)
+                        if (preparedPass.DepthPrepass is { } depthPrepassSelection)
                         {
                             bool depthPayloadReady =
-                                depthPrepassVertexInputsCompatible &&
-                                surfaceRsxVertexInputsReady;
+                                preparedPass.DepthInputsCompatible &&
+                                mesh.RsxVertexInputsReady;
                             string depthPayloadBlocker =
-                                !depthPrepassVertexInputsCompatible
-                                    ? depthPrepassVertexInputBlocker
-                                    : surfaceRsxVertexInputBlocker;
+                                !preparedPass.DepthInputsCompatible
+                                    ? preparedPass.DepthInputBlocker
+                                    : mesh.RsxVertexInputBlocker;
                             ShaderExecutionContract candidate =
                                 ResolveShaderExecution(
                                     material,
@@ -1727,11 +1709,8 @@ public sealed partial class MapSceneBuilder
                             if (candidate.ProgramExecutionReady)
                                 depthPrepassShaderExecution = candidate;
                         }
-                        if (!isSidecarSelectorPass)
-                        {
-                            rendererUvFailedTriangleCount +=
-                                surfaceUvFailedTriangles;
-                        }
+                        if (isSelectorPass && publishedWorldPrograms?.Add(shaderExecution) == true)
+                            PublishShader(shaderExecution, renderState, editorDepthPrepass, surface.PrimaryLightIndex, true);
                         var preparedSubmission = new PreparedWorldTexturedSubmission(
                             selectedPass,
                             texture,
@@ -1743,9 +1722,7 @@ public sealed partial class MapSceneBuilder
                             renderState,
                             editorDepthPrepass,
                             depthPrepassShaderExecution,
-                            surfaceVertices,
-                            surfaceRsxVertexInputs,
-                            surfaceIndices,
+                            mesh,
                             new MapRenderPickRange(
                                 surfacePickKind,
                                 surfacePickObjectIndex,
@@ -1753,145 +1730,40 @@ public sealed partial class MapSceneBuilder
                                 0,
                                 0,
                                 material?.Info.Name ?? $"surface_{surfaceIndex}"),
-                            surfaceTexturedTriangles,
-                            isSelectorPass,
-                            isFallbackSelectedPass);
-                        if (isPreviewSelectorPass)
-                            pendingSelectorSubmissions.Add(preparedSubmission);
-                        else if (isShadowAllocatedSelectorPass)
+                            isSelectorPass);
+                        if (!isSelectorPass)
                         {
-                            pendingShadowAllocatedSubmissions.Add(
-                                preparedSubmission);
-                        }
-                        else if (isPageOneUnshadowedSelectorPass)
-                        {
-                            pendingPageOneUnshadowedSubmissions.Add(
-                                preparedSubmission);
-                        }
-                        else if (isPageOneShadowAllocatedSelectorPass)
-                        {
-                            pendingPageOneShadowAllocatedSubmissions.Add(
-                                preparedSubmission);
-                        }
-                        else if (rendererSelectedPasses.Count > 0)
-                            pendingRetainedPreviewSubmissions.Add(preparedSubmission);
-                        else
-                        {
-                            CommitPreparedSubmission(
-                                preparedSubmission,
-                                baseTexturedBatchBuilders,
+                            CommitPreparedSubmission(preparedSubmission, baseTexturedBatchBuilders,
                                 updatePreviewDiagnostics: true);
+                            continue;
                         }
-                    }
-                    else
-                    {
-                        if (!isSidecarSelectorPass)
+
+                        pendingPasses.Add(preparedSubmission);
+                        int end = selectedPassIndex + 1;
+                        if (end == previewEnd)
                         {
-                            rendererGeometryBuildFailed = true;
-                            rendererUvFailedTriangleCount +=
-                                surfaceUvFailedTriangles;
+                            CommitSelectorGroup(rendererSelectedPasses.Count,
+                                MapRenderTechniqueVariantAllocation.Unshadowed,
+                                pageZeroUnshadowedTexturedBatchBuilders, ownsPreview: true);
                         }
-                    }
-                }
-                if (rendererSelectedPasses.Count > 0)
-                {
-                    IReadOnlyList<PreparedWorldTexturedSubmission> authorizedSubmissions =
-                        AuthorizeAtomicRendererPassSequence(
-                            rendererSelectedPasses.Count,
-                            pendingSelectorSubmissions,
-                            submission =>
-                                ReceiverVariantProgramReadyForBuild(
-                                    submission.ShaderExecution,
-                                    MapRenderTechniqueVariantAllocation
-                                        .Unshadowed));
-                    if (placement.IsStaticDpvsSurface)
-                    {
-                        foreach (PreparedWorldTexturedSubmission submission in
-                                 authorizedSubmissions)
+                        else if (end == shadowEnd)
                         {
-                            CommitPreparedSubmission(
-                                submission,
-                                pageZeroUnshadowedTexturedBatchBuilders,
-                                updatePreviewDiagnostics: false);
+                            CommitSelectorGroup(shadowAllocatedRendererSelectedPasses.Count,
+                                MapRenderTechniqueVariantAllocation.ShadowMapAllocated,
+                                shadowAllocatedTexturedBatchBuilders);
                         }
-                    }
-                    IReadOnlyList<PreparedWorldTexturedSubmission> submissionsToCommit =
-                        RetainCompletedStageAfterAtomicAuthorization(
-                            authorizedSubmissions,
-                            pendingRetainedPreviewSubmissions);
-                    foreach (PreparedWorldTexturedSubmission submission in submissionsToCommit)
-                    {
-                        CommitPreparedSubmission(
-                            submission,
-                            baseTexturedBatchBuilders,
-                            updatePreviewDiagnostics: true);
-                    }
-                }
-                if (placement.IsStaticDpvsSurface &&
-                    shadowAllocatedRendererSelectedPasses.Count > 0)
-                {
-                    IReadOnlyList<PreparedWorldTexturedSubmission>
-                        authorizedShadowSubmissions =
-                            AuthorizeAtomicRendererPassSequence(
-                                shadowAllocatedRendererSelectedPasses.Count,
-                                pendingShadowAllocatedSubmissions,
-                                submission =>
-                                    ReceiverVariantProgramReadyForBuild(
-                                        submission.ShaderExecution,
-                                        MapRenderTechniqueVariantAllocation
-                                            .ShadowMapAllocated));
-                    foreach (PreparedWorldTexturedSubmission submission in
-                             authorizedShadowSubmissions)
-                    {
-                        CommitPreparedSubmission(
-                            submission,
-                            shadowAllocatedTexturedBatchBuilders,
-                            updatePreviewDiagnostics: false);
-                    }
-                }
-                if (placement.IsStaticDpvsSurface &&
-                    pageOneUnshadowedRendererSelectedPasses.Count > 0)
-                {
-                    IReadOnlyList<PreparedWorldTexturedSubmission>
-                        authorizedPageOneUnshadowedSubmissions =
-                            AuthorizeAtomicRendererPassSequence(
-                                pageOneUnshadowedRendererSelectedPasses.Count,
-                                pendingPageOneUnshadowedSubmissions,
-                                submission =>
-                                    ReceiverVariantProgramReadyForBuild(
-                                        submission.ShaderExecution,
-                                        MapRenderTechniqueVariantAllocation
-                                            .Unshadowed));
-                    foreach (PreparedWorldTexturedSubmission submission in
-                             authorizedPageOneUnshadowedSubmissions)
-                    {
-                        CommitPreparedSubmission(
-                            submission,
-                            pageOneUnshadowedTexturedBatchBuilders,
-                            updatePreviewDiagnostics: false);
-                    }
-                }
-                if (placement.IsStaticDpvsSurface &&
-                    pageOneShadowAllocatedRendererSelectedPasses.Count > 0)
-                {
-                    IReadOnlyList<PreparedWorldTexturedSubmission>
-                        authorizedPageOneShadowAllocatedSubmissions =
-                            AuthorizeAtomicRendererPassSequence(
-                                pageOneShadowAllocatedRendererSelectedPasses
-                                    .Count,
-                                pendingPageOneShadowAllocatedSubmissions,
-                                submission =>
-                                    ReceiverVariantProgramReadyForBuild(
-                                        submission.ShaderExecution,
-                                        MapRenderTechniqueVariantAllocation
-                                            .ShadowMapAllocated));
-                    foreach (PreparedWorldTexturedSubmission submission in
-                             authorizedPageOneShadowAllocatedSubmissions)
-                    {
-                        CommitPreparedSubmission(
-                            submission,
-                            pageOneShadowAllocatedTexturedBatchBuilders,
-                            updatePreviewDiagnostics: false);
+                        else if (end == pageOneEnd)
+                        {
+                            CommitSelectorGroup(pageOneUnshadowedRendererSelectedPasses.Count,
+                                MapRenderTechniqueVariantAllocation.Unshadowed,
+                                pageOneUnshadowedTexturedBatchBuilders);
+                        }
+                        else if (end == selectorEnd)
+                        {
+                            CommitSelectorGroup(pageOneShadowAllocatedRendererSelectedPasses.Count,
+                                MapRenderTechniqueVariantAllocation.ShadowMapAllocated,
+                                pageOneShadowAllocatedTexturedBatchBuilders);
+                        }
                     }
                 }
                 if (rendererUvUnresolved)
@@ -1960,7 +1832,7 @@ public sealed partial class MapSceneBuilder
                 int compactTexturedIndexCount = baseWorldTexturedBuilders.Sum(
                     batch => batch.Indices.Count);
                 reportProgress(
-                    $"world surfaces ready: {renderableWorldSurfaceIndices.Length}/" +
+                    $"world surfaces ready: {preparedSurfaces.Count}/" +
                     $"{gfxMap.Dpvs.Surfaces.Count}; " +
                     $"profile setup={ProfileSeconds(worldSetupProfileTicks):0.00}s, " +
                     $"solid={ProfileSeconds(worldSolidGeometryProfileTicks):0.00}s, " +
@@ -2037,7 +1909,13 @@ public sealed partial class MapSceneBuilder
                 textureCache,
                 failedTextureCacheKeys,
                 ref textureDecodedCount,
-                ref textureDecodeSkippedCount);
+                ref textureDecodeSkippedCount,
+                textureCache.PreferProvenAuthoredPayloads
+                    ? SamplerTextures(staticSharedBuildCache.MaterialSelections.Values
+                        .SelectMany(group => group)
+                        .Where(selection => selection.VertexDecoder is not null)
+                        .Select(selection => selection.Samplers))
+                    : null);
             if (reportProgress is not null)
             {
                 double decodeSeconds =
@@ -2056,7 +1934,8 @@ public sealed partial class MapSceneBuilder
                     gfxMap, sources, staticSharedBuildCache, lookup, worldTextureBindings, editorPreviewWorldDrawMethod,
                     worldSourceBuildResult.Source?.SceneLights.Source?.SelectorState, imageStreams, targets,
                     textureCache, worldTextureCache, failedTextureCacheKeys, failedWorldTextureCacheKeys,
-                    shaderTranslationCache, reportProgress, ref textureDecodedCount, ref textureDecodeSkippedCount);
+                    shaderTranslationCache, input.ShaderCandidate is null ? null : PublishShader,
+                    reportProgress, ref textureDecodedCount, ref textureDecodeSkippedCount);
 
             reportProgress?.Invoke("building static models (all normal-camera variants)");
             var staticTexturedBuildResults = BuildModelVariants(preparedStaticSources,
@@ -2774,6 +2653,15 @@ public sealed partial class MapSceneBuilder
                     textureCache, worldTextureCache, failedTextureCacheKeys, failedWorldTextureCacheKeys,
                     ref textureDecodedCount, ref textureDecodeSkippedCount))
             : null;
+        if (mapFx is not null && shaderEnvironment is not null)
+        {
+            foreach (var surface in mapFx.Materials.Lods[0].Surfaces)
+            {
+                if (!surface.AuthoredGroupReady) continue;
+                foreach (var pass in surface.AuthoredPasses)
+                    PublishShader(pass.ShaderExecution, pass.State, null, 0, false);
+            }
+        }
         // 0x35ADD8 registers light_dynamic for both kinds of FX light.
         if (mapFx is not null && mapFx.Placements.Any(item => item.Definition.HasLights))
         {

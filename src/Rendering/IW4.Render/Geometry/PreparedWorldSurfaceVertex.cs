@@ -15,7 +15,4 @@ internal readonly record struct PreparedWorldSurfaceVertex(
     Vector3 Normal,
     bool UvSanitized,
     bool RsxInputsReady,
-    string RsxInputBlocker)
-{
-    public Vector2 PrimaryUv => Uv0;
-}
+    string RsxInputBlocker);

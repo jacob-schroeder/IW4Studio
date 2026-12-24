@@ -39,6 +39,21 @@ internal sealed class MapCameraSurface
 
     internal static int Route(bool noSun, bool allocated) => (noSun ? 2 : 0) + (allocated ? 1 : 0);
 
+    // Prepare the same alternatives Select can return. Ordinary brush and
+    // dynamic draws bypass the receiver pages.
+    internal void Prepare(MapCameraGeometry geometry)
+    {
+        if (_routes is null || _source.DynamicEntity >= 0 ||
+            _source.World?.PickRanges[_source.Index].Kind == MapRenderPickKind.GfxBrushModelSurface)
+        {
+            geometry.Prepare(_ordinary);
+            return;
+        }
+
+        foreach (var chain in _routes)
+            geometry.Prepare(chain);
+    }
+
     internal ReadOnlySpan<MapCameraPass> Select(MapShadowAtlas shadows, MapStaticDraws models,
         MapDynamicDraws? dynamicDraws, MapRenderWorldDpvsViewVisibility? camera)
     {

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 using IW4.Game.Assets.ComWorld;
 using IW4.Game.Assets.GfxMap;
@@ -127,6 +128,7 @@ internal sealed class MapRenderSpotShadowPlanner
     }
 
     // A still preview has no game clock and uses the settled selection.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal IReadOnlyList<MapRenderSpotShadowPlan> CreateFramePlans(
         MapRenderWorldDpvsThreeViewFrame frame, TimeSpan? elapsed = null)
     {

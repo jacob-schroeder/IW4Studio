@@ -7,9 +7,8 @@ namespace IW4.Render.Textures;
 /// </summary>
 internal sealed class RenderTextureCache
 {
-    private readonly Dictionary<
-        RenderTextureCacheKey,
-        Texture> _textures = [];
+    private readonly Dictionary<RenderTextureCacheKey, Texture> _textures = [];
+    private readonly Dictionary<RenderTextureCacheKey, Texture> _prefetched = [];
 
     internal RenderTextureCache(
         bool preferProvenAuthoredPayloads)
@@ -19,6 +18,11 @@ internal sealed class RenderTextureCache
     }
 
     internal bool PreferProvenAuthoredPayloads { get; }
+
+    internal void Prefetch(RenderTextureCacheKey key, Texture texture) => _prefetched[key] = texture;
+
+    internal Texture? TakePrefetched(RenderTextureCacheKey key) =>
+        _prefetched.Remove(key, out var texture) ? texture : null;
 
     internal bool ContainsKey(RenderTextureCacheKey key) =>
         _textures.ContainsKey(key);

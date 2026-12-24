@@ -318,9 +318,7 @@ public sealed partial class MapSceneBuilder
     }
 
     private static IReadOnlyList<MapRenderWorldMaterialSamplerBinding> PrepareStaticMaterialSamplerBindings(
-        MaterialAsset material,
-        MaterialTechniqueSetAsset? techset,
-        RenderAssetLookup lookup,
+        WorldMaterialSamplerPlan samplerPlan,
         GfxWorldAsset gfxMap,
         IMapRenderWorldTextureBindingResolver worldTextureBindings,
         SelectedColorPass selectedPass,
@@ -337,79 +335,21 @@ public sealed partial class MapSceneBuilder
     {
         var bindings = new List<MapRenderWorldMaterialSamplerBinding>();
         var seen = new HashSet<(ushort Dest, uint Hash)>();
-        if (ShaderExecutionContractFactory.ResolveSelectedSourcePass(
-                techset, lookup, selectedPass.Pass, out _) is { } sourcePass)
+        foreach (var entry in samplerPlan.Entries)
         {
-            IReadOnlyList<MaterialShaderArgumentAsset> args =
-                lookup.ResolveShaderArgs(sourcePass);
-            for (int argIndex = 0; argIndex < args.Count; argIndex++)
+            seen.Add((entry.Argument.Dest, entry.SamplerHash));
+            Texture? decoded = null;
+            if (entry.MaterialTexture is { } texture && entry.Image is { } image)
             {
-                MaterialShaderArgumentAsset arg = args[argIndex];
-                if (arg.Type !=
-                    MaterialShaderArgumentType.MaterialPixelSampler)
-                {
-                    continue;
-                }
-
-                uint samplerHash = arg.MaterialNameHash;
-                if (!seen.Add((arg.Dest, samplerHash)))
-                    continue;
-
-                if (!MaterialTextureResolver.TryResolve(
-                        material,
-                        lookup,
-                        samplerHash,
-                        requireColor: false,
-                        out MaterialTextureDef? materialTexture,
-                        out GfxImageAsset? image) ||
-                    materialTexture is null ||
-                    image is null)
-                {
-                    bindings.Add(CreateWorldBinding(
-                        new MaterialSamplerIdentity(
-                            argIndex,
-                            arg.Dest,
-                            samplerHash,
-                            materialTexture?.Semantic ?? 0),
-                        image?.Name ?? string.Empty,
-                        null,
-                        uvRoute,
-                        EditorTextureRole: materialTexture is null
-                            ? EditorMaterialTextureRole.Unknown
-                            : EditorMaterialTextureRoleClassifier
-                                .Classify(materialTexture).Role,
-                        TextureTableOrdinal: MaterialTextureResolver.FindOrdinal(
-                            material,
-                            materialTexture)));
-                    continue;
-                }
-
-                TryDecodeTexture(
-                    image,
-                    materialTexture.SamplerState,
-                    imageStreams,
-                    textureCache,
-                    failedTextureCacheKeys,
-                    true,
-                    ref decodedTextureCount,
-                    ref skippedTextureCount,
-                    out Texture? decodedTexture);
-                bindings.Add(CreateWorldBinding(
-                    new MaterialSamplerIdentity(
-                        argIndex,
-                        arg.Dest,
-                        samplerHash,
-                        materialTexture.Semantic),
-                    decodedTexture?.Name ?? image.Name ?? string.Empty,
-                    decodedTexture,
-                    uvRoute,
-                    EditorTextureRole:
-                        EditorMaterialTextureRoleClassifier
-                            .Classify(materialTexture).Role,
-                    TextureTableOrdinal: MaterialTextureResolver.FindOrdinal(
-                        material,
-                        materialTexture)));
+                TryDecodeTexture(image, texture.SamplerState, imageStreams, textureCache,
+                    failedTextureCacheKeys, true, ref decodedTextureCount, ref skippedTextureCount, out decoded);
             }
+            bindings.Add(CreateWorldBinding(
+                new MaterialSamplerIdentity(entry.ArgumentIndex, entry.Argument.Dest, entry.SamplerHash,
+                    entry.MaterialTexture?.Semantic ?? 0),
+                decoded?.Name ?? entry.Image?.Name ?? string.Empty,
+                decoded, uvRoute, EditorTextureRole: entry.EditorTextureRole,
+                TextureTableOrdinal: entry.TextureTableOrdinal));
         }
 
         foreach (MaterialColorLayer layer in colorLayers)
@@ -628,6 +568,18 @@ public sealed partial class MapSceneBuilder
                     uvRoute,
                     BlendWeightComponent: -1),
                 decoder));
+        }
+    }
+
+    private static IEnumerable<RenderTextureDecodeRequest> SamplerTextures(IEnumerable<WorldMaterialSamplerPlan> plans)
+    {
+        foreach (var plan in plans)
+        {
+            foreach (var entry in plan.Entries)
+            {
+                if (entry.MaterialTexture is { } texture && entry.Image is { } image)
+                    yield return RenderTextureDecodeRequest.Create(image, texture.SamplerState, includeAuthoredMipChain: true);
+            }
         }
     }
 

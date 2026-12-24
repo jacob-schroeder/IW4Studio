@@ -12,6 +12,7 @@ using IW4.Studio.Desktop.Themes;
 using IW4.Studio.Desktop.ViewModels;
 using IW4.Studio.Desktop.Workbench.Composition;
 using IW4.Studio.Desktop.Workbench.Tools;
+using IW4.Studio.Desktop.Workbench.Tools.ConsoleOutput;
 using IW4.Studio.Documents;
 
 namespace IW4.Studio.Desktop.Views;
@@ -21,11 +22,13 @@ public sealed partial class EditorWindow : Window
     private readonly DestructiveNavigationCoordinator _navigationCoordinator;
     private readonly IUnsavedChangesDialog _unsavedChangesDialog;
     private readonly TransactionalSaveAsService _saveAsService = new();
+    private readonly LivePreviewDeviceCache _previewDevices = new();
     private FastFileRenderViewService? _renderViewService;
     private Task? _renderViewServiceDisposal;
     private StudioWorkbenchViewModel? _workbench;
     private GscEngineReferenceWindow? _gscEngineReferenceWindow;
     private readonly HashSet<MapRenderWindow> _livePreviewWindows = [];
+    private bool _clearingRenderCache;
     private int _saveAsInProgress;
     private int _navigationInProgress;
     private bool _approvedCloseRetry;
@@ -208,6 +211,7 @@ public sealed partial class EditorWindow : Window
             workbench.Workspace,
             workbench.TargetFileName,
             renderViewService,
+            _previewDevices,
             message =>
             {
                 if (_disposed) return;
@@ -215,14 +219,14 @@ public sealed partial class EditorWindow : Window
                 {
                     if (!_disposed)
                         workbench.ConsoleOutput.Append(
-                            Workbench.Tools.ConsoleOutput.ConsoleOutputLevel.Warning,
+                            ConsoleOutputLevel.Warning,
                             "Live Preview FX", message);
                 });
             });
         _livePreviewWindows.Add(renderWindow);
         renderWindow.Closed += LivePreviewWindow_Closed;
         workbench.ConsoleOutput.Append(
-            Workbench.Tools.ConsoleOutput.ConsoleOutputLevel.Information,
+            ConsoleOutputLevel.Information,
             "Live Preview",
             "Opening the loaded map. Workspace edits require saving and reopening the fastfile.");
         renderWindow.Show(this);
@@ -329,6 +333,9 @@ public sealed partial class EditorWindow : Window
             case StudioMenuAction.Exit:
                 await RequestCloseAsync(DestructiveNavigationAction.Exit);
                 break;
+            case StudioMenuAction.ClearRenderCache:
+                await ClearRenderCacheAsync();
+                break;
             case StudioMenuAction.LivePreview:
                 ActivateLivePreview();
                 break;
@@ -336,6 +343,37 @@ public sealed partial class EditorWindow : Window
                 entry.ExecuteShared(this, AboutRequested, ThemeRequested);
                 break;
         }
+    }
+
+    private async Task ClearRenderCacheAsync()
+    {
+        if (_disposed || _clearingRenderCache || _workbench is not { } workbench) return;
+        _clearingRenderCache = true;
+        var level = ConsoleOutputLevel.Information;
+        string status = "Render cache cleared";
+        string message = "Render cache cleared. Open previews will continue rendering.";
+        try
+        {
+            await _previewDevices.ClearAsync();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            level = ConsoleOutputLevel.Error;
+            status = "Could not clear the render cache. See Console Output.";
+            message = $"Could not clear the render cache - {error.Message}";
+        }
+        finally
+        {
+            _clearingRenderCache = false;
+        }
+
+        if (_disposed) return;
+        workbench.ConsoleOutput.Append(level, "Live Preview", message);
+        if (_saveAsInProgress != 0) return;
+        ToolbarStatusText.Text = status;
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        if (!_disposed && ToolbarStatusText.Text == status)
+            ToolbarStatusText.Text = null;
     }
 
     protected override void OnClosing(WindowClosingEventArgs e)
@@ -440,7 +478,7 @@ public sealed partial class EditorWindow : Window
         void ShowProgress(string message)
         {
             Title = $"{originalTitle} — {message}";
-            SaveProgressText.Text = message;
+            ToolbarStatusText.Text = message;
         }
 
         Control? editorContent = Content as Control;
@@ -516,7 +554,7 @@ public sealed partial class EditorWindow : Window
             if (!_disposed)
             {
                 Title = originalTitle;
-                SaveProgressText.Text = null;
+                ToolbarStatusText.Text = null;
                 if (editorContent is not null) editorContent.IsEnabled = wasContentEnabled;
             }
         }
@@ -585,7 +623,7 @@ public sealed partial class EditorWindow : Window
 
             await AssetExportFile.WriteAsync(destination, workbench.Workspace.LoadedZone.DecodedZone);
             workbench.ConsoleOutput.Append(
-                Workbench.Tools.ConsoleOutput.ConsoleOutputLevel.Information,
+                ConsoleOutputLevel.Information,
                 "Extract Zone",
                 $"Extracted the originally loaded zone to '{destination.Name}'.");
         }
@@ -598,7 +636,7 @@ public sealed partial class EditorWindow : Window
                 return;
 
             workbench.ConsoleOutput.Append(
-                Workbench.Tools.ConsoleOutput.ConsoleOutputLevel.Error,
+                ConsoleOutputLevel.Error,
                 "Extract Zone",
                 $"Zone extraction failed: {exception.Message}");
             if (workbench.DockLayout.State.Bottom.ActiveToolId !=
@@ -709,6 +747,7 @@ public sealed partial class EditorWindow : Window
             }
         }
         _livePreviewWindows.Clear();
+        _previewDevices.Dispose();
         _renderViewService?.Dispose();
         _renderViewService = null;
         _renderViewServiceDisposal?.GetAwaiter().GetResult();

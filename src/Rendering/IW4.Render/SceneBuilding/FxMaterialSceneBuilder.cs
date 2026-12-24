@@ -97,6 +97,7 @@ internal static class FxMaterialSceneBuilder
                     out AuthoredMaterialPrimarySamplerSelection? primarySampler);
                 var passIdentity = new MaterialPassIdentity(
                     material.Info.Name ?? name,
+                    material.Info.SortKey,
                     new TechniquePassIdentity(
                         techniqueSet.Name ?? string.Empty,
                         selected.TechniqueSlot,

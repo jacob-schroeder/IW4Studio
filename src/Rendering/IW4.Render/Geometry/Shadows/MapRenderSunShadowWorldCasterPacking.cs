@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using IW4.Game.Assets.Material;
 using IW4.Render.Materials;
 using IW4.Render.Scheduling.Shadows;
@@ -114,6 +115,7 @@ internal static class MapRenderSunShadowWorldCasterPacker
     /// Compacts surface spans in packed-EBO order. A rejected span remains a
     /// real gap and therefore prevents its neighbors from being joined.
     /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal static int CompactAdmittedDrawRuns(
         IReadOnlyList<MapRenderSunShadowWorldCasterSurfaceSpan> spans,
         IReadOnlySet<int> admittedSurfaceIndices,

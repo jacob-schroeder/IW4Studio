@@ -61,6 +61,7 @@ internal static class StudioMenu
                     "Live Preview",
                     StudioMenuAction.LivePreview,
                     IsVisibleBinding: "LivePreview.CanLaunch"),
+                new("Clear Render Cache", StudioMenuAction.ClearRenderCache),
                 new("Extract Loaded Zone…", StudioMenuAction.ExtractZone),
                 new(
                     "Dump Applied Source Assets…",
@@ -290,5 +291,6 @@ internal enum StudioMenuAction
     DumpSourceAssets,
     OpenAnother,
     Exit,
-    LivePreview
+    LivePreview,
+    ClearRenderCache
 }

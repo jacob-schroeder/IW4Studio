@@ -110,13 +110,14 @@ internal readonly struct SamplerRouteCacheKey :
 }
 
 /// <summary>
-/// Owned exact program-byte snapshot. Every lookup must copy and hash the
-/// current mutable asset bytes (O(vertex bytes + pixel bytes)); this is the
-/// deliberate correctness cost that prevents stale hits after in-place edits.
+/// Owns an immutable snapshot of a mutable shader. Every reuse compares all
+/// bytes so in-place edits invalidate the snapshot even if the array is unchanged.
 /// </summary>
 internal sealed class ProgramDataCacheIdentity :
     IEquatable<ProgramDataCacheIdentity>
 {
+    private static readonly ConditionalWeakTable<byte[], ProgramDataCacheIdentity> Snapshots = new();
+    private static readonly ProgramDataCacheIdentity Missing = new(null);
     private readonly byte[]? _data;
     private readonly int _hashCode;
 
@@ -155,9 +156,17 @@ internal sealed class ProgramDataCacheIdentity :
 
     internal static ProgramDataCacheIdentity Capture(byte[]? source)
     {
-        // Read the asset cell once, then own an exact copy. Downstream keying,
-        // decoding and translation all consume this same array.
-        return new ProgramDataCacheIdentity(source?.ToArray());
+        if (source is null)
+            return Missing;
+        if (Snapshots.TryGetValue(source, out var snapshot) &&
+            source.AsSpan().SequenceEqual(snapshot._data))
+        {
+            return snapshot;
+        }
+
+        snapshot = new ProgramDataCacheIdentity(source.ToArray());
+        Snapshots.AddOrUpdate(source, snapshot);
+        return snapshot;
     }
 
     public bool Equals(ProgramDataCacheIdentity? other)

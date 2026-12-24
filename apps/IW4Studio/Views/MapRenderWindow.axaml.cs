@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using IW4.Render;
+using IW4.Render.WebGpu.Maps;
 using IW4.Studio.Documents;
 using IW4.Studio.Desktop.Rendering;
 
@@ -16,6 +17,7 @@ public sealed partial class MapRenderWindow : Window
     private readonly FastFileWorkspace? _workspace;
     private readonly FastFileRenderViewService? _renderViewService;
     private readonly Action<string>? _fxDiagnostic;
+    private readonly LivePreviewDeviceCache? _devices;
     private readonly CancellationTokenSource _buildWaitCancellation = new();
     private bool _acceptBuildProgress;
     private NativeMapRenderWindow? _nativeRenderWindow;
@@ -36,6 +38,7 @@ public sealed partial class MapRenderWindow : Window
         FastFileWorkspace workspace,
         string documentName,
         FastFileRenderViewService renderViewService,
+        LivePreviewDeviceCache devices,
         Action<string>? fxDiagnostic)
         : this()
     {
@@ -44,6 +47,7 @@ public sealed partial class MapRenderWindow : Window
         ArgumentNullException.ThrowIfNull(renderViewService);
         _workspace = workspace;
         _renderViewService = renderViewService;
+        _devices = devices;
         _fxDiagnostic = fxDiagnostic;
         Title = $"Live Preview — {documentName} — IW4 Studio";
     }
@@ -51,7 +55,8 @@ public sealed partial class MapRenderWindow : Window
     private async void MapRenderWindow_Opened(object? sender, EventArgs e)
     {
         Opened -= MapRenderWindow_Opened;
-        if (_workspace is not { } workspace || _renderViewService is not { } renderViewService)
+        if (_workspace is not { } workspace || _renderViewService is not { } renderViewService ||
+            _devices is not { } devices)
         {
             ShowStatus(
                 "No workspace is loaded",
@@ -59,6 +64,7 @@ public sealed partial class MapRenderWindow : Window
             return;
         }
 
+        var native = new NativeMapRenderWindow(devices, workspace.SourcePath, _fxDiagnostic);
         try
         {
             LivePreviewDebugDump.Write(
@@ -68,10 +74,24 @@ public sealed partial class MapRenderWindow : Window
             RenderViewSceneBuildResult result;
             try
             {
-                result = await renderViewService.BuildSceneAsync(
-                    workspace,
-                    UpdateBuildProgress,
-                    _buildWaitCancellation.Token);
+                var token = _buildWaitCancellation.Token;
+                var warmup = new MapPipelineWarmup();
+                async Task<RenderViewSceneBuildResult> BuildAsync()
+                {
+                    try
+                    {
+                        return await renderViewService.BuildSceneAsync(workspace, UpdateBuildProgress,
+                            OperatingSystem.IsMacOS() ? warmup.Publish : null, token);
+                    }
+                    finally
+                    {
+                        warmup.Complete();
+                    }
+                }
+                var build = BuildAsync();
+                if (!build.IsCompletedSuccessfully || build.Result.IsRenderable)
+                    await Task.WhenAll(build, native.PrepareAsync(build, warmup, token));
+                result = await build;
             }
             finally
             {
@@ -96,7 +116,7 @@ public sealed partial class MapRenderWindow : Window
             }
 
             if (!_closed)
-                StartNativeRenderer(result.Scene, result.InitialCamera);
+                await StartNativeRendererAsync(native, result.Scene, result.InitialCamera);
         }
         catch (OperationCanceledException) when (_closed)
         {
@@ -112,6 +132,13 @@ public sealed partial class MapRenderWindow : Window
                     "Could not prepare Live Preview",
                     exception.Message);
             }
+        }
+        finally
+        {
+            // Preparation owns the hidden window until the worker has stopped,
+            // including when the user closes this dialog during warmup.
+            if (!ReferenceEquals(_nativeRenderWindow, native))
+                native.Dispose();
         }
     }
 
@@ -133,13 +160,14 @@ public sealed partial class MapRenderWindow : Window
         }
     }
 
-    private void StartNativeRenderer(
+    private async Task StartNativeRendererAsync(
+        NativeMapRenderWindow nativeRenderWindow,
         IW4.Render.MapRenderScene scene,
         RenderCamera initialCamera)
     {
         ShowStatus(
             "Starting Live Preview",
-            "Creating the native Silk.NET render window…");
+            "Preparing WebGPU shaders and uploading map geometry…");
         LivePreviewDebugDump.Write(
             $"Live Preview native startup began; " +
             $"backend=WebGPU; scene={scene.Name}");
@@ -147,24 +175,27 @@ public sealed partial class MapRenderWindow : Window
         {
             Func<string, Task> copyTextAsync = text =>
                 Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
-            var nativeRenderWindow = new NativeMapRenderWindow(
-                scene, initialCamera, copyTextAsync, _fxDiagnostic);
-            nativeRenderWindow.Failed += NativeRenderWindow_Failed;
-            nativeRenderWindow.Stopped += NativeRenderWindow_Stopped;
             LivePreviewDebugDump.Write(
                 "Live Preview native Show entered");
-            nativeRenderWindow.Show();
+            await nativeRenderWindow.ShowAsync(scene, initialCamera, copyTextAsync, _buildWaitCancellation.Token);
             LivePreviewDebugDump.Write(
                 "Live Preview native Show completed");
+            nativeRenderWindow.Failed += NativeRenderWindow_Failed;
+            nativeRenderWindow.Stopped += NativeRenderWindow_Stopped;
             _nativeRenderWindow = nativeRenderWindow;
             Hide();
+        }
+        catch (OperationCanceledException) when (_closed)
+        {
+            return;
         }
         catch (Exception exception)
         {
             LivePreviewDebugDump.Write(
                 $"Live Preview native startup failed: {exception}");
             _nativeRendererFailed = true;
-            ShowStatus("Could not start Live Preview", exception.Message);
+            if (!_closed)
+                ShowStatus("Could not start Live Preview", exception.Message);
         }
     }
 

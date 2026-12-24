@@ -10,6 +10,10 @@ internal sealed unsafe class MapPresentation
 {
     private readonly GpuDevice _gpu;
     private readonly GpuResources _scene;
+    private readonly GpuResources _overlayResources;
+    private MapRenderPixelExtent _overlaySize;
+    private Texture* _overlay;
+    private BindGroup* _overlayBindings;
     private readonly ShaderModule* _shader;
     private readonly Sampler* _sampler;
     private readonly BindGroupEntry _post;
@@ -29,6 +33,8 @@ internal sealed unsafe class MapPresentation
     {
         _gpu = gpu;
         _scene = resources;
+        _overlayResources = new GpuResources(gpu);
+        resources.Own(_overlayResources.Dispose);
         _shader = resources.Shader("Graphics.Fullscreen", "Graphics.RsxTexture", "Maps.Present");
         _sampler = resources.LinearSampler();
 
@@ -86,6 +92,8 @@ internal sealed unsafe class MapPresentation
             bool srgb = format is TextureFormat.Bgra8UnormSrgb or TextureFormat.Rgba8UnormSrgb;
             _display = Pipeline(srgb ? "displaySrgb"u8 : "display"u8, format);
             Format = format;
+            _overlayBindings = null;
+            ClearOverlay();
         }
 
         TextureView* glow = _radius > 0 ? PrepareGlow(targets, size, source) : source;
@@ -95,6 +103,26 @@ internal sealed unsafe class MapPresentation
             _post,
             new BindGroupEntry { Binding = 3, TextureView = glow }
         ]);
+    }
+
+    internal void ClearOverlay()
+    {
+        if (_overlayBindings == null || _overlaySize.Width != 1)
+            SetOverlay(new(1, 1), [0, 0, 0, 0]);
+    }
+
+    internal void SetOverlay(MapRenderPixelExtent size, ReadOnlySpan<byte> pixels)
+    {
+        if (_overlayBindings == null || size != _overlaySize)
+        {
+            _overlayResources.Dispose();
+            _overlaySize = size;
+            _overlay = _overlayResources.Image(size.Width, size.Height, TextureFormat.Rgba8Unorm, 1,
+                TextureUsage.TextureBinding | TextureUsage.CopyDst);
+            _overlayBindings = _overlayResources.Bind(_display, 1,
+                [new BindGroupEntry { TextureView = _overlayResources.View(_overlay) }]);
+        }
+        _overlayResources.Write(_overlay, 0, size.Width, size.Height, size.Width * 4, pixels);
     }
 
     private TextureView* PrepareGlow(GpuResources targets, MapRenderPixelExtent size, TextureView* source)
@@ -120,7 +148,7 @@ internal sealed unsafe class MapPresentation
         return GlowOutput(count);
     }
 
-    internal void Render(CommandEncoder* encoder, TextureView* display, bool sceneChanged)
+    internal void Render(CommandEncoder* encoder, TextureView* display, bool sceneChanged, GpuFrameTimer? timer)
     {
         if (sceneChanged && _radius > 0)
         {
@@ -128,7 +156,7 @@ internal sealed unsafe class MapPresentation
             for (int i = 0; i < _filters.Length; i++)
                 GpuPipeline.DrawFullscreen(_gpu.Api, encoder, GlowOutput(i + 1), _blur, _filters[i]);
         }
-        GpuPipeline.DrawFullscreen(_gpu.Api, encoder, display, _display, _displayBindings);
+        GpuPipeline.DrawFullscreen(_gpu.Api, encoder, display, _display, _displayBindings, _overlayBindings, timer, lastPass: true);
     }
 
     private TextureView* GlowOutput(int filterCount) => (filterCount & 1) == 0 ? _first : _second;

@@ -1,5 +1,6 @@
 using System.Buffers;
-using IW4.Render.EditorPreview;
+using IW4.Render.Execution;
+using IW4.Render.Materials;
 using IW4.Render.Techniques;
 using IW4.Render.WebGpu.Graphics;
 using Silk.NET.WebGPU;
@@ -7,8 +8,7 @@ using Buffer = Silk.NET.WebGPU.Buffer;
 
 namespace IW4.Render.WebGpu.Maps;
 
-// GPU resources are admitted on first visible use. Scene geometry is interned,
-// so variants with the same index or vertex slab can share the upload.
+// Scene preparation shares uploads across variants with the same geometry.
 internal sealed unsafe class MapCameraGeometry(GpuDevice gpu, GpuResources resources, Buffer* frame,
     MapMaterials materials, MapRsxMaterials rsx, MapShadowAtlas shadows)
 {
@@ -16,6 +16,8 @@ internal sealed unsafe class MapCameraGeometry(GpuDevice gpu, GpuResources resou
     private readonly Dictionary<nint, nint> _frameBindings = [];
     private readonly Dictionary<(float[] Inputs, int Mask), nint> _packed = [];
     private readonly Dictionary<RenderState, Dictionary<object, MapCameraMesh>> _meshes = [];
+    private readonly Dictionary<(ShaderExecutionContract Execution, RenderState State, RenderState? Depth,
+        IReadOnlyList<MapRenderWorldMaterialSamplerBinding> Samplers, byte Light, bool World), MapSurfaceDraw> _draws = [];
     private readonly Dictionary<Array, nint> _geometry = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(float[] Inputs, int Count, bool World, bool ModelColor), nint> _basis = [];
 
@@ -33,7 +35,17 @@ internal sealed unsafe class MapCameraGeometry(GpuDevice gpu, GpuResources resou
             Upload(scene.WireVertices, BufferUsage.Vertex), Upload(scene.WireIndices, BufferUsage.Index));
     }
 
-    internal MapCameraMesh Resolve(in MapCameraPass pass, RenderState state)
+    internal void Prepare(Span<MapCameraPass> chain)
+    {
+        var state = RenderState.Default;
+        foreach (ref var pass in chain)
+        {
+            state = MapPipelines.ResolveState(pass.State, state);
+            pass = pass with { Mesh = Resolve(pass, state) };
+        }
+    }
+
+    private MapCameraMesh Resolve(in MapCameraPass pass, RenderState state)
     {
         object key = (object?)pass.World ?? pass.ModelBatch;
         if (!_meshes.TryGetValue(state, out var meshes))
@@ -49,8 +61,7 @@ internal sealed unsafe class MapCameraGeometry(GpuDevice gpu, GpuResources resou
         var samplers = world?.MaterialSamplers ?? pass.ModelBatch.MaterialSamplers;
         bool generic = pass.Model is { IsGenericPreviewOnly: true } || pass.Identity.TechniquePass.PassIndex < 0;
         var prepass = world is null ? pass.ModelBatch.EditorDepthPrepass : world.EditorDepthPrepass;
-        RenderState? depthState = prepass is { Program: MapRenderEditorDepthPrepassProgram.TransformOnlyNull }
-            ? MapPipelines.ResolveState(prepass.State, RenderState.Default) : null;
+        RenderState? depthState = MapPipelines.DepthState(prepass);
         MapSurfaceDraw draw;
         Buffer* vertex;
         Buffer* basis = null;
@@ -68,9 +79,16 @@ internal sealed unsafe class MapCameraGeometry(GpuDevice gpu, GpuResources resou
         {
             if (!MapRsxVertices.HasInputs(inputs, vertices))
                 throw new InvalidDataException($"Missing vertex inputs for '{pass.Identity.MaterialName}'.");
-            draw = rsx.Prepare(execution, state, samplers, pass.Light, world is not null, depthState: depthState)
-                ?? throw new NotSupportedException($"Cannot prepare '{pass.Identity.MaterialName}' pass " +
-                    $"{pass.Identity.TechniquePass.PassIndex} ({execution.PixelProgram.Name}).");
+            // Geometry can differ while every shader input and binding stays the same.
+            var drawKey = (execution, state, depthState, samplers, pass.Light, world is not null);
+            if (!_draws.TryGetValue(drawKey, out var prepared))
+            {
+                prepared = rsx.Prepare(execution, state, samplers, pass.Light, world is not null, depthState: depthState)
+                    ?? throw new NotSupportedException($"Cannot prepare '{pass.Identity.MaterialName}' pass " +
+                        $"{pass.Identity.TechniquePass.PassIndex} ({execution.PixelProgram.Name}).");
+                _draws.Add(drawKey, prepared);
+            }
+            draw = prepared;
             vertex = Inputs(inputs, draw.Inputs ?? throw new InvalidDataException("Missing RSX input layout."));
         }
 

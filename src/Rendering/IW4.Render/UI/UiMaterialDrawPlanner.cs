@@ -324,6 +324,7 @@ public static partial class UiMaterialDrawPlanner
             textureRow.Semantic);
         var renderPass = new MaterialPassIdentity(
             passIdentity.MaterialName,
+            material.Info.SortKey,
             new TechniquePassIdentity(
                 passIdentity.TechniqueSetName,
                 TechniqueSlot,

@@ -1,8 +1,10 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using IW4.Game.Assets.XModel;
 using IW4.Render.Geometry;
 using IW4.Render.Geometry.Shadows;
 using IW4.Render.Scheduling.Shadows;
+using IW4.Render.Scheduling.StaticModels;
 using IW4.Render.Techniques;
 using IW4.Render.Transforms;
 using IW4.Render.WebGpu.Graphics;
@@ -28,7 +30,7 @@ internal sealed unsafe class MapShadowCasters
     private readonly HashSet<(int Object, int Lod)> _incompleteModels;
     private readonly HashSet<int> _missingModels;
     private readonly HashSet<int> _surfaces = [];
-    private readonly Dictionary<int, int> _lods = [];
+    private readonly int[] _lods;
     private readonly MapRenderSunShadowWorldCasterDrawRun[] _runs;
     private WebGPU Api => _gpu.Api;
 
@@ -66,6 +68,9 @@ internal sealed unsafe class MapShadowCasters
                 loaded.Add((instance.ObjectIndex, batch.LodIndex, batch.MaterialSurfaceIndex));
             }
         }
+        // Every tile visits every caster candidate. Index the selection by the
+        // scene's static object ID instead of hashing each material surface.
+        _lods = _objects.Count == 0 ? [] : new int[checked(_objects.Keys.Max() + 1)];
         _dynamicDraws = dynamicDraws;
         if (dynamicDraws is not null)
         {
@@ -101,6 +106,7 @@ internal sealed unsafe class MapShadowCasters
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal bool Draw(RenderPassEncoder* pass, int tile, Matrix4x4 projection, Vector3 eye,
         IReadOnlyList<int> surfaces, IReadOnlyList<MapRenderSunShadowStaticCasterIdentity> instances,
         int spotLight = 0)
@@ -135,7 +141,7 @@ internal sealed unsafe class MapShadowCasters
             for (int i = 0; i < candidates.Count; i++)
             {
                 var candidate = candidates[i];
-                if (!_lods.TryGetValue(candidate.ObjectIndex, out int selected) || selected != lod)
+                if (_lods[candidate.ObjectIndex] != lod)
                     continue;
 
                 MapRenderStaticInstanceBufferPacker.WritePlacement(candidate.Instance, _rows.AsSpan(next * Stride));
@@ -183,7 +189,7 @@ internal sealed unsafe class MapShadowCasters
 
     private bool SelectModels(IReadOnlyList<MapRenderSunShadowStaticCasterIdentity> instances, Vector3 eye)
     {
-        _lods.Clear();
+        Array.Fill(_lods, MapRenderStaticModelLodSelector.CulledLodIndex);
         foreach (var identity in instances)
         {
             int index = identity.ObjectIndex;

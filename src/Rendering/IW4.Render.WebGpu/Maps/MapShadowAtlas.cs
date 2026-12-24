@@ -78,7 +78,7 @@ internal sealed unsafe class MapShadowAtlas
     }
 
     internal MapShadowFrame Render(CommandEncoder* encoder, RenderCamera camera, MapRenderPixelExtent size,
-        TimeSpan elapsed, out MapRenderWorldDpvsViewVisibility? cameraView)
+        TimeSpan elapsed, out MapRenderWorldDpvsViewVisibility? cameraView, GpuFrameTimer? timer)
     {
         Array.Clear(_allocated);
         Visibility = null;
@@ -121,7 +121,7 @@ internal sealed unsafe class MapShadowAtlas
             View = View, DepthLoadOp = LoadOp.Clear, DepthStoreOp = StoreOp.Store, DepthClearValue = 1
         };
         var descriptor = new RenderPassDescriptor { DepthStencilAttachment = &depth };
-        RenderPassEncoder* pass = Api.CommandEncoderBeginRenderPass(encoder, &descriptor);
+        RenderPassEncoder* pass = GpuPipeline.BeginPass(Api, encoder, descriptor, timer);
         MapShadowFrame result = default;
         try
         {

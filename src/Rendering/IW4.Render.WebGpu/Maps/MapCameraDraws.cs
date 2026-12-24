@@ -1,8 +1,8 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using IW4.Render.EditorPreview;
 using IW4.Render.Geometry;
 using IW4.Render.Scheduling.Dpvs;
-using IW4.Render.Techniques;
 using IW4.Render.WebGpu.Graphics;
 using Silk.NET.WebGPU;
 using Buffer = Silk.NET.WebGPU.Buffer;
@@ -17,7 +17,6 @@ internal sealed unsafe class MapCameraDraws
     private readonly MapStaticDraws _models;
     private readonly MapDynamicDraws? _dynamic;
     private readonly MapShadowAtlas _shadows;
-    private readonly MapCameraGeometry _geometry;
     private readonly Group[] _groups;
     private readonly List<MapCameraRange> _depth = [];
     private readonly List<MapCameraRange> _color = [];
@@ -30,21 +29,22 @@ internal sealed unsafe class MapCameraDraws
 
     internal MapCameraDraws(GpuDevice gpu, GpuResources resources, Buffer* frame, MapRenderScene scene,
         IReadOnlyList<MapRenderInstancedTexturedBatch> models, MapMaterials materials, MapRsxMaterials rsx,
-        MapShadowAtlas shadows, MapStaticDraws staticDraws, MapDynamicDraws? dynamicDraws)
+        MapShadowAtlas shadows, MapStaticDraws staticDraws, MapDynamicDraws? dynamicDraws,
+        CancellationToken cancellationToken)
     {
         _gpu = gpu;
         _shadows = shadows;
         _models = staticDraws;
         _dynamic = dynamicDraws;
-        _geometry = new MapCameraGeometry(gpu, resources, frame, materials, rsx, shadows);
-        _groups = new MapCameraQueue(scene, models).Build();
+        var geometry = new MapCameraGeometry(gpu, resources, frame, materials, rsx, shadows);
+        _groups = new MapCameraQueue(scene, models).Build(geometry, cancellationToken);
         foreach (var sky in scene.Skies)
         {
             if (sky.Indices.Length > 0)
-                _color.Add(new MapCameraRange(_geometry.Sky(sky), 0, sky.Indices.Length, 0, 1));
+                _color.Add(new MapCameraRange(geometry.Sky(sky), 0, sky.Indices.Length, 0, 1));
         }
         if (scene.TexturedBatches.Count == 0 && scene.WireIndices.Length > 0)
-            _color.Add(new MapCameraRange(_geometry.Collision(scene), 0, scene.WireIndices.Length, 0, 1));
+            _color.Add(new MapCameraRange(geometry.Collision(scene), 0, scene.WireIndices.Length, 0, 1));
         _fixedCount = _color.Count;
         if (_fixedCount == 0 && _groups.Length == 0)
             throw new InvalidDataException($"Scene '{scene.Name}' contains no drawable geometry.");
@@ -55,6 +55,9 @@ internal sealed unsafe class MapCameraDraws
         _placements = resources.Buffer((ulong)_rows.Length * sizeof(float), BufferUsage.Vertex);
     }
 
+    // First-use compilation keeps the JIT from recompiling long visibility,
+    // shadow and FX loops on the render thread during the first camera turn.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal void Update(RenderCamera camera, MapRenderWorldDpvsViewVisibility? visibility)
     {
         _color.RemoveRange(_fixedCount, _color.Count - _fixedCount);
@@ -66,12 +69,10 @@ internal sealed unsafe class MapCameraDraws
         {
             var surface = ordered[i].AuthoredPassSpan[0];
             var chain = surface.Select(_shadows, _models, _dynamic, visibility);
-            var state = RenderState.Default;
             bool depthRecorded = false;
             foreach (ref readonly var source in chain)
             {
-                state = MapPipelines.ResolveState(source.State, state);
-                var mesh = _geometry.Resolve(source, state);
+                var mesh = source.Mesh ?? throw new InvalidOperationException("Unprepared map camera pass.");
                 Animated |= mesh.Animated;
                 int placement = Place(source, mesh.Lighting);
                 if (!depthRecorded && mesh.Depth is { } depth)
@@ -134,6 +135,7 @@ internal sealed unsafe class MapCameraDraws
         Submit(pass, _color);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Submit(RenderPassEncoder* pass, List<MapCameraRange> draws)
     {
         MapCameraMesh? active = null;

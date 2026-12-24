@@ -73,28 +73,6 @@ public sealed partial class MapSceneBuilder
                 : null;
     }
 
-    internal static IReadOnlyList<T> AuthorizeAtomicRendererPassSequence<T>(
-        int expectedPassCount,
-        IReadOnlyList<T> preparedPasses,
-        Func<T, bool> rendererProgramReady)
-    {
-        ArgumentNullException.ThrowIfNull(preparedPasses);
-        ArgumentNullException.ThrowIfNull(rendererProgramReady);
-
-        if (expectedPassCount <= 0 || preparedPasses.Count != expectedPassCount)
-            return [];
-
-        for (int passIndex = 0; passIndex < preparedPasses.Count; passIndex++)
-        {
-            if (!rendererProgramReady(preparedPasses[passIndex]))
-                return [];
-        }
-
-        // Copy in the already-authored order. Callers commit only this returned
-        // sequence, so a missing or blocked pass cannot leave a partial draw.
-        return preparedPasses.ToArray();
-    }
-
     /// <summary>
     /// Tests scene-build readiness for one exact receiver sidecar. An
     /// unshadowed invocation has no frame atlas, but immutable scene samplers
@@ -181,21 +159,6 @@ public sealed partial class MapSceneBuilder
         return false;
     }
 
-    internal static IReadOnlyList<T> RetainCompletedStageAfterAtomicAuthorization<T>(
-        IReadOnlyList<T> authorizedAuthoredPasses,
-        IReadOnlyList<T> retainedPreviewPasses)
-    {
-        ArgumentNullException.ThrowIfNull(authorizedAuthoredPasses);
-        ArgumentNullException.ThrowIfNull(retainedPreviewPasses);
-
-        // The preview is a distinct visualization channel, not part of the
-        // engine-selected authored group. It is used only when that complete
-        // group cannot be materialized by the current renderer stage.
-        return authorizedAuthoredPasses.Count > 0
-            ? authorizedAuthoredPasses.ToArray()
-            : retainedPreviewPasses.ToArray();
-    }
-
     private static IReadOnlyList<SelectedColorPass> SelectRendererColorPasses(
         MaterialAsset material,
         MaterialTechniqueSetAsset? techset,
@@ -228,7 +191,7 @@ public sealed partial class MapSceneBuilder
             }
 
             var materialPass = new MaterialPassIdentity(
-                material.Info.Name ?? string.Empty,
+                material.Info,
                 new TechniquePassIdentity(
                     techset?.Name ?? string.Empty,
                     selection.TechniqueSlot,
@@ -458,7 +421,7 @@ public sealed partial class MapSceneBuilder
             state = ranked.State;
 
         var pass = new MaterialPassIdentity(
-            material.Info.Name ?? string.Empty,
+            material.Info,
             new TechniquePassIdentity(
                 techset?.Name ?? string.Empty,
                 -1,
@@ -540,7 +503,7 @@ public sealed partial class MapSceneBuilder
                         arg.MaterialNameHash,
                         texture.Semantic);
                     var renderPass = new MaterialPassIdentity(
-                        material.Info.Name ?? string.Empty,
+                        material.Info,
                         new TechniquePassIdentity(
                             techset.Name ?? string.Empty,
                             slot.Index,
@@ -860,7 +823,7 @@ public sealed partial class MapSceneBuilder
             samplerHash,
             texture.Semantic);
         var pass = new MaterialPassIdentity(
-            material.Info.Name ?? string.Empty,
+            material.Info,
             new TechniquePassIdentity(
                 techset?.Name ?? string.Empty,
                 techniqueSlot,
@@ -915,7 +878,7 @@ public sealed partial class MapSceneBuilder
                         arg.MaterialNameHash,
                         texture.Semantic);
                     var candidatePass = new MaterialPassIdentity(
-                        material.Info.Name ?? string.Empty,
+                        material.Info,
                         new TechniquePassIdentity(
                             techset.Name ?? string.Empty,
                             slot.Index,

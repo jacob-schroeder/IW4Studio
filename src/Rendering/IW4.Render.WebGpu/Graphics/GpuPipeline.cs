@@ -10,9 +10,17 @@ internal static unsafe class GpuPipeline
     internal static VertexAttribute Attribute(uint location, VertexFormat format, uint floatOffset) =>
         new() { ShaderLocation = location, Format = format, Offset = floatOffset * sizeof(float) };
 
+    internal static RenderPassEncoder* BeginPass(WebGPU api, CommandEncoder* encoder,
+        RenderPassDescriptor descriptor, GpuFrameTimer? timer, bool lastPass = false)
+    {
+        if (timer is not null && timer.TryGetWrites(lastPass, out var writes))
+            descriptor.TimestampWrites = &writes;
+        return api.CommandEncoderBeginRenderPass(encoder, &descriptor);
+    }
+
     internal static void DrawFullscreen(
         WebGPU api, CommandEncoder* encoder, TextureView* target, RenderPipeline* pipeline,
-        BindGroup* bindings, BindGroup* material = null)
+        BindGroup* bindings, BindGroup* material = null, GpuFrameTimer? timer = null, bool lastPass = false)
     {
         var color = new RenderPassColorAttachment
         {
@@ -22,7 +30,7 @@ internal static unsafe class GpuPipeline
             StoreOp = StoreOp.Store
         };
         var descriptor = new RenderPassDescriptor { ColorAttachments = &color, ColorAttachmentCount = 1 };
-        RenderPassEncoder* pass = api.CommandEncoderBeginRenderPass(encoder, &descriptor);
+        RenderPassEncoder* pass = BeginPass(api, encoder, descriptor, timer, lastPass);
         api.RenderPassEncoderSetPipeline(pass, pipeline);
         api.RenderPassEncoderSetBindGroup(pass, 0, bindings, 0, null);
         if (material != null)

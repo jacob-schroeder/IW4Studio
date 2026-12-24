@@ -27,6 +27,7 @@ public sealed partial class MapSceneBuilder
     private readonly record struct StaticMaterialSelection(
         MaterialTechniqueSetAsset? Techset,
         SelectedColorPass? Pass,
+        WorldMaterialSamplerPlan Samplers,
         XSurfaceVertexDecoder? VertexDecoder,
         bool IsGenericFallback,
         bool IsExactTechniquePass,
@@ -160,6 +161,11 @@ public sealed partial class MapSceneBuilder
         internal Dictionary<MaterialAsset, EditorMaterialTexturePlan>
             MaterialTexturePlans { get; } =
                 new(ReferenceEqualityComparer.Instance);
+
+        // LODs and instances share a selected pass. Only the reflection binding
+        // and the decoded vertex payload can vary its execution within this build.
+        internal Dictionary<(MaterialAsset Material, SelectedColorPass Pass, byte? Probe,
+            bool InputsReady, string InputBlocker), StaticMaterialExecution> Executions { get; } = [];
 
         internal Dictionary<XSurface, List<StaticSurfaceGeometryEntry>>
             SurfaceGeometry { get; } =
@@ -344,6 +350,8 @@ public sealed partial class MapSceneBuilder
                 new StaticMaterialSelection(
                     resolvedTechset,
                     resolvedPass,
+                    resolvedTechset is null ? WorldMaterialSamplerPlan.Empty
+                        : BuildWorldMaterialSamplerPlan(material, resolvedTechset, lookup, resolvedPass),
                     SelectStaticVertexDecoder(
                         resolvedPass.TexCoordSource),
                     editorTechniqueSelectedPasses.Count == 0 &&
@@ -701,6 +709,7 @@ public sealed partial class MapSceneBuilder
             HashSet<RenderTextureCacheKey> failedTextureCacheKeys,
             HashSet<MapRenderWorldTextureCacheKey> failedWorldTextureCacheKeys,
             ShaderTranslationCache shaderTranslationCache,
+            Action<ShaderExecutionContract, RenderState, MapRenderEditorDepthPrepassPlan?, byte, bool>? publishShader,
             Action<string>? reportProgress,
             ref int textureDecodedCount,
             ref int textureDecodeSkippedCount)
@@ -1004,109 +1013,42 @@ public sealed partial class MapSceneBuilder
                                     break;
                                 }
 
-                                List<float> surfaceVertices =
-                                    surfaceGeometry.Vertices;
-                                List<float> surfaceRsxVertexInputs =
-                                    surfaceGeometry.RsxVertexInputs;
-                                bool surfaceRsxVertexInputsReady =
-                                    surfaceGeometry.RsxVertexInputsReady;
-                                string surfaceRsxVertexInputBlocker =
-                                    surfaceGeometry.RsxVertexInputBlocker;
-                                List<uint> surfaceIndices = surfaceGeometry.Indices;
-                                RenderBounds localBounds = surfaceGeometry.LocalBounds;
-
-                                IReadOnlyList<MaterialColorLayer> staticColorLayers =
-                                    preparedStaticColorLayers
-                                        .Select(layer => layer.Layer)
-                                        .ToArray();
-                                IReadOnlyList<
-                                    MapRenderWorldMaterialSamplerBinding>
-                                    samplerBindings =
-                                        PrepareStaticMaterialSamplerBindings(
-                                        material,
-                                        techset,
-                                        lookup,
-                                        gfxMap,
-                                        worldTextureBindings,
-                                        selectedPass,
-                                        reflectionProbeBatchIndex,
-                                        uvRoute,
-                                        staticColorLayers,
-                                        imageStreams,
-                                        textureCache,
-                                        worldTextureCache,
-                                        failedTextureCacheKeys,
-                                        failedWorldTextureCacheKeys,
-                                        ref textureDecodedCount,
-                                        ref textureDecodeSkippedCount);
-                                ShaderExecutionContract shaderExecution =
-                                    BuildShaderExecutionContract(
-                                        material,
-                                        techset,
-                                        lookup,
-                                        selectedPass,
-                                        samplerBindings,
-                                        vertexInputPayloadReady:
-                                            surfaceRsxVertexInputsReady,
-                                        vertexInputPayloadBlocker:
-                                            surfaceRsxVertexInputBlocker,
-                                        authoredSourcePassAvailable:
-                                            hasAuthoredSourcePass,
-                                        shaderTranslationCache:
-                                            shaderTranslationCache,
-                                        fixedVertexSourceBackendRow:
-                                            XSurfaceVertexDecoder.BackendRow);
-                                ShaderExecutionContract?
-                                    depthPrepassShaderExecution = null;
-                                if (depthPrepassSelection is not null)
+                                var executionKey = (material, selectedPass, reflectionProbeBatchIndex,
+                                    surfaceGeometry.RsxVertexInputsReady, surfaceGeometry.RsxVertexInputBlocker);
+                                if (!sharedCache.Executions.TryGetValue(executionKey, out var execution))
                                 {
-                                    bool depthPayloadReady =
-                                        depthPrepassVertexInputsCompatible &&
-                                        surfaceRsxVertexInputsReady;
-                                    string depthPayloadBlocker =
-                                        !depthPrepassVertexInputsCompatible
-                                            ? depthPrepassVertexInputBlocker
-                                            : surfaceRsxVertexInputBlocker;
-                                    ShaderExecutionContract candidate =
-                                        BuildShaderExecutionContract(
-                                            material,
-                                            techset,
-                                            lookup,
-                                            depthPrepassSelection,
-                                            Array.Empty<MaterialSamplerBinding>(),
-                                            depthPayloadReady,
-                                            depthPayloadBlocker,
-                                            authoredSourcePassAvailable: true,
-                                            purpose:
-                                                ShaderExecutionPurpose
-                                                    .DepthOnly,
-                                            shaderTranslationCache:
-                                                shaderTranslationCache,
-                                            fixedVertexSourceBackendRow:
-                                                XSurfaceVertexDecoder.BackendRow);
-                                    if (candidate.ProgramExecutionReady)
-                                    {
-                                        depthPrepassShaderExecution = candidate;
-                                    }
+                                    var colorLayers = preparedStaticColorLayers.Select(layer => layer.Layer).ToArray();
+                                    var samplers = PrepareStaticMaterialSamplerBindings(
+                                        selection.Samplers, gfxMap, worldTextureBindings, selectedPass,
+                                        reflectionProbeBatchIndex, uvRoute, colorLayers, imageStreams,
+                                        textureCache, worldTextureCache, failedTextureCacheKeys, failedWorldTextureCacheKeys,
+                                        ref textureDecodedCount, ref textureDecodeSkippedCount);
+                                    execution = BuildStaticMaterialExecution(
+                                        material, techset, lookup, selectedPass, colorLayers, samplers,
+                                        surfaceGeometry, depthPrepassSelection, depthPrepassVertexInputsCompatible,
+                                        depthPrepassVertexInputBlocker, shaderTranslationCache);
+                                    sharedCache.Executions.Add(executionKey, execution);
                                 }
-                                RenderState renderState = selectedPass.State;
+                                if (!selection.IsGenericFallback)
+                                    publishShader?.Invoke(execution.Color, selectedPass.State, selection.EditorDepthPrepass,
+                                        preparedSource.PrimaryLightIndex, false);
                                 batch = new InstancedTexturedBatchBuilder(
                                     lodIndex,
                                     selectedPass.Pass,
                                     selectedPass.PrimarySampler,
                                     texture,
-                                    staticColorLayers,
-                                    samplerBindings,
-                                    shaderExecution,
+                                    execution.ColorLayers,
+                                    execution.Samplers,
+                                    execution.Color,
                                     uvRoute,
-                                    renderState,
+                                    selectedPass.State,
                                     selection.EditorDepthPrepass,
-                                    depthPrepassShaderExecution,
+                                    execution.Depth,
                                     selectedPass.UnresolvedCodeSamplerCount,
-                                    surfaceVertices,
-                                    surfaceRsxVertexInputs,
-                                    surfaceIndices,
-                                    localBounds,
+                                    surfaceGeometry.Vertices,
+                                    surfaceGeometry.RsxVertexInputs,
+                                    surfaceGeometry.Indices,
+                                    surfaceGeometry.LocalBounds,
                                     editorDrawGroupId,
                                     selection.IsExactTechniquePass,
                                     preparedSource.PrimaryLightIndex);
@@ -1196,6 +1138,31 @@ public sealed partial class MapSceneBuilder
         }
 
         return states.Select(state => state.CreateResult()).ToArray();
+    }
+
+    private static StaticMaterialExecution BuildStaticMaterialExecution(
+        MaterialAsset material, MaterialTechniqueSetAsset? techset, RenderAssetLookup lookup,
+        SelectedColorPass pass, IReadOnlyList<MaterialColorLayer> layers,
+        IReadOnlyList<MapRenderWorldMaterialSamplerBinding> samplers, StaticSurfaceGeometryEntry geometry,
+        SelectedColorPass? depthPass, bool depthInputsCompatible, string depthInputBlocker,
+        ShaderTranslationCache translations)
+    {
+        var color = BuildShaderExecutionContract(
+            material, techset, lookup, pass, samplers, geometry.RsxVertexInputsReady,
+            geometry.RsxVertexInputBlocker, pass.AuthoredProgramExecutable,
+            shaderTranslationCache: translations, fixedVertexSourceBackendRow: XSurfaceVertexDecoder.BackendRow);
+        ShaderExecutionContract? depth = null;
+        if (depthPass is not null)
+        {
+            var candidate = BuildShaderExecutionContract(
+                material, techset, lookup, depthPass, Array.Empty<MaterialSamplerBinding>(),
+                depthInputsCompatible && geometry.RsxVertexInputsReady,
+                depthInputsCompatible ? geometry.RsxVertexInputBlocker : depthInputBlocker,
+                authoredSourcePassAvailable: true, ShaderExecutionPurpose.DepthOnly,
+                translations, XSurfaceVertexDecoder.BackendRow);
+            if (candidate.ProgramExecutionReady) depth = candidate;
+        }
+        return new StaticMaterialExecution(layers, samplers, color, depth);
     }
 
     private static IReadOnlyDictionary<int, RenderBounds>

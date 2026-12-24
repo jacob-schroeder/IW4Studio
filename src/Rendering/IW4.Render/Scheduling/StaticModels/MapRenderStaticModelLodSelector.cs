@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 using IW4.Game.Assets.XModel;
 using IW4.Render.Geometry;
@@ -168,6 +169,7 @@ public static class MapRenderStaticModelLodSelector
             farViewScale);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static int SelectFrameCore(
         IReadOnlyList<MapRenderStaticModelSchedulingInfo> scheduling,
         RenderCamera camera,

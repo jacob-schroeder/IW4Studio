@@ -111,6 +111,7 @@ public sealed partial class MapSceneBuilder
             colorPass.Image,
             new MaterialPassIdentity(
                 plan.MaterialName,
+                colorPass.Pass.SortKey,
                 new TechniquePassIdentity(
                     plan.TechniqueSetName,
                     plan.TechniqueSlot,

@@ -2,6 +2,7 @@ using System.Numerics;
 using IW4.Game.Assets.ColMap;
 using IW4.Game.Assets.GfxMap;
 using IW4.Render.Assets;
+using IW4.Render.SceneBuilding;
 using IW4.Render.EditorPreview;
 using IW4.Render.Execution.Fog;
 using IW4.Runtime.Assets.Lifecycle.State;
@@ -39,6 +40,7 @@ public readonly record struct MapRenderInput(
 {
     // Game coordinates of the selected opening view, before scene bounds are available.
     internal Vector3? EditorPreviewEye { get; init; }
+    internal Action<MapShaderCandidate>? ShaderCandidate { get; init; }
 
     public IGfxImagePayloadResolver ImagePayloadResolver { get; init; } =
         UnavailableGfxImagePayloadResolver.Instance;

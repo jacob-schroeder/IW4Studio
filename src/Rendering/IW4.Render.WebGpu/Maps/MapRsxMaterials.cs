@@ -3,6 +3,7 @@ using IW4.Game.Assets.TechniqueSet;
 using IW4.Render.Execution;
 using IW4.Render.Materials;
 using IW4.Render.Scheduling.Lighting;
+using IW4.Render.SceneBuilding;
 using IW4.Render.Shaders;
 using IW4.Render.Techniques;
 using IW4.Render.Textures;
@@ -23,12 +24,14 @@ internal sealed unsafe class MapRsxMaterials
     private readonly MapShadowAtlas? _shadows;
     private readonly PreviewEnvironment? _preview;
     private readonly MapRsxConstants _constants;
-    private readonly MapRsxPipelines _pipelines;
+    private readonly MapPipelineCache _cache;
     private readonly Dictionary<(int Frames, bool PositionFirst), FxCloudMesh> _cloudMeshes = [];
 
-    internal MapRsxMaterials(GpuDevice gpu, GpuResources resources, MapRenderScene scene,
+    internal MapRsxMaterials(MapPipelineCache pipelines, GpuResources resources, MapRenderScene scene,
         MapRenderWorldEvent20SceneLightFrameInput? lights, MapLightingAtlas atlas, MapShadowAtlas shadows, GpuTextures textures)
-        : this(gpu, resources, textures, new MapRsxConstants(scene, lights, scene.Outdoor))
+        : this(pipelines, resources, textures, new MapRsxConstants(
+            new MapShaderEnvironment(scene.EditorPreviewActiveFog, scene.EditorPreviewLighting,
+                scene.EditorPreviewVision, lights, scene.Outdoor)))
     {
         _scene = scene;
         _atlas = atlas;
@@ -36,17 +39,17 @@ internal sealed unsafe class MapRsxMaterials
     }
 
     internal MapRsxMaterials(GpuDevice gpu, GpuResources resources, PreviewEnvironment preview)
-        : this(gpu, resources, new GpuTextures(gpu, resources), new MapRsxConstants(null, null, preview.Outdoor))
+        : this(new MapPipelineCache(gpu, resources), resources, new GpuTextures(gpu, resources), new MapRsxConstants(null, preview.Outdoor))
     {
         _preview = preview;
     }
 
-    private MapRsxMaterials(GpuDevice gpu, GpuResources resources, GpuTextures textures, MapRsxConstants constants)
+    private MapRsxMaterials(MapPipelineCache pipelines, GpuResources resources, GpuTextures textures, MapRsxConstants constants)
     {
         _resources = resources;
         _textures = textures;
         _constants = constants;
-        _pipelines = new MapRsxPipelines(gpu, resources);
+        _cache = pipelines;
     }
 
     private static readonly FragmentTargetOutputAvailability CameraOutput =
@@ -94,11 +97,13 @@ internal sealed unsafe class MapRsxMaterials
             count += 2;
         }
 
-        RenderPipeline* pipeline = _pipelines.Get(vertex, fragment, state, _constants, out int[] inputs, frame,
-            depthState, out RenderPipeline* depth);
-        if (pipeline == null)
+        var program = _cache.Programs.Plan(vertex, fragment, state, _constants, out int[] inputs, frame,
+            depthState, out var depthProgram);
+        if (!program.HasValue)
             return null;
 
+        RenderPipeline* depth = depthProgram.HasValue ? _cache.Get(depthProgram.Value) : null;
+        RenderPipeline* pipeline = _cache.Get(program.Value);
         FxCloudMesh? mesh = null;
         if (_constants.CloudFrames > 0)
         {

@@ -6,11 +6,8 @@ using IW4.Render.Transforms;
 namespace IW4.Render.EditorPreview;
 
 /// <summary>
-/// Pure host-preview queue ordering. Opaque and cutout groups use an optional
-/// cached state/material key and otherwise retain source order; translucent
-/// groups use back-to-front view depth and stable source ordinal ties. The
-/// original group objects are returned, so authored pass sequences remain
-/// contiguous.
+/// Sorts intact pass groups by bucket and optional state or material key.
+/// Translucent groups within a key draw back to front. Source order breaks ties.
 /// </summary>
 internal static class MapRenderEditorDrawQueueSorter
 {
@@ -61,17 +58,15 @@ internal static class MapRenderEditorDrawQueueSorter
         if (comparison != 0)
             return comparison;
 
+        comparison = Nullable.Compare(
+            left.Group.CameraIndependentSortKey,
+            right.Group.CameraIndependentSortKey);
+        if (comparison != 0)
+            return comparison;
+
         if (left.Group.Bucket == MapRenderEditorDrawBucket.Translucent)
         {
             comparison = right.Depth.CompareTo(left.Depth);
-            if (comparison != 0)
-                return comparison;
-        }
-        else
-        {
-            comparison = Nullable.Compare(
-                left.Group.CameraIndependentSortKey,
-                right.Group.CameraIndependentSortKey);
             if (comparison != 0)
                 return comparison;
         }

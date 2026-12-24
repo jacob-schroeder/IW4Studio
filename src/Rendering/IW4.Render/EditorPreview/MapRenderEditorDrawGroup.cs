@@ -78,8 +78,8 @@ public sealed class MapRenderEditorDrawGroup<TPass>
     internal ReadOnlySpan<TPass> AuthoredPassSpan => _authoredPasses;
 
     /// <summary>
-    /// Optional cached state/material ordering key for opaque and cutout
-    /// submissions. Translucent ordering never consumes this value.
+    /// Optional ordering key within the bucket. Translucent groups use
+    /// camera depth to break ties within each material layer.
     /// </summary>
     public long? CameraIndependentSortKey { get; }
 

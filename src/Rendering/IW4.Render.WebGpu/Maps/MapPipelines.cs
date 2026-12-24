@@ -1,3 +1,4 @@
+using IW4.Render.EditorPreview;
 using IW4.Render.Techniques;
 using IW4.Render.WebGpu.Graphics;
 using Silk.NET.WebGPU;
@@ -11,6 +12,10 @@ internal sealed unsafe class MapPipelines(GpuDevice gpu, GpuResources resources)
     private readonly Dictionary<RenderState, nint> _surfaces = [];
     private readonly Dictionary<RenderState, nint> _depth = [];
     private RenderPipeline* _sky;
+
+    internal static RenderState? DepthState(MapRenderEditorDepthPrepassPlan? prepass) =>
+        prepass is { Program: MapRenderEditorDepthPrepassProgram.TransformOnlyNull }
+            ? ResolveState(prepass.State, RenderState.Default) : null;
 
     internal static RenderState ResolveState(RenderState state, RenderState inherited)
     {

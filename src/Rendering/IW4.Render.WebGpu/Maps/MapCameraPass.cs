@@ -13,6 +13,7 @@ internal readonly record struct MapCameraPass(
     int Index,
     int DynamicEntity = -1)
 {
+    internal MapCameraMesh? Mesh { get; init; }
     internal MaterialPassIdentity Identity => World?.Pass ?? ModelBatch.Pass;
     internal RenderState State => World?.State ?? ModelBatch.State;
     internal byte Light => World?.SceneLightIndex ?? ModelBatch.SceneLightIndex;

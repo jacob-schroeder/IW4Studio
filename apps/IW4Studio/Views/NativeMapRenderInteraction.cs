@@ -20,6 +20,7 @@ internal sealed class NativeMapRenderInteraction : IDisposable
     private Vector2 _lastMousePosition;
     private bool _wasDragging;
     private bool _wasPickKeyPressed;
+    private bool _wasStatsKeyPressed;
     private MapRenderPickHit? _selectedPick;
     private IReadOnlyList<MapRenderPickCandidate> _selectedPickCandidates = [];
     private IReadOnlyList<MapRenderPickCandidate> _selectedNeighborCandidates = [];
@@ -36,6 +37,7 @@ internal sealed class NativeMapRenderInteraction : IDisposable
     }
 
     internal RenderCamera Camera { get; private set; }
+    internal bool ShowPerformance { get; private set; }
 
     internal void Initialize(IWindow window)
     {
@@ -59,6 +61,11 @@ internal sealed class NativeMapRenderInteraction : IDisposable
 
         if (_keyboard.IsKeyPressed(Key.Escape))
             return true;
+
+        bool statsKeyPressed = _keyboard.IsKeyPressed(Key.F12);
+        if (statsKeyPressed && !_wasStatsKeyPressed)
+            ShowPerformance = !ShowPerformance;
+        _wasStatsKeyPressed = statsKeyPressed;
 
         UpdateMouseLook();
         ApplyPicking(window);

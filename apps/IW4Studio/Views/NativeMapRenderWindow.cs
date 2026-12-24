@@ -1,8 +1,8 @@
 using Avalonia.Threading;
 using IW4.Render;
-using IW4.Render.WebGpu.Graphics;
 using IW4.Render.WebGpu.Maps;
 using IW4.Studio.Desktop.Lifecycle;
+using IW4.Studio.Desktop.Rendering;
 using Silk.NET.Core.Contexts;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
@@ -17,12 +17,13 @@ internal sealed class NativeMapRenderWindow : IDisposable
     {
         Interval = TimeSpan.Zero
     };
-    private readonly MapRenderScene _scene;
-    private readonly NativeMapRenderInteraction _interaction;
-    private int _framesUntilReclaim = 2;
+    private readonly LivePreviewDeviceCache _devices;
+    private readonly string _sourcePath;
+    private NativeMapRenderInteraction? _interaction;
+    private readonly NativeMapPerformance _performance = new();
     private readonly Action<string>? _fxDiagnostic;
     private CocoaMetalLayerHost? _layer;
-    private GpuDevice? _gpu;
+    private LivePreviewDevice? _device;
     private WebGpuMapRenderer? _renderer;
     private int _reportedFxDiagnostics;
     private MapRenderSurfaceExtents _extents;
@@ -31,46 +32,64 @@ internal sealed class NativeMapRenderWindow : IDisposable
     private bool _disposed;
 
     internal NativeMapRenderWindow(
-        MapRenderScene scene,
-        RenderCamera initialCamera,
-        Func<string, Task>? copyTextAsync,
+        LivePreviewDeviceCache devices,
+        string sourcePath,
         Action<string>? fxDiagnostic)
     {
         _fxDiagnostic = fxDiagnostic;
-        _scene = scene ?? throw new ArgumentNullException(nameof(scene));
-        _interaction = new NativeMapRenderInteraction(scene, initialCamera, copyTextAsync);
+        _devices = devices;
+        _sourcePath = sourcePath;
         _timer.Tick += Timer_Tick;
     }
 
     internal event EventHandler<Exception>? Failed;
     internal event EventHandler? Stopped;
 
-    internal void Show()
+    internal async Task PrepareAsync(Task sceneBuild, MapPipelineWarmup warmup, CancellationToken cancellationToken)
     {
-        if (_disposed)
-            throw new ObjectDisposedException(GetType().Name);
-        if (_window is not null)
-            return;
-
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        IWindow window = CreateWindow();
+        _window = window;
+        window.Resize += Window_Resize;
+        window.FramebufferResize += Window_Resize;
+        window.Update += Window_Update;
+        window.Render += Window_Render;
+        window.Closing += Window_Closing;
+        window.Initialize();
+        var device = CreateDevice(window);
+        _device = device;
         try
         {
-            IWindow window = CreateWindow();
-            _window = window;
-            window.Load += Window_Load;
-            window.Resize += Window_Resize;
-            window.FramebufferResize += Window_Resize;
-            window.Update += Window_Update;
-            window.Render += Window_Render;
-            window.Closing += Window_Closing;
-            window.Initialize();
-            _timer.Start();
+            await Task.Run(() => device.WarmAsync(sceneBuild, warmup, cancellationToken), cancellationToken);
         }
-        catch (Exception exception)
+        catch (Exception error) when (error is InvalidOperationException or OverflowException or
+            NotSupportedException or ArgumentException or InvalidDataException)
         {
-            if (DisposeAfterFailure(exception) is { } combinedFailure)
-                throw combinedFailure;
-            throw;
+            // A rejected prediction must not poison the real scene's device.
+            LivePreviewDebugDump.Write($"Could not prepare cached pipelines - {error.Message}");
+            _device = null;
+            device.Dispose();
+            cancellationToken.ThrowIfCancellationRequested();
+            _device = CreateDevice(window);
         }
+    }
+
+    internal async Task ShowAsync(MapRenderScene scene, RenderCamera initialCamera,
+        Func<string, Task> copyTextAsync, CancellationToken cancellationToken)
+    {
+        if (_device is not { } device || _window is not { } window)
+            throw new InvalidOperationException("The preview window has not been prepared.");
+
+        window.Title = $"Live Preview - {scene.Name} - WebGPU - {device.Gpu.Description}";
+        _renderer = await Task.Run(() => device.CreateRenderer(scene, cancellationToken), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        LoadMemoryReclaimer.ReclaimIfNeeded(checkLargeObjectHeap: false);
+        ReportFxDiagnostics();
+        _interaction = new NativeMapRenderInteraction(scene, initialCamera, copyTextAsync);
+        _interaction.Initialize(window);
+        window.IsVisible = true;
+        window.Focus();
+        _timer.Start();
     }
 
     private void Timer_Tick(object? sender, EventArgs e)
@@ -119,24 +138,19 @@ internal sealed class NativeMapRenderWindow : IDisposable
         }
     }
 
-    private void Window_Load()
+    private LivePreviewDevice CreateDevice(IWindow window)
     {
-        if (_window is not { } window) return;
         INativeWindow native = window.Native ??
             throw new PlatformNotSupportedException("Silk.NET did not expose a native surface for WebGPU.");
         nint metalLayer = 0;
         if (OperatingSystem.IsMacOS())
         {
-            _layer = new CocoaMetalLayerHost(native.Cocoa ?? 0,
+            _layer ??= new CocoaMetalLayerHost(native.Cocoa ?? 0,
                 Math.Max(1, window.FramebufferSize.X), Math.Max(1, window.FramebufferSize.Y));
             metalLayer = _layer.Layer;
         }
-        _gpu = new GpuDevice(native, metalLayer);
-        window.Title = $"Live Preview - {_scene.Name} - WebGPU - {_gpu.Description}";
         ResizeRendererSurfaces(window);
-        _renderer = new WebGpuMapRenderer(_gpu, _scene);
-        ReportFxDiagnostics();
-        _interaction.Initialize(window);
+        return _devices.Rent(native, metalLayer, _sourcePath);
     }
 
     private void Window_Resize(Vector2D<int> size)
@@ -158,7 +172,7 @@ internal sealed class NativeMapRenderWindow : IDisposable
 
     private void Window_Update(double elapsedSeconds)
     {
-        if (_window is { } window && _interaction.Update(window, elapsedSeconds))
+        if (_window is { } window && _interaction?.Update(window, elapsedSeconds) == true)
             _closeRequested = true;
     }
 
@@ -166,13 +180,11 @@ internal sealed class NativeMapRenderWindow : IDisposable
     {
         if (_window is not { } window || window.FramebufferSize.X <= 0 || window.FramebufferSize.Y <= 0)
             return;
-        if (_renderer?.Render(_interaction.Camera, _extents) != true)
+        if (_interaction is null || _renderer is null || !_renderer.Render(_interaction.Camera, _extents, _interaction.ShowPerformance))
             return;
 
+        _performance.Update(_renderer, _extents, _interaction.ShowPerformance);
         ReportFxDiagnostics();
-        // Give the renderer one reclamation attempt after two successful presents.
-        if (_framesUntilReclaim > 0 && --_framesUntilReclaim == 0)
-            LoadMemoryReclaimer.ReclaimIfNeeded(checkLargeObjectHeap: false);
     }
 
     private void ReportFxDiagnostics()
@@ -197,7 +209,6 @@ internal sealed class NativeMapRenderWindow : IDisposable
         _window = null;
         if (window is not null)
         {
-            window.Load -= Window_Load;
             window.Resize -= Window_Resize;
             window.FramebufferResize -= Window_Resize;
             window.Update -= Window_Update;
@@ -215,11 +226,12 @@ internal sealed class NativeMapRenderWindow : IDisposable
         }
     }
 
-    private IWindow CreateWindow()
+    private static IWindow CreateWindow()
     {
         WindowOptions options = WindowOptions.Default;
-        options.Title = $"Live Preview - {_scene.Name} - IW4 Studio";
+        options.Title = "Live Preview - IW4 Studio";
         options.Size = new Vector2D<int>(1280, 720);
+        options.IsVisible = false;
         options.API = GraphicsAPI.None;
         options.VSync = false;
         options.ShouldSwapAutomatically = false;
@@ -231,13 +243,19 @@ internal sealed class NativeMapRenderWindow : IDisposable
         try
         {
             _renderer?.Dispose();
-            _gpu?.Dispose();
-            if (OperatingSystem.IsMacOS())
-                _layer?.Dispose();
+            if (_device is { } device)
+            {
+                if (_closeRequested && _renderer is not null)
+                    _devices.Return(device);
+                else
+                    device.Dispose();
+            }
         }
         finally
         {
-            _interaction.Dispose();
+            if (OperatingSystem.IsMacOS())
+                _layer?.Dispose();
+            _interaction?.Dispose();
             window?.Reset();
         }
     }

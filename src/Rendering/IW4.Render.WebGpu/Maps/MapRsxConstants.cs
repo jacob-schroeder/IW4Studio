@@ -3,7 +3,6 @@ using System.Numerics;
 using IW4.Render.EditorPreview;
 using IW4.Render.Execution;
 using IW4.Render.SceneBuilding;
-using IW4.Render.Scheduling.Lighting;
 using IW4.Render.Shaders;
 using static IW4.Render.Execution.FrameDirectCodeConstants;
 
@@ -11,8 +10,7 @@ namespace IW4.Render.WebGpu.Maps;
 
 // Keep authored register numbers in the generated program. Only the static
 // vertex values actually referenced by that program occupy uniform rows.
-internal sealed class MapRsxConstants(MapRenderScene? scene, MapRenderWorldEvent20SceneLightFrameInput? lights,
-    OutdoorLookup? outdoor)
+internal sealed class MapRsxConstants(MapShaderEnvironment? environment, OutdoorLookup? previewOutdoor = null)
 {
     private const int StaticRows = 64;
     private const int Pixel = StaticRows;
@@ -23,8 +21,8 @@ internal sealed class MapRsxConstants(MapRenderScene? scene, MapRenderWorldEvent
     internal const int RowCount = Draw + 1;
 
     private readonly MapRenderEditorPreviewPrimaryLightVisionState? _primary =
-        scene is null ? null : MapRenderEditorPreviewPrimaryLightInvocationPolicy.Resolve(
-            scene.EditorPreviewVision?.Vision?.PrimaryLight, useHeroLighting: false);
+        environment is null ? null : MapRenderEditorPreviewPrimaryLightInvocationPolicy.Resolve(
+            environment.Vision?.Vision?.PrimaryLight, useHeroLighting: false);
     internal Dictionary<int, string> Vertex { get; } = [];
     internal Dictionary<int, string> Fragment { get; } = [];
     internal int CloudFrames { get; private set; }
@@ -36,9 +34,10 @@ internal sealed class MapRsxConstants(MapRenderScene? scene, MapRenderWorldEvent
     internal bool TryWrite(ShaderExecutionContract execution, RsxFragmentProgramIr fragment,
         byte lightIndex, bool world, Span<Vector4> rows)
     {
+        var lights = environment?.Lights;
         var direct = TranslatedProgramDirectCodeConstantPlanner.TryPlan(
             execution.ConstantDestinations, execution.CodePixelConstantPatchPlans,
-            scene?.EditorPreviewActiveFog is not null, scene?.EditorPreviewActiveFog, scene?.EditorPreviewLighting,
+            environment?.Fog is not null, environment?.Fog, environment?.Lighting,
             _primary, lightIndex, lights);
         if (direct.Plan is not { } plan)
             return false;
@@ -157,7 +156,7 @@ internal sealed class MapRsxConstants(MapRenderScene? scene, MapRenderWorldEvent
             CodeMatrixSemantic.WorldView2 when CloudFrames == 3 => "(frame.gameView * cloudWorld2)",
             CodeMatrixSemantic.WorldViewProjection0 => $"(frame.gameViewProjection * {world})",
             CodeMatrixSemantic.ShadowLookup => "rsxShadowLookup()",
-            CodeMatrixSemantic.WorldOutdoorLookup when outdoor is not null => $"rsxOutdoorLookup({world})",
+            CodeMatrixSemantic.WorldOutdoorLookup when (environment?.Outdoor ?? previewOutdoor) is not null => $"rsxOutdoorLookup({world})",
             _ => null
         };
         if (matrix is null)

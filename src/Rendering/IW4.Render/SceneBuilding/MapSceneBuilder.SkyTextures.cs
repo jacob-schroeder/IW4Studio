@@ -464,13 +464,14 @@ public sealed partial class MapSceneBuilder
             return false;
         }
 
-        RenderTextureDecodeResult result =
-            RenderTextureDecodeBatch.Decode(
-                request,
-                imageStreams,
-                textureCache.PreferProvenAuthoredPayloads);
-        result.Exception?.Throw();
-        if (result.Texture is not { } decodedTexture)
+        Texture? decodedTexture = textureCache.TakePrefetched(key);
+        if (decodedTexture is null)
+        {
+            var result = RenderTextureDecodeBatch.Decode(request, imageStreams, textureCache.PreferProvenAuthoredPayloads);
+            result.Exception?.Throw();
+            decodedTexture = result.Texture;
+        }
+        if (decodedTexture is null)
         {
             failedTextureCacheKeys.Add(key);
             skippedTextureCount++;

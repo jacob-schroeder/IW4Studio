@@ -64,10 +64,6 @@ internal static class ShaderSourceStore
 
     private static string GetPath(ShaderDraft draft)
     {
-        string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
-            Environment.SpecialFolderOption.DoNotVerify);
-        if (string.IsNullOrWhiteSpace(root)) throw new IOException("The per-user application data folder is unavailable.");
-
         using var identity = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Span<byte> stage = [(byte)draft.Kind];
         identity.AppendData(stage);
@@ -75,6 +71,6 @@ internal static class ShaderSourceStore
         identity.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(draft.Name ?? string.Empty)));
         identity.AppendData(draft.Bytecode.Span);
         string key = Convert.ToHexString(identity.GetHashAndReset());
-        return Path.Combine(root, "IW4Studio", "ShaderSource", key + ".source");
+        return Path.Combine(StudioLocalData.GetDirectory("ShaderSource"), key + ".source");
     }
 }

@@ -108,27 +108,37 @@ internal sealed class MapCameraQueue
         _candidates.Clear();
     }
 
-    internal Group[] Build()
+    internal Group[] Build(MapCameraGeometry geometry, CancellationToken cancellationToken)
     {
         var groups = new Group[_surfaces.Count];
         int ordinal = 0;
         foreach (var surface in _surfaces.Values)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            surface.Prepare(geometry);
             var chain = surface.Representative;
             var classification = MapRenderEditorDrawBucketClassifier.Classify(
                 Array.ConvertAll(chain, static pass => pass.State));
             var first = chain[0];
             Vector3 center = Vector3.Zero;
+            long sortKey;
             if (classification.Bucket == MapRenderEditorDrawBucket.Translucent)
             {
+                // Coplanar layers can have different triangulations. Oilrig's foam
+                // writes depth at DecalBottom3 after both lower water layers.
+                sortKey = (byte)first.Identity.SortKey;
                 center = first.DynamicEntity >= 0 && _dynamic is not null
                     ? RenderCoordinateConverter.GameToRenderPosition(_dynamic.Entities[first.DynamicEntity].GameBounds.Center)
                     : first.Center();
             }
-            long stage = first.World?.LightmapTexture is not null ||
-                first.Model is not null && first.Instance.CameraRegion == IW4.Game.Assets.Material.GfxCameraRegionType.LightMapOpaque
-                ? 1 : 0;
-            groups[ordinal] = Group.FromCenter(ordinal, classification, [surface], center, stage << 8 | first.Light);
+            else
+            {
+                long stage = first.World?.LightmapTexture is not null ||
+                    first.Model is not null && first.Instance.CameraRegion == IW4.Game.Assets.Material.GfxCameraRegionType.LightMapOpaque
+                    ? 1 : 0;
+                sortKey = stage << 8 | first.Light;
+            }
+            groups[ordinal] = Group.FromCenter(ordinal, classification, [surface], center, sortKey);
             ordinal++;
         }
         return groups;

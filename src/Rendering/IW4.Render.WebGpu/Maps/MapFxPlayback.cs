@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using IW4.Render.EditorPreview;
 using IW4.Render.Geometry;
@@ -130,6 +131,7 @@ internal sealed unsafe class MapFxPlayback : IDisposable
             draw.Resize(targets, constants, depth, postSun, sampler);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal void Update(RenderCamera camera, double timeMilliseconds)
     {
         _simulation.BeginFrame();

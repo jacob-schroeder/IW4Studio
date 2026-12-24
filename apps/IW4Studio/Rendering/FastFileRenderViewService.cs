@@ -42,6 +42,7 @@ internal sealed class FastFileRenderViewService : IDisposable
     private RenderViewSceneBuildResult BuildSceneCore(
         FastFileWorkspace workspace,
         Action<string> progress,
+        Action<MapShaderCandidate>? publishShader,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -74,6 +75,7 @@ internal sealed class FastFileRenderViewService : IDisposable
         {
             EditorPreviewEye = mapView is { } view ? RenderCoordinateConverter.RenderToGamePosition(view.Position) : null,
             ImagePayloadResolver = loadedZone.ImagePayloadResolver,
+            ShaderCandidate = publishShader,
             BuildProfile = MapRenderSceneBuildProfile.InteractiveNative
         };
 
@@ -92,6 +94,7 @@ internal sealed class FastFileRenderViewService : IDisposable
     internal async Task<RenderViewSceneBuildResult> BuildSceneAsync(
         FastFileWorkspace workspace,
         Action<string> progress,
+        Action<MapShaderCandidate>? publishShader,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -116,7 +119,7 @@ internal sealed class FastFileRenderViewService : IDisposable
                 {
                     CancellationToken lifetime = _lifetimeCancellation.Token;
                     cached = new SceneBuildCacheEntry(
-                        report => BuildSceneCore(workspace, report, lifetime),
+                        report => BuildSceneCore(workspace, report, publishShader, lifetime),
                         lifetime);
                     _sceneBuilds[key] = cached;
                 }

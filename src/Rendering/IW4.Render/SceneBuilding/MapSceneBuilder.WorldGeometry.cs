@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Render.Geometry;
@@ -242,29 +243,38 @@ public sealed partial class MapSceneBuilder
         }
     }
 
-    private static bool TryBuildTexturedSurface(
+    private static bool CanReuseSurfaceMesh(
+        PreparedWorldSurfacePassPlan previous,
+        PreparedWorldSurfacePassPlan current,
+        IReadOnlyList<PreparedColorLayer> previousLayers,
+        IReadOnlyList<PreparedColorLayer> currentLayers)
+    {
+        if (previous.HasAuthoredSourcePass != current.HasAuthoredSourcePass ||
+            previousLayers.Count != currentLayers.Count ||
+            !previous.VertexInputs.AsSpan().SequenceEqual(current.VertexInputs))
+        {
+            return false;
+        }
+
+        // Decoder instances are interned by layout and UV route for this build.
+        for (int i = 0; i < currentLayers.Count; i++)
+        {
+            if (previousLayers[i].Decoder != currentLayers[i].Decoder)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static PreparedWorldSurfaceMesh BuildTexturedSurface(
         GfxSurface surface,
         PreparedWorldSurfaceGeometry preparedGeometry,
         Vector3 gameOrigin,
         Vector3 renderOrigin,
         ReadOnlySpan<byte> vertexBytes,
         IReadOnlyList<PreparedColorLayer> colorLayers,
-        IReadOnlyList<ShaderVertexInputBinding> rsxInputBindings,
+        ReadOnlySpan<ShaderVertexInputBinding> rsxInputBindings,
         IReadOnlyList<byte> vertexLayerBytes,
-        bool allowUvValueSanitization,
-        out List<float> vertices,
-        out List<float> rsxVertexInputs,
-        out bool rsxVertexInputsReady,
-        out string rsxVertexInputBlocker,
-        out List<uint> indices,
-        out int triangleCount,
-        out int skippedTriangles,
-        out int readFailureTriangles,
-        out int skyboxTriangles,
-        out int uvFailedTriangles,
-        out int degenerateUvTriangles,
-        out bool lightmapUvReady,
-        out RenderBounds bounds,
         bool useGenericFallback)
     {
         ArgumentNullException.ThrowIfNull(surface);
@@ -277,35 +287,20 @@ public sealed partial class MapSceneBuilder
         }
 
         int sourceVertexCount = preparedGeometry.SourceVertexCount;
-        vertices = new List<float>(sourceVertexCount * MapRenderScene.TexturedVertexFloatCount);
-        bool materializeRsxVertexInputs = rsxInputBindings.Count > 0 ||
+        var vertices = new List<float>(sourceVertexCount * MapRenderScene.TexturedVertexFloatCount);
+        bool materializeRsxVertexInputs = !rsxInputBindings.IsEmpty ||
             useGenericFallback;
-        rsxVertexInputs = materializeRsxVertexInputs
+        List<float> rsxVertexInputs = materializeRsxVertexInputs
             ? new List<float>(checked(
                 sourceVertexCount *
                 RsxVertexInputCount *
                 RsxVertexInputComponentCount))
             : [];
-        rsxVertexInputsReady = materializeRsxVertexInputs;
+        bool rsxVertexInputsReady = materializeRsxVertexInputs;
         var rsxVertexInputFailures = new SortedSet<string>(StringComparer.Ordinal);
-        rsxVertexInputBlocker = string.Empty;
-        indices = new List<uint>(preparedGeometry.SourceTriangleCount * 3);
-        triangleCount = 0;
-        skippedTriangles = 0;
-        readFailureTriangles = 0;
-        skyboxTriangles = 0;
-        uvFailedTriangles = 0;
-        degenerateUvTriangles = 0;
-        lightmapUvReady = colorLayers.Count > 0 &&
-            colorLayers[0].Decoder.HasLightmapTexCoord;
-        bounds = RenderBounds.Empty;
-        if (colorLayers.Count == 0 || sourceVertexCount <= 0)
-            return false;
-
-        skippedTriangles = preparedGeometry.SolidSkippedTriangleCount;
-        readFailureTriangles =
-            preparedGeometry.SourceTopologyReadFailureTriangleCount;
-        uvFailedTriangles = preparedGeometry.PositionReadFailureTriangleCount;
+        var indices = new List<uint>(preparedGeometry.SourceTriangleCount * 3);
+        int uvFailedTriangles = preparedGeometry.PositionReadFailureTriangleCount;
+        bool lightmapUvReady = colorLayers[0].Decoder.HasLightmapTexCoord;
 
         // Position, routed UV layers, blend weights, and any authorized RSX
         // inputs are properties of a surface vertex, not of each triangle that
@@ -343,7 +338,6 @@ public sealed partial class MapSceneBuilder
                     vertexLayerBytes,
                     colorLayers,
                     rsxInputBindings,
-                    allowUvValueSanitization,
                     useGenericFallback,
                     materializeRsxVertexInputs,
                     rsxInputDestination,
@@ -364,7 +358,6 @@ public sealed partial class MapSceneBuilder
                     !preparedVertexReady[vertexSlot2])
                 {
                     uvFailedTriangles++;
-                    skippedTriangles++;
                     continue;
                 }
 
@@ -375,22 +368,8 @@ public sealed partial class MapSceneBuilder
                     vertex0.LightmapUvReady &&
                     vertex1.LightmapUvReady &&
                     vertex2.LightmapUvReady;
-                if (triangle.IsSkyboxScale)
-                    skyboxTriangles++;
-
                 if (vertex0.UvSanitized || vertex1.UvSanitized || vertex2.UvSanitized)
                     uvFailedTriangles++;
-
-                if (IsDegenerateTextureMapping(
-                        vertex0.Position,
-                        vertex1.Position,
-                        vertex2.Position,
-                        vertex0.PrimaryUv,
-                        vertex1.PrimaryUv,
-                        vertex2.PrimaryUv))
-                {
-                    degenerateUvTriangles++;
-                }
 
                 indices.Add(GetOrAddPreparedWorldSurfaceVertex(
                     vertexSlot0,
@@ -422,11 +401,6 @@ public sealed partial class MapSceneBuilder
                     materializeRsxVertexInputs,
                     ref rsxVertexInputsReady,
                     rsxVertexInputFailures));
-                bounds = bounds
-                    .Include(vertex0.Position)
-                    .Include(vertex1.Position)
-                    .Include(vertex2.Position);
-                triangleCount++;
             }
 
             if (!rsxVertexInputsReady ||
@@ -438,7 +412,7 @@ public sealed partial class MapSceneBuilder
                 rsxVertexInputsReady = false;
                 rsxVertexInputs.Clear();
             }
-            rsxVertexInputBlocker = !materializeRsxVertexInputs
+            string rsxVertexInputBlocker = !materializeRsxVertexInputs
                 ? "RSX_VERTEX_INPUT_PAYLOAD_NOT_AVAILABLE_FOR_GENERIC_FALLBACK"
                 : rsxVertexInputsReady
                 ? string.Empty
@@ -446,7 +420,9 @@ public sealed partial class MapSceneBuilder
                     ? "RSX_VERTEX_INPUT_PAYLOAD_COUNT_MISMATCH"
                     : string.Join('|', rsxVertexInputFailures);
 
-            return triangleCount > 0;
+            return new PreparedWorldSurfaceMesh(
+                vertices, rsxVertexInputs, indices, rsxVertexInputsReady,
+                rsxVertexInputBlocker, uvFailedTriangles, lightmapUvReady);
         }
         finally
         {
@@ -463,8 +439,7 @@ public sealed partial class MapSceneBuilder
         ReadOnlySpan<byte> vertexBytes,
         IReadOnlyList<byte> vertexLayerBytes,
         IReadOnlyList<PreparedColorLayer> colorLayers,
-        IReadOnlyList<ShaderVertexInputBinding> rsxInputBindings,
-        bool allowUvValueSanitization,
+        ReadOnlySpan<ShaderVertexInputBinding> rsxInputBindings,
         bool useGenericFallback,
         bool materializeRsxVertexInputs,
         Span<Vector4> rsxInputDestination,
@@ -477,7 +452,7 @@ public sealed partial class MapSceneBuilder
         for (int layerIndex = 0; layerIndex < layerCount; layerIndex++)
         {
             if (!colorLayers[layerIndex].Decoder.TryReadTexCoord(surface, surfaceVertexIndex, out Vector2 raw) ||
-                !TryPrepareTexCoord(raw, allowUvValueSanitization, out Vector2 value, out bool sanitized))
+                !TryPrepareTexCoord(raw, allowSanitization: true, out Vector2 value, out bool sanitized))
             {
                 return false;
             }
@@ -618,7 +593,7 @@ public sealed partial class MapSceneBuilder
         IReadOnlyList<byte> stream1,
         GfxSurface surface,
         int surfaceVertexIndex,
-        IReadOnlyList<ShaderVertexInputBinding> bindings,
+        ReadOnlySpan<ShaderVertexInputBinding> bindings,
         Vector3 gameOrigin,
         Span<Vector4> values,
         out string blocker)
@@ -678,7 +653,7 @@ public sealed partial class MapSceneBuilder
                     }
                     : value;
         }
-        return bindings.Count > 0;
+        return !bindings.IsEmpty;
     }
 
     private static RenderBounds TranslateWorldSurfaceBounds(
@@ -701,31 +676,6 @@ public sealed partial class MapSceneBuilder
                 nameof(inputs));
         }
 
-        for (int index = 0; index < RsxVertexInputCount; index++)
-        {
-            Vector4 value = inputs[index];
-            destination.Add(value.X);
-            destination.Add(value.Y);
-            destination.Add(value.Z);
-            destination.Add(value.W);
-        }
-    }
-
-    private static bool IsDegenerateTextureMapping(
-        Vector3 p0,
-        Vector3 p1,
-        Vector3 p2,
-        Vector2 uv0,
-        Vector2 uv1,
-        Vector2 uv2)
-    {
-        float worldArea2 = Vector3.Cross(p1 - p0, p2 - p0).Length();
-        if (worldArea2 <= MinTexturedWorldTriangleArea2)
-            return false;
-
-        float uvArea2 = MathF.Abs(
-            (uv1.X - uv0.X) * (uv2.Y - uv0.Y) -
-            (uv1.Y - uv0.Y) * (uv2.X - uv0.X));
-        return uvArea2 <= MinTexturedUvTriangleArea2;
+        destination.AddRange(MemoryMarshal.Cast<Vector4, float>(inputs));
     }
 }

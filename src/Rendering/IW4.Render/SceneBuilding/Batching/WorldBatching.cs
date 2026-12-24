@@ -256,10 +256,9 @@ internal sealed record PreparedWorldTexturedSubmission(
     RenderState RenderState,
     MapRenderEditorDepthPrepassPlan? EditorDepthPrepass,
     ShaderExecutionContract? DepthPrepassShaderExecution,
-    List<float> Vertices,
-    List<float> RsxVertexInputs,
-    List<uint> Indices,
+    PreparedWorldSurfaceMesh Mesh,
     MapRenderPickRange PickRange,
-    int TexturedTriangleCount,
-    bool IsEditorTechniquePass,
-    bool IsFallbackPass);
+    bool IsEditorTechniquePass)
+{
+    internal int TexturedTriangleCount => Mesh.Indices.Count / 3;
+}

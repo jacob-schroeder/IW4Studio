@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace IW4.Render.SceneBuilding.Batching;
 
 /// <summary>
@@ -9,53 +11,46 @@ namespace IW4.Render.SceneBuilding.Batching;
 /// </summary>
 internal sealed class MapRenderImmutableGeometryArrayPool
 {
-    private const ulong FnvOffsetBasis = 14695981039346656037UL;
-    private const ulong FnvPrime = 1099511628211UL;
-
     private readonly Lock _gate = new();
-    private readonly Dictionary<IReadOnlyList<float>, float[]>
-        _floatSources = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<IReadOnlyList<uint>, uint[]>
-        _uintSources = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<ArraySignature, List<float[]>>
-        _floats = [];
-    private readonly Dictionary<ArraySignature, List<uint[]>>
-        _uints = [];
+    private readonly Dictionary<List<float>, float[]> _floatSources = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<List<uint>, uint[]> _uintSources = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<(int Count, int Hash), List<float[]>> _floats = [];
+    private readonly Dictionary<(int Count, int Hash), List<uint[]>> _uints = [];
 
-    internal float[] InternFloats(IReadOnlyList<float> source)
+    internal float[] InternFloats(List<float> source) => Intern(source, _floatSources, _floats);
+
+    internal uint[] InternUInts(List<uint> source) => Intern(source, _uintSources, _uints);
+
+    private T[] Intern<T>(
+        List<T> source,
+        Dictionary<List<T>, T[]> sources,
+        Dictionary<(int Count, int Hash), List<T[]>> arrays) where T : unmanaged
     {
-        ArgumentNullException.ThrowIfNull(source);
         lock (_gate)
         {
-            if (_floatSources.TryGetValue(
-                    source,
-                    out float[]? retained))
-            {
+            if (sources.TryGetValue(source, out T[]? retained))
                 return retained;
-            }
         }
 
-        ArraySignature signature = FloatSignature(source);
+        // Builders are frozen before materialization. Compare their bytes so
+        // signed zero and distinct NaN payloads stay distinct.
+        ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(source));
+        var hash = new HashCode();
+        hash.AddBytes(bytes);
+        var signature = (source.Count, hash.ToHashCode());
         lock (_gate)
         {
-            // Parallel materialization can reach the same immutable builder
-            // payload after the signature was computed by another worker.
-            if (_floatSources.TryGetValue(
-                    source,
-                    out float[]? retained))
-            {
+            // Another worker can intern the same list while we hash it.
+            if (sources.TryGetValue(source, out T[]? retained))
                 return retained;
-            }
 
-            if (_floats.TryGetValue(
-                    signature,
-                    out List<float[]>? candidates))
+            if (arrays.TryGetValue(signature, out List<T[]>? candidates))
             {
-                foreach (float[] candidate in candidates)
+                foreach (T[] candidate in candidates)
                 {
-                    if (FloatBitsEqual(source, candidate))
+                    if (bytes.SequenceEqual(MemoryMarshal.AsBytes(candidate.AsSpan())))
                     {
-                        _floatSources.Add(source, candidate);
+                        sources.Add(source, candidate);
                         return candidate;
                     }
                 }
@@ -63,123 +58,13 @@ internal sealed class MapRenderImmutableGeometryArrayPool
             else
             {
                 candidates = [];
-                _floats.Add(signature, candidates);
+                arrays.Add(signature, candidates);
             }
 
-            retained = source as float[] ?? source.ToArray();
+            retained = source.ToArray();
             candidates.Add(retained);
-            _floatSources.Add(source, retained);
+            sources.Add(source, retained);
             return retained;
         }
     }
-
-    internal uint[] InternUInts(IReadOnlyList<uint> source)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        lock (_gate)
-        {
-            if (_uintSources.TryGetValue(
-                    source,
-                    out uint[]? retained))
-            {
-                return retained;
-            }
-        }
-
-        ArraySignature signature = UIntSignature(source);
-        lock (_gate)
-        {
-            // Keep hashing outside the gate while still closing the race
-            // between the reference lookup and content interning.
-            if (_uintSources.TryGetValue(
-                    source,
-                    out uint[]? retained))
-            {
-                return retained;
-            }
-
-            if (_uints.TryGetValue(
-                    signature,
-                    out List<uint[]>? candidates))
-            {
-                foreach (uint[] candidate in candidates)
-                {
-                    if (UIntsEqual(source, candidate))
-                    {
-                        _uintSources.Add(source, candidate);
-                        return candidate;
-                    }
-                }
-            }
-            else
-            {
-                candidates = [];
-                _uints.Add(signature, candidates);
-            }
-
-            retained = source as uint[] ?? source.ToArray();
-            candidates.Add(retained);
-            _uintSources.Add(source, retained);
-            return retained;
-        }
-    }
-
-    private static ArraySignature FloatSignature(
-        IReadOnlyList<float> source)
-    {
-        ulong hash = FnvOffsetBasis;
-        for (int index = 0; index < source.Count; index++)
-        {
-            hash ^= BitConverter.SingleToUInt32Bits(source[index]);
-            hash *= FnvPrime;
-        }
-        return new(source.Count, hash);
-    }
-
-    private static ArraySignature UIntSignature(
-        IReadOnlyList<uint> source)
-    {
-        ulong hash = FnvOffsetBasis;
-        for (int index = 0; index < source.Count; index++)
-        {
-            hash ^= source[index];
-            hash *= FnvPrime;
-        }
-        return new(source.Count, hash);
-    }
-
-    private static bool FloatBitsEqual(
-        IReadOnlyList<float> source,
-        IReadOnlyList<float> candidate)
-    {
-        if (source.Count != candidate.Count)
-            return false;
-        for (int index = 0; index < source.Count; index++)
-        {
-            if (BitConverter.SingleToUInt32Bits(source[index]) !=
-                BitConverter.SingleToUInt32Bits(candidate[index]))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static bool UIntsEqual(
-        IReadOnlyList<uint> source,
-        IReadOnlyList<uint> candidate)
-    {
-        if (source.Count != candidate.Count)
-            return false;
-        for (int index = 0; index < source.Count; index++)
-        {
-            if (source[index] != candidate[index])
-                return false;
-        }
-        return true;
-    }
-
-    private readonly record struct ArraySignature(
-        int Count,
-        ulong Hash);
 }
