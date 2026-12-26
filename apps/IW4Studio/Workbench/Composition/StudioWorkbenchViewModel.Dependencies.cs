@@ -16,9 +16,15 @@ public sealed partial class StudioWorkbenchViewModel
     private void DependencyAssetsChanged(object? sender, EventArgs args)
     {
         if (Dispatcher.UIThread.CheckAccess())
-            RefreshAssetDependencies();
+            RefreshAppliedAssets();
         else
-            Dispatcher.UIThread.Post(RefreshAssetDependencies);
+            Dispatcher.UIThread.Post(RefreshAppliedAssets);
+
+        void RefreshAppliedAssets()
+        {
+            InvalidateMemoryBudget();
+            RefreshAssetDependencies();
+        }
     }
 
     private void ContentsSelectionChanged(object? sender, PropertyChangedEventArgs args)

@@ -11,10 +11,12 @@ internal sealed class RenderViewSceneBuildResult
         NonRenderableReason = reason;
     }
 
-    internal RenderViewSceneBuildResult(MapRenderScene scene, RenderCamera initialCamera)
+    internal RenderViewSceneBuildResult(MapRenderScene scene, RenderCamera initialCamera,
+        IReadOnlyList<RenderCamera> playerStarts)
     {
         Scene = scene ?? throw new ArgumentNullException(nameof(scene));
         InitialCamera = initialCamera;
+        PlayerStarts = playerStarts;
     }
 
     [MemberNotNullWhen(true, nameof(Scene))]
@@ -22,6 +24,7 @@ internal sealed class RenderViewSceneBuildResult
 
     internal MapRenderScene? Scene { get; }
     internal RenderCamera InitialCamera { get; }
+    internal IReadOnlyList<RenderCamera> PlayerStarts { get; } = [];
     internal string? NonRenderableReason { get; }
 
     internal bool MatchesTextureRevision(long revision) =>

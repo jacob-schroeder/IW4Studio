@@ -14,6 +14,7 @@ internal struct MapFrame
 {
     internal Matrix4x4 ViewProjection;
     private Vector4 _camera;
+    private Vector4 _instanceOrigin;
     private Vector4 _ambient;
     private Vector4 _sunDirection;
     private Vector4 _sunDiffuse;
@@ -60,9 +61,10 @@ internal struct MapFrame
         _gameTime = MapRsxConstants.Vector(FrameDirectCodeConstants.ProduceGameTimeValue(_camera.W));
     }
 
-    internal void SetCamera(RenderCamera camera, MapRenderPixelExtent size)
+    internal void SetCamera(RenderCamera camera, MapRenderPixelExtent size, bool eyeRelativeInstances = false)
     {
         _camera = new Vector4(camera.Position, 0);
+        _instanceOrigin = eyeRelativeInstances ? Vector4.Zero : _camera;
         Matrix4x4 projection = camera.ProjectionMatrix(size.AspectRatio);
         Matrix4x4 view = camera.ViewMatrix();
         ViewProjection = view * projection;

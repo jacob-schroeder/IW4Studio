@@ -12,4 +12,6 @@ internal sealed record MapFxPlacement(
     FxSpritePreview Definition)
 {
     internal MapFxLighting? Lighting { get; init; }
+
+    internal string? SoundAlias { get; init; }
 }

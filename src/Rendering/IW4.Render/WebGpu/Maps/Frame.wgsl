@@ -1,6 +1,7 @@
 struct Frame {
     viewProjection: mat4x4<f32>,
     camera: vec4<f32>,
+    instanceOrigin: vec4<f32>,
     ambient: vec4<f32>,
     sunDirection: vec4<f32>,
     sunDiffuse: vec4<f32>,

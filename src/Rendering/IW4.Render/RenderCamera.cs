@@ -25,7 +25,8 @@ public readonly record struct RenderCamera(
     public Vector3 Right => Vector3.Normalize(Vector3.Cross(Forward, UpHint));
     public Vector3 Up => Vector3.Normalize(Vector3.Cross(Right, Forward));
 
-    public Matrix4x4 ViewMatrix() => Matrix4x4.CreateLookAt(Position, Position + Forward, Up);
+    // Adding a unit vector to a large map origin quantizes slow mouse turns.
+    public Matrix4x4 ViewMatrix() => Matrix4x4.CreateLookTo(Position, Forward, Up);
 
     public Matrix4x4 ProjectionMatrix(float aspectRatio)
     {

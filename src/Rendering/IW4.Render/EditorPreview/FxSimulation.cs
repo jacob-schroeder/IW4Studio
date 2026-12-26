@@ -1,14 +1,16 @@
+using IW4.Render.Collision;
+
 namespace IW4.Render.EditorPreview;
 
 // A map's placements share immutable definitions. Keep motion history with
 // the active viewport, and drop particles that left its sampling window.
-internal sealed class FxSimulation(FxCollisionWorld? world)
+internal sealed class FxSimulation(MapCollisionWorld? world)
 {
     private Dictionary<FxParticleMotion, FxParticlePath> _previous = [];
     private Dictionary<FxParticleMotion, FxParticlePath> _active = [];
 
     internal List<FxSceneLight> Lights { get; } = [];
-    internal FxCollisionWorld? World => world;
+    internal MapCollisionWorld? World => world;
 
     internal void BeginFrame()
     {

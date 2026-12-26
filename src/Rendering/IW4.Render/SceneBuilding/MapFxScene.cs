@@ -1,4 +1,4 @@
-using IW4.Render.EditorPreview;
+using IW4.Render.Collision;
 using IW4.Render.Lighting;
 using IW4.Render.Textures;
 
@@ -9,11 +9,14 @@ internal sealed record MapFxScene(
     int VisualRecordCount,
     int LoopSoundRecordCount,
     IReadOnlyList<MapFxPlacement> Placements,
-    FxCollisionWorld? Collision,
+    IReadOnlyList<MapSoundSource> LoopSounds,
+    MapCollisionWorld? Collision,
     XModelRenderScene Materials,
     IReadOnlySet<string> LitMaterials,
     PinnedModelLightingTiles LightingTiles,
     IReadOnlyList<string> Diagnostics)
 {
     internal Texture? LightAttenuation { get; init; }
+
+    internal IReadOnlyList<MapFxPlacement> SoundPlacements { get; init; } = [];
 }

@@ -16,7 +16,7 @@ public sealed partial class MapRenderWindow : Window
 {
     private readonly FastFileWorkspace? _workspace;
     private readonly FastFileRenderViewService? _renderViewService;
-    private readonly Action<string>? _fxDiagnostic;
+    private readonly Action<string>? _previewDiagnostic;
     private readonly LivePreviewDeviceCache? _devices;
     private readonly CancellationTokenSource _buildWaitCancellation = new();
     private bool _acceptBuildProgress;
@@ -39,7 +39,7 @@ public sealed partial class MapRenderWindow : Window
         string documentName,
         FastFileRenderViewService renderViewService,
         LivePreviewDeviceCache devices,
-        Action<string>? fxDiagnostic)
+        Action<string>? previewDiagnostic)
         : this()
     {
         ArgumentNullException.ThrowIfNull(workspace);
@@ -48,8 +48,8 @@ public sealed partial class MapRenderWindow : Window
         _workspace = workspace;
         _renderViewService = renderViewService;
         _devices = devices;
-        _fxDiagnostic = fxDiagnostic;
-        Title = $"Live Preview — {documentName} — IW4 Studio";
+        _previewDiagnostic = previewDiagnostic;
+        Title = $"Live Preview - {documentName}";
     }
 
     private async void MapRenderWindow_Opened(object? sender, EventArgs e)
@@ -64,7 +64,7 @@ public sealed partial class MapRenderWindow : Window
             return;
         }
 
-        var native = new NativeMapRenderWindow(devices, workspace.SourcePath, _fxDiagnostic);
+        var native = new NativeMapRenderWindow(devices, workspace, _previewDiagnostic);
         try
         {
             LivePreviewDebugDump.Write(
@@ -116,7 +116,7 @@ public sealed partial class MapRenderWindow : Window
             }
 
             if (!_closed)
-                await StartNativeRendererAsync(native, result.Scene, result.InitialCamera);
+                await StartNativeRendererAsync(native, result.Scene, result.InitialCamera, result.PlayerStarts);
         }
         catch (OperationCanceledException) when (_closed)
         {
@@ -163,7 +163,8 @@ public sealed partial class MapRenderWindow : Window
     private async Task StartNativeRendererAsync(
         NativeMapRenderWindow nativeRenderWindow,
         IW4.Render.MapRenderScene scene,
-        RenderCamera initialCamera)
+        RenderCamera initialCamera,
+        IReadOnlyList<RenderCamera> playerStarts)
     {
         ShowStatus(
             "Starting Live Preview",
@@ -177,7 +178,7 @@ public sealed partial class MapRenderWindow : Window
                 Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
             LivePreviewDebugDump.Write(
                 "Live Preview native Show entered");
-            await nativeRenderWindow.ShowAsync(scene, initialCamera, copyTextAsync, _buildWaitCancellation.Token);
+            await nativeRenderWindow.ShowAsync(scene, initialCamera, playerStarts, copyTextAsync, _buildWaitCancellation.Token);
             LivePreviewDebugDump.Write(
                 "Live Preview native Show completed");
             nativeRenderWindow.Failed += NativeRenderWindow_Failed;

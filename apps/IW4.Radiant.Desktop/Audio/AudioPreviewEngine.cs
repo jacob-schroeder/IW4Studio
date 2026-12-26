@@ -1,3 +1,4 @@
+using IW4.Desktop.Audio;
 using IW4.Radiant.Desktop.MapSource;
 using IW4.Radiant.Desktop.Views;
 

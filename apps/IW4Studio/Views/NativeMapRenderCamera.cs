@@ -3,6 +3,7 @@ using System.Numerics;
 using IW4.Game.Assets.GameMap;
 using IW4.Render;
 using IW4.Render.EditorPreview;
+using IW4.Render.Navigation;
 using IW4.Render.Transforms;
 
 namespace IW4.Studio.Desktop.Views;
@@ -10,31 +11,39 @@ namespace IW4.Studio.Desktop.Views;
 internal static class NativeMapRenderCamera
 {
     private const float FieldOfView = 55f * MathF.PI / 180f;
-    private const float EyeHeight = 50f;
+    private const float PreviewEyeHeight = 50f;
     private const float WalkingPitch = -0.035f;
 
     // Select the eye before material selection so fog and vision use the
     // same location as the first frame. Only the far plane needs scene bounds.
-    internal static RenderCamera? SelectMapView(
+    internal static (RenderCamera? View, IReadOnlyList<RenderCamera> PlayerStarts) SelectMapView(
         string? mapIdentity, string? mapEntityString, IReadOnlyList<PathNode>? pathNodes)
     {
         bool ending = MapRenderEditorPreviewCreateArtFogResolver.TryGetMapName(
             mapIdentity, out string mapName, out _) && mapName == "ending";
         RenderCamera? start = null;
+        RenderCamera? fixedView = null;
+        var playerStarts = new List<RenderCamera>();
         ReadOnlySpan<char> source = mapEntityString.AsSpan();
         int offset = 0;
         while (TryReadEntity(source, ref offset, out ReadOnlySpan<char> entity))
         {
-            if (!TryReadCameraEntity(entity, ending, out bool fixedView, out Vector3 origin, out float yaw, out float pitch))
+            if (!TryReadCameraEntity(entity, ending, out MapCameraKind kind, out Vector3 origin, out float yaw, out float pitch))
                 continue;
             Vector3 position = RenderCoordinateConverter.GameToRenderPosition(origin);
-            if (fixedView)
-                return CreateCamera(position, yaw, pitch);
-            if (pathNodes is not null)
-                start ??= CreateCamera(position + Vector3.UnitY * EyeHeight, yaw, pitch);
+            if (kind == MapCameraKind.Fixed)
+            {
+                fixedView ??= CreateCamera(position, yaw, pitch);
+                continue;
+            }
+
+            playerStarts.Add(CreateCamera(position + Vector3.UnitY * MapWalkMovement.EyeHeight, yaw, pitch));
+            if (kind == MapCameraKind.PlayerStart && pathNodes is not null)
+                start ??= CreateCamera(position + Vector3.UnitY * PreviewEyeHeight, yaw, pitch);
         }
 
-        return pathNodes is { Count: > 0 } ? SelectNavigationView(pathNodes, start) : start;
+        RenderCamera? view = fixedView ?? (pathNodes is { Count: > 0 } ? SelectNavigationView(pathNodes, start) : start);
+        return (view, playerStarts);
     }
 
     internal static RenderCamera CreateInitial(RenderBounds bounds, RenderCamera? mapView)
@@ -126,7 +135,7 @@ internal static class NativeMapRenderCamera
         Vector3 origin = new(point.Origin.X, point.Origin.Y, point.Origin.Z);
         if (!float.IsFinite(origin.X) || !float.IsFinite(origin.Y) || !float.IsFinite(origin.Z))
             return false;
-        position = RenderCoordinateConverter.GameToRenderPosition(origin) + Vector3.UnitY * EyeHeight;
+        position = RenderCoordinateConverter.GameToRenderPosition(origin) + Vector3.UnitY * PreviewEyeHeight;
         return true;
     }
 
@@ -195,12 +204,14 @@ internal static class NativeMapRenderCamera
     private static bool TryReadCameraEntity(
         ReadOnlySpan<char> entity,
         bool ending,
-        out bool fixedView,
+        out MapCameraKind kind,
         out Vector3 origin,
         out float yaw,
         out float pitch)
     {
-        fixedView = false;
+        kind = default;
+        bool intermission = false;
+        bool multiplayer = false;
         bool isStart = false;
         bool wakeup = false;
         origin = default;
@@ -226,7 +237,11 @@ internal static class NativeMapRenderCamera
 
             if (key.Equals("classname", StringComparison.OrdinalIgnoreCase))
             {
-                fixedView = value.Equals("mp_global_intermission", StringComparison.OrdinalIgnoreCase);
+                intermission = value.Equals("mp_global_intermission", StringComparison.OrdinalIgnoreCase);
+                multiplayer = value.Equals("mp_dm_spawn", StringComparison.OrdinalIgnoreCase) ||
+                    value.Equals("mp_tdm_spawn", StringComparison.OrdinalIgnoreCase) ||
+                    value.Equals("mp_tdm_spawn_allies_start", StringComparison.OrdinalIgnoreCase) ||
+                    value.Equals("mp_tdm_spawn_axis_start", StringComparison.OrdinalIgnoreCase);
                 isStart = value.Equals("info_player_start", StringComparison.OrdinalIgnoreCase) ||
                     value.Equals("info_player_start_so", StringComparison.OrdinalIgnoreCase);
             }
@@ -247,14 +262,19 @@ internal static class NativeMapRenderCamera
         // af_chase_knife_fight_code::get_anim_node places the wakeup rig
         // here. The ordinary player start is in the separate museum.
         if (wakeup)
-            origin.Z += EyeHeight;
-        fixedView = (fixedView || wakeup) && hasAngles;
-        if (!fixedView && !isStart)
+            origin.Z += PreviewEyeHeight;
+        if ((intermission || wakeup) && hasAngles)
+            kind = MapCameraKind.Fixed;
+        else if (multiplayer)
+            kind = MapCameraKind.MultiplayerSpawn;
+        else if (isStart)
+            kind = MapCameraKind.PlayerStart;
+        else
             return false;
 
         float gameYaw = hasAngles ? angles.Y : hasSingleAngle ? singleAngle : 0f;
         yaw = NormalizeDegrees(90f - gameYaw) * MathF.PI / 180f;
-        pitch = fixedView ? -NormalizeDegrees(angles.X) * MathF.PI / 180f : WalkingPitch;
+        pitch = kind == MapCameraKind.Fixed ? -NormalizeDegrees(angles.X) * MathF.PI / 180f : WalkingPitch;
         return true;
     }
 

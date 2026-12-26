@@ -1,5 +1,6 @@
 using System.Numerics;
 using IW4.Game.Assets.Fx;
+using IW4.Render.Collision;
 using static IW4.Render.EditorPreview.FxPreviewRandom;
 
 namespace IW4.Render.EditorPreview;
@@ -15,7 +16,7 @@ internal sealed class FxParticlePath
 
     internal IReadOnlyList<FxSpawnEvent> Events => _events;
 
-    internal FxMotionState Sample(in FxParticleMotion motion, float age, FxCollisionWorld? world, bool emit)
+    internal FxMotionState Sample(in FxParticleMotion motion, float age, MapCollisionWorld? world, bool emit)
     {
         if (_checkpoint.Age == 0 || age < _checkpoint.Age)
         {
@@ -43,7 +44,7 @@ internal sealed class FxParticlePath
         Math.Min(end, Math.Max(MathF.BitIncrement(age), age + step));
 
     private void Advance(in FxParticleMotion motion, ref FxMotionState state, float end,
-        FxCollisionWorld? world, bool emit)
+        MapCollisionWorld? world, bool emit)
     {
         FxElemDef element = motion.Element;
         var bounds = element.CollBounds;
@@ -63,7 +64,7 @@ internal sealed class FxParticlePath
             Vector3 next = motion.Position(end) - motion.Position(state.Age) + state.Position +
                 state.VelocityOffset * (duration * 0.001f);
             if (world is null || (!element.Flags.UsesCollision && motion.Body is null) ||
-                !world.Trace(state.Position + offset, next + offset, halfSize, out var hit, element.UseItemClip != 0) ||
+                !world.TraceEffect(state.Position + offset, next + offset, halfSize, out var hit, element.UseItemClip != 0) ||
                 hit.StartSolid)
             {
                 state.Position = next;

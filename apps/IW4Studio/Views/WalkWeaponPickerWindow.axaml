@@ -1,0 +1,56 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="IW4.Studio.Desktop.Views.WalkWeaponPickerWindow"
+        Title="Equip weapon"
+        Width="430"
+        Height="510"
+        MinWidth="340"
+        MinHeight="360"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource StudioBackgroundBrush}">
+  <Grid Margin="20" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
+    <StackPanel Spacing="4">
+      <TextBlock Text="Equip weapon" FontSize="19" FontWeight="SemiBold" />
+      <TextBlock Name="CurrentWeapon" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource StudioTextMutedBrush}" />
+    </StackPanel>
+
+    <TextBox Name="SearchBox" Grid.Row="1"
+             PlaceholderText="Search weapons"
+             AutomationProperties.Name="Search weapons"
+             TextChanged="SearchBox_TextChanged"
+             KeyDown="Selection_KeyDown" />
+
+    <Border Grid.Row="2" BorderBrush="{DynamicResource StudioBorderBrush}"
+            BorderThickness="1" Background="{DynamicResource StudioInputBrush}">
+      <Grid>
+        <ListBox Name="WeaponList" Background="Transparent" BorderThickness="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 AutomationProperties.Name="Available weapons"
+                 SelectionChanged="WeaponList_SelectionChanged"
+                 DoubleTapped="WeaponList_DoubleTapped"
+                 KeyDown="Selection_KeyDown" />
+        <TextBlock Name="EmptyMessage" IsVisible="False" Margin="20"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                   TextAlignment="Center" TextWrapping="Wrap"
+                   Foreground="{DynamicResource StudioTextMutedBrush}" />
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="3" RowDefinitions="Auto,Auto" RowSpacing="10">
+      <StackPanel Spacing="5">
+        <ScrollViewer MaxHeight="94" HorizontalScrollBarVisibility="Disabled">
+          <TextBlock Name="Status" IsVisible="False" TextWrapping="Wrap" />
+        </ScrollViewer>
+        <ProgressBar Name="Progress" Height="3" IsVisible="False" IsIndeterminate="True" />
+      </StackPanel>
+      <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8"
+                  HorizontalAlignment="Right">
+        <Button Name="UnarmedButton" Content="Unarmed" Click="UnarmedButton_Click" />
+        <Button Content="Cancel" IsCancel="True" Click="CancelButton_Click" />
+        <Button Name="EquipButton" Classes="primary" Content="Equip" IsDefault="True"
+                Click="EquipButton_Click" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

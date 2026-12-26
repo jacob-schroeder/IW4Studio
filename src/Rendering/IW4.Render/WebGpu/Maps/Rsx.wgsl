@@ -37,7 +37,7 @@ fn rsxWorld(x: vec4f, y: vec4f, z: vec4f) -> mat4x4f {
     let r0 = select(x.xyz, gameVector(x.xyz), world);
     let r1 = select(y.xyz, gameVector(y.xyz), world);
     let r2 = select(z.xyz, gameVector(z.xyz), world);
-    let translation = gameVector(vec3f(x.w, y.w, z.w) - frame.camera.xyz);
+    let translation = gameVector(vec3f(x.w, y.w, z.w) - frame.instanceOrigin.xyz);
     return mat4x4f(vec4f(r0.x, -r2.x, r1.x, 0.0),
                     vec4f(r0.y, -r2.y, r1.y, 0.0),
                     vec4f(r0.z, -r2.z, r1.z, 0.0), vec4f(translation, 1.0));

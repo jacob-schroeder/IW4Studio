@@ -123,6 +123,7 @@ public sealed class FastFileDocumentService(Action<XAssetLoadProgress>? assetPro
             IReadOnlyList<XAssetProviderContribution>? captured = null;
             LinkAssetPool? pool = null;
             string? profile = null;
+            Ps3ZoneMemory peakDependencyMemory = default;
             var path = request.Path;
 
             switch (request.Mode)
@@ -150,6 +151,7 @@ public sealed class FastFileDocumentService(Action<XAssetLoadProgress>? assetPro
                         });
                     zones = run.LoadedZones.Select(zone =>
                         new WorkspaceZone(zone.LoadResult, zone.PhysicalPath, zone.IsTarget, zone.IsActive)).ToArray();
+                    peakDependencyMemory = run.PeakDependencyMemory;
                     graph = new(run.Requests.Select(request => new FastFileDependencyNode(request.PhysicalPath, request.Status, request.IsTarget)));
                     break;
                 }
@@ -159,7 +161,7 @@ public sealed class FastFileDocumentService(Action<XAssetLoadProgress>? assetPro
 
             var target = zones.Single(zone => zone.IsTarget);
             var document = new FastFileDocument(request, target, captured ?? session.CaptureTargetProviders(target.LoadResult), pool);
-            return new FastFileWorkspace(document, session, zones, profile, graph);
+            return new FastFileWorkspace(document, session, zones, profile, graph, peakDependencyMemory);
         }
         catch
         {

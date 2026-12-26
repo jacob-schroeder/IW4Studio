@@ -22,11 +22,12 @@ internal sealed class SoundPreviewPlayer : IDisposable
     private IntPtr _player;
     private long _playStartedTimestamp;
     private double _playStartedAtSeconds;
+    private float _rate = 1;
     private bool _hasStarted;
     private bool _isPaused;
     private bool _disposed;
 
-    public SoundPreviewPlayer(ReadOnlySpan<byte> data)
+    public SoundPreviewPlayer(ReadOnlySpan<byte> data, bool enableRate = false)
     {
         PlatformSupport support = Platform.Value;
         if (!support.IsSupported)
@@ -66,6 +67,8 @@ internal sealed class SoundPreviewPlayer : IDisposable
                         : $"AVAudioPlayer could not decode the sound preview: {errorDescription}");
             }
 
+            if (enableRate)
+                SendVoidWithByte(_player, Selectors.SetEnableRate, 1);
             SendVoidWithByte(_player, Selectors.SetMeteringEnabled, 1);
             if (!SendBool(_player, Selectors.PrepareToPlay))
             {
@@ -178,6 +181,16 @@ internal sealed class SoundPreviewPlayer : IDisposable
         }
     }
 
+    internal void SetRate(float rate)
+    {
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+            _rate = Math.Clamp(rate, 0.5f, 2);
+            SendVoidWithFloat(_player, Selectors.SetRate, _rate);
+        }
+    }
+
     internal void SetVolume(float volume)
     {
         lock (_sync)
@@ -282,7 +295,7 @@ internal sealed class SoundPreviewPlayer : IDisposable
         double elapsedTime = _playStartedAtSeconds;
         if (_playStartedTimestamp != 0)
         {
-            elapsedTime += Stopwatch.GetElapsedTime(
+            elapsedTime += _rate * Stopwatch.GetElapsedTime(
                 _playStartedTimestamp,
                 Stopwatch.GetTimestamp()).TotalSeconds;
         }
@@ -460,6 +473,8 @@ internal sealed class SoundPreviewPlayer : IDisposable
         public static readonly IntPtr Pause = RegisterSelector("pause");
         public static readonly IntPtr Stop = RegisterSelector("stop");
         public static readonly IntPtr SetVolume = RegisterSelector("setVolume:");
+        public static readonly IntPtr SetEnableRate = RegisterSelector("setEnableRate:");
+        public static readonly IntPtr SetRate = RegisterSelector("setRate:");
         public static readonly IntPtr SetPan = RegisterSelector("setPan:");
         public static readonly IntPtr SetNumberOfLoops = RegisterSelector("setNumberOfLoops:");
         public static readonly IntPtr CurrentTime = RegisterSelector("currentTime");

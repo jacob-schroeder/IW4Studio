@@ -91,7 +91,7 @@ public enum DbDependencyRequestLoadStatus { Loaded, SkippedOptional }
 public sealed record DbDependencyRequestStatus(string PhysicalPath, DbDependencyRequestLoadStatus Status, bool IsTarget);
 public sealed record DbDependencyLoadedZone(LoadedXZone LoadResult, string PhysicalPath, bool IsTarget, bool IsActive);
 public sealed record DbDependencyLoadExecution(IReadOnlyList<DbDependencyLoadedZone> LoadedZones,
-    IReadOnlyList<DbDependencyRequestStatus> Requests);
+    IReadOnlyList<DbDependencyRequestStatus> Requests, Ps3ZoneMemory PeakDependencyMemory);
 
 public static class DbDefaultZoneDependencyLoader
 {
@@ -132,9 +132,25 @@ public static class DbDefaultZoneDependencyLoader
             request.Position == DbZonePlanPosition.AfterTarget &&
             ((request.ZoneInfo.FreeFlags & plan.Target.ZoneInfo.AllocFlags) != 0 ||
              request.IsLoad && request.FileExists));
+        // A map can overlap its preload after UI retirement. Measure each arena
+        // while the target is resident so an edited target can replace it once.
+        DbZoneHandle targetHandle = default;
+        Ps3ZoneMemory peak = default;
+        var dependencies = new Dictionary<DbZoneHandle, Ps3ZoneMemory>();
         var run = DbLoadPlanExecutor.Execute(plan, session, (request, zone) =>
         {
-            if (request.IsTarget && freezeTarget) beforeTargetChanges(zone);
+            if (request.IsTarget)
+            {
+                targetHandle = zone.Context.ZoneOwner;
+                if (freezeTarget) beforeTargetChanges(zone);
+            }
+            else dependencies.Add(zone.Context.ZoneOwner, Ps3ZoneMemory.Measure(zone.XFile));
+
+            if (targetHandle.IsNone || !session.ActiveZones.Any(active => active.Handle == targetHandle)) return;
+            Ps3ZoneMemory current = default;
+            foreach (var activeZone in session.ActiveZones)
+                current += dependencies.GetValueOrDefault(activeZone.Handle);
+            peak = new(Math.Max(peak.MainBytes, current.MainBytes), Math.Max(peak.LocalBytes, current.LocalBytes));
         }, deferDependencyPayloads: true);
 
         if (rows.Count(request => request.IsLoad && request.FileExists) != run.LoadedZones.Count)
@@ -158,7 +174,7 @@ public static class DbDefaultZoneDependencyLoader
             statuses.Add(new(path, row.FileExists ? DbDependencyRequestLoadStatus.Loaded :
                 DbDependencyRequestLoadStatus.SkippedOptional, row.IsTarget));
         }
-        return new(results.AsReadOnly(), statuses.AsReadOnly());
+        return new(results.AsReadOnly(), statuses.AsReadOnly(), peak);
     }
 
     public static LoadedXZone LoadIsolatedCandidateForValidation(DbLoadSession session, string candidatePath)

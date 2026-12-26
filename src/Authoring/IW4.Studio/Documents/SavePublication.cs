@@ -1,5 +1,6 @@
 using IW4.Game.Database;
 using IW4.Game.Database.Streaming;
+using IW4.Game.Zone;
 using IW4.Linker.Linking;
 using IW4.Linker.Packaging;
 using IW4.Loaders.Database;
@@ -250,7 +251,7 @@ public sealed class TransactionalSaveAsService
             Stage(staging, path, "sound", sound, streams.SoundPath);
 
             Report(SaveAsStage.VerifyingCandidate, "Fresh-loading the flushed fastfile candidate.");
-            Reload(session.Workspace, path, candidate.Path);
+            XFile layout = Reload(session.Workspace, path, candidate.Path);
             if (request.CandidateValidator is { } validator)
             {
                 Report(SaveAsStage.VerifyingCandidate, "Applying caller candidate constraints.");
@@ -271,7 +272,7 @@ public sealed class TransactionalSaveAsService
                 var changes = sidecars.Select(item => SaveFileChange.Capture(item.Pending, item.Previous)).ToArray();
                 journal = new(staging.Id, SaveFileChange.Capture(candidate, previous), changes);
             }
-            if (session.CommitSaveIfCurrentRevision(revision.Revision, header, (path, candidate.ContentSha256),
+            if (session.CommitSaveIfCurrentRevision(revision.Revision, header, (path, candidate.ContentSha256, layout),
                 () => Publish(path, candidate, recovery, journal))) return path;
             messages.Add($"Semantic revision {revision.Revision} became stale before publication.");
             return null;
@@ -316,7 +317,7 @@ public sealed class TransactionalSaveAsService
             committed = true;
         }
 
-        private void Reload(FastFileWorkspace workspace, string destinationPath, string candidatePath)
+        private XFile Reload(FastFileWorkspace workspace, string destinationPath, string candidatePath)
         {
             ArgumentNullException.ThrowIfNull(workspace);
             ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
@@ -340,6 +341,7 @@ public sealed class TransactionalSaveAsService
             token.ThrowIfCancellationRequested();
             _ = zone.FreezeLinkRoots();
             token.ThrowIfCancellationRequested();
+            return zone.XFile;
         }
 
         private bool Cleanup(Action action, string diagnostic)

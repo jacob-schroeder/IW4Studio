@@ -1,8 +1,13 @@
 using Avalonia.Threading;
 using IW4.Render;
+using IW4.Render.Navigation;
 using IW4.Render.WebGpu.Maps;
+using IW4.Studio.Desktop.Editors.Sound;
 using IW4.Studio.Desktop.Lifecycle;
 using IW4.Studio.Desktop.Rendering;
+using IW4.Studio.Desktop.Rendering.Audio;
+using IW4.Studio.Desktop.Rendering.WalkWeapons;
+using IW4.Studio.Documents;
 using Silk.NET.Core.Contexts;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
@@ -12,21 +17,23 @@ namespace IW4.Studio.Desktop.Views;
 /// <summary>Owns the Silk window's event loop and Avalonia dispatcher lifetime.</summary>
 internal sealed class NativeMapRenderWindow : IDisposable
 {
-    // A zero-delay render-priority timer starves Cocoa events. Input priority
-    // lets Avalonia dispatch them without adding a fixed delay to each frame.
+    // A zero interval immediately requeues the tick, even at Input priority.
+    // Yield to Cocoa between frames or mouse deltas arrive in ~50 ms batches.
     private readonly DispatcherTimer _timer = new(
         OperatingSystem.IsMacOS() ? DispatcherPriority.Input : DispatcherPriority.Render)
     {
-        Interval = TimeSpan.Zero
+        Interval = OperatingSystem.IsMacOS() ? TimeSpan.FromMilliseconds(1) : TimeSpan.Zero
     };
     private readonly LivePreviewDeviceCache _devices;
-    private readonly string _sourcePath;
+    private readonly FastFileWorkspace _workspace;
+    private WalkWeaponPickerWindow? _weaponPicker;
     private NativeMapRenderInteraction? _interaction;
     private readonly NativeMapPerformance _performance = new();
-    private readonly Action<string>? _fxDiagnostic;
+    private readonly Action<string>? _previewDiagnostic;
     private CocoaMetalLayerHost? _layer;
     private LivePreviewDevice? _device;
     private WebGpuMapRenderer? _renderer;
+    private LivePreviewAudio? _audio;
     private int _reportedFxDiagnostics;
     private MapRenderSurfaceExtents _extents;
     private IWindow? _window;
@@ -35,12 +42,12 @@ internal sealed class NativeMapRenderWindow : IDisposable
 
     internal NativeMapRenderWindow(
         LivePreviewDeviceCache devices,
-        string sourcePath,
-        Action<string>? fxDiagnostic)
+        FastFileWorkspace workspace,
+        Action<string>? previewDiagnostic)
     {
-        _fxDiagnostic = fxDiagnostic;
+        _previewDiagnostic = previewDiagnostic;
         _devices = devices;
-        _sourcePath = sourcePath;
+        _workspace = workspace;
         _timer.Tick += Timer_Tick;
     }
 
@@ -77,18 +84,20 @@ internal sealed class NativeMapRenderWindow : IDisposable
     }
 
     internal async Task ShowAsync(MapRenderScene scene, RenderCamera initialCamera,
-        Func<string, Task> copyTextAsync, CancellationToken cancellationToken)
+        IReadOnlyList<RenderCamera> playerStarts, Func<string, Task> copyTextAsync, CancellationToken cancellationToken)
     {
         if (_device is not { } device || _window is not { } window)
             throw new InvalidOperationException("The preview window has not been prepared.");
 
-        window.Title = $"Live Preview - {scene.Name} - WebGPU - {device.Gpu.Description}";
+        window.Title = $"Live Preview - {scene.Name}";
         _renderer = await Task.Run(() => device.CreateRenderer(scene, cancellationToken), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         LoadMemoryReclaimer.ReclaimIfNeeded(checkLargeObjectHeap: false);
         ReportFxDiagnostics();
-        _interaction = new NativeMapRenderInteraction(scene, initialCamera, copyTextAsync);
+        _interaction = new NativeMapRenderInteraction(scene, initialCamera, playerStarts, copyTextAsync);
         _interaction.Initialize(window);
+        if (!_workspace.IsBlank && SoundPreviewPlayer.IsPlatformSupported)
+            _audio = new LivePreviewAudio(scene, _workspace, _previewDiagnostic);
         window.IsVisible = true;
         window.Focus();
         _timer.Start();
@@ -155,7 +164,7 @@ internal sealed class NativeMapRenderWindow : IDisposable
             metalLayer = _layer.Layer;
         }
         ResizeRendererSurfaces(window);
-        return _devices.Rent(native, metalLayer, _sourcePath);
+        return _devices.Rent(native, metalLayer, _workspace.SourcePath);
     }
 
     private void Window_Resize(Vector2D<int> size)
@@ -177,27 +186,56 @@ internal sealed class NativeMapRenderWindow : IDisposable
 
     private void Window_Update(double elapsedSeconds)
     {
-        if (_window is { } window && _interaction?.Update(window, elapsedSeconds) == true)
+        if (_interaction?.Update(elapsedSeconds) == true)
             _closeRequested = true;
+        else if (_weaponPicker is null && _interaction is { ChoosingWeapon: true } interaction && _renderer is { } renderer)
+            ShowWeaponPicker(interaction, renderer);
+        _audio?.SetSuspended(_interaction?.SuspendAudio != false);
+        _audio?.TrackPlayer(_interaction?.Movement, _interaction?.VisibleWeapon?.Sounds);
+    }
+
+    private void ShowWeaponPicker(NativeMapRenderInteraction interaction, WebGpuMapRenderer renderer)
+    {
+        var picker = new WalkWeaponPickerWindow(WalkWeaponAssets.List(_workspace), interaction.WeaponName, EquipAsync);
+        _weaponPicker = picker;
+        picker.Closed += (_, _) =>
+        {
+            _weaponPicker = null;
+            if (!_disposed && !_closeRequested)
+                interaction.ResumeWalk();
+        };
+        picker.Show();
+
+        async Task EquipAsync(string? name, CancellationToken cancellationToken)
+        {
+            WalkWeapon? weapon = name is null ? null : await Task.Run(
+                () => WalkWeaponAssets.Load(_workspace, name, cancellationToken), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            renderer.Equip(weapon);
+            interaction.Equip(name, weapon);
+        }
     }
 
     private void Window_Render(double elapsedSeconds)
     {
         if (_window is not { } window || window.FramebufferSize.X <= 0 || window.FramebufferSize.Y <= 0)
             return;
-        if (_interaction is null || _renderer is null || !_renderer.Render(_interaction.Camera, _extents, _interaction.ShowPerformance))
+        if (_interaction is null || _renderer is null ||
+            !_renderer.Render(_interaction.Camera, _extents, _interaction.ShowPerformance, _interaction.VisibleWeapon))
             return;
 
-        _performance.Update(_renderer, _extents, _interaction.ShowPerformance);
+        _audio?.Update(_interaction.Camera, _renderer.ElapsedMilliseconds);
+        _performance.Update(_renderer, _extents, _interaction);
         ReportFxDiagnostics();
     }
 
     private void ReportFxDiagnostics()
     {
-        if (_renderer is null || _fxDiagnostic is null) return;
+        if (_renderer is null || _previewDiagnostic is null) return;
         IReadOnlyList<string> diagnostics = _renderer.FxDiagnostics;
         while (_reportedFxDiagnostics < diagnostics.Count)
-            _fxDiagnostic(diagnostics[_reportedFxDiagnostics++]);
+            _previewDiagnostic(diagnostics[_reportedFxDiagnostics++]);
     }
 
     private void Window_Closing() => _closeRequested = true;
@@ -263,6 +301,8 @@ internal sealed class NativeMapRenderWindow : IDisposable
     {
         try
         {
+            _audio?.Dispose();
+            _weaponPicker?.Close();
             _renderer?.Dispose();
             if (_device is { } device)
             {

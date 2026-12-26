@@ -9,7 +9,7 @@ internal sealed unsafe class MapSurfaceDraw(RenderPipeline* pipeline, BindGroup*
     MapSurfaceDraw? depth = null, FxCloudMesh? cloudMesh = null)
 {
     internal RenderPipeline* Pipeline { get; } = pipeline;
-    internal BindGroup* Material { get; } = material;
+    internal BindGroup* Material { get; set; } = material;
     internal int[]? Inputs { get; } = inputs;
     internal RsxFrameSamplers FrameSamplers { get; } = frameSamplers;
     internal MapSurfaceDraw? Depth { get; } = depth;

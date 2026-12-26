@@ -1,17 +1,20 @@
 using System.Numerics;
 using IW4.Game.Assets.GfxMap;
 using IW4.Render.Lighting;
+using IW4.Render.Transforms;
 using IW4.Render.WebGpu.Graphics;
+using IW4.Render.WebGpu.Maps;
 using Silk.NET.WebGPU;
 using Buffer = Silk.NET.WebGPU.Buffer;
 
 namespace IW4.Render.WebGpu.XModel;
 
-// Standalone assets have no world light grid or reflection probe. Supply the
-// viewer's environment through the same RSX inputs as a placed model.
-internal sealed unsafe class PreviewEnvironment(GpuResources resources)
+// Standalone assets use neutral viewer lighting. A first-person rig can
+// supply the same RSX inputs from the map's light grid at the player's eye.
+internal sealed unsafe class PreviewEnvironment(GpuResources resources, MapViewModelLighting? map = null)
 {
     internal OutdoorLookup? Outdoor { get; init; }
+    internal MapViewModelLighting? Map { get; } = map;
 
     private const int FaceSize = 32;
     private const int MipCount = 6;
@@ -19,15 +22,19 @@ internal sealed unsafe class PreviewEnvironment(GpuResources resources)
     private Texture* _reflection;
     private TextureView* _cube;
     private TextureView* _lighting;
+    private Texture* _atlas;
+    private readonly byte[] _tile = new byte[ModelLightingAtlasLayout.TileByteCount];
+    private Vector3? _lightingPoint;
+    private Vector4 _ambient;
     private Sampler* _cubeSampler;
     private Sampler* _lightSampler;
     private bool? _studio;
     private readonly Dictionary<Vector4, nint> _placements = [];
 
-    internal static Vector4 Lighting(bool ambient) =>
+    internal Vector4 Lighting(bool ambient) =>
         ambient
             ? MapRenderStaticModelLightingAtlasBuilder.DecodeLightProbeAmbientRow(GfxColor.FromRgba(128, 128, 128, 0))
-            : ModelLightingAtlasLayout.EntryCoordinates(ModelLightingAtlasLayout.StaticEntryCapacity);
+            : ModelLightingAtlasLayout.EntryCoordinates(Map?.Grid is null ? ModelLightingAtlasLayout.StaticEntryCapacity : 0);
 
     internal Buffer* Placement(Vector4 lighting)
     {
@@ -39,14 +46,59 @@ internal sealed unsafe class PreviewEnvironment(GpuResources resources)
         return buffer;
     }
 
+    internal void PlaceViewModel(GpuDevice gpu, RenderCamera camera, Matrix4x4 localPlacement)
+    {
+        // TU1.14 0x8C568 samples near the eye, separately from the gun transform.
+        if (Map is not null && _lightingPoint != camera.Position)
+        {
+            Vector3 eye = RenderCoordinateConverter.RenderToGamePosition(camera.Position);
+            Map.UpdateProbe(eye, resources);
+            if (Map.Grid is { } grid)
+            {
+                Span<byte> blended = stackalloc byte[GfxLightGridColors.SerializedSize];
+                _ambient = MapRenderStaticModelLightingAtlasBuilder.SampleGridTile(grid, eye, 0, blended, _tile, 0);
+                if (_atlas != null)
+                    resources.Write(_atlas, 0, ModelLightingAtlasLayout.TileWidth, ModelLightingAtlasLayout.TileHeight,
+                        ModelLightingAtlasLayout.TileWidth * 4, _tile, depth: ModelLightingAtlasLayout.TileDepth);
+            }
+            _lightingPoint = camera.Position;
+        }
+
+        // Rotate the rig in native forward/left/up space before mapping it to the eye axes.
+        // Only the lighting inputs use the world eye, keeping the placement eye-relative.
+        var eyeAxes = Matrix4x4.Create(new Vector4(camera.Forward, 0), new Vector4(-camera.Right, 0),
+            new Vector4(camera.Up, 0), Vector4.UnitW);
+        var placement = Matrix4x4.Transpose(localPlacement * eyeAxes);
+        Vector4* rows = stackalloc Vector4[4];
+        rows[1] = placement.GetRow(0);
+        rows[2] = placement.GetRow(1);
+        rows[3] = placement.GetRow(2);
+        foreach (var (lighting, buffer) in _placements)
+        {
+            rows[0] = Map?.Grid is not null && lighting == Lighting(true) ? _ambient : lighting;
+            gpu.Api.QueueWriteBuffer(gpu.Queue, (Buffer*)buffer, 0, rows, (nuint)(4 * sizeof(Vector4)));
+        }
+    }
+
     internal void BindLighting(Span<BindGroupEntry> entries, uint binding)
     {
         if (_lighting == null)
         {
-            // A constant volume is equivalent to a uniform neutral 4x4x4 tile.
-            var image = resources.Image(1, 1, TextureFormat.Rgba8Unorm, 1,
-                TextureUsage.TextureBinding | TextureUsage.CopyDst, dimension: TextureDimension.Dimension3D);
-            resources.Write(image, 0, 1, 1, 4, [128, 128, 128, 0]);
+            // Keep the native atlas scale for authored shader offsets. Only tile zero moves.
+            const TextureUsage usage = TextureUsage.TextureBinding | TextureUsage.CopyDst;
+            Texture* image;
+            if (Map?.Grid is null)
+            {
+                image = resources.Image(1, 1, TextureFormat.Rgba8Unorm, 1, usage, dimension: TextureDimension.Dimension3D);
+                resources.Write(image, 0, 1, 1, 4, [128, 128, 128, 0]);
+            }
+            else
+            {
+                _atlas = resources.Image(ModelLightingAtlasLayout.Width, ModelLightingAtlasLayout.Height,
+                    TextureFormat.Rgba8Unorm, 1, usage, depth: ModelLightingAtlasLayout.Depth,
+                    dimension: TextureDimension.Dimension3D);
+                image = _atlas;
+            }
             _lighting = resources.View(image, dimension: TextureViewDimension.Dimension3D);
             _lightSampler = resources.LinearSampler();
         }

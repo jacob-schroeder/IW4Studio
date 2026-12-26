@@ -1,6 +1,5 @@
 using IW4.Formats.SourceFormat.XAnim;
 using IW4.Game.Assets.Weapon;
-using IW4.Game.Assets.XModel;
 using IW4.Game.Zone;
 using IW4.Render;
 using IW4.Render.EditorPreview;
@@ -72,25 +71,10 @@ internal sealed class XAnimWeaponPreview
         if (definition is null)
             return (null, null, "The weapon definition is unavailable.");
 
-        if (!TryResolveModel(definition.HandModel, out XModelAsset? hands) || hands is null)
-            return (null, null, "The first-person hand/arms model is unresolved.");
-        XModelAsset? viewReference = definition.GunModels.FirstOrDefault();
-        if (!TryResolveModel(viewReference, out XModelAsset? viewModel) || viewModel is null)
-            return (null, null, "View model index 0 is empty or unresolved.");
-
-        if (!TryResolveOptional(definition.RocketModel, "Rocket model",
-                out XModelAsset? rocket, out string? reason))
+        if (!WeaponAnimationAssembly.TryResolve(_workspace, definition, _includeKnife,
+                out var components, out string? reason))
             return (null, null, reason);
-        XModelAsset? knife = null;
-        if (_includeKnife && !TryResolveOptional(definition.KnifeModel, "Knife model",
-                out knife, out reason))
-            return (null, null, reason);
-
-        return XAnimModelPreview.Build(
-            _workspace,
-            clip,
-            WeaponAnimationAssembly.Components(hands, viewModel, rocket, knife),
-            []);
+        return XAnimModelPreview.Build(_workspace, clip, components, []);
     }
 
     private static IEnumerable<IReadOnlyList<string?>> AnimationNames(WeaponAsset weapon)
@@ -100,29 +84,5 @@ internal sealed class XAnimWeaponPreview
             yield break;
         yield return definition.RightHandAnimationNames;
         yield return definition.LeftHandAnimationNames;
-    }
-
-    private bool TryResolveModel(XModelAsset? reference,
-        out XModelAsset? resolved)
-    {
-        resolved = null;
-        return !string.IsNullOrWhiteSpace(reference?.Name) &&
-            XAnimModelPreview.TryResolveModel(
-                _workspace, reference.Name, out resolved, out _);
-    }
-
-    private bool TryResolveOptional(XModelAsset? reference,
-        string role, out XModelAsset? model, out string? reason)
-    {
-        model = null;
-        reason = null;
-        if (reference is null)
-            return true;
-        if (!TryResolveModel(reference, out model) || model is null)
-        {
-            reason = $"{role} is present but unresolved.";
-            return false;
-        }
-        return true;
     }
 }

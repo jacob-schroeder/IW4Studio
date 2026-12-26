@@ -30,12 +30,13 @@ public sealed class DiagnosticsAggregator : ObservableObject, IDisposable
     /// </summary>
     public void ReplaceBySource(
         string source,
-        IEnumerable<WorkbenchDiagnostic> diagnostics)
+        IEnumerable<WorkbenchDiagnostic> diagnostics,
+        bool insertFirst = false)
     {
         ThrowIfDisposed();
         WorkbenchDiagnostic[] snapshot = ValidateSnapshot(source, diagnostics);
         if (!_diagnosticsBySource.TryGetValue(source, out var current))
-            _sourceOrder.Add(source);
+            _sourceOrder.Insert(insertFirst ? 0 : _sourceOrder.Count, source);
         else if (current.SequenceEqual(snapshot))
             return;
 

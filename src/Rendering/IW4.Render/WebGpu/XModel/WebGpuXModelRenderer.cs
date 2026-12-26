@@ -1,7 +1,10 @@
+using System.Numerics;
 using IW4.Render.EditorPreview;
 using IW4.Render.Execution;
 using IW4.Render.Materials;
+using IW4.Render.Navigation;
 using IW4.Render.Techniques;
+using IW4.Render.Transforms;
 using IW4.Render.WebGpu.Graphics;
 using IW4.Render.WebGpu.Maps;
 using Silk.NET.WebGPU;
@@ -9,30 +12,33 @@ using Group = IW4.Render.EditorPreview.MapRenderEditorDrawGroup<IW4.Render.WebGp
 
 namespace IW4.Render.WebGpu.XModel;
 
-internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu) : IDisposable
+internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu, MapViewModelLighting? map = null) : IDisposable
 {
     private readonly PreviewTargets _targets = new(gpu);
     private readonly GpuResources _resources = new(gpu);
     private readonly List<PreviewSurface> _surfaces = [];
     private Group[] _groups = [];
     private PreviewEnvironment? _environment;
+    private XAnimPreviewPose? _lastPose;
     private FxPreviewBatches? _fx;
     private bool _disposed;
 
-    internal XModelViewerUploadResult Upload(XModelRenderLod lod, bool fx = false)
+    internal XModelViewerUploadResult Upload(XModelRenderLod lod, bool fx = false, IReadOnlySet<int>? hiddenBones = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         Clear();
         try
         {
-            _environment = new PreviewEnvironment(_resources) { Outdoor = lod.Outdoor };
+            _environment = new PreviewEnvironment(_resources, map) { Outdoor = map?.Environment.Outdoor ?? lod.Outdoor };
             var materials = new MapRsxMaterials(gpu, _resources, _environment);
             var diagnostics = new List<string>();
             var groups = new List<Group>(lod.Surfaces.Count);
             for (int ordinal = 0; ordinal < lod.Surfaces.Count; ordinal++)
             {
                 var surface = lod.Surfaces[ordinal];
-                var geometry = new PreviewSurface(gpu, _resources, surface, fx);
+                var geometry = new PreviewSurface(gpu, _resources, surface, fx, hiddenBones);
+                if (geometry.Hidden)
+                    continue;
                 _surfaces.Add(geometry);
                 var group = PrepareGroup(ordinal, surface, geometry, materials, _environment, out string? blocker);
                 if (group is null)
@@ -43,7 +49,7 @@ internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu) : IDisposable
             _groups = groups.ToArray();
             if (fx)
                 _fx = new FxPreviewBatches(lod, _groups);
-            return new XModelViewerUploadResult(groups.Count, lod.Surfaces.Count - groups.Count, diagnostics);
+            return new XModelViewerUploadResult(groups.Count, diagnostics.Count, diagnostics);
         }
         catch
         {
@@ -109,13 +115,46 @@ internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu) : IDisposable
 
     internal string? UpdateAnimationPose(XAnimPreviewPose? pose)
     {
+        if (pose is not null && ReferenceEquals(pose, _lastPose)) return null;
+        string? failure = UpdatePalette(pose?.SkinningPalette);
+        _lastPose = failure is null ? pose : null;
+        return failure;
+    }
+
+    private string? UpdatePalette(IReadOnlyList<Matrix4x4>? palette)
+    {
         string? firstFailure = null;
         foreach (PreviewSurface surface in _surfaces)
         {
-            string? failure = surface.UpdatePose(pose);
+            string? failure = surface.UpdatePose(palette);
             firstFailure ??= failure;
         }
         return firstFailure;
+    }
+
+    internal void UploadViewModel(WalkWeapon weapon)
+    {
+        var upload = Upload(weapon.Lod, hiddenBones: weapon.HiddenBones);
+        if (upload.ExecutableGroupCount == 0)
+            throw new InvalidDataException(upload.Diagnostics.FirstOrDefault() ?? "No visible weapon surfaces are available.");
+        if (UpdatePalette(weapon.Pose.Palette) is { } failure)
+            throw new InvalidDataException(failure);
+        _environment?.SetStudio(true);
+        gpu.Check();
+    }
+
+    internal void RenderViewModel(CommandEncoder* encoder, TextureView* sceneColor, TextureView* target,
+        MapRenderPixelExtent size, RenderCamera camera, MapFrame frame, double seconds, WalkWeapon weapon)
+    {
+        if (UpdatePalette(weapon.Pose.Palette) is { } failure)
+            throw new InvalidDataException(failure);
+        _environment?.PlaceViewModel(gpu, camera, weapon.ViewPlacement);
+        // TU1.14 0x37A214 preserves both FOV scales, with r_znear_depthhack = 0.1.
+        // Isolated depth approximates the depth hack while retaining self-occlusion.
+        _targets.UpdateFrame(camera with { NearPlane = 0.1f }, size, (float)seconds, _groups, frame, true);
+        var eye = RenderCoordinateConverter.GameToRenderPosition(weapon.Pose.ViewOrigin);
+        var queue = MapRenderEditorDrawQueueSorter.SortImmutableFrame(_groups, eye, Vector3.UnitX);
+        _targets.Render(encoder, target, default, false, queue, null, false, sceneColor);
     }
 
     internal void Render(CommandEncoder* encoder, TextureView* target, int width, int height,
@@ -148,6 +187,7 @@ internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu) : IDisposable
         _fx = null;
         _groups = [];
         _environment = null;
+        _lastPose = null;
         foreach (PreviewSurface surface in _surfaces)
             surface.Dispose();
         _surfaces.Clear();

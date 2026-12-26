@@ -2,7 +2,6 @@ using System.Numerics;
 using IW4.Game.Assets.TechniqueSet;
 using IW4.Render.Execution;
 using IW4.Render.Materials;
-using IW4.Render.Scheduling.Lighting;
 using IW4.Render.SceneBuilding;
 using IW4.Render.Shaders;
 using IW4.Render.Techniques;
@@ -28,10 +27,8 @@ internal sealed unsafe class MapRsxMaterials
     private readonly Dictionary<(int Frames, bool PositionFirst), FxCloudMesh> _cloudMeshes = [];
 
     internal MapRsxMaterials(MapPipelineCache pipelines, GpuResources resources, MapRenderScene scene,
-        MapRenderWorldEvent20SceneLightFrameInput? lights, MapLightingAtlas atlas, MapShadowAtlas shadows, GpuTextures textures)
-        : this(pipelines, resources, textures, new MapRsxConstants(
-            new MapShaderEnvironment(scene.EditorPreviewActiveFog, scene.EditorPreviewLighting,
-                scene.EditorPreviewVision, lights, scene.Outdoor)))
+        MapShaderEnvironment environment, MapLightingAtlas atlas, MapShadowAtlas shadows, GpuTextures textures)
+        : this(pipelines, resources, textures, new MapRsxConstants(environment))
     {
         _scene = scene;
         _atlas = atlas;
@@ -39,7 +36,8 @@ internal sealed unsafe class MapRsxMaterials
     }
 
     internal MapRsxMaterials(GpuDevice gpu, GpuResources resources, PreviewEnvironment preview)
-        : this(new MapPipelineCache(gpu, resources), resources, new GpuTextures(gpu, resources), new MapRsxConstants(null, preview.Outdoor))
+        : this(new MapPipelineCache(gpu, resources), resources, new GpuTextures(gpu, resources),
+            new MapRsxConstants(preview.Map?.Environment, preview.Outdoor))
     {
         _preview = preview;
     }
@@ -79,6 +77,7 @@ internal sealed unsafe class MapRsxMaterials
 
         Span<BindGroupEntry> entries = stackalloc BindGroupEntry[33];
         int count = 0;
+        int probePair = -1;
         foreach (int unit in execution.ProgramSamplerDestinations)
         {
             if ((uint)unit >= 16)
@@ -91,8 +90,14 @@ internal sealed unsafe class MapRsxMaterials
                     return null;
                 continue;
             }
-            if (!BindSampler(unit, fragment.SamplerFeatureProfile.FeaturesFor(unit),
-                execution.RuntimeSamplerRequirements, samplers, light, entries[count..], rows))
+            var shape = fragment.SamplerFeatureProfile.FeaturesFor(unit);
+            if (shape == RsxFragmentSamplerFeatures.Cube && _preview?.Map is { DefaultProbe: { } probe } map &&
+                UsesViewerProbe(samplers, unit))
+            {
+                probePair = count;
+                BindTexture(map.Textures, probe, unit, entries[count..], rows);
+            }
+            else if (!BindSampler(unit, shape, execution.RuntimeSamplerRequirements, samplers, light, entries[count..], rows))
                 return null;
             count += 2;
         }
@@ -124,8 +129,15 @@ internal sealed unsafe class MapRsxMaterials
         }
         BindGroup* material = _resources.Bind(pipeline, 1, entries[..count]);
         var prepass = depth == null ? null : new MapSurfaceDraw(depth, _resources.Bind(depth, 1, entries.Slice(count - 1, 1)));
-        return new MapSurfaceDraw(pipeline, material, inputs, _constants.Animated, frame, prepass, mesh);
+        var draw = new MapSurfaceDraw(pipeline, material, inputs, _constants.Animated, frame, prepass, mesh);
+        if (probePair >= 0)
+            _preview?.Map?.Track(draw, entries[..count], probePair);
+        return draw;
     }
+
+    private static bool UsesViewerProbe(IReadOnlyList<MapRenderWorldMaterialSamplerBinding> samplers, int unit) =>
+        samplers.Any(sampler => sampler.Binding.Identity.SamplerDest == unit &&
+            sampler.Binding.ExternalResourceIdentity == XModelRenderAuthoredPass.ViewerReflectionProbeResourceIdentity);
 
     private bool BindSampler(int unit, RsxFragmentSamplerFeatures shape,
         IReadOnlyList<ShaderRuntimeSamplerRequirement> requirements,
@@ -202,10 +214,16 @@ internal sealed unsafe class MapRsxMaterials
             (texture.Target, shape) is not ((TextureTarget.Texture2D, RsxFragmentSamplerFeatures.None) or
                 (TextureTarget.TextureCube, RsxFragmentSamplerFeatures.Cube)))
             return false;
-        _textures.Bind(entries, binding, texture);
+        BindTexture(_textures, texture, unit, entries, rows);
+        return true;
+    }
+
+    private static void BindTexture(GpuTextures textures, Texture texture, int unit,
+        Span<BindGroupEntry> entries, Span<Vector4> rows)
+    {
+        textures.Bind(entries, (uint)unit * 2, texture);
         rows[MapRsxConstants.Swizzle + unit] = GpuTextures.ChannelSelectors(texture.RsxTextureCommandState);
         rows[MapRsxConstants.Bias + unit / 4][unit % 4] = texture.DecodedSamplerState.MipLodBias;
-        return true;
     }
 
     private void BindIdleCinematicPlane(MaterialTextureSource source, uint binding, Span<BindGroupEntry> entries)

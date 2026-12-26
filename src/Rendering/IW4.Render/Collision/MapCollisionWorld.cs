@@ -7,36 +7,45 @@ using ModelBounds = IW4.Game.Math.Bounds;
 using Vec3 = IW4.Game.Math.Vec3;
 using IW4.Render.Transforms;
 
-namespace IW4.Render.EditorPreview;
+namespace IW4.Render.Collision;
 
-/// <summary>Static world collision for FX movement, in native Z-up coordinates.</summary>
-internal sealed class FxCollisionWorld
+/// <summary>Shared static ClipMap sweeps in native Z-up coordinates.</summary>
+internal sealed class MapCollisionWorld
 {
     // FUN_00160b10 in default_mp.elf passes 0x811, or 0xc11 for item-clip FX.
     private const uint FxContents = 0x811;
     private const uint FxItemContents = 0xc11;
     private const uint FountainContents = 0x2001;
-    private const uint IncludedContents = FxItemContents | FountainContents;
+    // TU1.14 player think 0x169328 writes this mask to pmove +0x54.
+    // The script playerPhysicsTrace mask omits PlayerClip.
+    private const uint PlayerContents = 0x02810011;
+    private const uint IncludedContents = FxItemContents | FountainContents | PlayerContents;
     private const int LeafSize = 8;
 
     private readonly ClipMapAsset _clip;
     private readonly Matrix4x4[] _modelWorldToLocal;
-    private readonly FxCollisionPrimitive[] _primitives;
+    private readonly MapCollisionPrimitive[] _primitives;
     private readonly int[] _order;
-    private readonly FxCollisionNode[] _nodes;
+    private readonly MapCollisionNode[] _nodes;
 
-    internal FxCollisionWorld(ClipMapAsset clip)
+    internal MapCollisionWorld(ClipMapAsset clip)
     {
         _clip = clip ?? throw new ArgumentNullException(nameof(clip));
         _modelWorldToLocal = new Matrix4x4[clip.StaticModelList.Count];
 
-        var primitives = new List<FxCollisionPrimitive>();
+        var primitives = new List<MapCollisionPrimitive>();
         AddWorldBrushes(primitives);
         AddWorldTriangles(primitives);
         AddStaticModels(primitives);
+        foreach (MapCollisionPrimitive primitive in primitives)
+        {
+            if ((primitive.Contents & PlayerContents) != 0 &&
+                (LowestPlayerSurface is null || primitive.Min.Z < LowestPlayerSurface))
+                LowestPlayerSurface = primitive.Min.Z;
+        }
         _primitives = primitives.ToArray();
         _order = Enumerable.Range(0, _primitives.Length).ToArray();
-        _nodes = _order.Length == 0 ? [] : new FxCollisionNode[CountNodes(_order.Length)];
+        _nodes = _order.Length == 0 ? [] : new MapCollisionNode[CountNodes(_order.Length)];
         if (_order.Length == 0) return;
 
         // Sort indices so partitioning never needs to move the geometry.
@@ -50,22 +59,33 @@ internal sealed class FxCollisionWorld
         float Center(int primitive, int axis) => _primitives[primitive].Min[axis] + _primitives[primitive].Max[axis];
     }
 
-    internal bool Trace(
+    internal float? LowestPlayerSurface { get; }
+
+    internal MapCollisionHit TracePlayer(Vector3 start, Vector3 end, float height)
+    {
+        // Player origin is at the feet. Bounds at 0x511390 and stance code at 0x234EC.
+        float halfHeight = height * 0.5f;
+        Vector3 midpoint = new(0, 0, halfHeight);
+        TraceCore(start + midpoint, end + midpoint, new Vector3(15, 15, halfHeight), PlayerContents, out var hit);
+        return hit;
+    }
+
+    internal bool TraceEffect(
         Vector3 start,
         Vector3 end,
         Vector3 halfSize,
-        out FxCollisionHit hit,
+        out MapCollisionHit hit,
         bool useItemClip = false)
         => TraceCore(start, end, halfSize, useItemClip ? FxItemContents : FxContents, out hit);
 
-    internal bool TraceFountain(Vector3 start, Vector3 end, out FxCollisionHit hit) =>
+    internal bool TraceFountain(Vector3 start, Vector3 end, out MapCollisionHit hit) =>
         TraceCore(start, end, Vector3.Zero, FountainContents, out hit);
 
     private bool TraceCore(
         Vector3 start, Vector3 end, Vector3 halfSize, uint mask,
-        out FxCollisionHit hit)
+        out MapCollisionHit hit)
     {
-        hit = new FxCollisionHit(1f, Vector3.Zero, false);
+        hit = new MapCollisionHit(1f, Vector3.Zero, false, CollisionSurfaceFlags.None);
         if (_nodes.Length == 0)
             return false;
 
@@ -74,7 +94,7 @@ internal sealed class FxCollisionWorld
         return hit.Fraction < 1f || hit.StartSolid;
     }
 
-    private void AddWorldBrushes(List<FxCollisionPrimitive> primitives)
+    private void AddWorldBrushes(List<MapCollisionPrimitive> primitives)
     {
         var included = new bool[_clip.Brushes.Count];
         foreach (CLeaf leaf in _clip.Leafs)
@@ -93,8 +113,8 @@ internal sealed class FxCollisionWorld
             if (!RenderNumerics.IsFinite(center) || !RenderNumerics.IsFinite(extent))
                 continue;
 
-            primitives.Add(new FxCollisionPrimitive(FxCollisionKind.Brush, i, brushContents,
-                center - extent, center + extent));
+            primitives.Add(new MapCollisionPrimitive(MapCollisionKind.Brush, i, brushContents,
+                center - extent, center + extent, CollisionSurfaceFlags.None));
         }
     }
 
@@ -122,15 +142,16 @@ internal sealed class FxCollisionWorld
                 CollectLeafBrushes(index + offset, included, depth + 1);
     }
 
-    private void AddWorldTriangles(List<FxCollisionPrimitive> primitives)
+    private void AddWorldTriangles(List<MapCollisionPrimitive> primitives)
     {
         int triangleCount = Math.Min(_clip.TriCount, _clip.TriIndices.Count / 3);
         var triangleContents = new uint[triangleCount];
+        var triangleSurfaceFlags = new CollisionSurfaceFlags[triangleCount];
         foreach (CLeaf leaf in _clip.Leafs)
         {
             int end = Math.Min(_clip.AabbTrees.Count, leaf.FirstCollAabbIndex + leaf.CollAabbCount);
             for (int i = leaf.FirstCollAabbIndex; i < end; i++)
-                CollectTerrainContents(i, triangleContents, 0);
+                CollectTerrainContents(i, triangleContents, triangleSurfaceFlags, 0);
         }
 
         for (int i = 0; i < triangleCount; i++)
@@ -153,12 +174,14 @@ internal sealed class FxCollisionWorld
                 Vector3.Cross(b - a, c - a).LengthSquared() < 1e-12f)
                 continue;
 
-            primitives.Add(new FxCollisionPrimitive(FxCollisionKind.Terrain, i, value,
-                Vector3.Min(a, Vector3.Min(b, c)), Vector3.Max(a, Vector3.Max(b, c))));
+            primitives.Add(new MapCollisionPrimitive(MapCollisionKind.Terrain, i, value,
+                Vector3.Min(a, Vector3.Min(b, c)), Vector3.Max(a, Vector3.Max(b, c)),
+                triangleSurfaceFlags[i]));
         }
     }
 
-    private void CollectTerrainContents(int index, uint[] contents, int depth)
+    private void CollectTerrainContents(
+        int index, uint[] contents, CollisionSurfaceFlags[] surfaceFlags, int depth)
     {
         if (index < 0 || index >= _clip.AabbTrees.Count || depth > _clip.AabbTrees.Count)
             return;
@@ -168,7 +191,7 @@ internal sealed class FxCollisionWorld
         {
             int end = Math.Min(_clip.AabbTrees.Count, tree.FirstChildOrPartitionIndex + tree.ChildCount);
             for (int child = tree.FirstChildOrPartitionIndex; child < end; child++)
-                CollectTerrainContents(child, contents, depth + 1);
+                CollectTerrainContents(child, contents, surfaceFlags, depth + 1);
             return;
         }
 
@@ -178,13 +201,19 @@ internal sealed class FxCollisionWorld
             return;
 
         CollisionPartition partition = _clip.Partitions[partitionIndex];
-        uint materialContents = unchecked((uint)_clip.Materials[tree.MaterialIndex].Contents);
+        ClipMaterial material = _clip.Materials[tree.MaterialIndex];
+        uint materialContents = unchecked((uint)material.Contents);
         int endTri = Math.Min(contents.Length, partition.FirstTri + partition.TriCount);
         for (int tri = Math.Max(0, partition.FirstTri); tri < endTri; tri++)
+        {
+            if (contents[tri] == 0 ||
+                ((contents[tri] & PlayerContents) == 0 && (materialContents & PlayerContents) != 0))
+                surfaceFlags[tri] = material.SurfaceFlags;
             contents[tri] |= materialContents;
+        }
     }
 
-    private void AddStaticModels(List<FxCollisionPrimitive> primitives)
+    private void AddStaticModels(List<MapCollisionPrimitive> primitives)
     {
         for (int i = 0; i < _clip.StaticModelList.Count; i++)
         {
@@ -223,8 +252,8 @@ internal sealed class FxCollisionWorld
             if (!RenderNumerics.IsFinite(center) || !RenderNumerics.IsFinite(extent))
                 continue;
             _modelWorldToLocal[i] = worldToLocal;
-            primitives.Add(new FxCollisionPrimitive(FxCollisionKind.StaticModel, i, modelContents,
-                center - extent, center + extent));
+            primitives.Add(new MapCollisionPrimitive(MapCollisionKind.StaticModel, i, modelContents,
+                center - extent, center + extent, CollisionSurfaceFlags.None));
         }
     }
 
@@ -295,7 +324,7 @@ internal sealed class FxCollisionWorld
             left = BuildNode(start, leftCount, comparers, ref next);
             right = BuildNode(start + leftCount, count - leftCount, comparers, ref next);
         }
-        _nodes[node] = new FxCollisionNode(min, max, start, count, left, right);
+        _nodes[node] = new MapCollisionNode(min, max, start, count, left, right);
         return node;
     }
 
@@ -308,7 +337,7 @@ internal sealed class FxCollisionWorld
     }
 
     private void TraceNode(int index, Vector3 start, Vector3 delta, Vector3 halfSize, uint mask,
-        ref FxCollisionHit hit)
+        ref MapCollisionHit hit)
     {
         ref readonly var node = ref _nodes[index];
         if (hit.StartSolid ||
@@ -332,23 +361,26 @@ internal sealed class FxCollisionWorld
 
             switch (primitive.Kind)
             {
-                case FxCollisionKind.Brush:
+                case MapCollisionKind.Brush:
                     TraceBrush(_clip.Brushes[primitive.Index], primitive.Min, primitive.Max,
                         start, delta, halfSize, ref hit);
                     break;
-                case FxCollisionKind.Terrain:
-                    TraceTerrainTriangle(primitive.Index, start, delta, halfSize, ref hit);
+                case MapCollisionKind.Terrain:
+                    TraceTerrainTriangle(primitive.Index, primitive.SurfaceFlags,
+                        start, delta, halfSize, ref hit);
                     break;
-                case FxCollisionKind.StaticModel:
-                    TraceStaticModel(primitive.Index, start, delta, halfSize, ref hit);
+                case MapCollisionKind.StaticModel:
+                    TraceStaticModel(primitive.Index, primitive.Contents,
+                        start, delta, halfSize, mask, ref hit);
                     break;
             }
         }
     }
 
     private void TraceStaticModel(
-        int modelIndex, Vector3 start, Vector3 delta, Vector3 halfSize,
-        ref FxCollisionHit hit)
+        int modelIndex, uint modelContents,
+        Vector3 start, Vector3 delta, Vector3 halfSize, uint mask,
+        ref MapCollisionHit hit)
     {
         ClipStaticModel placement = _clip.StaticModelList[modelIndex];
         XModelAsset? model = placement.XModel;
@@ -366,17 +398,29 @@ internal sealed class FxCollisionWorld
             Vector3.Abs(axisY) * halfSize.Y + Vector3.Abs(axisZ) * halfSize.Z;
         Matrix4x4 normalToWorld = Matrix4x4.Transpose(worldToLocal);
 
+        int rigidOrdinal = 0;
         for (int surfaceIndex = 0; surfaceIndex < surfaceCount && !hit.StartSolid; surfaceIndex++)
         {
             XSurface surface = surfaces[surfaceIndex];
-            foreach (XRigidVertList rigid in surface.VertList)
+            for (int index = 0; index < surface.VertList.Count; index++)
             {
+                XRigidVertList rigid = surface.VertList[index];
+                XModelCollSurf? collisionSurface = rigidOrdinal < model.CollSurfs.Count
+                    ? model.CollSurfs[rigidOrdinal]
+                    : null;
+                rigidOrdinal++;
+                uint contents = mask == PlayerContents && collisionSurface is not null
+                    ? unchecked((uint)collisionSurface.Contents)
+                    : modelContents;
+                if ((contents & mask) == 0)
+                    continue;
                 XSurfaceCollisionTree? tree = rigid.CollisionTree;
                 if (rigid.TriCount == 0 || tree is not { Nodes.Count: > 0 })
                     continue;
                 TraceStaticTree(tree, surface, rigid, 0,
                     localStart, localDelta, localEnvelope, halfSize,
-                    axisX, axisY, axisZ, normalToWorld, ref hit, 0);
+                    axisX, axisY, axisZ, normalToWorld,
+                    collisionSurface?.SurfaceFlags ?? CollisionSurfaceFlags.None, ref hit, 0);
                 if (hit.StartSolid)
                     return;
             }
@@ -396,7 +440,8 @@ internal sealed class FxCollisionWorld
         Vector3 axisY,
         Vector3 axisZ,
         Matrix4x4 normalToWorld,
-        ref FxCollisionHit hit,
+        CollisionSurfaceFlags surfaceFlags,
+        ref MapCollisionHit hit,
         int depth)
     {
         if (hit.StartSolid || depth > tree.Nodes.Count ||
@@ -415,7 +460,7 @@ internal sealed class FxCollisionWorld
             for (int child = first; child < endNode && !hit.StartSolid; child++)
                 TraceStaticTree(tree, surface, rigid, child, start, delta,
                     localEnvelope, halfSize, axisX, axisY, axisZ, normalToWorld,
-                    ref hit, depth + 1);
+                    surfaceFlags, ref hit, depth + 1);
             return;
         }
 
@@ -444,7 +489,7 @@ internal sealed class FxCollisionWorld
                     continue;
 
                 TraceTriangle(a, b, c, start, delta, halfSize,
-                    axisX, axisY, axisZ, normalToWorld, ref hit);
+                    axisX, axisY, axisZ, normalToWorld, surfaceFlags, ref hit);
             }
         }
     }
@@ -500,14 +545,15 @@ internal sealed class FxCollisionWorld
         return true;
     }
 
-    private static void TraceBrush(
+    private void TraceBrush(
         CBrush brush, Vector3 min, Vector3 max,
         Vector3 start, Vector3 delta, Vector3 halfSize,
-        ref FxCollisionHit hit)
+        ref MapCollisionHit hit)
     {
         float enter = float.NegativeInfinity;
         float leave = hit.Fraction;
         Vector3 normal = Vector3.Zero;
+        CollisionSurfaceFlags surfaceFlags = CollisionSurfaceFlags.None;
         bool startInside = true;
         for (int axis = 0; axis < 3; axis++)
         {
@@ -517,32 +563,47 @@ internal sealed class FxCollisionWorld
                 1 => Vector3.UnitY,
                 _ => Vector3.UnitZ
             };
-            if (!ClipBrushPlane(positive, max[axis], start, delta, halfSize,
-                    ref enter, ref leave, ref normal, ref startInside) ||
-                !ClipBrushPlane(-positive, -min[axis], start, delta, halfSize,
-                    ref enter, ref leave, ref normal, ref startInside))
+            int positiveMaterial = axis + 3 < brush.AxialMaterialNum.Count
+                ? brush.AxialMaterialNum[axis + 3]
+                : -1;
+            int negativeMaterial = axis < brush.AxialMaterialNum.Count
+                ? brush.AxialMaterialNum[axis]
+                : -1;
+            if (!ClipBrushPlane(positive, max[axis], GetSurfaceFlags(positiveMaterial),
+                    start, delta, halfSize,
+                    ref enter, ref leave, ref normal, ref surfaceFlags, ref startInside) ||
+                !ClipBrushPlane(-positive, -min[axis], GetSurfaceFlags(negativeMaterial),
+                    start, delta, halfSize,
+                    ref enter, ref leave, ref normal, ref surfaceFlags, ref startInside))
                 return;
         }
 
-        foreach (CBrushSide side in brush.Sides)
+        for (int index = 0; index < brush.Sides.Count; index++)
         {
-            CPlane? plane = side.Plane;
+            CPlane? plane = brush.Sides[index].Plane;
             if (plane is null)
                 continue;
-            if (!ClipBrushPlane(ToVector(plane.Normal), plane.Dist,
-                    start, delta, halfSize, ref enter, ref leave, ref normal, ref startInside))
+            if (!ClipBrushPlane(ToVector(plane.Normal), plane.Dist, GetSurfaceFlags(brush.Sides[index].MaterialNum),
+                    start, delta, halfSize, ref enter, ref leave, ref normal, ref surfaceFlags, ref startInside))
                 return;
         }
 
         if (startInside)
-            hit = new FxCollisionHit(0f, Vector3.Zero, true);
+            hit = new MapCollisionHit(0f, Vector3.Zero, true, CollisionSurfaceFlags.None);
         else if (enter >= 0f && enter < hit.Fraction)
-            hit = new FxCollisionHit(enter, normal, false);
+            hit = new MapCollisionHit(enter, normal, false, surfaceFlags);
     }
 
+    private CollisionSurfaceFlags GetSurfaceFlags(int materialIndex) =>
+        (uint)materialIndex < (uint)_clip.Materials.Count
+            ? _clip.Materials[materialIndex].SurfaceFlags
+            : CollisionSurfaceFlags.None;
+
     private static bool ClipBrushPlane(
-        Vector3 normal, float dist, Vector3 start, Vector3 delta, Vector3 halfSize,
-        ref float enter, ref float leave, ref Vector3 hitNormal, ref bool startInside)
+        Vector3 normal, float dist, CollisionSurfaceFlags planeSurfaceFlags,
+        Vector3 start, Vector3 delta, Vector3 halfSize,
+        ref float enter, ref float leave, ref Vector3 hitNormal,
+        ref CollisionSurfaceFlags hitSurfaceFlags, ref bool startInside)
     {
         float expanded = dist + Vector3.Dot(Vector3.Abs(normal), halfSize);
         float startDistance = Vector3.Dot(start, normal) - expanded;
@@ -561,6 +622,7 @@ internal sealed class FxCollisionWorld
             {
                 enter = fraction;
                 hitNormal = normal;
+                hitSurfaceFlags = planeSurfaceFlags;
             }
         }
         else
@@ -569,15 +631,17 @@ internal sealed class FxCollisionWorld
     }
 
     private void TraceTerrainTriangle(
-        int index, Vector3 start, Vector3 delta, Vector3 halfSize,
-        ref FxCollisionHit hit)
+        int index, CollisionSurfaceFlags surfaceFlags,
+        Vector3 start, Vector3 delta, Vector3 halfSize,
+        ref MapCollisionHit hit)
     {
         int first = index * 3;
         Vector3 a = ToVector(_clip.Verts[_clip.TriIndices[first]]);
         Vector3 b = ToVector(_clip.Verts[_clip.TriIndices[first + 1]]);
         Vector3 c = ToVector(_clip.Verts[_clip.TriIndices[first + 2]]);
         TraceTriangle(a, b, c, start, delta, halfSize,
-            Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Matrix4x4.Identity, ref hit);
+            Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Matrix4x4.Identity,
+            surfaceFlags, ref hit);
     }
 
     private static void TraceTriangle(
@@ -585,7 +649,8 @@ internal sealed class FxCollisionWorld
         Vector3 start, Vector3 delta, Vector3 halfSize,
         Vector3 axisX, Vector3 axisY, Vector3 axisZ,
         Matrix4x4 normalToWorld,
-        ref FxCollisionHit hit)
+        CollisionSurfaceFlags surfaceFlags,
+        ref MapCollisionHit hit)
     {
         Vector3 ab = b - a;
         Vector3 bc = c - b;
@@ -608,10 +673,11 @@ internal sealed class FxCollisionWorld
             return;
 
         if (startInside)
-            hit = new FxCollisionHit(0f, Vector3.Zero, true);
+            hit = new MapCollisionHit(0f, Vector3.Zero, true, CollisionSurfaceFlags.None);
         else if (enter >= 0f && enter < hit.Fraction)
-            hit = new FxCollisionHit(enter,
-                Vector3.Normalize(Vector3.TransformNormal(normal, normalToWorld)), false);
+            hit = new MapCollisionHit(enter,
+                Vector3.Normalize(Vector3.TransformNormal(normal, normalToWorld)), false,
+                surfaceFlags);
 
         bool ClipEdge(Vector3 edge) =>
             ClipAxis(Vector3.Cross(edge, axisX)) &&

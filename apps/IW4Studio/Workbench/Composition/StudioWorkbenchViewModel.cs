@@ -67,6 +67,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
     private readonly Dictionary<WorkbenchEditorTabKey, WorkbenchEditorTabViewModel>
         _editorTabsByKey = [];
     private int _sourceDumpInProgress;
+    private long? _memoryBudgetRevision;
     private string? _saveBlockedMessage;
     private WorkbenchEditorTabViewModel? _selectedEditorTab;
     private bool _disposed;
@@ -226,6 +227,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             FastFileAssets.PropertyChanged += ContentsSelectionChanged;
             FastFileAssets.LocalizeTable.PropertyChanged += PendingInputChanged;
             FastFileDetails.PropertyChanged += PendingInputChanged;
+            ZoneDetails.PropertyChanged += PendingInputChanged;
             ShowPendingInputCommand = new ViewModelCommand(() => RevealPendingInput());
             editingSession.AppliedAssetsChanged += DependencyAssetsChanged;
             _selectionContext.SelectionChanged += SelectionContext_SelectionChanged;
@@ -535,6 +537,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
 
     private void PendingInputChanged(object? sender, PropertyChangedEventArgs args)
     {
+        if (args.PropertyName is nameof(ZoneDetailsToolViewModel.ScriptStrings)
+            or nameof(FastFileDetailsToolViewModel.HasDraftChanges))
+            InvalidateMemoryBudget();
         if (IsSaveBlocked && args.PropertyName is (nameof(WorkbenchEditorTabViewModel.IsDirty)
             or nameof(LocalizeTableViewModel.PendingCount) or nameof(FastFileDetailsToolViewModel.HasDraftChanges)))
             RefreshSaveBlocker();
@@ -554,6 +559,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
 
     public void RefreshAfterSave()
     {
+        InvalidateMemoryBudget();
         Editor.RefreshAfterSave();
         FastFileDetails.RefreshAfterSave();
     }
@@ -735,6 +741,52 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                             "Save As was blocked.")));
     }
 
+    private void InvalidateMemoryBudget()
+    {
+        if (_disposed || _memoryBudgetRevision is not long revision || revision == Editor.EditingSession.Revision)
+            return;
+
+        _memoryBudgetRevision = null;
+        Diagnostics.ReplaceBySource(MemoryBudgetDiagnostics.Source, [new("stale", WorkbenchDiagnosticSeverity.Information,
+            MemoryBudgetDiagnostics.Source, "The fastfile has changed. Use Tools > Validate Memory Budget to update the figures.")]);
+    }
+
+    internal async Task ValidateMemoryBudgetAsync()
+    {
+        if (_disposed) return;
+        const string source = MemoryBudgetDiagnostics.Source;
+        FastFileEditingSession session = Editor.EditingSession;
+        long revision = session.Revision;
+        _memoryBudgetRevision = revision;
+        if (DockLayout.State.Bottom.ActiveToolId != StudioToolIds.Diagnostics)
+            ActivateTool(StudioToolIds.Diagnostics);
+        Diagnostics.ReplaceBySource(source,
+            [new("progress", WorkbenchDiagnosticSeverity.Information, source, "Measuring applied changes")],
+            insertFirst: true);
+        try
+        {
+            XFile layout = await Task.Run(session.CaptureAppliedZoneLayout, session.CancellationToken);
+            if (_disposed) return;
+            InvalidateMemoryBudget();
+            if (_memoryBudgetRevision is null) return;
+
+            bool hasDrafts = PendingInputCount != 0 || _openEditorTabs.Any(tab => tab.IsDirty);
+            Diagnostics.ReplaceBySource(source, MemoryBudgetDiagnostics.Describe(Workspace, layout, revision, hasDrafts));
+        }
+        catch (OperationCanceledException) when (_disposed || session.CancellationToken.IsCancellationRequested)
+        {
+            if (!_disposed) Diagnostics.ClearSource(source);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
+            or InvalidOperationException or NotSupportedException or ArgumentException or KeyNotFoundException or OverflowException)
+        {
+            InvalidateMemoryBudget();
+            if (!_disposed && _memoryBudgetRevision is not null)
+                Diagnostics.ReplaceBySource(source, [new("error", WorkbenchDiagnosticSeverity.Error,
+                    source, $"Could not measure applied revision {revision:N0}. {error.Message}")]);
+        }
+    }
+
     public async Task DumpSourceAssetsAsync(string sourceDirectory)
     {
         if (_disposed ||
@@ -849,6 +901,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         FastFileAssets.PropertyChanged -= ContentsSelectionChanged;
         FastFileAssets.LocalizeTable.PropertyChanged -= PendingInputChanged;
         FastFileDetails.PropertyChanged -= PendingInputChanged;
+        ZoneDetails.PropertyChanged -= PendingInputChanged;
         Editor.EditingSession.AppliedAssetsChanged -= DependencyAssetsChanged;
         CancelDependencyBuild();
         _dependencyIndex = null;

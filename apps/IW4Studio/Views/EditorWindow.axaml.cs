@@ -29,7 +29,7 @@ public sealed partial class EditorWindow : Window
     private GscEngineReferenceWindow? _gscEngineReferenceWindow;
     private readonly HashSet<MapRenderWindow> _livePreviewWindows = [];
     private bool _clearingRenderCache;
-    private int _saveAsInProgress;
+    private int _fileOperationInProgress;
     private int _navigationInProgress;
     private bool _approvedCloseRetry;
     private bool _disposed;
@@ -220,7 +220,7 @@ public sealed partial class EditorWindow : Window
                     if (!_disposed)
                         workbench.ConsoleOutput.Append(
                             ConsoleOutputLevel.Warning,
-                            "Live Preview FX", message);
+                            "Live Preview", message);
                 });
             });
         _livePreviewWindows.Add(renderWindow);
@@ -263,7 +263,7 @@ public sealed partial class EditorWindow : Window
         if (_disposed ||
             _workbench is not { } workbench ||
             !ReferenceEquals(sender, workbench) ||
-            Volatile.Read(ref _saveAsInProgress) != 0)
+            Volatile.Read(ref _fileOperationInProgress) != 0)
         {
             return;
         }
@@ -321,6 +321,9 @@ public sealed partial class EditorWindow : Window
                 if (Volatile.Read(ref _navigationInProgress) == 0)
                     await RequestSaveAsAsync(fromNavigation: false);
                 break;
+            case StudioMenuAction.ValidateMemoryBudget:
+                await RequestMemoryValidationAsync();
+                break;
             case StudioMenuAction.ExtractZone:
                 await RequestExtractZoneAsync();
                 break;
@@ -369,7 +372,7 @@ public sealed partial class EditorWindow : Window
 
         if (_disposed) return;
         workbench.ConsoleOutput.Append(level, "Live Preview", message);
-        if (_saveAsInProgress != 0) return;
+        if (_fileOperationInProgress != 0) return;
         ToolbarStatusText.Text = status;
         await Task.Delay(TimeSpan.FromSeconds(5));
         if (!_disposed && ToolbarStatusText.Text == status)
@@ -421,7 +424,7 @@ public sealed partial class EditorWindow : Window
     {
         if (_disposed || _workbench is not { } workbench)
             return DestructiveNavigationResult.Cancelled;
-        if (Volatile.Read(ref _saveAsInProgress) != 0)
+        if (Volatile.Read(ref _fileOperationInProgress) != 0)
             return DestructiveNavigationResult.Coalesced;
         if (Interlocked.CompareExchange(
                 ref _navigationInProgress,
@@ -456,18 +459,30 @@ public sealed partial class EditorWindow : Window
         }
     }
 
+    private async Task RequestMemoryValidationAsync()
+    {
+        if (_disposed || _workbench is not { } workbench ||
+            Volatile.Read(ref _navigationInProgress) != 0 ||
+            Interlocked.CompareExchange(ref _fileOperationInProgress, 1, 0) != 0)
+            return;
+
+        try
+        {
+            ToolbarStatusText.Text = "Checking memory budget";
+            await workbench.ValidateMemoryBudgetAsync();
+        }
+        finally
+        {
+            Volatile.Write(ref _fileOperationInProgress, 0);
+            if (!_disposed) ToolbarStatusText.Text = null;
+        }
+    }
+
     private Task<WorkspaceSaveStatus> RequestSaveAsAsync(bool fromNavigation)
     {
-        if (_disposed || _workbench is not { } workbench)
+        if (_disposed || _workbench is not { } workbench ||
+            Interlocked.CompareExchange(ref _fileOperationInProgress, 1, 0) != 0)
             return Task.FromResult(WorkspaceSaveStatus.Cancelled);
-        if (Interlocked.CompareExchange(
-                ref _saveAsInProgress,
-                1,
-                comparand: 0) != 0)
-        {
-            return Task.FromResult(WorkspaceSaveStatus.Cancelled);
-        }
-
         return RequestSaveAsCoreAsync(workbench, fromNavigation);
     }
 
@@ -550,7 +565,7 @@ public sealed partial class EditorWindow : Window
         }
         finally
         {
-            Volatile.Write(ref _saveAsInProgress, 0);
+            Volatile.Write(ref _fileOperationInProgress, 0);
             if (!_disposed)
             {
                 Title = originalTitle;

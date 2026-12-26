@@ -3,6 +3,7 @@ using System.Numerics;
 using IW4.Formats.SourceFormat.Fx;
 using IW4.Game.Assets.Fx;
 using IW4.Render.Geometry;
+using IW4.Render.SceneBuilding;
 using static IW4.Render.EditorPreview.FxPreviewRandom;
 using static IW4.Render.EditorPreview.FxParticleMotion;
 
@@ -31,6 +32,7 @@ public sealed class FxSpritePreview
         _materials = effect.Materials.Distinct(StringComparer.Ordinal).ToArray();
         HasDrawableElements = _materials.Length != 0;
         HasLights = effect.HasLights;
+        HasSounds = effect.HasSounds;
         Notice = string.Join("; ", notices);
         PreviewBounds = EstimateBounds(effect, out RenderBounds focusBounds);
         FocusBounds = focusBounds;
@@ -45,6 +47,7 @@ public sealed class FxSpritePreview
         Origin = origin;
         HasDrawableElements = prototype.HasDrawableElements;
         HasLights = prototype.HasLights;
+        HasSounds = prototype.HasSounds;
         Notice = prototype.Notice;
         PreviewBounds = prototype.PreviewBounds;
         FocusBounds = prototype.FocusBounds;
@@ -53,6 +56,7 @@ public sealed class FxSpritePreview
 
     internal bool NeedsCollision => _effect.NeedsCollision;
     internal bool HasLights { get; }
+    internal bool HasSounds { get; }
     public Vector3 Origin { get; }
     public string? Notice { get; }
     public bool HasDrawableElements { get; }
@@ -184,7 +188,7 @@ public sealed class FxSpritePreview
                         continue;
                     }
                 }
-                else if (!light && element.ElemType is not (FxElemType.SpriteBillboard or FxElemType.SpriteOriented or
+                else if (!light && element.ElemType is not (FxElemType.Sound or FxElemType.SpriteBillboard or FxElemType.SpriteOriented or
                     FxElemType.Tail or FxElemType.Cloud or FxElemType.SparkCloud or
                     FxElemType.SparkFountain or FxElemType.Model or FxElemType.Runner))
                 {
@@ -192,7 +196,7 @@ public sealed class FxSpritePreview
                     continue;
                 }
                 if ((!light && element.VisualCount == 0) || element.SpawnOrigin.Count != 3 ||
-                    (element.ElemType != FxElemType.Runner && element.VisSamples.Count == 0))
+                    (element.ElemType is not (FxElemType.Runner or FxElemType.Sound) && element.VisSamples.Count == 0))
                 {
                     notices.Add($"incomplete {element.ElemType} element omitted");
                     continue;
@@ -236,6 +240,8 @@ public sealed class FxSpritePreview
                     {
                         visuals.Add(new FxVisualNode(null, null, ResolveChild(childName)));
                     }
+                    else if (visual.Sound?.SoundName is { Length: > 0 } soundName)
+                        visuals.Add(new FxVisualNode(null, null, null, SoundName: soundName));
                     else
                         visuals.Add(new FxVisualNode(null, null, null));
                 }
@@ -325,6 +331,101 @@ public sealed class FxSpritePreview
         return time;
     }
 
+    // Visual sampling and sound dispatch must choose the same spawns and variations.
+    private static (long First, long Last, int Interval) SpawnWindow(FxElementNode node, uint parentSeed,
+        double start, double end, double duration, double loopingLife)
+    {
+        var element = node.Definition;
+        if (!node.Looping)
+        {
+            var spawn = element.Spawn.OneShotCount;
+            int count = SampleIntRange(spawn.Base, spawn.Amplitude, Random(parentSeed, 19));
+            return (0, Math.Clamp(count, 0, MaximumSequencesPerElement), 0);
+        }
+
+        var loop = element.Spawn.Looping;
+        int interval = loop.IntervalMsec;
+        if (interval <= 0 || loop.Count <= 0) return default;
+        long limit = loop.Count == int.MaxValue ? long.MaxValue : loop.Count;
+        long last = Math.Min(limit, Math.Max(0, (long)Math.Floor(Math.Min(end, loopingLife) / interval) + 1));
+        double active = Maximum(element.SpawnDelayMsec) + duration;
+        long first = double.IsPositiveInfinity(active) ? 0 : Math.Max(0, (long)Math.Floor((start - active) / interval));
+        return (Math.Max(first, last - MaximumSequencesPerElement), last, interval);
+    }
+
+    private static uint SpawnSeed(uint parentSeed, int index, long sequence)
+    {
+        uint elementSeed = parentSeed ^ ((uint)(index + 1) * 0x9e3779b9u);
+        return Mix(elementSeed ^ ((uint)(sequence + 1) * 0x85ebca6bu));
+    }
+
+    internal void CollectSoundEvents(double previousMilliseconds, double currentMilliseconds,
+        double effectStartMilliseconds, Vector3 origin, Matrix4x4 orientation, uint variationSeed,
+        List<MapFxSoundEvent> events)
+    {
+        if (!HasSounds) return;
+        CollectEffectSounds(_effect, previousMilliseconds, currentMilliseconds,
+            effectStartMilliseconds, origin, orientation, Mix(0x46585052u ^ variationSeed),
+            events);
+    }
+
+    private static void CollectEffectSounds(FxEffectNode effect, double windowStart, double windowEnd,
+        double effectStart, Vector3 origin, Matrix4x4 orientation, uint parentSeed,
+        List<MapFxSoundEvent> events)
+    {
+        foreach (FxElementNode node in effect.Elements)
+        {
+            bool sound = node.Definition.ElemType == FxElemType.Sound;
+            bool runner = node.Definition.ElemType == FxElemType.Runner &&
+                node.Visuals.Any(visual => visual.Child?.HasSounds == true);
+            bool death = node.Death?.HasSounds == true;
+            if (!sound && !runner && !death) continue;
+
+            FxElemDef element = node.Definition;
+            double childDuration = runner
+                ? node.Visuals.Max(visual => visual.Child?.DurationMilliseconds ?? 0)
+                : 0;
+            if (death)
+                childDuration = Math.Max(childDuration, Maximum(element.LifeSpanMsec) +
+                    (node.Death?.DurationMilliseconds ?? 0));
+            var (first, last, interval) = SpawnWindow(node, parentSeed, windowStart - effectStart,
+                windowEnd - effectStart, childDuration, effect.LoopingLifeMilliseconds);
+            for (long sequence = first; sequence < last; sequence++)
+            {
+                uint seed = SpawnSeed(parentSeed, node.Index, sequence);
+                double birth = effectStart + sequence * (double)interval + SpawnDelay(element, seed);
+                if (sound && birth > windowStart && birth <= windowEnd)
+                {
+                    string? alias = SelectVisual(node, seed).SoundName;
+                    if (alias is not null)
+                    {
+                        float life = Math.Max(0, LifeSpan(element, seed));
+                        events.Add(new MapFxSoundEvent(alias,
+                            SampleOrigin(element, seed, origin, orientation), birth, birth + life));
+                    }
+                }
+                if (runner && SelectVisual(node, seed).Child is { HasSounds: true } child &&
+                    birth <= windowEnd && birth + child.DurationMilliseconds >= windowStart)
+                {
+                    CollectEffectSounds(child, windowStart, windowEnd, birth,
+                        SampleOrigin(element, seed, origin, orientation),
+                        ElementOrientation(element, orientation, seed), seed, events);
+                }
+                if (death && node.Death is { } deathEffect)
+                {
+                    float life = LifeSpan(element, seed);
+                    double deathStart = birth + life;
+                    if (life <= 0 || deathStart > windowEnd ||
+                        deathStart + deathEffect.DurationMilliseconds < windowStart) continue;
+                    FxParticleMotion motion = CreateMotion(element, seed, life, origin, orientation);
+                    CollectEffectSounds(deathEffect, windowStart, windowEnd, deathStart,
+                        motion.Position(life), motion.Orientation, Mix(~seed),
+                        events);
+                }
+            }
+        }
+    }
+
     private static void SampleEffect(FxEffectNode effect, double time, Vector3 eye, Vector3 origin,
         Matrix4x4 orientation, uint parentSeed, bool applyDistanceFade, bool normalView,
         Vector3 rootLighting,
@@ -335,7 +436,7 @@ public sealed class FxSpritePreview
             if (budget < 3) return;
             FxElementNode node = effect.Elements[elementIndex];
             FxElemDef element = node.Definition;
-            if (normalView && element.Flags.DrawInThermalViewOnly) continue;
+            if (element.ElemType == FxElemType.Sound || (normalView && element.Flags.DrawInThermalViewOnly)) continue;
             int remaining = effect.Elements.Count - elementIndex;
             if (node.Trail is { } trail)
             {
@@ -348,33 +449,12 @@ public sealed class FxSpritePreview
                 continue;
             }
             double activeDuration = ActiveDuration(node);
-            long first, last;
-            int interval = 0;
-            if (node.Looping)
-            {
-                FxSpawnDefLooping spawn = element.Spawn.Looping;
-                interval = spawn.IntervalMsec;
-                if (interval <= 0 || spawn.Count <= 0) continue;
-                long count = spawn.Count == int.MaxValue ? long.MaxValue : spawn.Count;
-                double lastSpawnTime = Math.Min(time, effect.LoopingLifeMilliseconds);
-                last = Math.Min(count, Math.Max(0, (long)Math.Floor(lastSpawnTime / interval) + 1));
-                double active = Maximum(element.SpawnDelayMsec) + activeDuration;
-                first = double.IsPositiveInfinity(active) ? 0 :
-                    Math.Max(0, (long)Math.Floor((time - active) / interval));
-                first = Math.Max(first, last - MaximumSequencesPerElement);
-            }
-            else
-            {
-                FxSpawnDefOneShot spawn = element.Spawn.OneShotCount;
-                int count = SampleIntRange(spawn.Base, spawn.Amplitude, Random(parentSeed, 19));
-                first = 0;
-                last = Math.Clamp(count, 0, MaximumSequencesPerElement);
-            }
-            uint elementSeed = parentSeed ^ ((uint)(node.Index + 1) * 0x9e3779b9u);
+            var (first, last, interval) = SpawnWindow(node, parentSeed, time, time, activeDuration,
+                effect.LoopingLifeMilliseconds);
             int elementBudget = Math.Max(6, budget / remaining);
             for (long sequence = first; sequence < last && elementBudget >= 3 && budget >= 3; sequence++)
             {
-                uint seed = FxPreviewRandom.Mix(elementSeed ^ ((uint)(sequence + 1) * 0x85ebca6bu));
+                uint seed = SpawnSeed(parentSeed, node.Index, sequence);
                 double birth = sequence * (double)interval + SpawnDelay(element, seed);
                 double elapsed = time - birth;
                 if (elapsed < 0 || elapsed >= activeDuration) continue;

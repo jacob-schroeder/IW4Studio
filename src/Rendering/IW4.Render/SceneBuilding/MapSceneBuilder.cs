@@ -10,6 +10,7 @@ using IW4.Runtime.Assets.Images;
 using IW4.Runtime.Assets.GfxMap;
 
 using IW4.Render.Assets;
+using IW4.Render.Collision;
 using IW4.Render.EditorPreview;
 using IW4.Render.Execution;
 using IW4.Render.Geometry;
@@ -2643,8 +2644,12 @@ public sealed partial class MapSceneBuilder
                     batch.Indices.ToArray(),
                     batch.Instances.ToArray()))
                 .ToArray();
+        // Only interactive cameras and effects with collision need the ClipMap index.
+        Lazy<MapCollisionWorld>? collision = input.ClipMap is { } clip
+            ? new(() => new MapCollisionWorld(clip))
+            : null;
         MapFxScene? mapFx = input.GfxMap is { } fxWorld
-            ? MapFxSceneBuilder.Build(fxWorld, input.ClipMap, input.AssetSource, input.ImagePayloadResolver, lookup, outdoor,
+            ? MapFxSceneBuilder.Build(fxWorld, collision, input.AssetSource, input.ImagePayloadResolver, lookup, outdoor,
                 worldSourceBuildResult.Source?.AssetPoolRevisionAtConstruction ?? input.AssetSource.AssetPool.Revision,
                 dynamicEntities?.LightingTiles.FirstEntry ?? ModelLightingAtlasLayout.StaticEntryCapacity,
                 probe => CreateWorldReflectionProbeSamplerBinding(
@@ -2653,6 +2658,12 @@ public sealed partial class MapSceneBuilder
                     textureCache, worldTextureCache, failedTextureCacheKeys, failedWorldTextureCacheKeys,
                     ref textureDecodedCount, ref textureDecodeSkippedCount))
             : null;
+        IReadOnlyList<MapSoundSource> mapSounds = input.GfxMap is { } soundWorld
+            ? MapFxSceneBuilder.DiscoverAmbient(soundWorld, input.AssetSource, lookup,
+                worldSourceBuildResult.Source?.AssetPoolRevisionAtConstruction ?? input.AssetSource.AssetPool.Revision)
+            : [];
+        if (mapFx is { LoopSounds.Count: > 0 })
+            mapSounds = [.. mapSounds, .. mapFx.LoopSounds];
         if (mapFx is not null && shaderEnvironment is not null)
         {
             foreach (var surface in mapFx.Materials.Lods[0].Surfaces)
@@ -2708,6 +2719,8 @@ public sealed partial class MapSceneBuilder
             WorldTextureRevisionAtConstruction =
                 worldTextureRevisionAtConstruction,
             MapFx = mapFx,
+            MapSounds = mapSounds,
+            Collision = input.BuildProfile == MapRenderSceneBuildProfile.InteractiveNative ? collision?.Value : null,
             StaticModelScheduling = staticModelScheduling,
             StaticModelLightingAtlas = staticModelLightingAtlas,
             SceneLightAttenuationTextures = sceneLightAttenuationTextures,

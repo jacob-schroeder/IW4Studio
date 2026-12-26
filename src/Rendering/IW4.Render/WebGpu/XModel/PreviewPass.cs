@@ -26,7 +26,7 @@ internal sealed unsafe class PreviewPass
     {
         Surface = surface;
         _program = program;
-        var lighting = PreviewEnvironment.Lighting(
+        var lighting = environment.Lighting(
             MapMaterials.Lighting(packet.ShaderExecution) == MapRenderStaticInstanceLightingPayload.LightProbeAmbient);
         _vertices = surface.AddPass(packet, program, lighting);
         _placement = environment.Placement(lighting);

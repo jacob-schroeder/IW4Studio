@@ -14,6 +14,10 @@ internal sealed record FxEffectNode(IReadOnlyList<FxElementNode> Elements,
         node.Definition.ElemType is FxElemType.OmniLight or FxElemType.SpotLight ||
         node.Children.Any(child => child.HasLights));
 
+    internal bool HasSounds { get; } = Elements.Any(node =>
+        node.Visuals.Any(visual => visual.SoundName is not null) ||
+        node.Children.Any(child => child.HasSounds));
+
     internal IEnumerable<string> Materials
     {
         get

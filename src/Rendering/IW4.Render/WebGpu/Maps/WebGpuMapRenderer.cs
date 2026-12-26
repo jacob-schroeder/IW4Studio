@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using IW4.Render.Navigation;
 using IW4.Render.SceneBuilding;
 using IW4.Render.Scheduling.Clear;
 using IW4.Render.WebGpu.Graphics;
+using IW4.Render.WebGpu.XModel;
 using Silk.NET.WebGPU;
 using Buffer = Silk.NET.WebGPU.Buffer;
 
@@ -24,6 +26,11 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
     private readonly MapFxPlayback? _fx;
     private readonly IReadOnlyList<string> _fxDiagnostics;
     private readonly MapDynamicDraws? _dynamicDraws;
+    private readonly MapShaderEnvironment _environment;
+    private readonly MapRenderScene _map;
+    private readonly GpuTextures _textures;
+    private WebGpuXModelRenderer? _weaponRenderer;
+    private bool _showingWeapon;
     private MapFrame _frame;
     private RenderCamera? _lastCamera;
     private bool _animate;
@@ -37,6 +44,7 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
     private WebGPU Api => _gpu.Api;
     internal IReadOnlyList<string> FxDiagnostics => _fxDiagnostics;
     internal double CpuMilliseconds { get; private set; }
+    internal double ElapsedMilliseconds { get; private set; }
     internal double? GpuMilliseconds { get; private set; }
     internal bool GpuTimeEstimated => !_gpu.NanosecondTimestamps;
 
@@ -56,18 +64,21 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
                     ? atmosphere.FogColor : new(0.42f, 0.49f, 0.52f), scene.EditorPreviewActiveFog);
             _clearColor = new Color(clear.Red, clear.Green, clear.Blue, clear.Alpha);
             _constants = _scene.Buffer((ulong)sizeof(MapFrame), BufferUsage.Uniform);
-            var textures = new GpuTextures(gpu, _scene);
+            _map = scene;
+            _textures = new GpuTextures(gpu, _scene);
             var lights = MapRenderWorldEvent20SceneLightFrameInputProducer.BuildUnshadowed(
                 scene.WorldSource, scene.SceneLightAttenuationTextures)?.Input;
             if (scene.DynamicEntities is { } entities)
                 _dynamicDraws = new MapDynamicDraws(entities);
-            _shadows = new MapShadowAtlas(gpu, _scene, textures, scene, lights, _dynamicDraws);
+            _shadows = new MapShadowAtlas(gpu, _scene, _textures, scene, lights, _dynamicDraws);
             var models = MapModelBatches.Select(scene, out var emissive);
             var availableModels = models.Concat(emissive).Concat(
                 scene.ReceiverVariants?.StaticModels.Values.SelectMany(batches => batches) ?? []).ToArray();
             var atlas = new MapLightingAtlas(_scene, scene, availableModels);
-            var materials = new MapMaterials(_scene, scene, atlas, textures, MapSceneLight.Create(lights));
-            var rsx = new MapRsxMaterials(pipelines, _scene, scene, lights, atlas, _shadows, textures);
+            var materials = new MapMaterials(_scene, scene, atlas, _textures, MapSceneLight.Create(lights));
+            _environment = new MapShaderEnvironment(scene.EditorPreviewActiveFog, scene.EditorPreviewLighting,
+                scene.EditorPreviewVision, lights, scene.Outdoor);
+            var rsx = new MapRsxMaterials(pipelines, _scene, scene, _environment, atlas, _shadows, _textures);
             _staticDraws = new MapStaticDraws(scene, availableModels, atlas);
             _emissive = MapEmissiveDraw.Create(_scene, rsx, emissive);
             if (scene.MapFx is { } mapFx)
@@ -81,7 +92,7 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
             _cameraDraws = new MapCameraDraws(gpu, _scene, _constants, scene, models,
                 materials, rsx, _shadows, _staticDraws, _dynamicDraws, cancellationToken);
             gpu.Check();
-            _sun = MapSunEffects.Create(gpu, _scene, textures, scene);
+            _sun = MapSunEffects.Create(gpu, _scene, _textures, scene);
             _presentation = new MapPresentation(gpu, _scene, scene);
             // Complete staged uploads before admitting interactive frames.
             Api.QueueSubmit(gpu.Queue, 0, null);
@@ -95,7 +106,27 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
         }
     }
 
-    internal bool Render(RenderCamera camera, MapRenderSurfaceExtents extents, bool measure)
+    internal void Equip(WalkWeapon? weapon)
+    {
+        WebGpuXModelRenderer? replacement = null;
+        if (weapon is not null)
+        {
+            replacement = new WebGpuXModelRenderer(_gpu, new MapViewModelLighting(_map, _environment, _textures));
+            try
+            {
+                replacement.UploadViewModel(weapon);
+            }
+            catch
+            {
+                replacement.Dispose();
+                throw;
+            }
+        }
+        _weaponRenderer?.Dispose();
+        _weaponRenderer = replacement;
+    }
+
+    internal bool Render(RenderCamera camera, MapRenderSurfaceExtents extents, bool measure, WalkWeapon? weapon)
     {
         MapRenderPixelExtent host = extents.HostFramebuffer;
         _gpu.Poll();
@@ -124,14 +155,22 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
             TimeSpan elapsed = _lastPresent == 0 ? TimeSpan.FromMilliseconds(10) : Stopwatch.GetElapsedTime(_lastPresent, now);
             if (_lastPresent == 0)
                 _started = now;
-            bool sceneChanged = _lastCamera != camera || _shadows.IsFading || _animate || _fx is not null;
+            bool showWeapon = weapon is not null;
+            bool sceneChanged = showWeapon || _showingWeapon || _lastCamera != camera ||
+                _shadows.IsFading || _animate || _fx is not null;
+            var time = Stopwatch.GetElapsedTime(_started, now);
             if (sceneChanged)
-            {
-                UpdateScene(encoder, camera, elapsed, now, timer);
-            }
+                UpdateScene(encoder, camera, elapsed, time, timer);
             bool sunChanged = _sun?.Update(camera, _frame.ViewProjection, sceneChanged, (float)elapsed.TotalMilliseconds) == true;
             if (sceneChanged)
-                DrawScene(encoder, sunChanged, timer);
+            {
+                TextureView* target = sunChanged && _sun is { } sun ? sun.SceneColor : _resolved;
+                DrawScene(encoder, sunChanged, showWeapon ? null : target, timer);
+                if (weapon is not null && _weaponRenderer is { } renderer)
+                {
+                    renderer.RenderViewModel(encoder, _color, target, size, camera, _frame, time.TotalSeconds, weapon);
+                }
+            }
             if (sunChanged)
                 _sun?.Composite(encoder, _resolved, timer);
             _presentation.Render(encoder, display, sceneChanged || sunChanged, timer);
@@ -141,7 +180,9 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
                 CpuMilliseconds = Stopwatch.GetElapsedTime(now).TotalMilliseconds;
             _lastPresent = now;
             _lastCamera = camera;
+            _showingWeapon = showWeapon;
             _gpu.Present();
+            ElapsedMilliseconds = time.TotalMilliseconds;
             return true;
         }
         finally
@@ -181,7 +222,7 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
         _lastCamera = null;
     }
 
-    private void UpdateScene(CommandEncoder* encoder, RenderCamera camera, TimeSpan elapsed, long now, GpuFrameTimer? timer)
+    private void UpdateScene(CommandEncoder* encoder, RenderCamera camera, TimeSpan elapsed, TimeSpan time, GpuFrameTimer? timer)
     {
         if (_lastCamera != camera || (_shadows.IsFading && !_shadows.TryAdvanceFades(elapsed, ref _frame.Shadows)))
         {
@@ -192,7 +233,6 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
             _cameraDraws.Update(camera, visibility);
             _animate = _cameraDraws.Animated || MapEmissiveDraw.AnyVisible(_emissive, _staticDraws, animatedOnly: true);
         }
-        var time = Stopwatch.GetElapsedTime(_started, now);
         _frame.SetTime(time.TotalSeconds);
         if (_fx is not null)
         {
@@ -203,12 +243,13 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
             Api.QueueWriteBuffer(_gpu.Queue, _constants, 0, frame, (nuint)sizeof(MapFrame));
     }
 
-    private void DrawScene(CommandEncoder* encoder, bool sunPost, GpuFrameTimer? timer)
+    private void DrawScene(CommandEncoder* encoder, bool sunPost, TextureView* target, GpuFrameTimer? timer)
     {
         bool emissive = MapEmissiveDraw.AnyVisible(_emissive, _staticDraws);
         bool fx = _fx?.HasLateDraws == true;
         bool late = emissive || fx;
-        TextureView* target = sunPost && _sun is { } sun ? sun.SceneColor : _resolved;
+        // With a viewmodel the last pass loads the multisampled scene and resolves both together.
+        StoreOp sceneStore = target == null ? StoreOp.Store : StoreOp.Discard;
         TextureView* firstResolve = late && _postSun != null ? _postSun : late ? null : target;
         var color = new RenderPassColorAttachment
         {
@@ -216,7 +257,7 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
             DepthSlice = WebGPU.DepthSliceUndefined,
             ResolveTarget = firstResolve,
             LoadOp = LoadOp.Clear,
-            StoreOp = late ? StoreOp.Store : StoreOp.Discard,
+            StoreOp = late ? StoreOp.Store : sceneStore,
             ClearValue = _clearColor
         };
         var depth = new RenderPassDepthStencilAttachment
@@ -245,7 +286,7 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
         if (late)
         {
             color.LoadOp = LoadOp.Load;
-            color.StoreOp = StoreOp.Discard;
+            color.StoreOp = sceneStore;
             color.ResolveTarget = target;
             depth = new RenderPassDepthStencilAttachment { View = _depth, DepthReadOnly = true, StencilReadOnly = true };
             pass = Api.CommandEncoderBeginRenderPass(encoder, &descriptor);
@@ -260,6 +301,7 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
 
     public void Dispose()
     {
+        _weaponRenderer?.Dispose();
         _fx?.Dispose();
         _targets.Dispose();
         _scene.Dispose();

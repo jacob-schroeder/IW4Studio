@@ -62,7 +62,7 @@ internal sealed class FastFileRenderViewService : IDisposable
             loadedZone.Context.GfxImagesByAddress,
             loadedZone.LoadedAssets,
             loadedZone.XAssetList.Assets);
-        RenderCamera? mapView = NativeMapRenderCamera.SelectMapView(
+        var (mapView, playerStarts) = NativeMapRenderCamera.SelectMapView(
             gfxWorld?.Name, clipMap?.MapEnts?.EntityString,
             workspace.GetSingleTargetAsset<GameWorldSpAsset>()?.Path.Nodes);
         var input = new MapRenderInput(
@@ -87,7 +87,8 @@ internal sealed class FastFileRenderViewService : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return new RenderViewSceneBuildResult(scene, NativeMapRenderCamera.CreateInitial(scene.CameraBounds, mapView));
+        return new RenderViewSceneBuildResult(scene, NativeMapRenderCamera.CreateInitial(scene.CameraBounds, mapView),
+            playerStarts);
     }
 
     // A window can cancel its wait without cancelling other windows' shared build.

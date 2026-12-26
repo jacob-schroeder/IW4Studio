@@ -1,3 +1,4 @@
+using IW4.Render.Collision;
 using IW4.Render.EditorPreview;
 using IW4.Render.Geometry;
 using IW4.Render.Geometry.Shadows;
@@ -44,6 +45,35 @@ public sealed record MapRenderScene(
     internal MapRenderDynamicEntities? DynamicEntities { get; init; }
 
     internal MapFxScene? MapFx { get; init; }
+
+    internal IReadOnlyList<MapSoundSource> MapSounds { get; init; } = [];
+
+    internal void CollectFxSoundEvents(double previousMilliseconds, double currentMilliseconds,
+        List<MapFxSoundEvent> events)
+    {
+        events.Clear();
+        if (MapFx is not { SoundPlacements.Count: > 0 } scene ||
+            currentMilliseconds <= previousMilliseconds) return;
+        foreach (MapFxPlacement placement in scene.SoundPlacements)
+        {
+            double windowStart = previousMilliseconds < 0 && currentMilliseconds >= 0
+                ? Math.Min(previousMilliseconds, placement.DelayMilliseconds - 1d)
+                : previousMilliseconds;
+            if (placement.SoundAlias is { } alias &&
+                placement.DelayMilliseconds > windowStart &&
+                placement.DelayMilliseconds <= currentMilliseconds)
+                events.Add(new MapFxSoundEvent(alias,
+                    placement.Origin, placement.DelayMilliseconds, double.PositiveInfinity));
+            placement.Definition.CollectSoundEvents(windowStart, currentMilliseconds,
+                placement.DelayMilliseconds, placement.Origin, placement.Orientation,
+                (uint)placement.SourceIndex, events);
+        }
+        if (previousMilliseconds < 0 && currentMilliseconds >= 0)
+            events.RemoveAll(sound => sound.StartMilliseconds < 0 && sound.EndMilliseconds <= 0);
+        events.Sort((left, right) => left.StartMilliseconds.CompareTo(right.StartMilliseconds));
+    }
+
+    internal MapCollisionWorld? Collision { get; init; }
 
     internal MapRenderStageSun? StageSun { get; init; }
 

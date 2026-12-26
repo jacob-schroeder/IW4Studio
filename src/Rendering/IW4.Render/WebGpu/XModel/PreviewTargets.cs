@@ -36,15 +36,22 @@ internal sealed unsafe class PreviewTargets(GpuDevice gpu) : IDisposable
     internal void Update(RenderCamera camera, int width, int height, float time,
         MapRenderEditorDrawGroup<PreviewPass>[] groups, OutdoorLookup? outdoor)
     {
+        var frame = new MapFrame { OutdoorLookup = outdoor?.Matrix ?? default };
+        UpdateFrame(camera, new MapRenderPixelExtent(width, height), time, groups, frame, false);
+    }
+
+    internal void UpdateFrame(RenderCamera camera, MapRenderPixelExtent size, float time,
+        MapRenderEditorDrawGroup<PreviewPass>[] groups, MapFrame frame, bool viewModel)
+    {
         if (!float.IsFinite(time))
             throw new ArgumentOutOfRangeException(nameof(time));
-        var size = new MapRenderPixelExtent(width, height);
         if (_constants == null)
+            _constants = _persistent.Buffer((ulong)sizeof(MapFrame), BufferUsage.Uniform);
+        if (!viewModel && _lines == null)
             CreateInspectionPipelines();
         if (size != _size)
-            Resize(size, groups);
-        var frame = new MapFrame { OutdoorLookup = outdoor?.Matrix ?? default };
-        frame.SetCamera(camera, size);
+            Resize(size, groups, viewModel);
+        frame.SetCamera(camera, size, eyeRelativeInstances: viewModel);
         frame.SetTime(time);
         Api.QueueWriteBuffer(gpu.Queue, _constants, 0, &frame, (nuint)sizeof(MapFrame));
     }
@@ -59,15 +66,12 @@ internal sealed unsafe class PreviewTargets(GpuDevice gpu) : IDisposable
         var layout = new VertexBufferLayout { ArrayStride = (ulong)sizeof(Vector3), AttributeCount = 1, Attributes = &position };
         _lines = GpuPipeline.Create(gpu, _persistent, shader, "inspectionVertex"u8, "inspectionColor"u8,
             [layout], TextureFormat.Rgba8Unorm, RenderState.Default, PrimitiveTopology.LineList);
-        _constants = _persistent.Buffer((ulong)sizeof(MapFrame), BufferUsage.Uniform);
         _lineFrame = MapFrame.Bind(_persistent, _lines, _constants);
     }
 
-    private void Resize(MapRenderPixelExtent size, MapRenderEditorDrawGroup<PreviewPass>[] groups)
+    private void Resize(MapRenderPixelExtent size, MapRenderEditorDrawGroup<PreviewPass>[] groups, bool viewModel)
     {
         Reset();
-        _color = _images.View(_images.Image(size.Width, size.Height, TextureFormat.Rgba8Unorm,
-            gpu.Samples, TextureUsage.RenderAttachment));
         _depth = _images.View(_images.Image(size.Width, size.Height, GpuPipeline.DepthFormat,
             gpu.Samples, TextureUsage.RenderAttachment));
         TextureView* sampledDepth = null;
@@ -99,11 +103,15 @@ internal sealed unsafe class PreviewTargets(GpuDevice gpu) : IDisposable
                 draw.Frame = (BindGroup*)frame;
             }
         }
+        if (!viewModel || _receiverDepth != null || _postSun != null)
+            _color = _images.View(_images.Image(size.Width, size.Height, TextureFormat.Rgba8Unorm,
+                gpu.Samples, TextureUsage.RenderAttachment));
         _size = size;
     }
 
     internal void Render(CommandEncoder* encoder, TextureView* target, Color clear, bool checkerboard,
-        IReadOnlyList<MapRenderEditorDrawGroup<PreviewPass>> groups, List<PreviewSurface>? lines, bool collision)
+        IReadOnlyList<MapRenderEditorDrawGroup<PreviewPass>> groups, List<PreviewSurface>? lines, bool collision,
+        TextureView* sceneColor = null)
     {
         // The native resolved post-sun image is full display size. Resolve the
         // opaque preview before particles sample its color or processed depth.
@@ -115,7 +123,7 @@ internal sealed unsafe class PreviewTargets(GpuDevice gpu) : IDisposable
             End(opaque);
         }
 
-        RenderPassEncoder* pass = Begin(encoder, target, _depth, clear, checkerboard);
+        RenderPassEncoder* pass = Begin(encoder, target, _depth, clear, checkerboard, sceneColor);
         try
         {
             if (lines is null)
@@ -151,12 +159,13 @@ internal sealed unsafe class PreviewTargets(GpuDevice gpu) : IDisposable
         }
     }
 
-    private RenderPassEncoder* Begin(CommandEncoder* encoder, TextureView* target, TextureView* depth, Color clear, bool checkerboard)
+    private RenderPassEncoder* Begin(CommandEncoder* encoder, TextureView* target, TextureView* depth, Color clear,
+        bool checkerboard, TextureView* sceneColor = null)
     {
         var color = new RenderPassColorAttachment
         {
-            View = _color, DepthSlice = WebGPU.DepthSliceUndefined, ResolveTarget = target,
-            LoadOp = LoadOp.Clear, StoreOp = StoreOp.Discard, ClearValue = clear
+            View = sceneColor == null ? _color : sceneColor, DepthSlice = WebGPU.DepthSliceUndefined, ResolveTarget = target,
+            LoadOp = sceneColor == null ? LoadOp.Clear : LoadOp.Load, StoreOp = StoreOp.Discard, ClearValue = clear
         };
         var stencil = new RenderPassDepthStencilAttachment
         {

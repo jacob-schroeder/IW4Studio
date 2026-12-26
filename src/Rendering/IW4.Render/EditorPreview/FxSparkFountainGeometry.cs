@@ -1,5 +1,6 @@
 using System.Numerics;
 using IW4.Game.Assets.Fx;
+using IW4.Render.Collision;
 
 namespace IW4.Render.EditorPreview;
 
@@ -15,7 +16,7 @@ internal static class FxSparkFountainGeometry
 
     internal static int AppendTriangles(FxElemDef element, uint seed, float ageMilliseconds,
         Vector3 eye, Vector3 origin, Matrix4x4 orientation,
-        Vector4 color, Vector2 size, FxCollisionWorld? collisionWorld, int vertexBudget,
+        Vector4 color, Vector2 size, MapCollisionWorld? collisionWorld, int vertexBudget,
         List<FxPreviewVertex> vertices)
     {
         FxSparkFountainDef? fountain = element.Extended?.SparkFountainDef;
@@ -102,7 +103,7 @@ internal static class FxSparkFountainGeometry
             (2 / MathF.PI);
     }
 
-    private static int TraceSpark(FxSparkFountainDef fountain, FxCollisionWorld? collisionWorld,
+    private static int TraceSpark(FxSparkFountainDef fountain, MapCollisionWorld? collisionWorld,
         uint seed, int sparkIndex, Vector3 origin, Vector3 velocity, float headTime,
         Span<float> times, Span<Vector3> positions, Span<Vector3> velocities)
     {
@@ -123,7 +124,7 @@ internal static class FxSparkFountainGeometry
                 times, positions, velocities);
             Vector3 end = PositionAt(endTime, fountain.Gravity, count,
                 times, positions, velocities);
-            if (!collisionWorld.TraceFountain(start, end, out FxCollisionHit hit))
+            if (!collisionWorld.TraceFountain(start, end, out MapCollisionHit hit))
             {
                 traceStart = endTime;
                 traceEnd = segmentTime + (traceEnd - segmentTime) * TraceEndGrowth;

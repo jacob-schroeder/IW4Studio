@@ -62,6 +62,9 @@ public sealed class XAnimPreviewScene
 
     public int BoneCount => _bones.Count;
 
+    internal IReadOnlyList<XAnimPreviewCompositionBone> Bones => _bones;
+    internal XAnimPlaybackClip Clip => _clip;
+
     public int MatchedTrackCount { get; }
 
     public int TrackCount => _clip.BoneCount;
@@ -85,15 +88,24 @@ public sealed class XAnimPreviewScene
             return false;
         }
 
+        return TryBind(clip, CreateModelName(components), composition.Bones, out scene, out reason);
+    }
+
+    internal bool TryBindClip(XAnimPlaybackClip clip, out XAnimPreviewScene? scene, out string reason) =>
+        TryBind(clip, ModelName, _bones, out scene, out reason);
+
+    private static bool TryBind(XAnimPlaybackClip clip, string modelName,
+        IReadOnlyList<XAnimPreviewCompositionBone> bones, out XAnimPreviewScene? scene, out string reason)
+    {
         var modelBoneByName = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (int index = 0; index < composition.Bones.Count; index++)
+        for (int index = 0; index < bones.Count; index++)
         {
-            modelBoneByName.TryAdd(composition.Bones[index].Name, index);
+            modelBoneByName.TryAdd(bones[index].Name, index);
         }
 
         var trackIndexByBone = Enumerable.Repeat(
             -1,
-            composition.Bones.Count).ToArray();
+            bones.Count).ToArray();
         int matchedTrackCount = 0;
         for (int trackIndex = 0;
              trackIndex < clip.BoneNames.Count;
@@ -120,8 +132,8 @@ public sealed class XAnimPreviewScene
 
         scene = new XAnimPreviewScene(
             clip,
-            CreateModelName(components),
-            composition.Bones,
+            modelName,
+            bones,
             trackIndexByBone,
             matchedTrackCount);
         reason = string.Empty;
@@ -171,15 +183,39 @@ public sealed class XAnimPreviewScene
                 localRotation = sampled.Rotation;
             }
 
-            Matrix4x4 local = Matrix4x4.CreateFromQuaternion(localRotation);
-            local.Translation = localPosition;
-            int parentIndex = bone.ParentIndex;
-            Matrix4x4 global = parentIndex < 0
-                ? local
-                : local * globalTransforms[parentIndex];
-            globalTransforms[boneIndex] = global;
-            skinningPalette[boneIndex] = bone.InverseModelBindGlobalTransform * global;
+            ProjectBone(boneIndex, localRotation, localPosition, globalTransforms, skinningPalette);
         }
+    }
+
+    // An ADS clip may contain only the aiming joint. Keep the other tracks of the action underneath.
+    internal void ApplyTracks(float frame, Span<XAnimLocalBoneTransform> scratch, Span<XAnimLocalBoneTransform> locals)
+    {
+        _clip.Sample(frame, scratch);
+        for (int bone = 0; bone < _trackIndexByBone.Length; bone++)
+        {
+            int track = _trackIndexByBone[bone];
+            if (track >= 0)
+                locals[bone] = scratch[track];
+        }
+    }
+
+    internal void ProjectPose(ReadOnlySpan<XAnimLocalBoneTransform> locals, Span<Matrix4x4> globalTransforms,
+        Span<Matrix4x4> skinningPalette)
+    {
+        for (int i = 0; i < _bones.Count; i++)
+            ProjectBone(i, locals[i].Rotation, _bones[i].ModelLocalTranslation + locals[i].Translation,
+                globalTransforms, skinningPalette);
+    }
+
+    private void ProjectBone(int index, Quaternion rotation, Vector3 position, Span<Matrix4x4> globalTransforms,
+        Span<Matrix4x4> skinningPalette)
+    {
+        var bone = _bones[index];
+        Matrix4x4 local = Matrix4x4.CreateFromQuaternion(rotation);
+        local.Translation = position;
+        Matrix4x4 global = bone.ParentIndex < 0 ? local : local * globalTransforms[bone.ParentIndex];
+        globalTransforms[index] = global;
+        skinningPalette[index] = bone.InverseModelBindGlobalTransform * global;
     }
 
     private static string CreateModelName(
