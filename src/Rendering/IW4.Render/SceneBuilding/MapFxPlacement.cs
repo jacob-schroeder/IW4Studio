@@ -7,10 +7,12 @@ internal sealed record MapFxPlacement(
     int SourceIndex,
     Vector3 Origin,
     Matrix4x4 Orientation,
-    int DelayMilliseconds,
+    double DelayMilliseconds,
     Vector3 RootLighting,
     FxSpritePreview Definition)
 {
+    internal bool AttachedToMuzzle { get; init; }
+
     internal MapFxLighting? Lighting { get; init; }
 
     internal string? SoundAlias { get; init; }

@@ -111,7 +111,7 @@ internal sealed unsafe class PreviewTargets(GpuDevice gpu) : IDisposable
 
     internal void Render(CommandEncoder* encoder, TextureView* target, Color clear, bool checkerboard,
         IReadOnlyList<MapRenderEditorDrawGroup<PreviewPass>> groups, List<PreviewSurface>? lines, bool collision,
-        TextureView* sceneColor = null)
+        TextureView* sceneColor = null, MapFxPlayback? weaponFx = null)
     {
         // The native resolved post-sun image is full display size. Resolve the
         // opaque preview before particles sample its color or processed depth.
@@ -129,6 +129,7 @@ internal sealed unsafe class PreviewTargets(GpuDevice gpu) : IDisposable
             if (lines is null)
             {
                 DrawGroups(pass, groups, opaqueOnly: false);
+                weaponFx?.DrawViewModel(pass);
                 return;
             }
             Api.RenderPassEncoderSetPipeline(pass, _lines);

@@ -2,8 +2,11 @@ using System.Diagnostics;
 using System.Numerics;
 using IW4.Formats.SourceFormat.Fx;
 using IW4.Game.Assets.Fx;
+using IW4.Game.Assets.XModel;
+using IW4.Game.Zone;
 using IW4.Render.Geometry;
 using IW4.Render.SceneBuilding;
+using IW4.Runtime.Assets;
 using static IW4.Render.EditorPreview.FxPreviewRandom;
 using static IW4.Render.EditorPreview.FxParticleMotion;
 
@@ -57,6 +60,7 @@ public sealed class FxSpritePreview
     internal bool NeedsCollision => _effect.NeedsCollision;
     internal bool HasLights { get; }
     internal bool HasSounds { get; }
+    internal double DurationMilliseconds => _effect.DurationMilliseconds;
     public Vector3 Origin { get; }
     public string? Notice { get; }
     public bool HasDrawableElements { get; }
@@ -117,15 +121,21 @@ public sealed class FxSpritePreview
             fromSourceDirectory: true);
     }
 
-    public static FxSpritePreview Load(FxEffectDefAsset effect, Vector3 origin, Matrix4x4 orientation,
-        Func<string, FxEffectDefAsset> resolveEffect,
-        Func<string, IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)>> resolveModel,
-        int? selectedElementIndex = null)
+    internal static FxSpritePreview Load(FxEffectDefAsset effect, XAssetPool pool, int? selectedElementIndex = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(effect.Name);
-        return LoadGraph(effect.Name, origin, orientation,
-            name => name == effect.Name ? effect : resolveEffect(name), resolveModel,
+        return LoadGraph(effect.Name, Vector3.Zero, Matrix4x4.Identity, Resolve,
+            model => pool.TryResolve(XAssetType.XModel, model, out XModelAsset? loaded) && loaded is not null
+                ? FxModelPreviewGeometry.FromModel(loaded)
+                : throw new InvalidDataException($"FX model '{model}' is unavailable."),
             selectedElementIndex);
+
+        FxEffectDefAsset Resolve(string name)
+        {
+            if (name == effect.Name) return effect;
+            return pool.TryResolve(XAssetType.Fx, name, out FxEffectDefAsset? nested) && nested is not null
+                ? nested : throw new InvalidDataException($"FX child '{name}' is unavailable.");
+        }
     }
 
     private static FxSpritePreview LoadGraph(string assetName, Vector3 origin, Matrix4x4 orientation,
@@ -307,7 +317,7 @@ public sealed class FxSpritePreview
     internal int SampleAtTime(Vector3 eye, Vector3 origin, Matrix4x4 orientation,
         double timeMilliseconds, Vector3 rootLighting, uint variationSeed,
         Dictionary<string, FxDrawBatch> batches, bool map = true, bool applyDistanceFade = false,
-        int budget = MaximumSprites * 6, FxSimulation? simulation = null)
+        int budget = MaximumSprites * 6, FxSimulation? simulation = null, Matrix4x4? attachment = null)
     {
         if (simulation is null)
         {
@@ -315,11 +325,13 @@ public sealed class FxSpritePreview
             simulation.BeginFrame();
         }
         foreach (FxDrawBatch batch in batches.Values) batch.Clear();
+        if (simulation.ViewModelBatches is { } viewModel)
+            foreach (FxDrawBatch batch in viewModel.Values) batch.Clear();
         if ((!HasDrawableElements && !HasLights) || timeMilliseconds < 0 ||
             (!IsLooping && timeMilliseconds >= _effect.DurationMilliseconds)) return budget;
         SampleEffect(_effect, timeMilliseconds, eye, origin, orientation,
             FxPreviewRandom.Mix(0x46585052u ^ variationSeed), map || applyDistanceFade, map,
-            rootLighting, batches, ref budget, simulation);
+            rootLighting, batches, ref budget, simulation, attachment);
         return budget;
     }
 
@@ -426,10 +438,11 @@ public sealed class FxSpritePreview
         }
     }
 
-    private static void SampleEffect(FxEffectNode effect, double time, Vector3 eye, Vector3 origin,
-        Matrix4x4 orientation, uint parentSeed, bool applyDistanceFade, bool normalView,
+    private static void SampleEffect(FxEffectNode effect, double time, Vector3 eye, Vector3 spawnOrigin,
+        Matrix4x4 spawnOrientation, uint parentSeed, bool applyDistanceFade, bool normalView,
         Vector3 rootLighting,
-        Dictionary<string, FxDrawBatch> batches, ref int budget, FxSimulation? simulation = null)
+        Dictionary<string, FxDrawBatch> batches, ref int budget, FxSimulation? simulation = null,
+        Matrix4x4? attachment = null)
     {
         for (int elementIndex = 0; elementIndex < effect.Elements.Count; elementIndex++)
         {
@@ -437,6 +450,17 @@ public sealed class FxSpritePreview
             FxElementNode node = effect.Elements[elementIndex];
             FxElemDef element = node.Definition;
             if (element.ElemType == FxElemType.Sound || (normalView && element.Flags.DrawInThermalViewOnly)) continue;
+            // A bolted effect may contain both attached particles and smoke left at the shot origin.
+            Vector3 origin = spawnOrigin;
+            Matrix4x4 orientation = spawnOrientation;
+            if (element.Flags.RunRelativeTo == FxRunRelativeTo.Effect && attachment is { } current)
+            {
+                origin = current.Translation;
+                orientation = current;
+                orientation.Translation = Vector3.Zero;
+            }
+            var output = element.Flags.DrawWithViewmodel && simulation?.ViewModelBatches is { } viewModel
+                ? viewModel : batches;
             int remaining = effect.Elements.Count - elementIndex;
             if (node.Trail is { } trail)
             {
@@ -445,7 +469,7 @@ public sealed class FxSpritePreview
                 if (budget < 6 * edges) continue;
                 int segments = Math.Max(1, budget / (6 * (edges + remaining - 1)));
                 budget -= SampleTrail(node, trail, time, Math.Min(time, effect.LoopingLifeMilliseconds),
-                    eye, origin, orientation, parentSeed, applyDistanceFade, rootLighting, segments, batches);
+                    eye, origin, orientation, parentSeed, applyDistanceFade, rootLighting, segments, output);
                 continue;
             }
             double activeDuration = ActiveDuration(node);
@@ -524,7 +548,7 @@ public sealed class FxSpritePreview
                         Vector3.TransformNormal(Vector3.UnitY, axis) * particle.Scale,
                         Vector3.TransformNormal(Vector3.UnitZ, axis) * particle.Scale);
                     foreach (var (material, vertices) in visual.Model)
-                        Batch(batches, material).Models.Add(new FxModelInstance(vertices, placement, particle.Color));
+                        Batch(output, material).Models.Add(new FxModelInstance(vertices, placement, particle.Color));
                     budget -= 6;
                     elementBudget -= 6;
                     continue;
@@ -535,7 +559,7 @@ public sealed class FxSpritePreview
                 {
                     int used = FxSparkFountainGeometry.AppendTriangles(element, seed, age, eye,
                         particle.Center, particle.Orientation, particle.Color, size, simulation?.World,
-                        Math.Min(budget, elementBudget), Batch(batches, visual.Material).Vertices);
+                        Math.Min(budget, elementBudget), Batch(output, visual.Material).Vertices);
                     budget -= used;
                     elementBudget -= used;
                     continue;
@@ -556,7 +580,7 @@ public sealed class FxSpritePreview
                             middle = History(500 * size.Y);
                             oldest = History(1000 * size.Y);
                         }
-                        Batch(batches, visual.Material).Clouds.Add(
+                        Batch(output, visual.Material).Clouds.Add(
                             new FxCloudInstance(element.Flags.CloudShape, element.ElemType == FxElemType.SparkCloud,
                                 frame, middle, oldest));
 
@@ -581,7 +605,7 @@ public sealed class FxSpritePreview
                     (int)sequence, seed));
                 Matrix4x4 spriteOrientation = element.ElemType == FxElemType.SpriteOriented
                     ? ElementAxis(element, age, seed, particle.Orientation) : particle.Orientation;
-                AddParticle(batches, visual.Material, element.ElemType, eye, particle.Center, velocity,
+                AddParticle(output, visual.Material, element.ElemType, eye, particle.Center, velocity,
                     spriteOrientation, size.X, size.Y, particle.Rotation, particle.Color, uv);
                 budget -= 6;
                 elementBudget -= 6;
@@ -980,7 +1004,7 @@ public sealed class FxSpritePreview
         switch (element.Flags.RunRelativeTo)
         {
             case FxRunRelativeTo.Spawn:
-            case FxRunRelativeTo.Effect: // Static placements share the same spawn and current frames.
+            case FxRunRelativeTo.Effect:
                 return orientation;
             case FxRunRelativeTo.Offset: // Align the local X axis with the sampled offset.
                 Vector3 forward = SampleOffset(element, seed, orientation);
@@ -991,7 +1015,7 @@ public sealed class FxSpritePreview
         }
     }
 
-    private static Matrix4x4 DirectionAxis(Vector3 forward)
+    internal static Matrix4x4 DirectionAxis(Vector3 forward)
     {
         forward = Vector3.Normalize(forward);
         Vector3 reference = MathF.Abs(forward.Z) < 0.999f ? Vector3.UnitZ : Vector3.UnitY;

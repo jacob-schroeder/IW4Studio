@@ -85,26 +85,30 @@ internal static class WalkWeaponAssets
         if (!clips.ContainsKey(Slot.Fire))
             throw new InvalidDataException($"Weapon '{name}' has no loaded fire animation.");
 
-        int viewBoneIndex = -1;
-        for (int index = 0; index < Math.Min(hands.NumBones, modelScene.Bones.Count); index++)
-        {
-            if (modelScene.Bones[index].Name == "tag_view")
-            {
-                viewBoneIndex = index;
-                break;
-            }
-        }
-        if (viewBoneIndex < 0 || viewBoneIndex >= idleScene.BoneCount)
+        int viewBoneIndex = FindBone(idleScene, "tag_view", 0, hands.NumBones);
+        if (viewBoneIndex < 0)
             throw new InvalidDataException($"Weapon '{name}' hands model '{hands.Name}' has no tag_view camera anchor.");
 
+        // TU1.14 0x339F8 checks WeaponDef +0x670. useTagFlashSilenced defaults on at 0x1E838.
+        string flashTag = definition.TailFlags.Silenced != 0 ? "tag_flash_silenced" : "tag_flash";
+        int flashBoneIndex = FindBone(idleScene, flashTag, hands.NumBones, idleScene.BoneCount);
         XModelRenderLod lod = modelScene.Lods.FirstOrDefault() ??
             throw new InvalidDataException($"Weapon '{name}' view models have no renderable geometry.");
         IReadOnlySet<int> hiddenBones = ResolveHiddenBones(weapon, idleScene, hands.NumBones);
+        var pose = new WalkWeaponPose(clips, components, viewBoneIndex, flashBoneIndex);
+        var effects = WalkWeaponEffectLoader.Load(workspace, definition, weapon.Variant.ImpactType,
+            flashBoneIndex < 0 ? flashTag : null, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (pool.Revision != revision)
             throw new InvalidDataException("The asset pool changed while loading the weapon. Select it again.");
-        var pose = new WalkWeaponPose(clips, components, viewBoneIndex);
-        return new WalkWeapon(lod, hiddenBones, pose, weapon.Variant, definition, sounds);
+        return new WalkWeapon(lod, hiddenBones, pose, weapon.Variant, definition, sounds, effects);
+    }
+
+    private static int FindBone(XAnimPreviewScene scene, string name, int start, int end)
+    {
+        for (int index = start; index < Math.Min(end, scene.BoneCount); index++)
+            if (scene.Bones[index].Name == name) return index;
+        return -1;
     }
 
     private static IReadOnlySet<int> ResolveHiddenBones(

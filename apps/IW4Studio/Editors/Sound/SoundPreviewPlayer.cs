@@ -1,10 +1,11 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using IW4.Desktop.Audio;
 
 namespace IW4.Studio.Desktop.Editors.Sound;
 
-internal sealed class SoundPreviewPlayer : IDisposable
+internal sealed class SoundPreviewPlayer : PreviewVoice
 {
     private const string ObjectiveCLibrary = "/usr/lib/libobjc.A.dylib";
     private const string AvfAudioFramework =
@@ -112,7 +113,7 @@ internal sealed class SoundPreviewPlayer : IDisposable
         }
     }
 
-    public bool HasEnded
+    internal override bool HasEnded
     {
         get
         {
@@ -123,7 +124,7 @@ internal sealed class SoundPreviewPlayer : IDisposable
         }
     }
 
-    public void Play()
+    internal override void Play()
     {
         lock (_sync)
         {
@@ -145,7 +146,7 @@ internal sealed class SoundPreviewPlayer : IDisposable
         }
     }
 
-    public void Pause()
+    internal override void Pause()
     {
         lock (_sync)
         {
@@ -191,7 +192,7 @@ internal sealed class SoundPreviewPlayer : IDisposable
         }
     }
 
-    internal void SetVolume(float volume)
+    internal override void SetVolume(float volume)
     {
         lock (_sync)
         {
@@ -209,7 +210,7 @@ internal sealed class SoundPreviewPlayer : IDisposable
         }
     }
 
-    internal void SetPan(float pan)
+    internal override void SetPan(float pan)
     {
         lock (_sync)
         {
@@ -264,7 +265,7 @@ internal sealed class SoundPreviewPlayer : IDisposable
         }
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
         Dispose(disposing: true);
         GC.SuppressFinalize(this);

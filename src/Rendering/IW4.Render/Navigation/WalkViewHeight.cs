@@ -5,8 +5,8 @@ namespace IW4.Render.Navigation;
 internal sealed class WalkViewHeight
 {
     internal const float Standing = 60;
-    private const float Crouched = 40;
-    private const float Prone = 11;
+    internal const float Crouched = 40;
+    internal const float Prone = 11;
     private static readonly (int Percent, float Height)[] ToProne =
         [(0, 40), (11, 38), (22, 33), (34, 25), (45, 16), (50, 15), (55, 16), (70, 18), (90, 17), (100, 11)];
     private static readonly (int Percent, float Height)[] FromStanding =

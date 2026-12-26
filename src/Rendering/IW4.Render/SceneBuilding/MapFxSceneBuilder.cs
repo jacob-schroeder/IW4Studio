@@ -5,7 +5,6 @@ using IW4.Game.Assets.Fx;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Assets.RawFile;
 using IW4.Game.Assets.Sound;
-using IW4.Game.Assets.XModel;
 using IW4.Game.Zone;
 using IW4.Render.Assets;
 using IW4.Render.Collision;
@@ -150,12 +149,7 @@ internal static class MapFxSceneBuilder
                 }
                 try
                 {
-                    FxSpritePreview prototype = FxSpritePreview.Load(effect, Vector3.Zero, Matrix4x4.Identity,
-                        child => source.AssetPool.TryResolve(XAssetType.Fx, child, out FxEffectDefAsset? nested) && nested is not null
-                            ? nested : throw new InvalidDataException($"FX child '{child}' is unavailable."),
-                        model => source.AssetPool.TryResolve(XAssetType.XModel, model, out XModelAsset? loaded) && loaded is not null
-                            ? FxModelPreviewGeometry.FromModel(loaded)
-                            : throw new InvalidDataException($"FX model '{model}' is unavailable."));
+                    FxSpritePreview prototype = FxSpritePreview.Load(effect, source.AssetPool);
                     definition = (prototype, (effect.Flags & FxEffectFlags.NeedsLighting) != 0);
                     definitions.Add(asset, definition);
                     if (!string.IsNullOrEmpty(prototype.Notice))

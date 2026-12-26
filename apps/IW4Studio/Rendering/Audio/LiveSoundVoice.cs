@@ -21,7 +21,9 @@ internal sealed class LiveSoundVoice(SoundAliasListAsset asset, SndAlias alias, 
     internal double End { get; set; }
     internal bool PlayerSound { get; set; }
     internal bool FireLoop { get; set; }
-    internal SoundPreviewPlayer? Player { get; set; }
+    internal byte Channel => profile.Channel;
+    internal PreviewVoice? Player { get; set; }
+    internal PreparedSound? Sample { get; set; }
     internal bool Loading { get; set; }
     internal bool Retired { get; set; }
     internal bool Finished => _playing && !Looping && Player?.HasEnded == true;
@@ -34,17 +36,27 @@ internal sealed class LiveSoundVoice(SoundAliasListAsset asset, SndAlias alias, 
         if (!float.IsFinite(Gain)) Gain = 0;
     }
 
-    internal void Update(double now, Vector3 listener, Vector3 right)
+    internal void Update(double now, Vector3 listener, Vector3 right, LiveSoundSamples samples)
     {
-        if (Player is not { } player || now < readyAt) return;
-        if (_volume < 0)
-        {
-            player.SetNumberOfLoops(Looping ? -1 : 0);
-            player.SetRate(profile.Pitch);
-        }
+        if (now < readyAt) return;
         Vector3 offset = Origin.GetValueOrDefault(listener) - listener;
         float distance = offset.Length();
         float pan = distance > 0.001f ? Vector3.Dot(offset, right) / distance : 0;
+        if (Sample is { } sample)
+        {
+            Player = samples.Play(sample, Gain, pan, profile.Pitch);
+            Sample = null;
+            _volume = Gain;
+            _pan = pan;
+            _playing = true;
+            return;
+        }
+        if (Player is not { } player) return;
+        if (_volume < 0 && player is SoundPreviewPlayer stream)
+        {
+            stream.SetNumberOfLoops(Looping ? -1 : 0);
+            stream.SetRate(profile.Pitch);
+        }
         if (Gain != _volume) player.SetVolume(Gain);
         if (pan != _pan) player.SetPan(pan);
         _volume = Gain;

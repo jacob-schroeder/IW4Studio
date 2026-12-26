@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -10,7 +9,6 @@ using IW4.Formats.SourceFormat.Material;
 using IW4.Game.Assets.Fx;
 using IW4.Game.Assets.Material;
 using IW4.Game.Assets.Image;
-using IW4.Game.Assets.XModel;
 using IW4.Game.Zone;
 using IW4.Render;
 using IW4.Render.SceneBuilding;
@@ -101,13 +99,7 @@ public sealed class FxSourcePreviewControl : UserControl, IDisposable
             var result = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                FxSpritePreview preview = FxSpritePreview.Load(effect, Vector3.Zero, Matrix4x4.Identity,
-                    name => pool.TryResolve(XAssetType.Fx, name, out FxEffectDefAsset? child) && child is not null
-                        ? child : throw new InvalidDataException($"Effect '{name}' is not loaded."),
-                    name => pool.TryResolve(XAssetType.XModel, name, out XModelAsset? model) && model is not null
-                        ? FxModelPreviewGeometry.FromModel(model)
-                        : throw new InvalidDataException($"Model '{name}' is not loaded."),
-                    selectedElementIndex);
+                FxSpritePreview preview = FxSpritePreview.Load(effect, pool, selectedElementIndex);
                 preview.SetPaused(true);
                 XModelRenderScene? scene = preview.HasDrawableElements
                     ? FxMaterialSceneBuilder.Build(

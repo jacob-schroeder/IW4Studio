@@ -1,4 +1,5 @@
 using System.Numerics;
+using IW4.Render.Collision;
 using IW4.Render.EditorPreview;
 using IW4.Render.Execution;
 using IW4.Render.Materials;
@@ -8,6 +9,7 @@ using IW4.Render.Transforms;
 using IW4.Render.WebGpu.Graphics;
 using IW4.Render.WebGpu.Maps;
 using Silk.NET.WebGPU;
+using Buffer = Silk.NET.WebGPU.Buffer;
 using Group = IW4.Render.EditorPreview.MapRenderEditorDrawGroup<IW4.Render.WebGpu.XModel.PreviewPass>;
 
 namespace IW4.Render.WebGpu.XModel;
@@ -21,7 +23,10 @@ internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu, MapViewModelLig
     private PreviewEnvironment? _environment;
     private XAnimPreviewPose? _lastPose;
     private FxPreviewBatches? _fx;
+    private Buffer* _flashFrame;
     private bool _disposed;
+
+    internal MapFxPlayback? WeaponFx { get; private set; }
 
     internal XModelViewerUploadResult Upload(XModelRenderLod lod, bool fx = false, IReadOnlySet<int>? hiddenBones = null)
     {
@@ -132,7 +137,7 @@ internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu, MapViewModelLig
         return firstFailure;
     }
 
-    internal void UploadViewModel(WalkWeapon weapon)
+    internal void UploadViewModel(WalkWeapon weapon, MapCollisionWorld? world, List<string> diagnostics)
     {
         var upload = Upload(weapon.Lod, hiddenBones: weapon.HiddenBones);
         if (upload.ExecutableGroupCount == 0)
@@ -140,6 +145,15 @@ internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu, MapViewModelLig
         if (UpdatePalette(weapon.Pose.Palette) is { } failure)
             throw new InvalidDataException(failure);
         _environment?.SetStudio(true);
+        WalkWeaponEffects effects = weapon.Effects;
+        diagnostics.AddRange(effects.Diagnostics);
+        if (effects.Materials is { } scene && _environment is { } environment)
+        {
+            _flashFrame = _resources.Buffer((ulong)sizeof(MapFrame), BufferUsage.Uniform);
+            var materials = new MapRsxMaterials(gpu, _resources, environment);
+            WeaponFx = new MapFxPlayback(gpu, _resources, materials, scene, effects.Placements, world,
+                diagnostics, viewModelFrame: _flashFrame);
+        }
         gpu.Check();
     }
 
@@ -151,10 +165,18 @@ internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu, MapViewModelLig
         _environment?.PlaceViewModel(gpu, camera, weapon.ViewPlacement);
         // TU1.14 0x37A214 preserves both FOV scales, with r_znear_depthhack = 0.1.
         // Isolated depth approximates the depth hack while retaining self-occlusion.
-        _targets.UpdateFrame(camera with { NearPlane = 0.1f }, size, (float)seconds, _groups, frame, true);
+        var gunCamera = camera with { NearPlane = 0.1f };
+        _targets.UpdateFrame(gunCamera, size, (float)seconds, _groups, frame, true);
+        if (WeaponFx?.HasViewModelDraws == true)
+        {
+            // Particle positions already include the eye. Use the gun projection with a world origin.
+            frame.SetCamera(gunCamera, size);
+            frame.SetTime(seconds);
+            gpu.Api.QueueWriteBuffer(gpu.Queue, _flashFrame, 0, &frame, (nuint)sizeof(MapFrame));
+        }
         var eye = RenderCoordinateConverter.GameToRenderPosition(weapon.Pose.ViewOrigin);
         var queue = MapRenderEditorDrawQueueSorter.SortImmutableFrame(_groups, eye, Vector3.UnitX);
-        _targets.Render(encoder, target, default, false, queue, null, false, sceneColor);
+        _targets.Render(encoder, target, default, false, queue, null, false, sceneColor, WeaponFx);
     }
 
     internal void Render(CommandEncoder* encoder, TextureView* target, int width, int height,
@@ -184,6 +206,9 @@ internal sealed unsafe class WebGpuXModelRenderer(GpuDevice gpu, MapViewModelLig
     private void Clear()
     {
         _targets.Reset();
+        WeaponFx?.Dispose();
+        WeaponFx = null;
+        _flashFrame = null;
         _fx = null;
         _groups = [];
         _environment = null;

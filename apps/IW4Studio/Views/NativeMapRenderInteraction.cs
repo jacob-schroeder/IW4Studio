@@ -330,11 +330,10 @@ internal sealed class NativeMapRenderInteraction : IDisposable
 
         bool fire = TakeFireInput();
         bool aim = _mouse?.IsButtonPressed(MouseButton.Right) == true;
-        if (_weapon is { } weapon)
-            sprint &= weapon.CanSprint(fire, aim, reload);
+        bool canSprint = _weapon?.CanSprint(fire, aim, reload) ?? true;
         RenderCamera level = Camera with { YawRadians = yaw, PitchRadians = 0 };
         Vector3 forward = RenderCoordinateConverter.RenderToGameUnitDirection(level.Forward);
-        walk.Advance(forward, input, sprint, jump, delta, _weapon?.SprintDurationScale ?? 1,
+        walk.Advance(forward, input, sprint, canSprint, jump, delta, _weapon?.SprintDurationScale ?? 1,
             _weapon?.Aim.Fraction > 0);
         // Game view angles increase left and down; render yaw and pitch increase right and up.
         float yawDelta = -MathF.IEEERemainder(yaw - previousYaw, MathF.Tau);

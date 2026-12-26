@@ -2674,7 +2674,10 @@ public sealed partial class MapSceneBuilder
             }
         }
         // 0x35ADD8 registers light_dynamic for both kinds of FX light.
-        if (mapFx is not null && mapFx.Placements.Any(item => item.Definition.HasLights))
+        // Walk weapons can emit lights even on maps without placed light effects.
+        Texture? fxLightAttenuation = null;
+        bool mapHasLights = mapFx?.Placements.Any(item => item.Definition.HasLights) == true;
+        if (mapHasLights || (input.BuildProfile == MapRenderSceneBuildProfile.InteractiveNative && collision is not null))
         {
             if (ResolveLightAttenuation(lookup, input.AssetSource.AssetPool.Revision, "light_dynamic") is { } request)
             {
@@ -2682,9 +2685,9 @@ public sealed partial class MapSceneBuilder
                     failedTextureCacheKeys, ref textureDecodedCount, ref textureDecodeSkippedCount);
                 if (textureCache.TryGetValue(request.Key, out var attenuation) &&
                     attenuation.HasCompleteDecodedRgbaPayload && attenuation.Height == 1)
-                    mapFx = mapFx with { LightAttenuation = attenuation };
+                    fxLightAttenuation = attenuation;
             }
-            if (mapFx.LightAttenuation is null)
+            if (mapHasLights && mapFx is not null && fxLightAttenuation is null)
                 mapFx = mapFx with { Diagnostics = [.. mapFx.Diagnostics, "The light_dynamic attenuation image is unavailable for FX lights."] };
         }
         if (mapFx is not null)
@@ -2719,6 +2722,7 @@ public sealed partial class MapSceneBuilder
             WorldTextureRevisionAtConstruction =
                 worldTextureRevisionAtConstruction,
             MapFx = mapFx,
+            FxLightAttenuation = fxLightAttenuation,
             MapSounds = mapSounds,
             Collision = input.BuildProfile == MapRenderSceneBuildProfile.InteractiveNative ? collision?.Value : null,
             StaticModelScheduling = staticModelScheduling,

@@ -11,6 +11,7 @@ internal sealed class WalkWeaponPose
 {
     private readonly IReadOnlyDictionary<Slot, XAnimPreviewScene> _clips;
     private readonly int _viewBone;
+    private readonly int _flashBone;
     private readonly XAnimLocalBoneTransform[] _defaults;
     private readonly XAnimLocalBoneTransform[] _locals;
     private readonly XAnimLocalBoneTransform[] _alternate;
@@ -18,10 +19,11 @@ internal sealed class WalkWeaponPose
     private readonly Matrix4x4[] _transforms;
 
     internal WalkWeaponPose(IReadOnlyDictionary<Slot, XAnimPreviewScene> clips,
-        IReadOnlyList<XAnimPreviewModelComponent> components, int viewBone)
+        IReadOnlyList<XAnimPreviewModelComponent> components, int viewBone, int flashBone)
     {
         _clips = clips;
         _viewBone = viewBone;
+        _flashBone = flashBone;
         int bones = clips[Slot.Idle].BoneCount;
         _tracks = new XAnimLocalBoneTransform[clips.Values.Max(clip => clip.TrackCount)];
         _locals = new XAnimLocalBoneTransform[bones];
@@ -54,6 +56,7 @@ internal sealed class WalkWeaponPose
 
     internal Matrix4x4[] Palette { get; }
     internal Vector3 ViewOrigin => _transforms[_viewBone].Translation;
+    internal Matrix4x4? FlashTag => _flashBone < 0 ? null : _transforms[_flashBone];
     internal bool Has(Slot slot) => _clips.ContainsKey(slot);
 
     // 0x8B3E0 indexes pairs at 0x731FC0. Reload and sprint clips are scaled

@@ -17,6 +17,7 @@ internal sealed unsafe class MapFxDraw : IDisposable
     private readonly Buffer* _placement;
     private readonly Vector4 _lighting;
     private BindGroup* _frame;
+    private BindGroup* _viewModelFrame;
 
     internal bool SamplesPostSun => _program.FrameSamplers.ResolvedPostSun.HasValue;
     internal bool SamplesDepth => _program.FrameSamplers.ProcessedFloatZ.HasValue;
@@ -38,11 +39,14 @@ internal sealed unsafe class MapFxDraw : IDisposable
             !input.IsDisabledDefaultAttribute && input.Source == IW4.Game.Assets.TechniqueSet.MaterialStreamSource.Tangent);
     }
 
-    internal void Resize(GpuResources targets, Buffer* constants, TextureView* depth,
+    internal void Resize(GpuResources targets, Buffer* constants, Buffer* viewModelConstants, TextureView* depth,
         TextureView* postSun, Sampler* sampler)
     {
-        _frame = MapFrame.Bind(targets, _program.Pipeline, constants,
-            SamplesDepth ? depth : null, SamplesPostSun ? postSun : null, sampler);
+        if (!SamplesDepth) depth = null;
+        if (!SamplesPostSun) postSun = null;
+        _frame = MapFrame.Bind(targets, _program.Pipeline, constants, depth, postSun, sampler);
+        if (viewModelConstants != null)
+            _viewModelFrame = MapFrame.Bind(targets, _program.Pipeline, viewModelConstants, depth, postSun, sampler);
     }
 
     internal bool Update(ReadOnlySpan<FxPreviewVertex> vertices, FxDrawBatch batch,
@@ -57,14 +61,15 @@ internal sealed unsafe class MapFxDraw : IDisposable
     {
         var stream = new MapFxDraw(_gpu, _resources, _packet, _program, _placement, _lighting);
         stream._frame = _frame;
+        stream._viewModelFrame = _viewModelFrame;
         return stream;
     }
 
-    internal void Draw(RenderPassEncoder* pass)
+    internal void Draw(RenderPassEncoder* pass, bool viewModel = false)
     {
         WebGPU api = _gpu.Api;
         api.RenderPassEncoderSetPipeline(pass, _program.Pipeline);
-        api.RenderPassEncoderSetBindGroup(pass, 0, _frame, 0, null);
+        api.RenderPassEncoderSetBindGroup(pass, 0, viewModel ? _viewModelFrame : _frame, 0, null);
         api.RenderPassEncoderSetBindGroup(pass, 1, _program.Material, 0, null);
         _vertices.DrawFx(pass, _placement);
     }

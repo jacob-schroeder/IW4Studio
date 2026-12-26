@@ -1,8 +1,9 @@
 namespace IW4.Render.Navigation;
 
-internal enum FootstepPace
+internal enum FootstepKind
 {
     Walk,
     Run,
-    Sprint
+    Sprint,
+    Land
 }

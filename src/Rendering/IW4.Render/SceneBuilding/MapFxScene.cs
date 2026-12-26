@@ -1,6 +1,5 @@
 using IW4.Render.Collision;
 using IW4.Render.Lighting;
-using IW4.Render.Textures;
 
 namespace IW4.Render.SceneBuilding;
 
@@ -16,7 +15,5 @@ internal sealed record MapFxScene(
     PinnedModelLightingTiles LightingTiles,
     IReadOnlyList<string> Diagnostics)
 {
-    internal Texture? LightAttenuation { get; init; }
-
     internal IReadOnlyList<MapFxPlacement> SoundPlacements { get; init; } = [];
 }

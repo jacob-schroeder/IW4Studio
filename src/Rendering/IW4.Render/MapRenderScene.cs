@@ -45,6 +45,7 @@ public sealed record MapRenderScene(
     internal MapRenderDynamicEntities? DynamicEntities { get; init; }
 
     internal MapFxScene? MapFx { get; init; }
+    internal Texture? FxLightAttenuation { get; init; }
 
     internal IReadOnlyList<MapSoundSource> MapSounds { get; init; } = [];
 

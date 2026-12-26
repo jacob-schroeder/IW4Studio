@@ -19,7 +19,9 @@ internal sealed class MapCollisionWorld
     // TU1.14 player think 0x169328 writes this mask to pmove +0x54.
     // The script playerPhysicsTrace mask omits PlayerClip.
     private const uint PlayerContents = 0x02810011;
-    private const uint IncludedContents = FxItemContents | FountainContents | PlayerContents;
+    // TU1.14 Bullet_Trace 0x1646C4-0x1646E0 passes 0x02806831 to the world trace.
+    private const uint BulletContents = 0x02806831;
+    private const uint IncludedContents = FxItemContents | FountainContents | PlayerContents | BulletContents;
     private const int LeafSize = 8;
 
     private readonly ClipMapAsset _clip;
@@ -39,7 +41,8 @@ internal sealed class MapCollisionWorld
         AddStaticModels(primitives);
         foreach (MapCollisionPrimitive primitive in primitives)
         {
-            if ((primitive.Contents & PlayerContents) != 0 &&
+            if (primitive.Kind != MapCollisionKind.StaticModel &&
+                (primitive.Contents & PlayerContents) != 0 &&
                 (LowestPlayerSurface is null || primitive.Min.Z < LowestPlayerSurface))
                 LowestPlayerSurface = primitive.Min.Z;
         }
@@ -67,6 +70,12 @@ internal sealed class MapCollisionWorld
         float halfHeight = height * 0.5f;
         Vector3 midpoint = new(0, 0, halfHeight);
         TraceCore(start + midpoint, end + midpoint, new Vector3(15, 15, halfHeight), PlayerContents, out var hit);
+        return hit;
+    }
+
+    internal MapCollisionHit TraceBullet(Vector3 start, Vector3 end)
+    {
+        TraceCore(start, end, Vector3.Zero, BulletContents, out var hit);
         return hit;
     }
 
@@ -355,7 +364,9 @@ internal sealed class MapCollisionWorld
         for (int i = node.Start; i < end && !hit.StartSolid; i++)
         {
             ref readonly var primitive = ref _primitives[_order[i]];
-            if ((primitive.Contents & mask) == 0 ||
+            // 0x227E14-0x227E4C reaches static models only for a point trace.
+            if ((mask == PlayerContents && primitive.Kind == MapCollisionKind.StaticModel) ||
+                (primitive.Contents & mask) == 0 ||
                 !SweepIntersectsBounds(start, delta, halfSize, primitive.Min, primitive.Max, hit.Fraction))
                 continue;
 
@@ -409,7 +420,7 @@ internal sealed class MapCollisionWorld
                     ? model.CollSurfs[rigidOrdinal]
                     : null;
                 rigidOrdinal++;
-                uint contents = mask == PlayerContents && collisionSurface is not null
+                uint contents = mask == BulletContents && collisionSurface is not null
                     ? unchecked((uint)collisionSurface.Contents)
                     : modelContents;
                 if ((contents & mask) == 0)

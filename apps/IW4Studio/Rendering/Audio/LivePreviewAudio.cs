@@ -54,7 +54,7 @@ internal sealed class LivePreviewAudio(MapRenderScene scene, FastFileWorkspace w
         _fireLoop = null;
     }
 
-    internal void Update(RenderCamera camera, double milliseconds)
+    internal void Update(RenderCamera camera, double milliseconds, WalkWeaponEffects? weaponEffects)
     {
         double previous = _time;
         _time = milliseconds;
@@ -75,6 +75,7 @@ internal sealed class LivePreviewAudio(MapRenderScene scene, FastFileWorkspace w
         }
 
         scene.CollectFxSoundEvents(previous, milliseconds, _events);
+        if (weaponEffects is not null) _events.AddRange(weaponEffects.Sounds);
         foreach (var sound in _events)
             Start(sound.AliasName, sound.Origin, sound.StartMilliseconds, sound.EndMilliseconds);
 
@@ -87,7 +88,31 @@ internal sealed class LivePreviewAudio(MapRenderScene scene, FastFileWorkspace w
         if (audible > Math.Min(MapVoiceLimit, PlayerVoiceLimit))
             _voices.Sort(ComparePriority);
 
+        // Release displaced voices before scheduling any new buffers on the fixed graph.
+        SelectVoices();
         Vector3 right = RenderCoordinateConverter.RenderToGameUnitDirection(camera.Right);
+        for (int i = _voices.Count - 1; i >= 0; i--)
+        {
+            LiveSoundVoice voice = _voices[i];
+            if (voice.Gain <= 0 || voice.Retired) continue;
+            try
+            {
+                if (voice.Player is null && voice.Sample is null && !voice.Loading)
+                    _bank.Prepare(voice);
+                voice.Update(_time, _listener, right, _bank.Samples);
+            }
+            catch (Exception error) when (LiveSoundBank.IsAudioError(error))
+            {
+                _bank.Report(voice.Asset.AliasName, error.Message);
+                Stop(i);
+            }
+        }
+    }
+
+    private void SelectVoices()
+    {
+        Span<int> remaining = stackalloc int[_bank.ChannelLimits.Length];
+        _bank.ChannelLimits.CopyTo(remaining);
         int mapCount = 0, playerCount = 0;
         for (int i = _voices.Count - 1; i >= 0; i--)
         {
@@ -109,7 +134,7 @@ internal sealed class LivePreviewAudio(MapRenderScene scene, FastFileWorkspace w
                     continue;
                 }
                 bool available = voice.PlayerSound ? playerCount < PlayerVoiceLimit : mapCount < MapVoiceLimit;
-                if (voice.Gain <= 0 || !available)
+                if (voice.Gain <= 0 || !available || remaining[voice.Channel] == 0)
                 {
                     if (voice.Looping)
                         voice.Deactivate();
@@ -117,11 +142,9 @@ internal sealed class LivePreviewAudio(MapRenderScene scene, FastFileWorkspace w
                         Stop(i);
                     continue;
                 }
+                remaining[voice.Channel]--;
                 if (voice.PlayerSound) playerCount++;
                 else mapCount++;
-                if (voice.Player is null && !voice.Loading)
-                    _bank.Prepare(voice);
-                voice.Update(_time, _listener, right);
             }
             catch (Exception error) when (LiveSoundBank.IsAudioError(error))
             {
@@ -141,13 +164,14 @@ internal sealed class LivePreviewAudio(MapRenderScene scene, FastFileWorkspace w
             : left.ReadyAt.CompareTo(right.ReadyAt);
         if (left.Origin.HasValue != right.Origin.HasValue)
             return right.Origin.HasValue.CompareTo(left.Origin.HasValue);
-        return left.Gain.CompareTo(right.Gain);
+        int gain = left.Gain.CompareTo(right.Gain);
+        return gain != 0 ? gain : left.ReadyAt.CompareTo(right.ReadyAt);
     }
 
-    private void PlayFootstep(MaterialSurfaceType surface, FootstepPace pace)
+    private void PlayFootstep(MaterialSurfaceType surface, FootstepKind kind)
     {
         if (!_suspended)
-            PlayPlayerSound(_bank.FootstepAlias(surface, pace));
+            PlayPlayerSound(_bank.FootstepAlias(surface, kind));
     }
 
     private void PlayPlayerSound(string alias)

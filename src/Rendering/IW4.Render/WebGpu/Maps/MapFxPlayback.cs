@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using IW4.Render.Collision;
 using IW4.Render.EditorPreview;
 using IW4.Render.Geometry;
 using IW4.Render.Materials;
@@ -16,47 +17,56 @@ namespace IW4.Render.WebGpu.Maps;
 
 internal sealed unsafe class MapFxPlayback : IDisposable
 {
-    private readonly MapFxScene _scene;
+    private readonly IReadOnlyList<MapFxPlacement> _placements;
+    private readonly IReadOnlySet<string>? _litMaterials;
     private readonly FxSimulation _simulation;
+    private readonly Buffer* _viewModelFrame;
     private readonly Dictionary<MapFxVariant, (MapFxDraw[] Passes, bool Early)> _materials = [];
     private readonly Dictionary<MapFxVariant, List<MapFxDraw[]>> _streams = [];
     private readonly Dictionary<MapFxVariant, int> _streamUse = [];
     private readonly Dictionary<string, FxDrawBatch> _scratch = new(StringComparer.Ordinal);
-    private readonly List<(MapFxVariant Material, FxDrawBatch Batch)> _runs = [];
+    private readonly List<(MapFxVariant Material, FxDrawBatch Batch, bool ViewModel)> _runs = [];
     private readonly FxTriangleFilter _filter = new();
     private readonly List<MapFxDraw> _early = [];
     private readonly List<MapFxDraw> _late = [];
+    private readonly List<MapFxDraw> _viewModel = [];
     private readonly List<string> _diagnostics;
     private readonly HashSet<string> _runtimeBlockers = new(StringComparer.Ordinal);
     private int _runCount;
 
-    internal bool HasDraws => _materials.Count != 0 || _scene.Placements.Any(item => item.Definition.HasLights);
+    internal bool HasDraws => _materials.Count != 0 || _placements.Any(item => item.Definition.HasLights);
     internal IReadOnlyList<FxSceneLight> Lights => _simulation.Lights;
+    internal bool HasViewModelDraws => _viewModel.Count != 0;
     internal bool HasLateDraws => _late.Count != 0;
     internal bool SamplesPostSun => _materials.Values.Any(group =>
         group.Passes.Any(draw => draw.SamplesPostSun));
-    internal IReadOnlyList<string> Diagnostics => _diagnostics;
 
     internal MapFxPlayback(GpuDevice gpu, GpuResources resources, MapRsxMaterials materials,
-        MapFxScene scene)
+        XModelRenderScene scene, IReadOnlyList<MapFxPlacement> placements, MapCollisionWorld? collision,
+        List<string> diagnostics, IReadOnlySet<string>? litMaterials = null, Buffer* viewModelFrame = null)
     {
-        _scene = scene;
-        _simulation = new FxSimulation(scene.Collision);
-        _diagnostics = [.. scene.Diagnostics];
+        _placements = placements;
+        _litMaterials = litMaterials;
+        _viewModelFrame = viewModelFrame;
+        _simulation = new FxSimulation(collision)
+        {
+            ViewModelBatches = viewModelFrame == null ? null : new(StringComparer.Ordinal)
+        };
+        _diagnostics = diagnostics;
         var environment = new PreviewEnvironment(resources);
         var programs = new Dictionary<(XModelRenderAuthoredPass, MapRenderWorldMaterialSamplerBinding?), MapSurfaceDraw?>();
         try
         {
-            foreach (XModelRenderSurface surface in scene.Materials.Lods[0].Surfaces)
+            foreach (XModelRenderSurface surface in scene.Lods[0].Surfaces)
             {
                 if (!surface.AuthoredGroupReady || surface.AuthoredPasses.Count == 0)
                     continue;
-                if (!scene.LitMaterials.Contains(surface.MaterialName))
+                if (litMaterials?.Contains(surface.MaterialName) != true)
                 {
                     Prepare(surface, null);
                     continue;
                 }
-                foreach (MapFxPlacement placement in scene.Placements)
+                foreach (MapFxPlacement placement in placements)
                 {
                     if (placement.Lighting is { } lighting && placement.Definition.Materials.Contains(surface.MaterialName))
                         Prepare(surface, lighting);
@@ -128,45 +138,35 @@ internal sealed unsafe class MapFxPlayback : IDisposable
         TextureView* postSun, Sampler* sampler)
     {
         foreach (MapFxDraw draw in _streams.Values.SelectMany(groups => groups).SelectMany(group => group))
-            draw.Resize(targets, constants, depth, postSun, sampler);
+            draw.Resize(targets, constants, _viewModelFrame, depth, postSun, sampler);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal void Update(RenderCamera camera, double timeMilliseconds)
+    internal void Update(RenderCamera camera, double timeMilliseconds, Matrix4x4? muzzle = null)
     {
         _simulation.BeginFrame();
         _early.Clear();
         _late.Clear();
+        _viewModel.Clear();
         _streamUse.Clear();
         foreach (var run in _runs) run.Batch.Clear();
         _runCount = 0;
         Vector3 gameEye = RenderCoordinateConverter.RenderToGamePosition(camera.Position);
-        foreach (MapFxPlacement placement in _scene.Placements)
+        for (int index = 0; index < _placements.Count; index++)
         {
+            MapFxPlacement placement = _placements[index];
             placement.Definition.SampleAtTime(gameEye, placement.Origin, placement.Orientation,
                 timeMilliseconds - placement.DelayMilliseconds, placement.RootLighting,
-                (uint)placement.SourceIndex, _scratch, simulation: _simulation);
-            foreach (var (name, batch) in _scratch)
-            {
-                if (batch.IsEmpty) continue;
-                var material = new MapFxVariant(name, _scene.LitMaterials.Contains(name) ? placement.Lighting : null);
-                if (!_materials.ContainsKey(material)) continue;
-                if (_runCount > 0 && _runs[_runCount - 1].Material == material)
-                    _runs[_runCount - 1].Batch.Append(batch);
-                else
-                {
-                    if (_runCount == _runs.Count)
-                        _runs.Add((material, new FxDrawBatch()));
-                    else if (_runs[_runCount].Material != material)
-                        _runs[_runCount] = (material, _runs[_runCount].Batch);
-                    _runs[_runCount++].Batch.Append(batch);
-                }
-            }
+                (uint)placement.SourceIndex, _scratch, simulation: _simulation,
+                attachment: placement.AttachedToMuzzle ? muzzle : null);
+            AppendRuns(_scratch, placement.Lighting, false);
+            if (_simulation.ViewModelBatches is { } viewModel)
+                AppendRuns(viewModel, null, true);
         }
 
         for (int i = 0; i < _runCount; i++)
         {
-            var (material, batch) = _runs[i];
+            var (material, batch, viewModel) = _runs[i];
             var (prototypes, early) = _materials[material];
             int use = _streamUse.TryGetValue(material, out int prior) ? prior : 0;
             _streamUse[material] = use + 1;
@@ -188,8 +188,32 @@ internal sealed unsafe class MapFxPlayback : IDisposable
                 if (_runtimeBlockers.Add(material.Name))
                     _diagnostics.Add($"FX material '{material.Name}' could not upload sampled vertices: {blocker}.");
             }
-            if (complete) (early ? _early : _late).AddRange(passes);
+            if (complete) (viewModel ? _viewModel : early ? _early : _late).AddRange(passes);
         }
+    }
+
+    private void AppendRuns(Dictionary<string, FxDrawBatch> batches, MapFxLighting? lighting, bool viewModel)
+    {
+        foreach (var (name, batch) in batches)
+        {
+            if (batch.IsEmpty) continue;
+            var material = new MapFxVariant(name, _litMaterials?.Contains(name) == true ? lighting : null);
+            if (!_materials.ContainsKey(material)) continue;
+            if (_runCount == 0 || _runs[_runCount - 1].Material != material || _runs[_runCount - 1].ViewModel != viewModel)
+            {
+                if (_runCount == _runs.Count)
+                    _runs.Add((material, new FxDrawBatch(), viewModel));
+                else
+                    _runs[_runCount] = (material, _runs[_runCount].Batch, viewModel);
+                _runCount++;
+            }
+            _runs[_runCount - 1].Batch.Append(batch);
+        }
+    }
+
+    internal void DrawViewModel(RenderPassEncoder* pass)
+    {
+        foreach (MapFxDraw draw in _viewModel) draw.Draw(pass, viewModel: true);
     }
 
     internal void DrawEarly(RenderPassEncoder* pass)

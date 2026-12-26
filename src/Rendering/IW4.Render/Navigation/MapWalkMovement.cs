@@ -18,6 +18,7 @@ internal sealed class MapWalkMovement
     private const float StopSpeed = 100;
     private const float Friction = 5.5f;
     private const float SprintTime = 4;
+    private const float MaxSprintTime = 16.383f;
     private const float SprintScale = 1.5f;
     private const float SpawnDrop = 256;
     private const float MaximumStepSeconds = 1f / 120;
@@ -29,6 +30,7 @@ internal sealed class MapWalkMovement
     private MapCollisionHit _ground;
     private float _jumpCooldown;
     private float _sprintRemaining;
+    private bool _sprintButtonUpRequired;
     private bool _sprinting;
     private float _stepOffset;
 
@@ -40,13 +42,14 @@ internal sealed class MapWalkMovement
         Reset();
     }
 
-    internal event Action<MaterialSurfaceType, FootstepPace>? Footstep;
+    internal event Action<MaterialSurfaceType, FootstepKind>? Footstep;
     internal Vector3 Eye => _motion.Feet + Vector3.UnitZ * (_view.Height + _stepOffset);
     internal WalkStance Stance { get; private set; }
-    internal bool Sprinting => _sprinting && Grounded;
+    internal bool Sprinting => _sprinting;
     internal Vector2 GroundVelocity { get; private set; }
     internal float BobCycle { get; private set; }
-    private bool Grounded => _ground.Normal != Vector3.Zero;
+    internal float ViewHeight => _view.Height;
+    internal bool Grounded => _ground.Normal != Vector3.Zero;
 
     // 0x21988 selects the movement scale from the target view height.
     private float SpeedScale => Stance switch
@@ -89,7 +92,8 @@ internal sealed class MapWalkMovement
         GroundVelocity = Vector2.Zero;
         BobCycle = 0;
         _jumpCooldown = 0;
-        _sprintRemaining = SprintTime;
+        _sprintRemaining = MaxSprintTime;
+        _sprintButtonUpRequired = false;
         _sprinting = false;
         _stepOffset = 0;
     }
@@ -103,10 +107,11 @@ internal sealed class MapWalkMovement
             return;
 
         Stance = stance;
+        if (_sprinting) _sprintButtonUpRequired = true;
         _sprinting = false;
     }
 
-    internal void Advance(Vector3 forward, Vector2 input, bool sprint, bool jump, float elapsed,
+    internal void Advance(Vector3 forward, Vector2 input, bool sprint, bool canSprint, bool jump, float elapsed,
         float sprintDurationScale, bool aiming)
     {
         if (elapsed <= 0) return;
@@ -121,12 +126,13 @@ internal sealed class MapWalkMovement
         float seconds = elapsed / steps;
         for (int step = 0; step < steps; step++)
         {
-            Move(forward, input, sprint, jump && step == 0, seconds, sprintDurationScale);
-            AdvanceStride(forward, input != Vector2.Zero, aiming, seconds);
+            float fallHeight = Move(forward, input, sprint, canSprint, jump && step == 0, seconds, sprintDurationScale);
+            AdvanceStride(forward, input != Vector2.Zero, aiming, seconds, fallHeight);
         }
     }
 
-    private void Move(Vector3 forward, Vector2 input, bool sprint, bool jump, float seconds, float sprintDurationScale)
+    private float Move(Vector3 forward, Vector2 input, bool sprint, bool canSprint, bool jump, float seconds,
+        float sprintDurationScale)
     {
         _view.Advance(Stance, seconds);
         // While lowering, keep the eye and near plane inside the swept hull.
@@ -141,7 +147,10 @@ internal sealed class MapWalkMovement
         }
 
         bool grounded = Grounded;
-        UpdateSprint(sprint && input.Y > 0 && grounded && Stance == WalkStance.Standing, seconds, sprintDurationScale);
+        // Native sprint continuation at 0x22C50 does not require ground contact.
+        // Keep the preview's grounded gate for a new sprint.
+        bool eligible = canSprint && input.Y > 0 && Stance == WalkStance.Standing && (grounded || _sprinting);
+        UpdateSprint(sprint, eligible, seconds, sprintDurationScale);
         if (grounded)
             velocity = ApplyFriction(velocity, seconds);
 
@@ -155,6 +164,7 @@ internal sealed class MapWalkMovement
         }
 
         // The PS3 slide path at 0x29A98 sweeps with average vertical velocity.
+        float verticalSpeed = velocity.Z;
         float halfGravity = grounded ? 0 : Gravity * seconds * 0.5f;
         velocity.Z -= halfGravity;
         var start = new WalkMotion(_motion.Feet, velocity);
@@ -168,10 +178,16 @@ internal sealed class MapWalkMovement
         _stepOffset = Math.Clamp(_stepOffset, MathF.Max(-WalkMotion.StepHeight, NearPlane - _view.Height),
             height - _view.Height - NearPlane) * MathF.Exp(-seconds * 18);
         if (_motion.Feet.Z < _world.LowestPlayerSurface)
+        {
             Reset();
+            return 0;
+        }
+
+        // 0x24854 derives the equivalent drop before contact removes vertical speed.
+        return !grounded && Grounded && verticalSpeed < 0 ? verticalSpeed * verticalSpeed / (2 * Gravity) - rise : 0;
     }
 
-    private void AdvanceStride(Vector3 forward, bool moving, bool aiming, float seconds)
+    private void AdvanceStride(Vector3 forward, bool moving, bool aiming, float seconds, float fallHeight)
     {
         GroundVelocity = Vector2.Zero;
         if (!Grounded) return;
@@ -180,6 +196,17 @@ internal sealed class MapWalkMovement
             Vector3.Dot(velocity, Vector3.Cross(forward, Vector3.UnitZ)));
         float speed = GroundVelocity.Length();
         if (speed < 1) BobCycle = 0;
+        // 0x24A58-0x24BB8 uses walk/run steps for short falls, even without movement input.
+        if (fallHeight > 4)
+        {
+            EmitFootstep(fallHeight switch
+            {
+                >= 12 => FootstepKind.Land,
+                >= 8 => FootstepKind.Run,
+                _ => FootstepKind.Walk
+            });
+            return;
+        }
         if (!moving || speed < 1) return;
 
         // 0x24BC8 uses the low byte of bobCycle. Retain fractions across desktop substeps.
@@ -198,19 +225,31 @@ internal sealed class MapWalkMovement
         // to standing movement; 0x21678 rejects NoSteps and untyped contacts.
         int changed = ((int)previous + 64) ^ ((int)BobCycle + 64);
         if ((changed & 0x80) == 0) return;
-        if (Stance != WalkStance.Standing || aiming || speed < 60 ||
-            (_ground.SurfaceFlags & CollisionSurfaceFlags.NoSteps) != 0) return;
-        MaterialSurfaceType surface = _ground.SurfaceFlags.GetMaterialSurfaceType();
-        if (surface is <= MaterialSurfaceType.Default or >= MaterialSurfaceType.Count) return;
-        FootstepPace pace = sprinting ? FootstepPace.Sprint : speed >= 110 ? FootstepPace.Run : FootstepPace.Walk;
-        Footstep?.Invoke(surface, pace);
+        if (Stance != WalkStance.Standing || aiming || speed < 60) return;
+        EmitFootstep(sprinting ? FootstepKind.Sprint : speed >= 110 ? FootstepKind.Run : FootstepKind.Walk);
     }
 
-    private void UpdateSprint(bool requested, float seconds, float durationScale)
+    private void EmitFootstep(FootstepKind kind)
     {
-        // TU1.14 0x1E130-0x1E220. Require a second in reserve to start.
-        _sprinting = requested && (_sprinting ? _sprintRemaining > 0 : _sprintRemaining >= 1);
-        _sprintRemaining = Math.Clamp(_sprintRemaining + (_sprinting ? -seconds / durationScale : seconds), 0, SprintTime);
+        if ((_ground.SurfaceFlags & CollisionSurfaceFlags.NoSteps) != 0) return;
+        MaterialSurfaceType surface = _ground.SurfaceFlags.GetMaterialSurfaceType();
+        if (surface is <= MaterialSurfaceType.Default or >= MaterialSurfaceType.Count) return;
+        Footstep?.Invoke(surface, kind);
+    }
+
+    private void UpdateSprint(bool buttonHeld, bool eligible, float seconds, float durationScale)
+    {
+        // 0x1C3C8 scales the limit by WeaponDef +0x2FC, capped at 16383 ms.
+        // 0x22A08 spends and restores actual elapsed time regardless of the weapon.
+        float remaining = MathF.Min(_sprintRemaining, SprintTime * durationScale);
+        // TU1.14 0x215D0 sets this latch when sprint ends with button 2 held;
+        // 0x22BF0 clears it only after button release, before the next start.
+        if (!buttonHeld) _sprintButtonUpRequired = false;
+        bool wasSprinting = _sprinting;
+        _sprinting = buttonHeld && eligible && !_sprintButtonUpRequired && remaining > (wasSprinting ? 0 : 1);
+        if (wasSprinting && !_sprinting && buttonHeld) _sprintButtonUpRequired = true;
+        _sprintRemaining = _sprinting ? MathF.Max(0, remaining - seconds) :
+            MathF.Min(MaxSprintTime, _sprintRemaining + seconds);
     }
 
     private static Vector3 ApplyFriction(Vector3 velocity, float seconds)

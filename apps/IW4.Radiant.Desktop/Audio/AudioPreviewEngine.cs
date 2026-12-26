@@ -262,49 +262,6 @@ internal sealed class AudioPreviewEngine : IDisposable
     private sealed record SourceKey(string Root, string Name);
 }
 
-internal sealed class PreparedSound
-{
-    private int _disposed;
-    internal object NativeBuffer { get; }
-    internal long DecodedBytes { get; }
-    internal double Duration { get; }
-
-    internal PreparedSound(object nativeBuffer, long decodedBytes, double duration)
-    {
-        NativeBuffer = nativeBuffer;
-        DecodedBytes = decodedBytes;
-        Duration = duration;
-        GC.AddMemoryPressure(decodedBytes);
-    }
-
-    ~PreparedSound() => DisposeNative();
-    internal void DisposeNative()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        if (NativeBuffer is IDisposable disposable) disposable.Dispose();
-        GC.RemoveMemoryPressure(DecodedBytes);
-        GC.SuppressFinalize(this);
-    }
-}
-
-internal abstract class PreviewVoice : IDisposable
-{
-    internal abstract bool HasEnded { get; }
-    internal abstract void Play();
-    internal abstract void Pause();
-    internal abstract void SetVolume(float volume);
-    internal abstract void SetPan(float pan);
-    public abstract void Dispose();
-}
-
-internal interface IPreviewAudioBackend : IDisposable
-{
-    bool IsSupported { get; }
-    string? UnavailableReason { get; }
-    PreparedSound Prepare(byte[] audio);
-    PreviewVoice Play(PreparedSound sound, bool looping, float volume, float pan, float pitch);
-}
-
 internal sealed class UnavailablePreviewBackend : IPreviewAudioBackend
 {
     public bool IsSupported => false;

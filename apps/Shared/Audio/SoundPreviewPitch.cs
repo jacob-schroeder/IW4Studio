@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace IW4.Radiant.Desktop.Views;
+namespace IW4.Desktop.Audio;
 
 /// <summary>Decodes source audio for the macOS preview engine.</summary>
 internal static class SoundPreviewPitch
@@ -13,7 +13,7 @@ internal static class SoundPreviewPitch
     internal static unsafe EnginePcm DecodeForEngine(byte[] audio)
     {
         if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("Sound preview currently requires macOS.");
-        string path = Path.Combine(Path.GetTempPath(), $"iw4-radiant-{Guid.NewGuid():N}.audio");
+        string path = Path.Combine(Path.GetTempPath(), $"iw4-preview-{Guid.NewGuid():N}.audio");
         IntPtr url = IntPtr.Zero, file = IntPtr.Zero;
         try
         {

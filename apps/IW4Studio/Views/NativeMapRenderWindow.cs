@@ -225,7 +225,7 @@ internal sealed class NativeMapRenderWindow : IDisposable
             !_renderer.Render(_interaction.Camera, _extents, _interaction.ShowPerformance, _interaction.VisibleWeapon))
             return;
 
-        _audio?.Update(_interaction.Camera, _renderer.ElapsedMilliseconds);
+        _audio?.Update(_interaction.Camera, _renderer.ElapsedMilliseconds, _interaction.VisibleWeapon?.Effects);
         _performance.Update(_renderer, _extents, _interaction);
         ReportFxDiagnostics();
     }

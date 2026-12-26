@@ -1,10 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using IW4.Radiant.Desktop.Views;
 
-namespace IW4.Radiant.Desktop.Audio;
+namespace IW4.Desktop.Audio;
 
-/// <summary>Fixed-format AVAudioEngine execution; no native type escapes the Radiant audio boundary.</summary>
+/// <summary>Fixed-format AVAudioEngine playback for the desktop previews.</summary>
 internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
 {
     private const string ObjCLibrary = "/usr/lib/libobjc.A.dylib";

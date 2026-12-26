@@ -9,6 +9,7 @@ internal sealed class WalkWeapon
 {
     private readonly WeaponDef _definition;
     private readonly WalkWeaponMotion _motion;
+    private readonly WalkWeaponSpread _spread;
     private readonly int _capacity;
     private readonly double _interval;
     private Slot _action;
@@ -24,14 +25,16 @@ internal sealed class WalkWeapon
     private bool _roundsAdded;
 
     internal WalkWeapon(XModelRenderLod lod, IReadOnlySet<int> hiddenBones, WalkWeaponPose pose,
-        WeaponVariantDef variant, WeaponDef definition, WalkWeaponSounds sounds)
+        WeaponVariantDef variant, WeaponDef definition, WalkWeaponSounds sounds, WalkWeaponEffects effects)
     {
         Lod = lod;
         HiddenBones = hiddenBones;
         Pose = pose;
         Sounds = sounds;
+        Effects = effects;
         Aim = new WalkWeaponAim(variant, definition);
         _motion = new WalkWeaponMotion(definition);
+        _spread = new WalkWeaponSpread(definition);
         _definition = definition;
         _interval = variant.FireTime > 0 ? variant.FireTime / 1000d : pose.Duration(Slot.Fire, definition.Timing);
         CanReload = pose.Has(Slot.Reload) || pose.Has(Slot.ReloadEmpty);
@@ -46,6 +49,7 @@ internal sealed class WalkWeapon
     internal IReadOnlySet<int> HiddenBones { get; }
     internal WalkWeaponPose Pose { get; }
     internal WalkWeaponSounds Sounds { get; }
+    internal WalkWeaponEffects Effects { get; }
     internal Matrix4x4 ViewPlacement { get; private set; }
     internal WalkWeaponAim Aim { get; }
     internal bool CanReload { get; }
@@ -65,7 +69,9 @@ internal sealed class WalkWeapon
         _held = _pendingShot = _pendingReload = false;
         Aim.Reset();
         _motion.Reset();
+        _spread.Reset();
         Sounds.Reset();
+        Effects.Reset();
         Start(Slot.Idle);
         SamplePose(0);
     }
@@ -91,10 +97,12 @@ internal sealed class WalkWeapon
             _pendingShot |= pressed && (_cooldown <= 0 || Sprinting);
         }
 
+        float elapsed = MapRenderCameraUpdateTiming.ClampElapsedSeconds(seconds);
+        _spread.Advance(elapsed, walk, yawDeltaRadians, pitchDeltaRadians, Aim.Fraction);
         FinishAction();
         UpdateSprint(walk.Sprinting);
         if (!Sprinting && !Reloading)
-            UpdateTrigger(fire, pressed);
+            UpdateTrigger(fire, pressed, walk);
 
         bool raise = aim && CanAim && !Sprinting && (!Empty || _definition.TailFlags.NoAdsWhenMagEmpty == 0);
         if (Reloading)
@@ -105,8 +113,7 @@ internal sealed class WalkWeapon
         bool continuing = _burst > 0 || fire && _definition.FireType == WeaponFireType.FullAuto;
         if ((!continuing || Empty || Reloading) && _cooldown <= 0)
             Sounds.StopFire();
-        _motion.Advance(MapRenderCameraUpdateTiming.ClampElapsedSeconds(seconds), walk,
-            yawDeltaRadians, pitchDeltaRadians, Aim.Fraction);
+        _motion.Advance(elapsed, walk, yawDeltaRadians, pitchDeltaRadians, Aim.Fraction);
         SamplePose(seconds);
     }
 
@@ -229,7 +236,7 @@ internal sealed class WalkWeapon
         _elapsed = fraction * _duration;
     }
 
-    private void UpdateTrigger(bool fire, bool pressed)
+    private void UpdateTrigger(bool fire, bool pressed, MapWalkMovement walk)
     {
         if (_cooldown > 0) return;
         if (_pendingReload)
@@ -261,6 +268,7 @@ internal sealed class WalkWeapon
         double excess = repeating && _cooldown > -_interval ? -_cooldown : 0;
         _cooldown = _interval - excess;
         Start(FireSlot(), excess);
+        Effects.Fire(_spread.Fire(walk.ViewHeight, Aim.Fraction));
     }
 
     private Slot FireSlot()

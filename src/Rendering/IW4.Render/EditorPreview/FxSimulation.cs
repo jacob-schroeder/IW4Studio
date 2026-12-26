@@ -9,6 +9,7 @@ internal sealed class FxSimulation(MapCollisionWorld? world)
     private Dictionary<FxParticleMotion, FxParticlePath> _previous = [];
     private Dictionary<FxParticleMotion, FxParticlePath> _active = [];
 
+    internal Dictionary<string, FxDrawBatch>? ViewModelBatches { get; init; }
     internal List<FxSceneLight> Lights { get; } = [];
     internal MapCollisionWorld? World => world;
 

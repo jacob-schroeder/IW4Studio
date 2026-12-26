@@ -118,7 +118,7 @@ internal struct MapFrame
             _lightingTransform = ModelLightingAtlasLayout.SamplerTransform
         };
         frame.OutdoorLookup = scene.Outdoor?.Matrix ?? default;
-        if (scene.MapFx?.LightAttenuation is { } attenuation)
+        if (scene.FxLightAttenuation is { } attenuation)
             frame.FxLights.SetFalloff(attenuation);
         return frame;
     }
