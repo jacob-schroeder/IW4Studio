@@ -168,11 +168,6 @@ fn fogColor(rgb: vec3<f32>, position: vec3<f32>, linear: bool, tintScale: f32) -
     return mix(mix(tint, sun, factor), rgb, clamp(mix(visibility, sunVisibility, factor), 0.0, 1.0));
 }
 
-// The recovered lm and lp programs decode AG slopes in tangent space.
-fn slope(encoded: vec2f) -> vec2f {
-    return encoded * vec2f(4.078125, 4.06640625) - vec2f(2.080078125, 2.064453125);
-}
-
 fn transformSlope(encoded: vec2f, transform: vec4f) -> vec2f {
     let rows = transform * 2.0078125 - 1.0;
     let xy = slope(encoded);
@@ -203,46 +198,9 @@ fn bakedLighting(v: Varyings, xy: vec2f, normal: vec3f) -> vec4f {
     let uv = v.lightUv * vec2f(1.0, 0.5);
     let upper = sampleMap(secondary, secondarySampler, uv, 6u);
     let lower = sampleMap(secondary, secondarySampler, uv + vec2f(0.0, 0.5), 6u);
-    let local = normalize(vec3f(xy, 1.0));
-    let dominant = normalize(vec3f(slope(vec2f(upper.a, lower.a)), 1.0));
-    let lighting = upper.rgb * local.z + lower.rgb * saturate(dot(local, dominant));
     var visibility = 0.0;
     if (bound(5u)) { visibility = sampleMap(primaryMask, maskSampler, v.lightUv, 5u).r; }
-    return vec4f(lighting * lighting, visibility);
-}
-
-struct SurfaceResponse {
-    color: vec4f,
-    xy: vec2f,
-    specular: vec3f,
-    gloss: f32,
-    environment: vec3f,
-}
-
-fn blendLayer(response: SurfaceResponse, layer: vec4f, control: f32, index: u32) -> SurfaceResponse {
-    var result = response;
-    let base = response.color;
-    if ((u32(material.transfer.w) & (1u << index)) != 0u) {
-        let factor = mix(vec3f(1.0), layer.rgb, control);
-        result.color = vec4f(base.rgb * factor, base.a);
-        result.specular *= factor;
-    } else {
-        let weight = saturate(layer.a * control);
-        result.color = vec4f(mix(base.rgb, layer.rgb, weight), max(base.a, weight));
-    }
-    return result;
-}
-
-// The b1/b2 terrain programs blend slopes by coverage. Gloss and Fresnel
-// use a separate specular-strength weight from the same vertex channel.
-fn blendSpecular(response: SurfaceResponse, texel: vec4f, env: vec3f, control: f32, coverage: f32) -> SurfaceResponse {
-    var result = response;
-    let squared = texel.rgb * texel.rgb;
-    let strength = control * saturate(dot(squared, vec3f(10.0)));
-    result.specular = response.specular * (1.0 - coverage) + squared * control;
-    result.gloss = mix(response.gloss, texel.a, strength);
-    result.environment = mix(response.environment, env, strength);
-    return result;
+    return vec4f(bakedIrradiance(upper, lower, xy), visibility);
 }
 
 // lm_spot samples the lookup row in the secondary lightmap. lp_spot uses
@@ -350,8 +308,7 @@ fn shade(v: Varyings, response: SurfaceResponse) -> vec3f {
     let incident = unit(v.position - frame.camera.xyz);
     let reflected = reflect(incident, normal);
     let env = response.environment;
-    let grazing = 1.0 - saturate(abs(dot(normal, incident)));
-    let fresnel = mix(env.x, env.y, pow(max(grazing, 0.000001), env.z));
+    let fresnel = environmentFresnel(env, normal, incident);
     var radiance = vec3f(0.0);
     if (bound(13u)) {
         let lod = 6.0 - 8.0 * response.gloss;
@@ -359,8 +316,7 @@ fn shade(v: Varyings, response: SurfaceResponse) -> vec3f {
         let probe = remap(texel, material.swizzle[13]).rgb;
         radiance = probe * probe;
     }
-    let exponent = exp2(6.5 * response.gloss * 1.4429436) + 7.0;
-    let highlight = saturate(exp2((dot(reflected, light) - 0.99924994) * exponent * 1.4429436));
+    let highlight = glossHighlight(response.gloss, reflected, light);
     radiance += visibility * highlight * material.lightSpecular.rgb;
     return lit + response.specular * fresnel * radiance;
 }
@@ -405,7 +361,7 @@ fn testCoverage(alpha: f32) {
     if (count > 1.0) {
         let layer = colorInput(sampleMap(color1, sampler1, v.uv1, 1u), 1u);
         let control = layerControl(v.weights, channels.x);
-        response = blendLayer(response, layer, control, 1u);
+        response = blendLayer(response, layer, control, (u32(material.transfer.w) & (1u << 1u)) != 0u);
         if (bound(8u)) {
             let xy = transformSlope(sampleMap(normal1, normalSampler1, v.uv1, 8u).ag, v.transform1);
             response.xy = mix(response.xy, xy, layer.a * control);
@@ -418,7 +374,7 @@ fn testCoverage(alpha: f32) {
     if (count > 2.0) {
         let layer = colorInput(sampleMap(color2, sampler2, v.uv2, 2u), 2u);
         let control = layerControl(v.weights, channels.y);
-        response = blendLayer(response, layer, control, 2u);
+        response = blendLayer(response, layer, control, (u32(material.transfer.w) & (1u << 2u)) != 0u);
         if (bound(9u)) {
             let xy = transformSlope(sampleMap(normal2, normalSampler2, v.uv2, 9u).ag, v.transform2);
             response.xy = mix(response.xy, xy, layer.a * control);
@@ -431,10 +387,10 @@ fn testCoverage(alpha: f32) {
     if (count > 3.0) {
         let layer = colorInput(sampleMap(color3, sampler3, v.uv3, 3u), 3u);
         let control = layerControl(v.weights, channels.z);
-        response = blendLayer(response, layer, control, 3u);
+        response = blendLayer(response, layer, control, (u32(material.transfer.w) & (1u << 3u)) != 0u);
     }
     if (count > 4.0) {
-        response = blendLayer(response, colorInput(sampleMap(color4, sampler4, v.uv4, 4u), 4u), layerControl(v.weights, channels.w), 4u);
+        response = blendLayer(response, colorInput(sampleMap(color4, sampler4, v.uv4, 4u), 4u), layerControl(v.weights, channels.w), (u32(material.transfer.w) & (1u << 4u)) != 0u);
     }
 
     let color = response.color;

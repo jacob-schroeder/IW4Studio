@@ -58,6 +58,24 @@ public static class FastFileSourceExporter
             : new FastFileDocumentService().Open(new FastFileDocumentOpenRequest(source, Isolated.Instance));
 
         using FastFileWorkspace? dependency = dependencyFastFile is null ? null : new FastFileDocumentService().OpenWithDefaultProfile(dependencyFastFile);
+        var roots = modelNames.Select(name => (XAssetType.XModel, name))
+            .Concat(materialNames.Select(name => (XAssetType.Material, name)))
+            .Concat((fxNames ?? []).Select(name => (XAssetType.Fx, name)))
+            .Concat((weaponNames ?? []).Select(name => (XAssetType.Weapon, name)))
+            .Concat((xanimNames ?? []).Select(name => (XAssetType.XAnim, name)))
+            .Concat((nativeXanimNames ?? []).Select(name => (XAssetType.XAnim, name)))
+            .Concat((rawFileNames ?? []).Select(name => (XAssetType.RawFile, name)));
+        return Export(workspace, dependency, imageLibrary, destination, roots, bootstrap, xanimNames, nativeXanimNames, null);
+    }
+
+    public static void ExportRecoveredAssets(FastFileWorkspace workspace, string destination,
+        IEnumerable<(XAssetType Type, string Name)> roots, Action<string> warning) =>
+        Export(workspace, null, null, destination, roots, false, null, null, warning);
+
+    private static int Export(FastFileWorkspace workspace, FastFileWorkspace? dependency, string? imageLibrary,
+        string destination, IEnumerable<(XAssetType Type, string Name)> roots, bool bootstrap,
+        IReadOnlyList<string>? xanimNames, IReadOnlyList<string>? nativeXanimNames, Action<string>? warning)
+    {
         FastFileWorkspace[] inputs = dependency is null ? [workspace] : [workspace, dependency];
         var providers = inputs.SelectMany(inputWorkspace => inputWorkspace.LoadedZone.Context.AssetPool.Slots
             .SelectMany(slot => slot.Providers)
@@ -66,8 +84,8 @@ public static class FastFileSourceExporter
             .ThenBy(provider => provider.RegistrationSequence)
             .Select(provider => (BaseAsset)provider.Asset))
             .DistinctBy(AssetKey.FromDefinition).ToDictionary(AssetKey.FromDefinition);
-        var sourceMaterials = new MaterialSourceCompiler(imageLibrary, Path.Combine(AppContext.BaseDirectory, "bootstrap", "ps3"));
-        var sourceImageParts = sourceMaterials.ImageStreamPayloads;
+        var sourceMaterials = imageLibrary is null ? null :
+            new MaterialSourceCompiler(imageLibrary, Path.Combine(AppContext.BaseDirectory, "bootstrap", "ps3"));
         var imageResolvers = new Dictionary<GfxImageAsset, IGfxImagePayloadResolver>(ReferenceEqualityComparer.Instance);
         var soundResolvers = new Dictionary<SoundAliasListAsset, ISoundPayloadResolver>(ReferenceEqualityComparer.Instance);
         foreach (FastFileWorkspace inputWorkspace in inputs)
@@ -86,6 +104,8 @@ public static class FastFileSourceExporter
         {
             AssetKey key = AssetKey.FromWireName(CanonicalAssetFamily.FromSerializedType(type), name);
             if (providers.TryGetValue(key, out BaseAsset? value)) return value;
+            if (sourceMaterials is null)
+                throw new InvalidDataException($"Missing {type} '{name}' in the loaded fastfiles.");
             return type switch
             {
                 XAssetType.Image => sourceMaterials.LoadImage(name),
@@ -102,16 +122,15 @@ public static class FastFileSourceExporter
         {
             if (asset is null) return;
             string name = asset.SerializedAssetName ?? throw new InvalidDataException("Bootstrap dependency has no name.");
-            BaseAsset full = Resolve(asset.SerializedAssetType, name);
-            if (seen.Add(AssetKey.FromDefinition(full))) pending.Enqueue(full);
+            Enqueue(asset.SerializedAssetType, name);
         }
-        foreach (string name in modelNames) Include(Resolve(XAssetType.XModel, name));
-        foreach (string name in materialNames) Include(Resolve(XAssetType.Material, name));
-        foreach (string name in fxNames ?? []) Include(Resolve(XAssetType.Fx, name));
-        foreach (string name in weaponNames ?? []) Include(Resolve(XAssetType.Weapon, name));
-        foreach (string name in xanimNames ?? []) Include(Resolve(XAssetType.XAnim, name));
-        foreach (string name in nativeXanimNames ?? []) Include(Resolve(XAssetType.XAnim, name));
-        foreach (string name in rawFileNames ?? []) Include(Resolve(XAssetType.RawFile, name));
+        void Enqueue(XAssetType type, string name)
+        {
+            if (!seen.Add(AssetKey.FromWireName(CanonicalAssetFamily.FromSerializedType(type), name))) return;
+            try { pending.Enqueue(Resolve(type, name)); }
+            catch (InvalidDataException exception) when (warning is not null) { warning(exception.Message); }
+        }
+        foreach (var (type, name) in roots) Enqueue(type, name);
         string staging = destination + "." + Guid.NewGuid().ToString("N") + ".extracting";
         Directory.CreateDirectory(staging);
         try
@@ -128,7 +147,7 @@ public static class FastFileSourceExporter
                             {
                                 new WeaponNativeExchange().Unlink(staging, weapon);
                                 foreach (var reference in WeaponNativeExchange.EnumerateDependencies(weapon))
-                                    Include(Resolve(reference.Type, reference.Name));
+                                    Enqueue(reference.Type, reference.Name);
                             }
                             break;
                         case TracerDefAsset tracer:
@@ -144,7 +163,7 @@ public static class FastFileSourceExporter
                             new RawFileExchange().Unlink(staging, rawFile, logicalContent);
                             foreach (string graphName in WeaponNativeExchange.EnumerateRumbleGraphFiles(
                                 rawFileName, logicalContent))
-                                Include(Resolve(XAssetType.RawFile, graphName));
+                                Enqueue(XAssetType.RawFile, graphName);
                             break;
                         case XAnimPartsAsset animation:
                             if (xanimNames?.Contains(animation.Name!, StringComparer.Ordinal) == true)
@@ -153,11 +172,13 @@ public static class FastFileSourceExporter
                                 new XAnimNativeExchange().Unlink(staging, animation);
                             break;
                         case XModelAsset model:
-                            new XModelNativeExchange().Unlink(staging, model,
-                                name => (XModelSurfsAsset)Resolve(XAssetType.XModelSurfs, name));
                             foreach (MaterialAsset? material in model.Materials) Include(material);
                             Include(model.PhysPreset);
                             Include(model.PhysCollmap);
+                            new XModelNativeExchange().Unlink(staging, model,
+                                name => (XModelSurfsAsset)Resolve(XAssetType.XModelSurfs, name));
+                            if (warning is not null)
+                                new XModelExchange().Unlink(staging, model);
                             break;
                         case FxEffectDefAsset effect:
                             new FxExchange().Unlink(staging, effect);
@@ -172,7 +193,7 @@ public static class FastFileSourceExporter
                                     Include(visuals.Model?.Model);
                                     if (visuals.Effect is { } runner) IncludeFx(runner.EffectDef.Name);
                                     if (visuals.Sound is { SoundName: { } soundName })
-                                        Include(Resolve(XAssetType.Sound, soundName));
+                                        Enqueue(XAssetType.Sound, soundName);
                                 }
                                 foreach (FxElemMarkVisuals mark in element.MarkVisualArray)
                                 {
@@ -196,9 +217,9 @@ public static class FastFileSourceExporter
                             foreach (SndAlias alias in sound.Aliases)
                             {
                                 if (!string.IsNullOrWhiteSpace(alias.SecondaryAliasName))
-                                    Include(Resolve(XAssetType.Sound, alias.SecondaryAliasName));
+                                    Enqueue(XAssetType.Sound, alias.SecondaryAliasName);
                                 if (!string.IsNullOrWhiteSpace(alias.ChainAliasName))
-                                    Include(Resolve(XAssetType.Sound, alias.ChainAliasName));
+                                    Enqueue(XAssetType.Sound, alias.ChainAliasName);
                             }
                             break;
                         case PhysPresetAsset preset:
@@ -237,12 +258,17 @@ public static class FastFileSourceExporter
                                 NativeImageSourceExport.Unlink(staging, image, resolver);
                             else
                                 new ImageExchange().UnlinkNative(staging, image,
-                                    sourceImageParts.FirstOrDefault(pair =>
+                                    sourceMaterials?.ImageStreamPayloads.FirstOrDefault(pair =>
                                         AssetKey.FromDefinition(pair.Key).Equals(AssetKey.FromDefinition(image))).Value);
                             break;
                         default:
                             throw new NotSupportedException($"Bootstrap source export does not support {asset.SerializedAssetType}.");
                     }
+                }
+                catch (Exception exception) when (warning is not null &&
+                    exception is InvalidDataException or NotSupportedException or JsonException)
+                {
+                    warning($"Cannot recover {asset.SerializedAssetType} '{asset.SerializedAssetName}'. {exception.Message}");
                 }
                 catch (Exception exception) when (exception is IOException or NotSupportedException or JsonException)
                 {
@@ -272,7 +298,7 @@ public static class FastFileSourceExporter
 
         void IncludeFx(string? name)
         {
-            if (!string.IsNullOrWhiteSpace(name)) Include(Resolve(XAssetType.Fx, name));
+            if (!string.IsNullOrWhiteSpace(name)) Enqueue(XAssetType.Fx, name);
         }
     }
 }

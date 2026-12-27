@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
 using IW4.Game.Assets.Fx;
@@ -17,19 +16,8 @@ using IW4.Runtime.Assets.Images;
 
 namespace IW4.Render.SceneBuilding;
 
-// default_mp.elf 0x3B17C-0x3B784 reads the generated FX RawFiles on the client.
 internal static class MapFxSceneBuilder
 {
-    private const int MaximumScriptBytes = 0x18000;
-    private const int DefaultDelayMilliseconds = -15_000;
-    private static readonly Regex Registration = new(
-        "level\\._effect\\s*\\[\\s*\"(?<id>[^\"]+)\"\\s*\\]\\s*=\\s*loadfx\\s*\\(\\s*\"(?<asset>[^\"]+)\"",
-        RegexOptions.CultureInvariant);
-    private static readonly Regex Start = new(
-        "\\bcreate(?<kind>OneshotEffect|LoopSound)\\s*\\(", RegexOptions.CultureInvariant);
-    private static readonly Regex Field = new(
-        "\\bent\\.v\\s*\\[\\s*\"(?<key>[^\"]+)\"\\s*\\]\\s*=\\s*(?<value>[^;]+);",
-        RegexOptions.CultureInvariant);
     private static readonly Regex AmbientPlay = new(
         "\\bambientPlay\\s*\\(\\s*\"(?<alias>[^\"]+)\"\\s*[,)]",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
@@ -37,10 +25,10 @@ internal static class MapFxSceneBuilder
     internal static IReadOnlyList<MapSoundSource> DiscoverAmbient(GfxWorldAsset world,
         RenderAssetSource source, RenderAssetLookup lookup, long revision)
     {
-        string name = MapName(world);
+        string name = MapFxScriptReader.MapName(world.Name);
         if (name.Length == 0 || !lookup.TryResolveCanonicalRawFile($"maps/mp/{name}.gsc", revision,
                 out RawFileAsset? mainFile)) return [];
-        if (!MapRenderCanonicalRawFileTextDecoder.TryDecode(mainFile, MaximumScriptBytes,
+        if (!MapRenderCanonicalRawFileTextDecoder.TryDecode(mainFile, MapFxScriptReader.MaximumScriptBytes,
                 out string script, out _, out _)) return [];
 
         var sounds = new List<MapSoundSource>();
@@ -64,7 +52,7 @@ internal static class MapFxSceneBuilder
         IGfxImagePayloadResolver images, RenderAssetLookup lookup, OutdoorLookup? outdoor, long revision,
         int lightingLimit, Func<byte, MapRenderWorldMaterialSamplerBinding> resolveProbe)
     {
-        string name = MapName(world);
+        string name = MapFxScriptReader.MapName(world.Name);
         if (name.Length == 0) return null;
 
         string registrationsName = $"maps/mp/{name}_fx.gsc";
@@ -73,79 +61,61 @@ internal static class MapFxSceneBuilder
             return null;
         string registrationsText = string.Empty;
         if (lookup.TryResolveCanonicalRawFile(registrationsName, revision, out RawFileAsset? registrationsFile) &&
-            !MapRenderCanonicalRawFileTextDecoder.TryDecode(registrationsFile, MaximumScriptBytes,
+            !MapRenderCanonicalRawFileTextDecoder.TryDecode(registrationsFile, MapFxScriptReader.MaximumScriptBytes,
                 out registrationsText, out _, out string registrationError))
             throw new InvalidDataException($"Map FX registration script cannot be decoded: {registrationError}");
-        if (!MapRenderCanonicalRawFileTextDecoder.TryDecode(placementsFile, MaximumScriptBytes,
+        if (!MapRenderCanonicalRawFileTextDecoder.TryDecode(placementsFile, MapFxScriptReader.MaximumScriptBytes,
                 out string placementsText, out _, out string placementError))
             throw new InvalidDataException($"Map FX placement script cannot be decoded: {placementError}");
 
         var diagnostics = new List<string>();
-        var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (Match match in Registration.Matches(registrationsText))
-        {
-            string id = match.Groups["id"].Value;
-            string asset = match.Groups["asset"].Value;
-            if (!names.ContainsKey(id) && names.Count == 32)
-            {
-                diagnostics.Add($"FX registration '{id}' exceeds the native 32-entry limit.");
-                continue;
-            }
-            if (names.TryGetValue(id, out string? previous) && previous != asset)
-                diagnostics.Add($"FX registration '{id}' is remapped from '{previous}' to '{asset}'.");
-            names[id] = asset;
-        }
+        var names = MapFxScriptReader.ReadRegistrations(registrationsText, diagnostics.Add);
 
         var definitions = new Dictionary<string, (FxSpritePreview Preview, bool NeedsLighting)>(StringComparer.Ordinal);
         var placements = new List<MapFxPlacement>();
         var loopSounds = new List<MapSoundSource>();
-        string? kind = null;
-        string? fxid = null;
-        string? soundalias = null;
-        Vector3? origin = null;
-        Vector3? angles = null;
-        int delay = DefaultDelayMilliseconds;
-        bool delayValid = true;
         int sourceIndex = 0;
         int loopSoundCount = 0;
-        void Finish()
+        foreach (MapFxScriptPlacement placement in MapFxScriptReader.ReadPlacements(placementsText, diagnostics.Add))
         {
-            if (kind == "LoopSound")
+            string? soundAlias = placement.SoundAlias;
+            if (placement.IsLoopSound)
             {
-                if (origin is not { } soundOrigin || string.IsNullOrWhiteSpace(soundalias) ||
-                    soundalias == "nil" ||
-                    !source.AssetPool.TryResolve(XAssetType.Sound, soundalias,
+                loopSoundCount++;
+                if (placement.Origin is not { } soundOrigin || string.IsNullOrWhiteSpace(soundAlias) ||
+                    !source.AssetPool.TryResolve(XAssetType.Sound, soundAlias,
                         out SoundAliasListAsset? loaded) || loaded is null)
-                    diagnostics.Add($"Loop-sound placement {loopSoundCount - 1} has no loaded alias or valid origin.");
+                    diagnostics.Add($"Loop-sound placement {placement.Index} has no loaded alias or valid origin.");
                 else
-                    loopSounds.Add(new MapSoundSource(soundalias, soundOrigin));
-                return;
+                    loopSounds.Add(new MapSoundSource(soundAlias, soundOrigin));
+                continue;
             }
-            if (kind != "OneshotEffect") return;
-            int index = sourceIndex++;
-            if (fxid is null || origin is null || angles is null || !delayValid)
+            sourceIndex++;
+            int index = placement.Index;
+            if (placement.EffectId is not { } fxid || placement.Origin is not { } origin ||
+                placement.Angles is not { } angles || placement.DelaySeconds is not { } delay)
             {
                 diagnostics.Add($"FX placement {index} has an invalid fxid, origin, angles, or delay.");
-                return;
+                continue;
             }
             if (!names.TryGetValue(fxid, out string? asset))
             {
                 diagnostics.Add($"FX placement {index} has unresolved ID '{fxid}'.");
-                return;
+                continue;
             }
-            if (soundalias is not null &&
-                (!source.AssetPool.TryResolve(XAssetType.Sound, soundalias,
+            if (soundAlias is not null &&
+                (!source.AssetPool.TryResolve(XAssetType.Sound, soundAlias,
                     out SoundAliasListAsset? placedAlias) || placedAlias is null))
             {
-                diagnostics.Add($"FX placement {index} has no loaded sound alias '{soundalias}'.");
-                soundalias = null;
+                diagnostics.Add($"FX placement {index} has no loaded sound alias '{soundAlias}'.");
+                soundAlias = null;
             }
             if (!definitions.TryGetValue(asset, out var definition))
             {
                 if (!source.AssetPool.TryResolve(XAssetType.Fx, asset, out FxEffectDefAsset? effect) || effect is null)
                 {
                     diagnostics.Add($"FX placement {index} has no loaded definition '{asset}'.");
-                    return;
+                    continue;
                 }
                 try
                 {
@@ -160,69 +130,17 @@ internal static class MapFxSceneBuilder
                 catch (Exception exception) when (exception is InvalidDataException or ArgumentException or OverflowException)
                 {
                     diagnostics.Add($"FX definition '{asset}' is invalid: {exception.Message}");
-                    return;
+                    continue;
                 }
             }
             Vector3 lighting = definition.NeedsLighting
-                ? SampleSpawnLighting(world, origin.Value) : Vector3.One;
+                ? SampleSpawnLighting(world, origin) : Vector3.One;
             if (!definition.Preview.HasDrawableElements && !definition.Preview.HasLights &&
-                !definition.Preview.HasSounds && soundalias is null)
+                !definition.Preview.HasSounds && soundAlias is null)
                 diagnostics.Add($"FX placement {index} ('{fxid}') has no drawable or audible elements.");
-            placements.Add(new MapFxPlacement(index, origin.Value,
-                Axis(angles.Value), delay, lighting, definition.Preview) { SoundAlias = soundalias });
+            placements.Add(new MapFxPlacement(index, origin, Axis(angles), (int)(delay * 1000f),
+                lighting, definition.Preview) { SoundAlias = soundAlias });
         }
-
-        foreach (string raw in placementsText.Split('\n'))
-        {
-            string line = raw.Trim();
-            if (line.StartsWith("//", StringComparison.Ordinal)) continue;
-            Match start = Start.Match(line);
-            if (start.Success)
-            {
-                Finish();
-                kind = start.Groups["kind"].Value;
-                if (kind == "LoopSound") loopSoundCount++;
-                fxid = null;
-                soundalias = null;
-                origin = null;
-                angles = null;
-                delay = DefaultDelayMilliseconds;
-                delayValid = true;
-                continue;
-            }
-            if (kind is null) continue;
-            Match field = Field.Match(line);
-            if (!field.Success) continue;
-            string value = field.Groups["value"].Value.Trim();
-            switch (field.Groups["key"].Value)
-            {
-                case "fxid":
-                    fxid = value.Length >= 2 && value[0] == '"' && value[^1] == '"'
-                        ? value[1..^1] : null;
-                    break;
-                case "soundalias":
-                    soundalias = value.Length >= 2 && value[0] == '"' && value[^1] == '"' &&
-                        value[1..^1] != "nil" ? value[1..^1] : null;
-                    break;
-                case "origin":
-                    if (TryVector(value, out Vector3 position)) origin = position;
-                    break;
-                case "angles":
-                    if (TryVector(value, out Vector3 direction)) angles = direction;
-                    break;
-                case "delay":
-                    if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float seconds) &&
-                        float.IsFinite(seconds) && seconds * 1000f is >= int.MinValue and <= int.MaxValue)
-                        delay = (int)(seconds * 1000f);
-                    else
-                    {
-                        delayValid = false;
-                        diagnostics.Add($"FX placement {sourceIndex} has invalid delay '{value}'.");
-                    }
-                    break;
-            }
-        }
-        Finish();
         if (!lookup.HasCanonicalAssetPoolRevision(revision))
             throw new InvalidOperationException("The canonical asset pool changed while building map FX.");
         var materials = FxMaterialSceneBuilder.Build(
@@ -263,16 +181,6 @@ internal static class MapFxSceneBuilder
         };
     }
 
-    private static string MapName(GfxWorldAsset world)
-    {
-        string name = world.Name?.Replace('\\', '/').Split('/').LastOrDefault() ?? string.Empty;
-        int extension = name.IndexOf('.');
-        if (extension >= 0) name = name[..extension];
-        return name.StartsWith("mp_", StringComparison.OrdinalIgnoreCase) &&
-            name.All(character => char.IsAsciiLetterOrDigit(character) || character == '_')
-                ? name : string.Empty;
-    }
-
     private static PinnedModelLightingTiles PrepareLighting(GfxWorldAsset world, List<MapFxPlacement> placements,
         HashSet<string> lit, HashSet<string> reflective, int lightingLimit,
         Func<byte, MapRenderWorldMaterialSamplerBinding> resolveProbe, List<string> diagnostics)
@@ -305,20 +213,6 @@ internal static class MapFxSceneBuilder
             placements[i] = placement with { Lighting = new MapFxLighting(coordinates, ambient, reflection) };
         }
         return tiles;
-    }
-
-    private static bool TryVector(string text, out Vector3 value)
-    {
-        value = default;
-        if (text.Length < 5 || text[0] != '(' || text[^1] != ')') return false;
-        string[] fields = text[1..^1].Split(',');
-        if (fields.Length != 3 ||
-            !float.TryParse(fields[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x) ||
-            !float.TryParse(fields[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float y) ||
-            !float.TryParse(fields[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float z) ||
-            !float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z)) return false;
-        value = new Vector3(x, y, z);
-        return true;
     }
 
     private static Matrix4x4 Axis(Vector3 angles)

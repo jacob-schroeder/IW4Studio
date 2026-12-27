@@ -5,6 +5,7 @@ using IW4.Game.Assets.RawFile;
 using IW4.Linker.Packaging;
 using IW4.Game.Assets;
 using IW4.Game.Assets.GfxMap;
+using IW4.Radiant.Desktop.MapSource.Recovery;
 using IW4.Studio.D3dbsp;
 using IW4.Studio.Documents;
 using IW4.Unlinker.D3dbsp;
@@ -25,6 +26,7 @@ internal static class MapCommandLine
                     FindFastFileAssets(input, contains),
                 ["list-emitter-assets", string input] => ListEmitterAssets(input),
                 ["inspect-pair", string d3dbsp, string fastFile] => InspectPair(d3dbsp, fastFile),
+                ["recover-map", string input, string output] => RecoverMap(input, output),
                 ["to-d3dbsp", string fastFile, string output] => ToD3dbsp(fastFile, output),
                 ["to-fastfile", string d3dbsp, string template, string assetName, string output,
                     .. string[] optionsAndDependencies] =>
@@ -45,6 +47,8 @@ internal static class MapCommandLine
         }
         catch (Exception exception) when (exception is
             ArgumentException or
+            FormatException or
+            InvalidOperationException or
             InvalidDataException or
             NotSupportedException or
             IOException or
@@ -53,6 +57,13 @@ internal static class MapCommandLine
             Console.Error.WriteLine($"error: {exception.Message}");
             return 1;
         }
+    }
+
+    private static int RecoverMap(string input, string output)
+    {
+        var (path, _) = MapSourceRecovery.Recover(input, output, null, message => Console.Error.WriteLine($"warning: {message}"));
+        Console.WriteLine($"Recovered {path}");
+        return 0;
     }
 
     private static int ImportCharacter(string body, string hands, string bootstrap, string output, string prefix)
@@ -609,6 +620,7 @@ internal static class MapCommandLine
         Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker find-fastfile-assets <input.ff> <name-contains>");
         Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker list-emitter-assets <input.ff>  (JSON array of target-owned Fx and Sound names)");
         Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker inspect-pair <input.d3dbsp> <input.ff>");
+        Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker recover-map <input.ff> <new-project-folder>");
         Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker to-d3dbsp <input.ff> <output.d3dbsp>");
         Console.Error.WriteLine(
             "  IW4.Radiant.Desktop --d3dbsp-linker to-fastfile <input.d3dbsp> <template.ff> <map-asset-name> <output.ff> [--fullbright | --compiled-lighting] [--world-only] [--source-materials] [--stock-bootstrap] [--provider-fastfile <provider-only.ff>]... [--lightmap <primary-image> <secondary-image>]... [--outdoor-image <image> --outdoor-lookup-matrix <16-comma-separated-floats>] [--xmodel <exact-name>]... [--static-script-model <exact-name>]... [--material <exact-name>]... [--fx <exact-name>]... [--xanim <exact-name>]... [--sound <exact-name[=absolute-source-json]>]... [--asset-library <raw-root>] [--rawfile <wire-name=source-path>]... [dependency.ff ...]");

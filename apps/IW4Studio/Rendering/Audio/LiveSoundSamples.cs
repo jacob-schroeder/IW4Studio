@@ -72,8 +72,9 @@ internal sealed class LiveSoundSamples : IDisposable
         }
     }
 
-    internal PreviewVoice Play(PreparedSound sample, float volume, float pan, float pitch) =>
-        _backend.Play(sample, false, volume, pan, Math.Clamp(pitch, 0.5f, 2));
+    internal PreviewVoice Play(PreparedSound sample, int startFrame, float volume, float pan, float pitch) =>
+        _backend.TryPlay(sample, startFrame, false, volume, pan, Math.Clamp(pitch, 0.5f, 2))
+        ?? throw new InvalidOperationException("All prepared sound preview voices are in use.");
 
     public void Dispose()
     {

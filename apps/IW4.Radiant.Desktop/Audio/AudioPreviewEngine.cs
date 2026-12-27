@@ -13,6 +13,7 @@ internal sealed class AudioPreviewEngine : IDisposable
     private readonly SemaphoreSlim _preparationSlots = new(2);
     private readonly IPreviewAudioBackend _backend;
     private readonly SoundPreviewRandom _random = new();
+    private readonly List<SoundPreviewPart> _spatialLoops = [];
     private readonly Dictionary<SourceKey, Task<PreparedPreview>> _preparations = [];
     private readonly LinkedList<SourceKey> _recent = [];
     private readonly Dictionary<string, FileSystemWatcher> _watchers = new(StringComparer.Ordinal);
@@ -29,6 +30,7 @@ internal sealed class AudioPreviewEngine : IDisposable
     internal bool IsSupported => _backend.IsSupported;
     internal string? UnavailableReason => _backend.UnavailableReason;
     internal int Generation { get { lock (_sync) return _generation; } }
+    internal event Action? VoiceReleased;
 
     internal Task<PreparedPreview> PrepareAsync(string rawRoot, string exactAliasName,
         CancellationToken cancellationToken = default)
@@ -155,8 +157,43 @@ internal sealed class AudioPreviewEngine : IDisposable
         finally { _preparationSlots.Release(); }
     }
 
-    internal PreviewVoice Play(PreparedSound sound, bool looping, float volume, float pan, float pitch) =>
-        _backend.Play(sound, looping, volume, pan, pitch);
+    internal void Start(SoundPreviewPart part, bool spatial, float pan, double elapsed)
+    {
+        SoundEmitterPlayback profile = part.Selection.Profile;
+        int startFrame = part.StartFrame(elapsed);
+        PreviewVoice? TryPlay() => _backend.TryPlay(part.Selection.Variant.Sound, startFrame,
+            profile.Looping, part.Gain, pan, profile.Pitch);
+
+        // The graph is shared with auditions and one-shots. Prefer the louder
+        // placed loops when it fills, keeping the current voice on equal gain.
+        bool spatialLoop = spatial && profile.Looping;
+        part.Player = TryPlay();
+        if (part.Player is null && _spatialLoops.Count > 0)
+        {
+            SoundPreviewPart quietest = _spatialLoops[0];
+            foreach (SoundPreviewPart loop in _spatialLoops)
+                if (loop.Gain < quietest.Gain) quietest = loop;
+            if (spatialLoop && part.Gain <= quietest.Gain) return;
+            Release(quietest);
+            part.Player = TryPlay();
+        }
+        if (part.Player is null)
+        {
+            if (spatialLoop) return;
+            throw new InvalidOperationException("All prepared sound preview voices are in use.");
+        }
+        part.StartedAt ??= elapsed;
+        if (spatialLoop) _spatialLoops.Add(part);
+    }
+
+    internal void Release(SoundPreviewPart part)
+    {
+        if (part.Player is not { } player) return;
+        _spatialLoops.Remove(part);
+        part.Player = null;
+        player.Dispose();
+        VoiceReleased?.Invoke();
+    }
 
     internal SoundPreviewPlayback Play(PreparedPreview preview, SoundEmitterSettings? settings,
         float? distance = null, float pan = 0)
@@ -267,7 +304,7 @@ internal sealed class UnavailablePreviewBackend : IPreviewAudioBackend
     public bool IsSupported => false;
     public string UnavailableReason => "Sound preview playback currently requires macOS or Windows.";
     public PreparedSound Prepare(byte[] audio) => throw new PlatformNotSupportedException(UnavailableReason);
-    public PreviewVoice Play(PreparedSound sound, bool looping, float volume, float pan, float pitch) =>
+    public PreviewVoice? TryPlay(PreparedSound sound, int startFrame, bool looping, float volume, float pan, float pitch) =>
         throw new PlatformNotSupportedException(UnavailableReason);
     public void Dispose() { }
 }

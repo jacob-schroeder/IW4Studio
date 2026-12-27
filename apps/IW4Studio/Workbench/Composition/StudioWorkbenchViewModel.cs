@@ -69,12 +69,14 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
     private int _sourceDumpInProgress;
     private long? _memoryBudgetRevision;
     private string? _saveBlockedMessage;
+    private string? _savedFastFilePath;
     private WorkbenchEditorTabViewModel? _selectedEditorTab;
     private bool _disposed;
 
     public StudioWorkbenchViewModel(FastFileWorkspace workspace)
     {
         Workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
+        _savedFastFilePath = workspace.IsBlank ? null : workspace.SourcePath;
         OpenEditorTabs = new ReadOnlyObservableCollection<WorkbenchEditorTabViewModel>(
             _openEditorTabs);
         var constructionResources = new List<IDisposable>();
@@ -129,8 +131,12 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 assetReferencePicker,
                 menuMaterialResolver,
                 _menuTextResourceResolver));
+            LivePreview = new MapRenderToolViewModel(workspace);
+            constructionResources.Add(LivePreview);
             editorViewRegistry.Register(
-                new D3dbspViewFactory(),
+                new D3dbspViewFactory(
+                    OpenD3dbspInRadiantAsync,
+                    LivePreview.CanLaunch ? LivePreview.RequestLaunch : null),
                 D3dbspAssetTypeFacts.MultiplayerTypes,
                 D3dbspAssetTypeFacts.IsD3dbspName);
             Editor = new EditorViewModel(
@@ -182,8 +188,6 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                     GscFindings,
                     _gscSourceNavigation);
             constructionResources.Add(_editorDiagnosticsBridge);
-            LivePreview = new MapRenderToolViewModel(workspace);
-            constructionResources.Add(LivePreview);
             Properties = new PropertiesToolViewModel(
                 _selectionContext,
                 ImageFilePak,
@@ -723,7 +727,10 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         if (!Workspace.IsBlank)
             _loggedTargetWarnings = LogLoadWarnings(Workspace.LoadedZone, _loggedTargetWarnings);
         if (result.Succeeded)
+        {
+            _savedFastFilePath = result.DestinationPath;
             RefreshAssetDependencies();
+        }
         ConsoleOutput.Append(
             result.Succeeded
                 ? ConsoleOutputLevel.Information
@@ -739,6 +746,17 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                         " ",
                         result.Diagnostics.DefaultIfEmpty(
                             "Save As was blocked.")));
+    }
+
+    private Task OpenD3dbspInRadiantAsync(string assetName)
+    {
+        if (Editor.EditingSession.IsDirty || PendingInputCount != 0 || OpenEditorTabs.Any(tab => tab.IsDirty))
+            throw new InvalidOperationException("Apply pending editor changes and save the fastfile before opening this map in Radiant.");
+        if (_savedFastFilePath is not { } path || !Path.IsPathFullyQualified(path) ||
+            !Path.GetExtension(path).Equals(".ff", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+            throw new InvalidOperationException("Save the fastfile as an accessible .ff before opening this map in Radiant.");
+
+        return RadiantMapLauncher.OpenAsync(path, assetName);
     }
 
     private void InvalidateMemoryBudget()

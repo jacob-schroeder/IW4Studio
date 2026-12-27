@@ -2,18 +2,21 @@ namespace IW4.Desktop.Audio;
 
 internal sealed class PreparedSound
 {
+    internal const int SampleRate = 48000;
+    internal const int BytesPerFrame = 2 * sizeof(float);
     private int _disposed;
     internal object NativeBuffer { get; }
-    internal long DecodedBytes { get; }
-    internal double Duration { get; }
+    internal int DecodedBytes { get; }
+    internal int FrameCount => DecodedBytes / BytesPerFrame;
 
-    internal PreparedSound(object nativeBuffer, long decodedBytes, double duration)
+    internal PreparedSound(object nativeBuffer, int decodedBytes)
     {
         NativeBuffer = nativeBuffer;
         DecodedBytes = decodedBytes;
-        Duration = duration;
         GC.AddMemoryPressure(decodedBytes);
     }
+
+    internal int StartFrame(double fraction) => Math.Clamp((int)(fraction * FrameCount), 0, FrameCount - 1);
 
     ~PreparedSound() => DisposeNative();
     internal void DisposeNative()

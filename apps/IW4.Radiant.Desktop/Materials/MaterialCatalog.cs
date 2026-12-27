@@ -79,7 +79,7 @@ internal static class MaterialCatalog
                 materials[name] = new MaterialSource(name, image ?? "", isSky, samplerState)
                 {
                     SourceDirectory = root,
-                    SourceImage = hasSource && !isSky && water is null && colorMap is not null
+                    SourceImage = hasSource && water is null && colorMap is not null
                         ? (Path.GetDirectoryName(imageRoot) ?? imageRoot, colorMap) : null,
                     Water = water, WaterFallback = waterFallback, WaterColor = waterColor, EnvMapParms = envMapParms, ColorTint = colorTint,
                     Surface = surface, GameFlags = gameFlags,
@@ -181,7 +181,7 @@ internal static class MaterialCatalog
         return new MaterialSource(name, imagePath ?? "", isSky, samplerState)
         {
             SourceDirectory = root,
-            SourceImage = hasSource && !isSky && water is null && colorMap is not null ? (root, colorMap) : null,
+            SourceImage = hasSource && water is null && colorMap is not null ? (root, colorMap) : null,
             Water = water, WaterFallback = waterFallback, WaterColor = waterColor, EnvMapParms = envMapParms, ColorTint = colorTint, Surface = surface,
             GameFlags = gameFlags, SurfaceTypeBits = surfaceTypeBits, TechniqueSet = techniqueSet,
             NormalMap = previewMaps.Normal, SpecularMap = previewMaps.Specular,
@@ -267,7 +267,8 @@ internal static class MaterialCatalog
         ReadPreviewMaps(JsonElement root, string materialName, string imageRoot, string techniqueSet)
     {
         if (Path.GetFileName(techniqueSet) is not ("wc_l_sm_r0c0n0sf0" or "wc_l_sm_r0c0q0n0s0p0" or
-            "wc_l_sm_r0c0n0s0" or "wc_l_sm_b0c0n0s0"))
+            "wc_l_sm_r0c0n0s0" or "wc_l_sm_b0c0n0s0" or "wc_l_sm_b0c0n0sf0" or
+            "w_l_sm_r0c0n0s0" or "w_l_sm_r0c0n0sf0" or "w_l_sm_r0c0q0n0sf0"))
             return (null, null, null, Vector2.One);
         if (!root.TryGetProperty("textures", out JsonElement textures) || textures.ValueKind != JsonValueKind.Array)
             return (null, null, null, Vector2.One);
@@ -424,7 +425,7 @@ internal static class MaterialCatalog
                     colorMap = texture;
             }
             MaterialWater? water = null;
-            Vector4 waterColor = Vector4.Zero, envMapParms = Vector4.Zero;
+            Vector4 waterColor = Vector4.Zero;
             if (waterMap is { } nativeWaterMap)
             {
                 if (techniqueSet is not ("w_water" or "wc_water"))
@@ -436,10 +437,10 @@ internal static class MaterialCatalog
                 if (colorMap is { } fallback)
                     waterFallback = ReadPreviewTexture(fallback, materialName, imageRoot, "colorMap");
                 waterColor = ReadConstant("waterColor", Vector4.Zero, required: true);
-                envMapParms = ReadConstant("envMapParms", Vector4.Zero, required: true);
             }
             else if (techniqueSet is "w_water" or "wc_water")
                 throw Invalid("A native water technique requires a waterMap texture");
+            Vector4 envMapParms = ReadConstant("envMapParms", Vector4.Zero, required: water is not null);
             Vector4 tintLiteral = ReadConstant("colorTint", Vector4.One);
             Vector3 colorTint = new(tintLiteral.X, tintLiteral.Y, tintLiteral.Z);
             if ((waterMap ?? colorMap) is not { } selected)

@@ -83,6 +83,9 @@ internal static class D3dbspMapEntsCodec
         ReadOnlySpan<byte> source) =>
         Array.AsReadOnly(ParseEntities(source).Select(entity => entity.Values).ToArray());
 
+    internal static IReadOnlyList<IReadOnlyDictionary<string, string>> DecodeEntities(MapEntsAsset mapEnts) =>
+        Array.AsReadOnly(ReadRetainedEntityPayload(mapEnts).Entities.Select(entity => entity.Values).ToArray());
+
     public static byte[] AppendSpawnPointCopies(ReadOnlySpan<byte> source,
         Func<IReadOnlyList<IReadOnlyDictionary<string, string>>, IReadOnlyList<(int SourceIndex, string Classname)>> select)
     {
@@ -465,7 +468,7 @@ internal static class D3dbspMapEntsCodec
         return counts;
     }
 
-    private static int ParseBrushModelReference(string value)
+    internal static int ParseBrushModelReference(string value)
     {
         if (value.Length < 2 || value[0] != '*' ||
             !int.TryParse(
@@ -754,7 +757,7 @@ internal static class D3dbspMapEntsCodec
             Array.AsReadOnly(collisionModelsByTrigger));
     }
 
-    private static void ValidateTriggerTableRanges(MapTriggers trigger)
+    internal static void ValidateTriggerTableRanges(MapTriggers trigger)
     {
         for (int modelIndex = 0; modelIndex < trigger.Models.Count; modelIndex++)
         {
@@ -972,7 +975,7 @@ internal static class D3dbspMapEntsCodec
             string.Equals(classname, "stage", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void ValidateTriggerBounds(Bounds bounds, string description)
+    internal static void ValidateTriggerBounds(Bounds bounds, string description)
     {
         ArgumentNullException.ThrowIfNull(bounds);
         RequireFinite(bounds.MidPoint.X, $"{description} midpoint X");
@@ -985,7 +988,7 @@ internal static class D3dbspMapEntsCodec
             throw new InvalidDataException($"{description} has negative bounds half-size.");
     }
 
-    private static (CPlane Upper, CPlane Lower) CreateTriggerPlanes(
+    internal static (CPlane Upper, CPlane Lower) CreateTriggerPlanes(
         TriggerSlab slab,
         int slabIndex)
     {
@@ -1098,8 +1101,15 @@ internal static class D3dbspMapEntsCodec
             retained,
             retainedEntities,
             triggerReferenceReplacements);
-        IReadOnlyList<D3dbspStaticModelEntity> staticModels =
-            ReconstructStaticModelEntities(clipMap, gfxWorld);
+        if (clipMap.NumStaticModels < 0 ||
+            clipMap.NumStaticModels != clipMap.StaticModelList.Count)
+        {
+            throw new InvalidDataException(
+                $"ClipMap declares {clipMap.NumStaticModels} static models but retains " +
+                $"{clipMap.StaticModelList.Count} rows.");
+        }
+        IReadOnlyList<D3dbspStaticModelEntity> staticModels = ReconstructStaticModelEntities(gfxWorld);
+        ValidateCollisionStaticModelSubset(clipMap, staticModels);
         ValidateStages(mapEnts);
         var stageCollisionModels = new int?[mapEnts.Stages.Count];
         for (int stageIndex = 0; stageIndex < mapEnts.Stages.Count; stageIndex++)
@@ -1175,10 +1185,10 @@ internal static class D3dbspMapEntsCodec
             : 0f;
         Vec3 renderAngles = yaw == 0f ? angles : new Vec3 { Y = yaw };
         var axis = AnglesToAxis(renderAngles);
-        if (!isScriptModel && yaw != 0f)
+        if (!isScriptModel && yaw != 0f && AxisMismatch(AnglesToAxis(angles), axis) is { } mismatch)
         {
-            RequireEquivalentAxes(AnglesToAxis(angles), axis,
-                "misc_model 'angle' and 'angles' keys produce different collision and render transforms");
+            throw new InvalidDataException(
+                $"The misc_model 'angle' and 'angles' keys produce different collision and render transforms: {mismatch}");
         }
 
         float scale = entity.TryGetValue("modelscale", out string authoredScale)
@@ -1333,18 +1343,9 @@ internal static class D3dbspMapEntsCodec
     private static void WriteLatin1(Stream output, string value) =>
         output.Write(Encoding.Latin1.GetBytes(value));
 
-    private static IReadOnlyList<D3dbspStaticModelEntity> ReconstructStaticModelEntities(
-        ClipMapAsset clipMap,
-        GfxWorldAsset gfxWorld)
+    internal static IReadOnlyList<D3dbspStaticModelEntity> ReconstructStaticModelEntities(
+        GfxWorldAsset gfxWorld, bool allowMirroredScale = false)
     {
-        if (clipMap.NumStaticModels < 0 ||
-            clipMap.NumStaticModels != clipMap.StaticModelList.Count)
-        {
-            throw new InvalidDataException(
-                $"ClipMap declares {clipMap.NumStaticModels} static models but retains " +
-                $"{clipMap.StaticModelList.Count} rows.");
-        }
-
         int count = gfxWorld.Dpvs.SModelDrawInsts.Count;
         if (gfxWorld.Dpvs.SModelCount != (uint)count ||
             gfxWorld.Dpvs.SModelInsts.Count != count)
@@ -1378,7 +1379,8 @@ internal static class D3dbspMapEntsCodec
                     $"GfxWorld static-model placement {index} must contain three origin and " +
                     "three packed-axis components.");
             }
-            if (!float.IsFinite(placement.Scale) || placement.Scale <= 0.0f)
+            if (!float.IsFinite(placement.Scale) ||
+                (allowMirroredScale ? placement.Scale == 0.0f : placement.Scale <= 0.0f))
             {
                 throw new InvalidDataException(
                     $"GfxWorld static-model placement {index} has invalid scale " +
@@ -1454,7 +1456,6 @@ internal static class D3dbspMapEntsCodec
                 IsScriptModel: false);
         }
 
-        ValidateCollisionStaticModelSubset(clipMap, staticModels);
         return Array.AsReadOnly(staticModels);
     }
 
@@ -1606,39 +1607,30 @@ internal static class D3dbspMapEntsCodec
         }
     }
 
-    private static void WriteStaticModel(
-        Stream output,
-        D3dbspStaticModelEntity staticModel)
+    private static void WriteStaticModel(Stream output, D3dbspStaticModelEntity model)
     {
         WriteLatin1(output, "\n{\n");
-        WriteEntityKeyValue(output, "classname", "misc_model", "static-model classname");
-        WriteEntityKeyValue(output, "model", staticModel.ModelName, "static-model name");
-        WriteEntityKeyValue(output, "origin", FormatVec3(staticModel.Origin), "static-model origin");
-        WriteEntityKeyValue(output, "angles", FormatVec3(staticModel.Angles), "static-model angles");
-        WriteEntityKeyValue(output, "modelscale", FormatFloat(staticModel.Scale), "static-model scale");
-        WriteEntityKeyValue(
-            output,
-            "spawnflags",
-            staticModel.SpawnFlags.ToString(CultureInfo.InvariantCulture),
-            "static-model spawn flags");
-        WriteEntityKeyValue(
-            output,
-            "gndLt",
-            FormatGroundLighting(staticModel.GroundLighting, staticModel.PrimaryLightIndex),
-            "static-model ground lighting");
-        if (staticModel.ReflectionProbeIndex is byte reflectionProbeIndex)
-        {
-            WriteEntityKeyValue(
-                output,
-                "reflectionProbeIndex",
-                reflectionProbeIndex.ToString(CultureInfo.InvariantCulture),
-                "static-model reflection probe");
-        }
-        if (staticModel.LightingOrigin is Vec3 lightingOrigin)
-            WriteEntityKeyValue(output, "lightingOrigin", FormatVec3(lightingOrigin), "static-model lighting origin");
-        if (staticModel.CullDistance is ushort cullDistance)
-            WriteEntityKeyValue(output, "cullDist", cullDistance.ToString(CultureInfo.InvariantCulture), "static-model cull distance");
+        foreach (var (key, value, description) in StaticModelProperties(model))
+            WriteEntityKeyValue(output, key, value, description);
         WriteLatin1(output, "}\n");
+    }
+
+    internal static IEnumerable<(string Key, string Value, string Description)> StaticModelProperties(
+        D3dbspStaticModelEntity model)
+    {
+        yield return ("classname", "misc_model", "static-model classname");
+        yield return ("model", model.ModelName, "static-model name");
+        yield return ("origin", FormatVec3(model.Origin), "static-model origin");
+        yield return ("angles", FormatVec3(model.Angles), "static-model angles");
+        yield return ("modelscale", FormatFloat(model.Scale), "static-model scale");
+        yield return ("spawnflags", model.SpawnFlags.ToString(CultureInfo.InvariantCulture), "static-model spawn flags");
+        yield return ("gndLt", FormatGroundLighting(model.GroundLighting, model.PrimaryLightIndex), "static-model ground lighting");
+        if (model.ReflectionProbeIndex is byte probe)
+            yield return ("reflectionProbeIndex", probe.ToString(CultureInfo.InvariantCulture), "static-model reflection probe");
+        if (model.LightingOrigin is Vec3 origin)
+            yield return ("lightingOrigin", FormatVec3(origin), "static-model lighting origin");
+        if (model.CullDistance is ushort distance)
+            yield return ("cullDist", distance.ToString(CultureInfo.InvariantCulture), "static-model cull distance");
     }
 
     private static void WriteStage(
@@ -1712,10 +1704,10 @@ internal static class D3dbspMapEntsCodec
         }
     }
 
-    private static string FormatVec3(Vec3 value) =>
+    internal static string FormatVec3(Vec3 value) =>
         $"{FormatFloat(value.X)} {FormatFloat(value.Y)} {FormatFloat(value.Z)}";
 
-    private static string FormatFloat(float value)
+    internal static string FormatFloat(float value)
     {
         if (!float.IsFinite(value))
             throw new InvalidDataException($"Cannot encode non-finite entity float {value}.");
@@ -1727,7 +1719,7 @@ internal static class D3dbspMapEntsCodec
     private static string FormatGroundLighting(GfxColor color, byte primaryLightIndex) =>
         $"{color.Blue:X2}{color.Green:X2}{color.Red:X2}{color.Alpha:X2}{primaryLightIndex:X2}";
 
-    private static (GfxColor Color, byte PrimaryLightIndex) ParseGroundLighting(
+    internal static (GfxColor Color, byte PrimaryLightIndex) ParseGroundLighting(
         string value,
         byte defaultSunPrimaryLightIndex)
     {
@@ -1920,13 +1912,27 @@ internal static class D3dbspMapEntsCodec
     {
         if (axis.Count != 3)
             throw new InvalidDataException($"Static model {index} must have three axis rows.");
-        Vec3 angles = AxisToCanonicalAngles(axis, positiveRange);
-        RequireEquivalentAxes(axis, AnglesToAxis(angles),
-            $"static model {index} axis cannot be represented by canonical Euler angles");
+        Vec3 angles = AxisToCanonicalAngles(axis[0], axis[1], positiveRange);
+        if (AxisMismatch(axis, AnglesToAxis(angles)) is null)
+            return angles;
+
+        // Independent 11/11/10 quantization can leave the rows slightly skewed.
+        // Average each direction with the one implied by the other two rows,
+        // then check the resulting rotation against the original packed precision.
+        Vector3 forward = new(axis[0].X, axis[0].Y, axis[0].Z);
+        Vector3 right = new(axis[1].X, axis[1].Y, axis[1].Z);
+        Vector3 up = new(axis[2].X, axis[2].Y, axis[2].Z);
+        Vector3 fittedForward = forward + Vector3.Cross(right, up);
+        Vector3 fittedRight = right + Vector3.Cross(up, forward);
+        angles = AxisToCanonicalAngles(new(fittedForward.X, fittedForward.Y, fittedForward.Z),
+            new(fittedRight.X, fittedRight.Y, fittedRight.Z), positiveRange);
+        if (AxisMismatch(axis, AnglesToAxis(angles)) is { } mismatch)
+            throw new InvalidDataException(
+                $"The static model {index} axis cannot be represented by canonical Euler angles: {mismatch}");
         return angles;
     }
 
-    private static Vec3 AxisToCanonicalAngles(IReadOnlyList<Vec3> axis, bool positiveRange)
+    private static Vec3 AxisToCanonicalAngles(Vec3 forward, Vec3 right, bool positiveRange)
     {
         float radiansToDegrees = positiveRange ? (float)(180.0 / System.Math.PI) : 180.0f / MathF.PI;
         float Normalize(float degrees)
@@ -1936,7 +1942,6 @@ internal static class D3dbspMapEntsCodec
             return degrees < 0f ? degrees + 360f : degrees == 0f ? 0f : degrees;
         }
 
-        Vec3 forward = axis[0];
         float pitch;
         float yaw;
         if (forward.X == 0.0f && forward.Y == 0.0f)
@@ -1956,7 +1961,6 @@ internal static class D3dbspMapEntsCodec
                 pitch += 360.0f;
         }
 
-        Vec3 right = axis[1];
         float yawRadians = DegreesToRadians(-yaw);
         float yawCos = MathF.Cos(yawRadians);
         float yawSin = MathF.Sin(yawRadians);
@@ -2022,36 +2026,24 @@ internal static class D3dbspMapEntsCodec
         ]);
     }
 
-    private static void RequireEquivalentAxes(
-        IReadOnlyList<Vec3> left,
-        IReadOnlyList<Vec3> right,
-        string description)
+    private static string? AxisMismatch(IReadOnlyList<Vec3> left, IReadOnlyList<Vec3> right)
     {
-        if (left.Count != 3 || right.Count != 3)
-            throw new InvalidDataException($"The {description} does not contain three rows.");
-
         for (int row = 0; row < 3; row++)
         {
             for (int component = 0; component < 3; component++)
             {
-                float leftValue = RequireFinite(
-                    GetComponent(left[row], component),
-                    $"{description} left [{row},{component}]");
-                float rightValue = RequireFinite(
-                    GetComponent(right[row], component),
-                    $"{description} right [{row},{component}]");
+                float difference = MathF.Abs(GetComponent(left[row], component) - GetComponent(right[row], component));
+                if (!float.IsFinite(difference))
+                    return $"axis [{row},{component}] is not finite.";
                 float tolerance = 2.0f *
                     (component == 2 ? PackedAxisZStep : PackedAxisXyStep) +
                     PackedAxisRoundTripEpsilon;
-                if (MathF.Abs(leftValue - rightValue) > tolerance)
-                {
-                    throw new InvalidDataException(
-                        $"The {description}: axis [{row},{component}] differs by " +
-                        $"{FormatFloat(MathF.Abs(leftValue - rightValue))}, beyond packed-axis " +
-                        $"tolerance {FormatFloat(tolerance)}.");
-                }
+                if (difference > tolerance)
+                    return $"axis [{row},{component}] differs by {FormatFloat(difference)}, " +
+                        $"beyond packed-axis tolerance {FormatFloat(tolerance)}.";
             }
         }
+        return null;
     }
 
     private static float GetComponent(Vec3 value, int component) => component switch

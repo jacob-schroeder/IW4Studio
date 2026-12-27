@@ -20,6 +20,13 @@ internal sealed class WorldMaterialLookup
             string qualified = local ? name[prefix!.Length..] : name;
             int separator = qualified.IndexOf('/');
             if (separator < 0) continue;
+            // MaterialExchange stores generated world names such as *42n_34n
+            // under generated/_42n_34n.json. Keep the physical catalog key.
+            const string generated = "generated/_";
+            if (qualified.StartsWith(generated, StringComparison.Ordinal) &&
+                qualified.Length > generated.Length && char.IsAsciiDigit(qualified[generated.Length]) &&
+                !qualified.AsSpan(generated.Length).Contains('/'))
+                Add(local ? scoped : shared, "*" + qualified[generated.Length..], name);
             if (local && qualified[..separator] == "m") Add(scoped, qualified, name);
             if (qualified[..separator] is not ("w" or "wc")) continue;
             string shortName = qualified[(separator + 1)..];

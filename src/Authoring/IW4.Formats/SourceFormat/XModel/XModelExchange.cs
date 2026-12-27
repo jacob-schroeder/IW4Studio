@@ -23,6 +23,20 @@ public sealed class XModelExchange
         WriteIndented = true
     };
 
+    public IReadOnlyList<string> Unlink(string sourceDirectory, XModelAsset model)
+    {
+        int count = model.NumLods == 0 ? model.Lods.Count : model.NumLods;
+        var documents = new SortedDictionary<int, XModelExportDocument>();
+        for (int index = 0; index < count; index++)
+        {
+            if (!XModelExportProjector.TryProjectMaterializedLod(model, index, out var document, out var blockers) ||
+                document is null)
+                throw new InvalidDataException($"Cannot project LOD {index}. {string.Join(" ", blockers)}");
+            documents.Add(index, document);
+        }
+        return Unlink(sourceDirectory, model, documents);
+    }
+
     /// <summary>
     /// Writes each loaded LOD followed by the XModel metadata JSON and returns
     /// the resulting full paths in write order.

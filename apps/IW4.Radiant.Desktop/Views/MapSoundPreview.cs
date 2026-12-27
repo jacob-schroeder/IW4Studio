@@ -9,7 +9,7 @@ namespace IW4.Radiant.Desktop.Views;
 internal sealed class MapSoundPreview : IDisposable
 {
     private readonly AudioPreviewEngine _engine;
-    private readonly DispatcherTimer _completionTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private readonly DispatcherTimer _playbackTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly Dictionary<(string Name, SoundEmitterSettings Settings), SourceSound> _sources = [];
     private IReadOnlyDictionary<(string Name, SoundEmitterSettings Settings), PreparedPreview> _preparedSources =
         new Dictionary<(string Name, SoundEmitterSettings Settings), PreparedPreview>();
@@ -20,6 +20,7 @@ internal sealed class MapSoundPreview : IDisposable
     private int _sourceGeneration;
     private Vector3 _listener;
     private Vector3 _right = Vector3.UnitX;
+    private bool _mixChanged;
     private bool _enabled;
     private bool _suspended;
     private bool _disposed;
@@ -30,34 +31,43 @@ internal sealed class MapSoundPreview : IDisposable
     internal MapSoundPreview(AudioPreviewEngine engine)
     {
         _engine = engine;
-        _completionTimer.Tick += OnCompletionTick;
+        _engine.VoiceReleased += RequestMixUpdate;
+        _playbackTimer.Tick += OnPlaybackTick;
     }
 
-    private void OnCompletionTick(object? sender, EventArgs args)
+    private void OnPlaybackTick(object? sender, EventArgs args)
     {
         if (_disposed || !_enabled || _suspended)
         {
-            _completionTimer.Stop();
+            _playbackTimer.Stop();
             return;
         }
+        bool updateMix = _mixChanged;
+        _mixChanged = false;
         bool changed = false;
+        bool pending = false;
         foreach (Voice voice in _voices.Values)
         {
-            if (voice.Player is not { HasPendingWork: true } player) continue;
+            if (voice.Player is not { } player || !updateMix && !player.HasPendingWork) continue;
             bool audible = player.IsAudible;
             bool delayed = player.HasPendingDelay;
             bool channel = player.HasUnrecoveredChannel;
             try
             {
-                player.Update(voice.Distance, voice.Pan);
+                var (distance, pan) = SpatialParameters(voice.Origin);
+                player.Update(distance, pan);
                 if (player.HasEnded)
                 {
                     RetireVoice(voice);
                     voice.Completed = true;
                     changed = true;
                 }
-                else changed |= audible != player.IsAudible || delayed != player.HasPendingDelay ||
-                    channel != player.HasUnrecoveredChannel;
+                else
+                {
+                    pending |= player.HasPendingWork;
+                    changed |= audible != player.IsAudible || delayed != player.HasPendingDelay ||
+                        channel != player.HasUnrecoveredChannel;
+                }
             }
             catch (Exception exception) when (exception is ArgumentException or InvalidDataException or
                 InvalidOperationException or PlatformNotSupportedException or DllNotFoundException or
@@ -68,7 +78,7 @@ internal sealed class MapSoundPreview : IDisposable
                 changed = true;
             }
         }
-        _completionTimer.IsEnabled = _voices.Values.Any(voice => voice.Player?.HasPendingWork == true);
+        if (!_mixChanged && !pending) _playbackTimer.Stop();
         if (changed) PublishPlaybackStatus();
     }
 
@@ -162,17 +172,35 @@ internal sealed class MapSoundPreview : IDisposable
 
     internal void UpdateListener(Vector3 position, Vector3 right)
     {
+        if (_disposed || _listener == position && _right == right) return;
         _listener = position;
         _right = right;
-        UpdatePlayback();
+        RequestMixUpdate();
+    }
+
+    private void RequestMixUpdate()
+    {
+        if (_disposed || !_enabled || _suspended || _voices.Count == 0) return;
+        // Coalesce listener movement and newly available voices without polling idle loops.
+        _mixChanged = true;
+        if (!_playbackTimer.IsEnabled) _playbackTimer.Start();
+    }
+
+    private (float Distance, float Pan) SpatialParameters(Vector3 origin)
+    {
+        Vector3 offset = origin - _listener;
+        float distance = offset.Length();
+        float pan = distance > 0.001f ? Vector3.Dot(offset / distance, _right) : 0;
+        return (distance, pan);
     }
 
     private void UpdatePlayback()
     {
         if (_disposed) return;
+        _mixChanged = false;
         if (!_enabled || _suspended)
         {
-            _completionTimer.Stop();
+            _playbackTimer.Stop();
             foreach (Voice voice in _voices.Values)
             {
                 voice.Player?.Pause();
@@ -196,17 +224,14 @@ internal sealed class MapSoundPreview : IDisposable
             if (emitter.Error is not null || !_sources.TryGetValue((emitter.Name, emitter.Settings), out SourceSound? source) ||
                 source.Loading || source.Error is not null || source.Prepared is null)
                 continue;
-            float distance = Vector3.Distance(_listener, emitter.Origin);
             var key = (emitter.Owner, emitter.Slot);
             _voices.TryGetValue(key, out Voice? voice);
             if (voice is null) _voices.Add(key, voice = new Voice(emitter.Name, emitter.Settings));
             if (voice.Error is not null || voice.Completed) continue;
             try
             {
-                // Editor stereo positioning, not a reconstruction of the game's speaker mixer.
-                float pan = distance > 0.001f ? Vector3.Dot((emitter.Origin - _listener) / distance, _right) : 0;
-                voice.Distance = distance;
-                voice.Pan = pan;
+                voice.Origin = emitter.Origin;
+                var (distance, pan) = SpatialParameters(voice.Origin);
                 if (voice.Player is null)
                     voice.Player = _engine.Play(source.Prepared, emitter.Settings, distance, pan);
                 else voice.Player.Update(distance, pan);
@@ -227,7 +252,7 @@ internal sealed class MapSoundPreview : IDisposable
             }
         }
         // Advance queued delays and completion chains while idle; ready loop-only cues need no polling.
-        _completionTimer.IsEnabled = _voices.Values.Any(voice => voice.Player?.HasPendingWork == true);
+        _playbackTimer.IsEnabled = _mixChanged || _voices.Values.Any(voice => voice.Player?.HasPendingWork == true);
         PublishPlaybackStatus();
     }
 
@@ -264,9 +289,9 @@ internal sealed class MapSoundPreview : IDisposable
 
     private void StopVoices()
     {
-        _completionTimer.Stop();
         foreach (Voice voice in _voices.Values) RetireVoice(voice);
         _voices.Clear();
+        _playbackTimer.Stop();
     }
 
     private static void RetireVoice(Voice voice)
@@ -278,8 +303,9 @@ internal sealed class MapSoundPreview : IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _engine.VoiceReleased -= RequestMixUpdate;
         StopVoices();
-        _completionTimer.Tick -= OnCompletionTick;
+        _playbackTimer.Tick -= OnPlaybackTick;
         _sources.Clear();
         _preparedSources = new Dictionary<(string Name, SoundEmitterSettings Settings), PreparedPreview>();
         _emitters = [];
@@ -297,8 +323,7 @@ internal sealed class MapSoundPreview : IDisposable
         internal string Name { get; } = name;
         internal SoundEmitterSettings Settings { get; } = settings;
         internal SoundPreviewPlayback? Player;
-        internal float Distance;
-        internal float Pan;
+        internal Vector3 Origin;
         internal string? Error;
         internal bool Completed;
     }

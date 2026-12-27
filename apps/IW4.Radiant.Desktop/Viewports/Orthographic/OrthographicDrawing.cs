@@ -88,7 +88,7 @@ internal sealed class OrthographicDrawing
     private Vector _terrainWirePadding;
     private Size _terrainWireImageSize;
     private HashSet<MapTerrain>? _terrainWireSelection;
-    private TerrainWireSource[]? _terrainWireSources;
+    private (TerrainWireSource[] Sources, Vector3[] Vertices)? _terrainWireSources;
     private bool _terrainContentNeedsValidation;
     private readonly List<(Bitmap? Image, MapTerrain[]? LiveTerrains)> _terrainWires = [];
     private readonly List<(TerrainNavigationChunk? Chunk, MapTerrain? SelectedTerrain)> _terrainNavigationWires = [];
@@ -101,7 +101,7 @@ internal sealed class OrthographicDrawing
     private bool _terrainNavigationActive;
 
     private readonly record struct TerrainWireframe(int Width, int Height, Vector3[] Vertices);
-    private readonly record struct TerrainWireSource(bool IsCurve, int Width, int Height, Vector3[] Vertices);
+    private readonly record struct TerrainWireSource(bool IsCurve, int Width, int Height, int VertexCount);
     private readonly record struct TerrainSegmentKey(long AX, long AY, long BX, long BY);
     private readonly record struct TerrainRasterKey(long ContentVersion, OrthoPlane Plane, Size Size,
         double Zoom, Point Origin, double Scaling);
@@ -920,27 +920,42 @@ internal sealed class OrthographicDrawing
             _terrainWireImageSize.Width * ratio, _terrainWireImageSize.Height * ratio);
     }
 
-    private static TerrainWireSource[]? CaptureTerrainSources(MapTerrain[] terrains)
+    private static (TerrainWireSource[] Sources, Vector3[] Vertices)? CaptureTerrainSources(MapTerrain[] terrains)
     {
-        if (terrains.Sum(terrain => (long)terrain.Vertices.Length) > 100_000) return null;
-        return terrains.Select(terrain => new TerrainWireSource(terrain.IsCurve, terrain.Width, terrain.Height,
-            (Vector3[])terrain.Vertices.Clone())).ToArray();
+        long vertexCount = 0;
+        foreach (MapTerrain terrain in terrains) vertexCount += terrain.Vertices.Length;
+        if (vertexCount > Array.MaxLength) return null;
+
+        var sources = new TerrainWireSource[terrains.Length];
+        var vertices = new Vector3[(int)vertexCount];
+        int offset = 0;
+        for (int index = 0; index < terrains.Length; index++)
+        {
+            MapTerrain terrain = terrains[index];
+            Vector3[] positions = terrain.Vertices;
+            sources[index] = new TerrainWireSource(terrain.IsCurve, terrain.Width, terrain.Height, positions.Length);
+            positions.AsSpan().CopyTo(vertices.AsSpan(offset));
+            offset += positions.Length;
+        }
+        return (sources, vertices);
     }
 
     private bool TerrainSourcesMatch(MapDocument document)
     {
-        if (_terrainWireSources is not { } sources) return false;
-        MapTerrain[] terrains = document.Terrains.ToArray();
-        if (terrains.Length != sources.Length) return false;
-        for (int index = 0; index < terrains.Length; index++)
+        if (_terrainWireSources is not { } snapshot) return false;
+        int index = 0;
+        int offset = 0;
+        foreach (MapTerrain terrain in document.Terrains)
         {
-            MapTerrain terrain = terrains[index];
-            TerrainWireSource source = sources[index];
+            if (index == snapshot.Sources.Length) return false;
+            TerrainWireSource source = snapshot.Sources[index++];
             if (terrain.IsCurve != source.IsCurve || terrain.Width != source.Width ||
-                terrain.Height != source.Height || !terrain.Vertices.AsSpan().SequenceEqual(source.Vertices))
+                terrain.Height != source.Height || terrain.Vertices.Length != source.VertexCount ||
+                !terrain.Vertices.AsSpan().SequenceEqual(snapshot.Vertices.AsSpan(offset, source.VertexCount)))
                 return false;
+            offset += source.VertexCount;
         }
-        return true;
+        return index == snapshot.Sources.Length;
     }
 
     private void PrepareBrushWires(MapDocument document)

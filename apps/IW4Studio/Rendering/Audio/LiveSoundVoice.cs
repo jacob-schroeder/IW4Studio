@@ -6,7 +6,7 @@ using IW4.Studio.Desktop.Editors.Sound;
 namespace IW4.Studio.Desktop.Rendering.Audio;
 
 internal sealed class LiveSoundVoice(SoundAliasListAsset asset, SndAlias alias, SoundEmitterPlayback profile,
-    double readyAt)
+    double readyAt, double startFraction)
 {
     private float _volume = -1;
     private float _pan = float.NaN;
@@ -44,7 +44,7 @@ internal sealed class LiveSoundVoice(SoundAliasListAsset asset, SndAlias alias, 
         float pan = distance > 0.001f ? Vector3.Dot(offset, right) / distance : 0;
         if (Sample is { } sample)
         {
-            Player = samples.Play(sample, Gain, pan, profile.Pitch);
+            Player = samples.Play(sample, sample.StartFrame(startFraction), Gain, pan, profile.Pitch);
             Sample = null;
             _volume = Gain;
             _pan = pan;
@@ -54,6 +54,7 @@ internal sealed class LiveSoundVoice(SoundAliasListAsset asset, SndAlias alias, 
         if (Player is not { } player) return;
         if (_volume < 0 && player is SoundPreviewPlayer stream)
         {
+            stream.SetStartFraction(startFraction);
             stream.SetNumberOfLoops(Looping ? -1 : 0);
             stream.SetRate(profile.Pitch);
         }

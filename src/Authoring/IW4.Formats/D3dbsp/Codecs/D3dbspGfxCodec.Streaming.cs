@@ -45,17 +45,9 @@ internal static partial class D3dbspGfxCodec
             var weights = new byte[GfxSurfaceBounds.LayerSlotCount];
             for (int slot = 0; slot < mips.Length; slot++)
             {
-                MaterialStreamSource source = slot switch
-                {
-                    0 => MaterialStreamSource.TexCoord0,
-                    1 or 2 => MaterialStreamSource.TexCoord1,
-                    _ => MaterialStreamSource.TexCoord2
-                };
-                int component = slot is 2 or 4 ? 2 : 0;
-                weights[slot] = WorldVertexLayout.TryGetSource(row, source, out var uv) &&
-                    uv.StreamIndex == 1 && uv.ComponentCount >= component + 2
-                    ? WorldSurfaceStreamingWeight.Calculate(positions, layers, stride,
-                        uv.ByteOffset + component * sizeof(float), surface.Triangles, indices, mips[slot])
+                weights[slot] = LayerTextureOffset(format, slot) is int offset
+                    ? WorldSurfaceStreamingWeight.Calculate(positions, layers, stride, offset,
+                        surface.Triangles, indices, mips[slot])
                     : byte.MaxValue;
             }
             GfxSurfaceBounds original = bounds[i];
@@ -65,6 +57,25 @@ internal static partial class D3dbspGfxCodec
                 InvHighMipRadius = weights, TailPadding = original.TailPadding
             };
         }
+    }
+
+    // PS3 world declarations pack the extra UV pairs into TexCoord1.xy/zw
+    // and TexCoord2.xy/zw. Further elements in the row can be tangent data.
+    internal static int? LayerTextureOffset(MaterialWorldVertexFormat format, int slot)
+    {
+        if ((uint)slot >= GfxSurfaceBounds.LayerSlotCount) return null;
+        int row = WorldVertexLayout.ResolveGenericFallbackBackendRow(format);
+        MaterialStreamSource source = slot switch
+        {
+            0 => MaterialStreamSource.TexCoord0,
+            1 or 2 => MaterialStreamSource.TexCoord1,
+            _ => MaterialStreamSource.TexCoord2
+        };
+        int component = slot is 2 or 4 ? 2 : 0;
+        return WorldVertexLayout.TryGetSource(row, source, out var uv) &&
+            uv.StreamIndex == 1 && uv.ComponentCount >= component + 2
+            ? uv.ByteOffset + component * sizeof(float)
+            : null;
     }
 
     private static (int Width, int Height)[] GetMipDimensions(

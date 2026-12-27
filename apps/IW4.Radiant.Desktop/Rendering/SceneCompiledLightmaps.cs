@@ -11,6 +11,17 @@ internal sealed unsafe class SceneCompiledLightmaps(GpuDevice gpu) : IDisposable
     private CompiledBspPreview? _preview;
     private TextureView* _white;
     private Sampler* _sampler;
+    private Sampler* _probeSampler;
+
+    internal Sampler* ProbeSampler
+    {
+        get
+        {
+            if (_probeSampler == null)
+                _probeSampler = _images.LinearSampler(GfxReflectionProbeCodec.ReflectionProbeMipCount - 1);
+            return _probeSampler;
+        }
+    }
 
     internal Sampler* Sampler
     {
@@ -36,7 +47,7 @@ internal sealed unsafe class SceneCompiledLightmaps(GpuDevice gpu) : IDisposable
             return 0;
         if ((uint)index >= (uint)_preview.DiffuseLightmaps.Count || _preview.DiffuseLightmaps[index] is null)
             return 2;
-        bool primary = primaryIndex != 0 && _preview.SunDataError is null &&
+        bool primary = primaryIndex != 0 && (_preview.HasNativeLightmaps || _preview.SunDataError is null) &&
             _preview.SunVisibilityLightmaps[index] is not null &&
             (_preview.DirectionalSuns.ContainsKey(primaryIndex) || _preview.PrimaryLocalLights.ContainsKey(primaryIndex));
         return primary ? 3 : 1;
@@ -64,7 +75,8 @@ internal sealed unsafe class SceneCompiledLightmaps(GpuDevice gpu) : IDisposable
             throw new InvalidDataException($"Compiled lightmap {index} has no image for the requested plane.");
         var image = visibility
             ? Upload(GfxLightmapCodec.PrimaryWidth, GfxLightmapCodec.PrimaryHeight, TextureFormat.R8Unorm, pixels)
-            : Upload(GfxLightmapCodec.SecondaryWidth, GfxLightmapCodec.SecondaryPlaneHeight, TextureFormat.Rgba8Unorm, pixels);
+            : Upload(GfxLightmapCodec.SecondaryWidth, _preview?.HasNativeLightmaps == true
+                ? GfxLightmapCodec.SecondaryHeight : GfxLightmapCodec.SecondaryPlaneHeight, TextureFormat.Rgba8Unorm, pixels);
         _views.Add((index, visibility), (nint)image);
         return image;
     }
@@ -85,6 +97,7 @@ internal sealed unsafe class SceneCompiledLightmaps(GpuDevice gpu) : IDisposable
         _views.Clear();
         _white = null;
         _sampler = null;
+        _probeSampler = null;
         _preview = null;
     }
 }

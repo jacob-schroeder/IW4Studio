@@ -88,6 +88,9 @@ internal static class SelectionTransforms
     {
         if (entity.PreservedPrimitives.Count > 0)
             throw new ArgumentException("This entity contains unsupported source primitives and cannot be transformed without losing their placement.");
+        bool staticModel = entity.ClassName == "misc_model";
+        Matrix4x4 previousPlacement = staticModel ? XModelGeometry.Transform(entity) : default;
+        Vector3 previousScale = staticModel ? XModelGeometry.Scale(entity) : default;
         if (XModelGeometry.IsModel(entity) || entity.ClassName == "misc_prefab")
         {
             if (!Matrix4x4.Decompose(transform, out Vector3 scale, out _, out _) || scale.X <= 0 || scale.Y <= 0 || scale.Z <= 0 ||
@@ -96,8 +99,8 @@ internal static class SelectionTransforms
             if (MathF.Abs(scale.X - 1) > 0.000001f)
             {
                 Vector3 result = XModelGeometry.Scale(entity) * scale.X;
-                if (!BrushGeometry.IsFinite(result) || result.X <= 0 || result.Y <= 0 || result.Z <= 0)
-                    throw new ArgumentException("The transformed instance scale must remain positive and finite.");
+                if (!BrushGeometry.IsFinite(result) || result.X == 0 || result.Y == 0 || result.Z == 0)
+                    throw new ArgumentException("The transformed instance scale must remain nonzero and finite.");
                 if (entity.Properties.ContainsKey("modelscale_vec"))
                     entity.Properties["modelscale_vec"] = FormattableString.Invariant($"{result.X:G9} {result.Y:G9} {result.Z:G9}");
                 else entity.Properties["modelscale"] = result.X.ToString("G9", System.Globalization.CultureInfo.InvariantCulture);
@@ -114,5 +117,7 @@ internal static class SelectionTransforms
         if (!BrushGeometry.IsFinite(position)) throw new ArgumentException("The transformed entity position must be finite.");
         entity.Properties["origin"] = FormattableString.Invariant($"{position.X:G9} {position.Y:G9} {position.Z:G9}");
         EntityOrientation.Transform(entity, transform);
+        if (staticModel && previousPlacement != XModelGeometry.Transform(entity))
+            XModelEditing.InvalidateCompiledLighting(entity, previousScale != XModelGeometry.Scale(entity));
     }
 }

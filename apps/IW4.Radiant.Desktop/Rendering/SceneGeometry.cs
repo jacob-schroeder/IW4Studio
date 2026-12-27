@@ -159,13 +159,11 @@ internal sealed class SceneGeometry
 
     internal sealed class TerrainMeshCache
     {
-        internal readonly record struct Part(SceneVertex[] Triangles, SceneVertex[] Lines, Vector3[] Centers);
-
-        private sealed class Entry(MapTerrain[] sources, Part[] parts)
+        private sealed class Entry(MapTerrain[] sources, SceneVertex[][] parts)
         {
             internal MapTerrain[] Sources { get; } = sources;
-            internal Part[] Parts { get; } = parts;
-            internal long VertexCount { get; } = parts.Sum(part => (long)part.Triangles.Length + part.Lines.Length);
+            internal SceneVertex[][] Parts { get; } = parts;
+            internal long VertexCount { get; } = parts.Sum(part => (long)part.Length);
             internal long LastUse { get; set; }
         }
 
@@ -174,7 +172,7 @@ internal sealed class SceneGeometry
         private int _count;
         private long _vertices;
 
-        internal Part[] Get(MapEntity entity)
+        internal SceneVertex[][] Get(MapEntity entity)
         {
             if (entity.Terrains.Count == 0) return [];
             var hash = new HashCode();
@@ -203,13 +201,11 @@ internal sealed class SceneGeometry
 
             MapTerrain[] surfaces = entity.Terrains.Select(terrain => terrain.GetSurface()).ToArray();
             var normals = new TerrainNormals(surfaces);
-            var parts = new Part[surfaces.Length];
+            var parts = new SceneVertex[surfaces.Length][];
             for (int partIndex = 0; partIndex < surfaces.Length; partIndex++)
             {
                 MapTerrain surface = surfaces[partIndex];
-                var triangles = new List<SceneVertex>();
-                var lines = new List<SceneVertex>();
-                var centers = new List<Vector3>();
+                var triangles = new List<SceneVertex>((surface.Width - 1) * (surface.Height - 1) * 6);
                 foreach (var (a, b, c) in surface.GetTriangles())
                 {
                     Vector3 p0 = surface.Vertices[a], p1 = surface.Vertices[b], p2 = surface.Vertices[c];
@@ -220,10 +216,6 @@ internal sealed class SceneGeometry
                     Add(a);
                     Add(b);
                     Add(c);
-                    centers.Add((p0 + p1 + p2) / 3);
-                    AddLine(lines, p0, p1, new Vector3(0.48f, 0.51f, 0.55f));
-                    AddLine(lines, p1, p2, new Vector3(0.48f, 0.51f, 0.55f));
-                    AddLine(lines, p2, p0, new Vector3(0.48f, 0.51f, 0.55f));
 
                     void Add(int index)
                     {
@@ -232,7 +224,7 @@ internal sealed class SceneGeometry
                             surface.TextureCoordinates[index], surface.Colors[index]));
                     }
                 }
-                parts[partIndex] = new Part(triangles.ToArray(), lines.ToArray(), centers.ToArray());
+                parts[partIndex] = triangles.ToArray();
             }
             var added = new Entry(entity.Terrains.Select(terrain => terrain.Clone()).ToArray(), parts)
                 { LastUse = ++_use };
@@ -278,6 +270,7 @@ internal sealed class SceneGeometry
     internal SceneVertex[] Vertices { get; }
     internal int VertexCount { get; }
     internal Dictionary<int, Vector3> SurfaceCenters { get; } = [];
+    internal Dictionary<string, SceneTerrainBlend> TerrainBlends { get; } = new(StringComparer.Ordinal);
     internal List<(string Material, int Start, int Count, int WireStart, int WireCount)> Batches { get; } = [];
     internal int GlyphStart { get; }
     internal int GlyphCount { get; }
@@ -297,7 +290,8 @@ internal sealed class SceneGeometry
     internal SceneGeometry(EditorScene editor, TransformMode transformMode, EditorTool tool,
         Func<string, MaterialSource?>? resolveMaterial, LeakPath? leakPath, int leakPointIndex,
         bool outlineFxMarkers, bool previewWater, Workspace workspace, BrushMeshCache brushCache, TerrainMeshCache terrainCache,
-        MapStageLighting? stages = null, CameraMaterialMode materialMode = CameraMaterialMode.Authoring)
+        MapStageLighting? stages = null, CameraMaterialMode materialMode = CameraMaterialMode.Authoring,
+        bool blendTerrain = false)
     {
         workspace.Begin();
         MapDocument document = editor.Document;
@@ -321,6 +315,8 @@ internal sealed class SceneGeometry
         var ladderColor = new Vector3(0.95f, 0.8f, 0.2f);
         var caulkColor = new Vector3(0.45f, 0.68f, 0.72f);
         var wireColor = new Vector3(0.48f, 0.51f, 0.55f);
+        bool ShowWires(MaterialSource? source) => materialMode == CameraMaterialMode.Outlines ||
+            materialMode == CameraMaterialMode.Authoring && source?.IsSky == true;
         var faceMaterials = new Dictionary<string, (MaterialSource? Source, bool DrawAsHelper)>(StringComparer.Ordinal);
         var volumeOwners = new Dictionary<MapBrush, MapEntity>(ReferenceEqualityComparer.Instance);
         foreach (MapEntity entity in document.Entities.Where(GameplayEntityEditing.IsBrushVolume))
@@ -382,14 +378,16 @@ internal sealed class SceneGeometry
                         mesh.Lines = lines.ToArray();
                     }
                     geometry.Triangles.AddRange(mesh.Triangles);
-                    geometry.Lines.AddRange(mesh.Lines!);
+                    if (ShowWires(source) && mesh.Lines is { } cachedLines)
+                        geometry.Lines.AddRange(cachedLines);
                     if (selected)
                         for (int index = 0; index < polygon.Vertices.Length; index++)
                             AddLine(ownerOutlines, polygon.Vertices[index],
                                 polygon.Vertices[(index + 1) % polygon.Vertices.Length], highlight);
                 }
                 else
-                    AddPolygon(polygon, geometry.Triangles, Vector3.One, selected ? highlight : null, geometry.Lines,
+                    AddPolygon(polygon, geometry.Triangles, Vector3.One, selected ? highlight : null,
+                        ShowWires(source) ? geometry.Lines : null,
                         ownerOutlines, previewWater ? source?.Ocean : null, contacts);
                 RecordSurface(polygon, geometry.Triangles, geometry.Surfaces, start, water, Vector3.Zero);
             }
@@ -397,32 +395,49 @@ internal sealed class SceneGeometry
         long terrainVertexCount = 0;
         foreach (MapEntity entity in document.Entities)
         {
-            TerrainMeshCache.Part[] parts = terrainCache.Get(entity);
+            SceneVertex[][] parts = terrainCache.Get(entity);
+            foreach (var vertices in parts) terrainVertexCount += vertices.Length;
             for (int partIndex = 0; partIndex < parts.Length; partIndex++)
             {
                 MapTerrain terrain = entity.Terrains[partIndex];
-                TerrainMeshCache.Part part = parts[partIndex];
-                terrainVertexCount += part.Triangles.Length + part.Lines.Length;
-                if (FaceMaterial(terrain.Material).DrawAsHelper)
+                SceneVertex[] triangles = parts[partIndex];
+                var (source, drawAsHelper) = FaceMaterial(terrain.Material);
+                if (drawAsHelper)
                 {
                     if (materialMode == CameraMaterialMode.Game) continue;
                     Vector3 color = selectedObjects.Contains(terrain) ? highlight : clipColor;
-                    foreach (SceneVertex vertex in part.Lines)
-                        outlines.Add(new SceneVertex(vertex.Position, vertex.Normal, vertex.Uv, color));
+                    AddTerrainEdges(outlines, triangles, color);
                     continue;
                 }
-                var geometry = GetMaterialGeometry(terrain.Material);
-                if (stages is null) geometry.Triangles.AddRange(part.Triangles);
-                else for (int index = 0; index < part.Centers.Length; index++)
+                var blend = blendTerrain && stages is null
+                    ? SceneTerrainBlend.Match(entity.Terrains, partIndex, source, resolveMaterial)
+                    : null;
+                string material = blend?.Key ?? terrain.Material;
+                var geometry = GetMaterialGeometry(material);
+                bool selected = selectedObjects.Contains(terrain);
+                if (blend is not null)
                 {
-                    byte sunIndex = stages.SunIndexAt(part.Centers[index]);
-                    for (int corner = 0; corner < 3; corner++)
-                        geometry.Triangles.Add(part.Triangles[index * 3 + corner].WithSunIndex(sunIndex));
+                    TerrainBlends.TryAdd(material, blend);
+                    var first = parts[++partIndex];
+                    selected |= selectedObjects.Contains(entity.Terrains[partIndex]);
+                    SceneVertex[]? second = null;
+                    if (blend.Second is not null)
+                    {
+                        second = parts[++partIndex];
+                        selected |= selectedObjects.Contains(entity.Terrains[partIndex]);
+                    }
+                    for (int i = 0; i < triangles.Length; i++)
+                        geometry.Triangles.Add(SceneTerrainBlend.Combine(triangles[i], first[i], second?[i] ?? default));
                 }
-                geometry.Lines.AddRange(part.Lines);
-                if (selectedObjects.Contains(terrain))
-                    foreach (SceneVertex vertex in part.Lines)
-                        outlines.Add(new SceneVertex(vertex.Position, vertex.Normal, vertex.Uv, highlight));
+                else if (stages is null) geometry.Triangles.AddRange(triangles);
+                else for (int index = 0; index < triangles.Length; index += 3)
+                {
+                    byte sunIndex = stages.SunIndexAt(SceneVertex.TriangleCenter(triangles, index));
+                    for (int corner = 0; corner < 3; corner++)
+                        geometry.Triangles.Add(triangles[index + corner].WithSunIndex(sunIndex));
+                }
+                if (ShowWires(source)) AddTerrainEdges(geometry.Lines, triangles, wireColor);
+                if (selected) AddTerrainEdges(outlines, triangles, highlight);
             }
         }
         foreach (MapEntity entity in document.Entities.Where(XModelGeometry.IsModel))
@@ -438,12 +453,15 @@ internal sealed class SceneGeometry
                     model.Bounds.Min * 0.5f + model.Bounds.Max * 0.5f, XModelGeometry.Transform(entity))) ?? (byte)1;
                 string? lastMaterial = null;
                 bool drawAsHelper = false;
+                bool modelWires = false;
                 foreach (var triangle in XModelGeometry.GetTriangles(entity, model))
                 {
                     if (triangle.Material != lastMaterial)
                     {
                         lastMaterial = triangle.Material;
-                        drawAsHelper = FaceMaterial(lastMaterial).DrawAsHelper;
+                        var material = FaceMaterial(lastMaterial);
+                        drawAsHelper = material.DrawAsHelper;
+                        modelWires = ShowWires(material.Source);
                     }
                     Vector3 a = triangle.A.Position, b = triangle.B.Position, c = triangle.C.Position;
                     if (drawAsHelper)
@@ -458,9 +476,12 @@ internal sealed class SceneGeometry
                     var geometry = GetMaterialGeometry(triangle.Material, physicsOwner);
                     geometry.Triangles.AddRange([triangle.A.WithSunIndex(modelSunIndex),
                         triangle.B.WithSunIndex(modelSunIndex), triangle.C.WithSunIndex(modelSunIndex)]);
-                    AddLine(geometry.Lines, a, b, wireColor);
-                    AddLine(geometry.Lines, b, c, wireColor);
-                    AddLine(geometry.Lines, c, a, wireColor);
+                    if (modelWires)
+                    {
+                        AddLine(geometry.Lines, a, b, wireColor);
+                        AddLine(geometry.Lines, b, c, wireColor);
+                        AddLine(geometry.Lines, c, a, wireColor);
+                    }
                     if (selectedModel)
                     {
                         AddLine(ownerOutlines, a, b, highlight);
@@ -672,9 +693,10 @@ internal sealed class SceneGeometry
                         geometry.Triangles.Add(new SceneVertex(vertex.Position, -vertex.Normal, vertex.Uv, vertex.Color));
                     }
             RecordSurface(pane, geometry.Triangles, geometry.Surfaces, start, previewWater && source?.IsWater == true, offset);
-            for (int index = 0; index < pane.Vertices.Length; index++)
-                AddLine(geometry.Lines, pane.Vertices[index] + offset,
-                    pane.Vertices[(index + 1) % pane.Vertices.Length] + offset, wireColor);
+            if (ShowWires(source))
+                for (int index = 0; index < pane.Vertices.Length; index++)
+                    AddLine(geometry.Lines, pane.Vertices[index] + offset,
+                        pane.Vertices[(index + 1) % pane.Vertices.Length] + offset, wireColor);
             // Retain the authored bounds and individual face highlights for brush editing.
             List<SceneVertex> ownerOutlines = owner is null ? outlines : GetPhysicsOutlines(owner);
             foreach (MapPolygon polygon in brush.GetPolygons())
@@ -783,6 +805,17 @@ internal sealed class SceneGeometry
     {
         foreach (var line in TransformGizmoGeometry.GetLines(bounds, mode))
             AddLine(vertices, line.A, line.B, line.Color);
+    }
+
+    private static void AddTerrainEdges(List<SceneVertex> lines, ReadOnlySpan<SceneVertex> triangles, Vector3 color)
+    {
+        for (int i = 0; i < triangles.Length; i += 3)
+        {
+            Vector3 a = triangles[i].Position, b = triangles[i + 1].Position, c = triangles[i + 2].Position;
+            AddLine(lines, a, b, color);
+            AddLine(lines, b, c, color);
+            AddLine(lines, c, a, color);
+        }
     }
 
     private static void AddLine(List<SceneVertex> vertices, Vector3 a, Vector3 b, Vector3 color)

@@ -75,9 +75,12 @@ internal sealed class MapStageLighting
             _ = EntityOrientation.Read(stage);
             if (stage.Properties.ContainsKey("model"))
                 throw new InvalidDataException("Stage has a manual model reference. Compilation assigns its brush model.");
+            // Retained editor metadata and sunRadiosity pass through the entity text.
+            // They do not affect this compiler's sun or ambient bake.
             foreach (string key in stage.Properties.Keys)
                 if (key is not ("classname" or "origin" or "angles" or "angle" or "targetname" or "sunlight" or
-                    "suncolor" or "sundirection" or "ambient"))
+                    "suncolor" or "sundirection" or "ambient" or "sunRadiosity" or
+                    "__smorigin" or "__smangles" or "__smname" or "__smid"))
                     throw new NotSupportedException($"Stage property '{key}' is outside the supported lighting profile.");
 
             if (!MapSunProperties.TryReadStage(stage, document.World, out MapSunProperties? stageSun, out error) ||

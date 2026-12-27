@@ -75,10 +75,16 @@ internal sealed class CameraWalkSimulation : IDisposable
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(resolveMaterial);
+        // Recovered maps include runtime brush entities whose motion the editor
+        // cannot simulate. Rebuild the static collision from the current edits.
+        bool recovered = session.IsRecoveredMap;
         MapDocument document = PrefabLibrary.ExpandForCompilation(session.Document, session.FilePath);
         foreach (MapEntity entity in document.Entities)
+        {
+            if (recovered && entity != document.World && entity.ClassName != "func_group") continue;
             if (entity.PreservedPrimitives.Count != 0)
                 throw new NotSupportedException($"Walk collision cannot classify preserved primitives in '{entity.ClassName}'. Remove or convert them before entering Walk.");
+        }
         foreach (MapEntity group in document.Entities.Where(entity => entity.ClassName == "func_group").ToArray())
             MapOrganization.Ungroup(document, group);
         var brushes = new List<Vector3[]>();
@@ -90,7 +96,10 @@ internal sealed class CameraWalkSimulation : IDisposable
         {
             if (entity.ClassName == "stage" || entity.ClassName.StartsWith("trigger_", StringComparison.Ordinal)) continue;
             if (entity != document.World && (entity.Brushes.Count != 0 || entity.Terrains.Count != 0))
+            {
+                if (recovered) continue;
                 throw new NotSupportedException($"Walk collision supports static world/group geometry; brush entity '{entity.ClassName}' may move or use runtime collision rules. Convert it to world geometry before entering Walk.");
+            }
             foreach (MapBrush brush in entity.Brushes)
             {
                 if (SpatialBrushMaterial.IsToolBrush(brush)) continue;

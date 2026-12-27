@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using IW4.Formats.Codecs.D3dbsp;
 using IW4.Formats.D3dbsp;
 using IW4.Formats.SourceFormat.Physics;
 using IW4.Game.Assets.ComWorld;
@@ -42,7 +43,8 @@ internal static class MapModelCompiler
             {
                 foreach (string key in source.Properties.Keys)
                     if (key is not ("classname" or "model" or "origin" or "angles" or "angle" or
-                        "modelscale" or "modelscale_vec" or "spawnflags" or "gndLt"))
+                        "modelscale" or "modelscale_vec" or "spawnflags" or "gndLt" or
+                        "reflectionProbeIndex" or "lightingOrigin" or "cullDist"))
                         throw new NotSupportedException($"Static model '{name}' property '{key}' is not supported by compilation.");
                 _ = CastsShadow(source);
             }
@@ -59,6 +61,16 @@ internal static class MapModelCompiler
             normalized.Properties["modelscale"] = scale.X.ToString("G9", CultureInfo.InvariantCulture);
             if (source.ClassName == "misc_model" && (stages.SunCount > 1 || primaryLights.Count > stages.SunCount + 1))
             {
+                string groundLighting = source.Properties.GetValueOrDefault("gndLt", "00000000");
+                var (_, retainedPrimaryIndex) = D3dbspMapEntsCodec.ParseGroundLighting(groundLighting, stages.SunCount);
+                // A recovered placement retains the native primary-light assignment.
+                // Newly placed or moved models need a fresh assignment from their bounds.
+                if (source.Properties.ContainsKey("lightingOrigin") && groundLighting.Length == 10 &&
+                    retainedPrimaryIndex < primaryLights.Count)
+                {
+                    output.Entities.Add(normalized);
+                    continue;
+                }
                 if (!modelSources.TryGetValue(name, out XModelSource? model))
                     throw new InvalidDataException($"Static model '{name}' is unavailable for primary-light assignment.");
                 var (minimum, maximum) = XModelGeometry.Bounds(source, model);
@@ -85,9 +97,6 @@ internal static class MapModelCompiler
                     primaryIndex = checked((byte)index);
                     break;
                 }
-                string groundLighting = source.Properties.GetValueOrDefault("gndLt", "00000000");
-                if (groundLighting.Length is not (8 or 10) || groundLighting.Any(character => !Uri.IsHexDigit(character)))
-                    throw new InvalidDataException($"Static model '{name}' gndLt must contain four or five hex bytes.");
                 // The native placement codec stores its primary index in byte five.
                 // Keeping the first four bytes zero leaves grid lighting enabled.
                 normalized.Properties["gndLt"] = groundLighting[..8] + primaryIndex.ToString("X2", CultureInfo.InvariantCulture);

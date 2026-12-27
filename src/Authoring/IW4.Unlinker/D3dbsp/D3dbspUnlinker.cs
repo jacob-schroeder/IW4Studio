@@ -13,6 +13,24 @@ namespace IW4.Unlinker.D3dbsp;
 
 public static class D3dbspUnlinker
 {
+    // Editable projects only need the original bake and the triangles that locate it.
+    // Their collision, entities and visibility need not be representable by a full BSP.
+    public static D3dbspFile UnlinkLighting(GfxWorldAsset gfx, ClipMapAsset clip, ComWorldAsset com)
+    {
+        ArgumentNullException.ThrowIfNull(gfx);
+        ArgumentNullException.ThrowIfNull(clip);
+        ArgumentNullException.ThrowIfNull(com);
+        ValidateLightingCounts(gfx, com);
+        var lumps = new List<(D3dbspLumpType Type, byte[] Data)>
+        {
+            (D3dbspLumpType.Materials, D3dbspCollisionCodec.EncodeMaterials(clip.Materials))
+        };
+        var tiles = AddLightmaps(lumps, gfx.WorldDraw);
+        AddLightSources(lumps, gfx.WorldDraw, com);
+        AddRenderGeometry(lumps, gfx, clip, tiles);
+        return D3dbspFile.Create(lumps);
+    }
+
     public static D3dbspFile Unlink(IEnumerable<BaseAsset> assets)
     {
         ArgumentNullException.ThrowIfNull(assets);
@@ -79,18 +97,6 @@ public static class D3dbspUnlinker
         byte[] lightRegionAxes = D3dbspLightingCodec.EncodeLightRegionAxes(
             gfx.LightRegions,
             hasLightRegions);
-        (byte[] lightBytes, IReadOnlyList<D3dbspLightmapTile> lightmapTiles) =
-            D3dbspImageCodec.EncodeLightBytes(gfx.WorldDraw.Lightmaps);
-        byte[] reflectionProbes = D3dbspImageCodec.EncodeReflectionProbes(
-            gfx.WorldDraw.ReflectionProbeImages,
-            gfx.WorldDraw.ReflectionProbeOrigins);
-        (
-            byte[] renderTriangles,
-            byte[] renderVertices,
-            byte[] renderIndices) = D3dbspGfxCodec.EncodeUnlayeredGeometry(
-                gfx,
-                clip,
-                lightmapTiles);
         (byte[]? renderCells, byte[]? renderSpatial) = gfx.DpvsPlanes.CellCount > 1
             ? D3dbspGfxCodec.EncodeRenderSpatial(gfx)
             : (null, null);
@@ -101,7 +107,7 @@ public static class D3dbspUnlinker
         };
         AddIfNotEmpty(lumps, D3dbspLumpType.LightGridEntries, lightGridEntries);
         AddIfNotEmpty(lumps, D3dbspLumpType.LightGridColors, lightGridColors);
-        AddIfNotEmpty(lumps, D3dbspLumpType.LightBytes, lightBytes);
+        var lightmapTiles = AddLightmaps(lumps, gfx.WorldDraw);
         lumps.Add((D3dbspLumpType.Planes, D3dbspCollisionCodec.EncodePlanes(collisionExport.Planes)));
         lumps.Add((D3dbspLumpType.BrushSides, brushSides));
         lumps.Add((
@@ -164,28 +170,42 @@ public static class D3dbspUnlinker
                 clip,
                 gfx,
                 collisionExport.CollisionModelsByTrigger)));
-        AddIfNotEmpty(
-            lumps,
-            D3dbspLumpType.ReflectionProbes,
-            reflectionProbes);
-        lumps.Add((D3dbspLumpType.PrimaryLights, D3dbspPrimaryLightCodec.Encode(com.PrimaryLights)));
+        AddLightSources(lumps, gfx.WorldDraw, com);
         lumps.Add((D3dbspLumpType.LightGridHeader, D3dbspLightingCodec.EncodeLightGridHeader(gfx.LightGrid)));
         AddIfNotEmpty(lumps, D3dbspLumpType.LightGridRows, lightGridRows);
-        lumps.Add((
-            D3dbspLumpType.UnlayeredTriangles,
-            renderTriangles));
-        lumps.Add((
-            D3dbspLumpType.UnlayeredDrawVerts,
-            renderVertices));
-        lumps.Add((
-            D3dbspLumpType.UnlayeredDrawIndices,
-            renderIndices));
+        AddRenderGeometry(lumps, gfx, clip, lightmapTiles);
         if (hasLightRegions)
             lumps.Add((D3dbspLumpType.LightRegions, lightRegions));
         AddIfNotEmpty(lumps, D3dbspLumpType.LightRegionHulls, lightRegionHulls);
         AddIfNotEmpty(lumps, D3dbspLumpType.LightRegionAxes, lightRegionAxes);
 
         return D3dbspFile.Create(lumps);
+    }
+
+    private static IReadOnlyList<D3dbspLightmapTile> AddLightmaps(
+        ICollection<(D3dbspLumpType Type, byte[] Data)> lumps, GfxWorldDraw draw)
+    {
+        var (lightBytes, tiles) = D3dbspImageCodec.EncodeLightBytes(draw.Lightmaps);
+        AddIfNotEmpty(lumps, D3dbspLumpType.LightBytes, lightBytes);
+        return tiles;
+    }
+
+    private static void AddLightSources(
+        ICollection<(D3dbspLumpType Type, byte[] Data)> lumps, GfxWorldDraw draw, ComWorldAsset com)
+    {
+        byte[] probes = D3dbspImageCodec.EncodeReflectionProbes(draw.ReflectionProbeImages, draw.ReflectionProbeOrigins);
+        AddIfNotEmpty(lumps, D3dbspLumpType.ReflectionProbes, probes);
+        lumps.Add((D3dbspLumpType.PrimaryLights, D3dbspPrimaryLightCodec.Encode(com.PrimaryLights)));
+    }
+
+    private static void AddRenderGeometry(
+        ICollection<(D3dbspLumpType Type, byte[] Data)> lumps, GfxWorldAsset gfx, ClipMapAsset clip,
+        IReadOnlyList<D3dbspLightmapTile> tiles)
+    {
+        var (triangles, vertices, indices) = D3dbspGfxCodec.EncodeUnlayeredGeometry(gfx, clip, tiles);
+        lumps.Add((D3dbspLumpType.UnlayeredTriangles, triangles));
+        lumps.Add((D3dbspLumpType.UnlayeredDrawVerts, vertices));
+        lumps.Add((D3dbspLumpType.UnlayeredDrawIndices, indices));
     }
 
     private static TAsset RequireSingleAsset<TAsset>(
@@ -352,10 +372,20 @@ public static class D3dbspUnlinker
         RequireCount(clip.AabbTreeCount, clip.AabbTrees.Count, "collision AABBs");
         RequireCount(clip.NumSubModels, clip.CModels.Count, "collision models");
         RequireCount(clip.NumBrushes, clip.Brushes.Count, "collision brushes");
-        RequireCount(com.PrimaryLightCount, com.PrimaryLights.Count, "primary lights");
-        RequireCount(gfx.PrimaryLightCount, com.PrimaryLights.Count, "render primary lights");
+        ValidateLightingCounts(gfx, com);
         RequireCount(gfx.SurfaceCount, gfx.Dpvs.Surfaces.Count, "render surfaces");
         RequireCount(gfx.ModelCount, gfx.Models.Count, "render models");
+        RequireCount(gfx.Dpvs.SModelCount, gfx.Dpvs.SModelInsts.Count, "render static-model instances");
+        RequireCount(gfx.Dpvs.SModelCount, gfx.Dpvs.SModelDrawInsts.Count, "render static-model draw instances");
+        RequireCount(gfx.WorldDraw.IndexCount, gfx.WorldDraw.Indices.Count, "render indices");
+        RequireCount(ents.NumEntityChars, ents.EntityStringBytes.Count, "entity bytes");
+        RequireCount(ents.StageCount, ents.Stages.Count, "map stages");
+    }
+
+    private static void ValidateLightingCounts(GfxWorldAsset gfx, ComWorldAsset com)
+    {
+        RequireCount(com.PrimaryLightCount, com.PrimaryLights.Count, "primary lights");
+        RequireCount(gfx.PrimaryLightCount, com.PrimaryLights.Count, "render primary lights");
         RequireCount(gfx.WorldDraw.LightmapCount, gfx.WorldDraw.Lightmaps.Count, "render lightmaps");
         RequireCount(
             gfx.WorldDraw.ReflectionProbeCount,
@@ -365,11 +395,6 @@ public static class D3dbspUnlinker
             gfx.WorldDraw.ReflectionProbeCount,
             gfx.WorldDraw.ReflectionProbeOrigins.Count,
             "render reflection-probe origins");
-        RequireCount(gfx.Dpvs.SModelCount, gfx.Dpvs.SModelInsts.Count, "render static-model instances");
-        RequireCount(gfx.Dpvs.SModelCount, gfx.Dpvs.SModelDrawInsts.Count, "render static-model draw instances");
-        RequireCount(gfx.WorldDraw.IndexCount, gfx.WorldDraw.Indices.Count, "render indices");
-        RequireCount(ents.NumEntityChars, ents.EntityStringBytes.Count, "entity bytes");
-        RequireCount(ents.StageCount, ents.Stages.Count, "map stages");
     }
 
     private static void ValidateCanonicalCollisionGraph(

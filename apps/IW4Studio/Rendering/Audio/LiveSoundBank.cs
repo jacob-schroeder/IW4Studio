@@ -107,7 +107,10 @@ internal sealed class LiveSoundBank(FastFileWorkspace workspace, Action<string>?
         var playback = new SoundEmitterPlayback(loop ?? alias.Flags.IsLooping,
             Math.Clamp(volume, 0, 1), pitch, alias.DistanceMin, alias.DistanceMax,
             alias.Flags.EntityChannelIndex, alias.Flags.EnforcesDistanceGate, alias.VolumeFalloffCurve);
-        return new LiveSoundVoice(asset, alias, playback, start + Math.Max(0, alias.StartDelay));
+        LoadedSound? loaded = alias.SoundFiles[0].Loaded?.LoadedSound;
+        if (alias.Flags.UsesRandomStartPosition && loaded is not null) loaded = Resolve(loaded);
+        double fraction = _random.StartFraction(alias, loaded);
+        return new LiveSoundVoice(asset, alias, playback, start + Math.Max(0, alias.StartDelay), fraction);
     }
 
     internal void Prepare(LiveSoundVoice voice)
@@ -118,7 +121,6 @@ internal sealed class LiveSoundBank(FastFileWorkspace workspace, Action<string>?
             SoundPreviewPlayer player = _idle[i].Player;
             _idle.RemoveAt(i);
             voice.Player = player;
-            player.Position = TimeSpan.Zero;
             return;
         }
         voice.Loading = true;

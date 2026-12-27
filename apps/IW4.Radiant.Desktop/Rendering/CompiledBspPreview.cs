@@ -17,6 +17,7 @@ internal sealed class CompiledBspPreview
     internal Vector2[] LightmapUvs { get; }
     internal IReadOnlyList<byte[]?> DiffuseLightmaps { get; }
     internal IReadOnlyList<byte[]?> SunVisibilityLightmaps { get; }
+    internal bool HasNativeLightmaps { get; }
     internal IReadOnlyList<IReadOnlyList<byte[]>?> ReflectionProbeRgbaMips { get; }
     internal string? ReflectionProbeDataError { get; }
     internal IReadOnlyDictionary<byte, (Vector3 Direction, Vector3 ColorLinear)> DirectionalSuns { get; }
@@ -45,6 +46,7 @@ internal sealed class CompiledBspPreview
 
     private CompiledBspPreview(SceneVertex[] vertices, Vector2[] lightmapUvs,
         IReadOnlyList<byte[]?> diffuseLightmaps, IReadOnlyList<byte[]?> sunVisibilityLightmaps,
+        bool hasNativeLightmaps,
         IReadOnlyList<IReadOnlyList<byte[]>?> reflectionProbeRgbaMips, string? reflectionProbeDataError,
         IReadOnlyDictionary<byte, (Vector3 Direction, Vector3 ColorLinear)> directionalSuns,
         IReadOnlyDictionary<byte, (bool IsSpotlight, Vector3 Origin, float Radius, Vector3 ColorLinear,
@@ -60,6 +62,7 @@ internal sealed class CompiledBspPreview
         LightmapUvs = lightmapUvs;
         DiffuseLightmaps = diffuseLightmaps;
         SunVisibilityLightmaps = sunVisibilityLightmaps;
+        HasNativeLightmaps = hasNativeLightmaps;
         ReflectionProbeRgbaMips = reflectionProbeRgbaMips;
         ReflectionProbeDataError = reflectionProbeDataError;
         DirectionalSuns = directionalSuns;
@@ -89,7 +92,11 @@ internal sealed class CompiledBspPreview
         return (BatchLightmapIndices[high], BatchPrimaryLightIndices[high], BatchReflectionProbeIndices[high]);
     }
 
-    internal static CompiledBspPreview Read(string path)
+    internal static CompiledBspPreview Read(string path) => Read(path, nativeLightmaps: false);
+
+    internal static CompiledBspPreview ReadRecovered(string path) => Read(path, nativeLightmaps: true);
+
+    private static CompiledBspPreview Read(string path, bool nativeLightmaps)
     {
         D3dbspFile file = D3dbspFile.Read(path);
         var surfaces = file.GetRenderTriangles();
@@ -125,7 +132,7 @@ internal sealed class CompiledBspPreview
                 lights[0].Type != GfxLightType.None || lastSun == 0 || lastSun > 127 ||
                 lights.Count > 256 - lastSun ||
                 lights.Skip(lastSun + 1).Any(light => light.Type is not (GfxLightType.Omni or GfxLightType.Spot) ||
-                    light.DefName != "light_point_linear" || light.CanUseShadowMapRaw != 0))
+                    !nativeLightmaps && (light.DefName != "light_point_linear" || light.CanUseShadowMapRaw != 0)))
                 sunDataError = "The compiled primary-light table is outside Radiant's Sun and stationary local-light profile.";
             else
             {
@@ -192,8 +199,18 @@ internal sealed class CompiledBspPreview
         for (int index = 0; index < planes.Count; index++)
         {
             (byte[] primary, byte[] upper, byte[] lower) = planes[index];
-            if (!IsRadiantDiffuseEncoding(upper, lower, hasLocalLookup)) continue;
-            diffuseLightmaps[index] = upper;
+            if (nativeLightmaps)
+            {
+                byte[] secondary = new byte[checked(upper.Length + lower.Length)];
+                upper.CopyTo(secondary, 0);
+                lower.CopyTo(secondary, upper.Length);
+                diffuseLightmaps[index] = secondary;
+            }
+            else
+            {
+                if (!IsRadiantDiffuseEncoding(upper, lower, hasLocalLookup)) continue;
+                diffuseLightmaps[index] = upper;
+            }
             sunVisibilityLightmaps[index] = primary;
         }
         var vertices = new List<SceneVertex>();
@@ -217,7 +234,7 @@ internal sealed class CompiledBspPreview
                 unsupported++;
                 index = UnsupportedLightmap;
             }
-            byte primaryIndex = index >= 0 && index != NoLightmap && sunDataError is null &&
+            byte primaryIndex = nativeLightmaps || index >= 0 && index != NoLightmap && sunDataError is null &&
                 (directionalSuns.ContainsKey(surface.PrimaryLightIndex) || primaryLocalLights.ContainsKey(surface.PrimaryLightIndex))
                 ? surface.PrimaryLightIndex : (byte)0;
             if (index >= 0 && index != NoLightmap && primaryIndex == 0) sunOmitted++;
@@ -255,10 +272,12 @@ internal sealed class CompiledBspPreview
         if (vertices.Count == 0)
             throw new InvalidDataException("The d3dbsp has no render triangles to preview.");
         var preview = new CompiledBspPreview(vertices.ToArray(), lightmapUvs.ToArray(), diffuseLightmaps,
-            sunVisibilityLightmaps, reflectionProbeRgbaMips, reflectionProbeDataError, directionalSuns,
+            sunVisibilityLightmaps, nativeLightmaps, reflectionProbeRgbaMips, reflectionProbeDataError, directionalSuns,
             primaryLocalLights, batches.ToArray(), batchLightmapIndices.ToArray(), batchPrimaryLightIndices.ToArray(),
             batchReflectionProbeIndices.ToArray(),
             missing, unsupported, unlightmapped, sunOmitted, lightmapDataError, sunDataError, (min, max));
+        // Recovered projects already own editable model placements and water definitions.
+        if (nativeLightmaps) return preview;
         try { preview._modelPlacements = file.GetRenderStaticModels(); }
         catch (Exception exception) when (exception is InvalidDataException or NotSupportedException)
         {

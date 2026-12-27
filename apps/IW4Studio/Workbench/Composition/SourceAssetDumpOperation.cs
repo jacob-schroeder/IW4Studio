@@ -43,7 +43,6 @@ using IW4.Game.Assets.Vehicle;
 using IW4.Game.Assets.Weapon;
 using IW4.Game.Assets.XAnim;
 using IW4.Game.Assets.XModel;
-using IW4.Formats.XModel;
 using IW4.Game.Zone;
 using IW4.Runtime.Assets.Sound;
 using IW4.Studio.Desktop.Rendering;
@@ -423,31 +422,11 @@ internal static partial class SourceAssetDumpOperation
         IReadOnlyList<string> nativeFiles = new XModelNativeExchange().Unlink(
             sourceDirectory,
             model);
-        int lodCount = model.NumLods == 0
-            ? model.Lods.Count
-            : model.NumLods;
-        var documents = new SortedDictionary<int, XModelExportDocument>();
-        for (int lodIndex = 0; lodIndex < lodCount; lodIndex++)
-        {
-            if (!XModelExportProjector.TryProjectMaterializedLod(
-                    model,
-                    lodIndex,
-                    out XModelExportDocument? document,
-                    out _) ||
-                document is null)
-            {
-                return nativeFiles;
-            }
-
-            documents.Add(lodIndex, document);
-        }
-
         try
         {
             IReadOnlyList<string> previewFiles = new XModelExchange().Unlink(
                 sourceDirectory,
-                model,
-                documents);
+                model);
             return nativeFiles.Concat(previewFiles).ToArray();
         }
         catch (Exception exception) when (exception is InvalidDataException or NotSupportedException)

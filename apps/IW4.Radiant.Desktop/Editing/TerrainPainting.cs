@@ -60,9 +60,7 @@ internal static class TerrainPainting
             throw new ArgumentException("Select whole terrain meshes to add a matching paintable overlay.");
         var additions = terrains.Select(terrain =>
         {
-            MapTerrain overlay = terrain.Clone();
-            overlay.Material = session.Material;
-            TerrainContents.SetNonColliding(overlay, true);
+            MapTerrain overlay = terrain.CreateOverlay(session.Material);
             for (int index = 0; index < overlay.Colors.Length; index++) overlay.Colors[index].W = 0;
             return (Owner: session.Document.Entities.First(entity => entity.Terrains.Contains(terrain)), Overlay: overlay);
         }).ToArray();

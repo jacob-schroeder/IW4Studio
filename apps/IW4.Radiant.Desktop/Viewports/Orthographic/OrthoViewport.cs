@@ -124,7 +124,7 @@ public sealed class OrthoViewport : Control
     {
         set { _drawing.LeakPointIndex = value; InvalidateVisual(); }
     }
-    internal void FramePoint(Vector3 point) => Frame(point, point);
+    internal void FramePoint(Vector3 point) => FrameBounds(point, point);
     internal bool HasActiveGesture => _gestures.IsActive || _gestures.HasClipPreview;
     internal void CompleteGesture() => _gestures.EndGesture(cancel: false);
     internal void CancelGesture() => _gestures.CancelGesture();
@@ -140,18 +140,18 @@ public sealed class OrthoViewport : Control
             InvalidateVisual();
             return;
         }
-        Frame(bounds.Min, bounds.Max);
+        FrameBounds(bounds.Min, bounds.Max);
     }
 
     public void FrameSelection(float padding = 0)
     {
         _gestures.CancelGesture();
         if (Session?.SelectionBounds is { } bounds)
-            Frame(bounds.Min - new Vector3(padding), bounds.Max + new Vector3(padding));
+            FrameBounds(bounds.Min - new Vector3(padding), bounds.Max + new Vector3(padding));
         else FrameAll();
     }
 
-    private void Frame(Vector3 minimum, Vector3 maximum)
+    internal void FrameBounds(Vector3 minimum, Vector3 maximum)
     {
         _projection.Frame(minimum, maximum);
         InvalidateVisual();

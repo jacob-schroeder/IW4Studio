@@ -224,9 +224,43 @@ internal static class MaterialImages
         return mip;
     }
 
+    private static ImageSourceMipLevel ReadNativeCube(ImageExchange exchange, string root, string name, int maximumDimension)
+    {
+        GfxImageAsset image = exchange.Link(root, name, out IReadOnlyList<byte[]> parts);
+        var streams = new NativeImageParts(name, parts);
+        bool streamed = streams.TryResolveBestPayload(image, out var level, out _);
+        if (!CubeTextureDecoder.TryDecode(image, streamed ? level.Payload : image.PayloadBytes,
+                streamed ? level.Width : image.Width, streamed ? level.Height : image.Height,
+                streamed ? 1 : Math.Max(1, (int)image.LevelCount), out var cube, out string reason))
+            throw new InvalidDataException($"Cannot decode sky image '{name}'. {reason}");
+
+        int mip = 0;
+        while (mip + 1 < cube.Faces[0].Count && cube.Faces[0][mip].Width > maximumDimension) mip++;
+        int edge = cube.Faces[0][mip].Width;
+        int faceBytes = checked(edge * edge * 4);
+        var pixels = new byte[checked(faceBytes * 6)];
+        for (int face = 0; face < 6; face++)
+            cube.Faces[face][mip].PixelBytes.CopyTo(pixels, face * faceBytes);
+        RsxTextureSwizzleDecoder.Decode(RsxTextureCommandBuilder.FromImage(image)).ApplyToRgba(pixels);
+        return new ImageSourceMipLevel(edge, edge, 1, pixels);
+    }
+
     private static ImageSourceMipLevel ReadMip(MaterialSource material, int maximumDimension, ImageFileShape shape)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maximumDimension, 1);
+        if (shape == ImageFileShape.Cube && material.SourceImage is { } source)
+        {
+            try
+            {
+                var exchange = new ImageExchange();
+                if (exchange.ReadSourceVersion(source.Root, source.Name) == 2)
+                    return ReadNativeCube(exchange, source.Root, source.Name, maximumDimension);
+            }
+            catch (JsonException exception)
+            {
+                throw new InvalidDataException($"Sky image '{source.Name}' has invalid source metadata.", exception);
+            }
+        }
         if (string.IsNullOrWhiteSpace(material.ImagePath))
             throw new FileNotFoundException($"Material '{material.Name}' has no available color-map image.");
         string extension = Path.GetExtension(material.ImagePath);

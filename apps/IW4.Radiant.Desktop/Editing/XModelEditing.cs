@@ -74,7 +74,14 @@ internal static class XModelEditing
             session.Visibility.CanSelect(session.Document, entity) &&
             entity.Properties["model"].Equals(fromName, StringComparison.Ordinal) && fromName != replacement.Name).ToArray();
         if (instances.Length > 0)
-            session.Edit(() => { foreach (var entity in instances) entity.Properties["model"] = replacement.Name; });
+            session.Edit(() =>
+            {
+                foreach (var entity in instances)
+                {
+                    entity.Properties["model"] = replacement.Name;
+                    InvalidateCompiledLighting(entity, invalidateCullDistance: true);
+                }
+            });
         return instances.Length;
     }
 
@@ -109,6 +116,18 @@ internal static class XModelEditing
     {
         if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z))
             throw new ArgumentException("The model position must be finite.");
+        if (!entity.TryGetOrigin(out Vector3 previous) || previous != position)
+            InvalidateCompiledLighting(entity, invalidateCullDistance: false);
         entity.Properties["origin"] = FormattableString.Invariant($"{position.X:G9} {position.Y:G9} {position.Z:G9}");
+    }
+
+    internal static void InvalidateCompiledLighting(MapEntity entity, bool invalidateCullDistance)
+    {
+        if (entity.ClassName != "misc_model") return;
+        if (invalidateCullDistance) entity.Properties.Remove("cullDist");
+        if (!entity.Properties.ContainsKey("lightingOrigin")) return;
+        entity.Properties.Remove("gndLt");
+        entity.Properties.Remove("reflectionProbeIndex");
+        entity.Properties.Remove("lightingOrigin");
     }
 }

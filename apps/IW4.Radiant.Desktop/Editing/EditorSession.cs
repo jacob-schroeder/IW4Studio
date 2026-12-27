@@ -29,6 +29,8 @@ internal sealed class EditorSession
     public MapDocument Document { get; private set; } = MapDocument.Create();
     public EditorSelection Selection { get; } = new();
     public string? FilePath { get; private set; }
+    internal bool IsRecoveredMap { get; private set; }
+    internal RecoveredMapLighting? RecoveredLighting { get; private set; }
     public string Material { get; set; } = "";
     public EditorTool Tool { get; set; }
     public TransformMode TransformMode { get; set; }
@@ -187,10 +189,12 @@ internal sealed class EditorSession
         if (!repeat) CancelPlacement();
     }
 
-    public void Replace(MapDocument document, string? path)
+    public void Replace(MapDocument document, string? path, bool recovered = false, RecoveredMapLighting? lighting = null)
     {
         StopLightSweepPreview();
         Document = document;
+        IsRecoveredMap = recovered;
+        RecoveredLighting = lighting;
         _place = null;
         PlacementLabel = null;
         FilePath = path;

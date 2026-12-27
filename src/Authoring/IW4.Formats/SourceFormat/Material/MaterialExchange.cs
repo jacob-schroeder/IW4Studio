@@ -1033,7 +1033,7 @@ public sealed partial class MaterialExchange
         }
     }
 
-    private static string GetSourcePath(string assetName)
+    internal static string GetSourcePath(string assetName)
     {
         string fileName = assetName;
         if (fileName[0] == '*')

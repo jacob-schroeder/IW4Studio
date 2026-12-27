@@ -53,7 +53,6 @@ internal sealed class WalkPlayerPreview
         _textures = textures;
     }
 
-    internal int VertexCount => _vertices.Length;
     internal IReadOnlyList<(string Material, int Start, int Count)> Batches => _batches;
     internal (int Width, int Height, byte[] Pixels,
         IW4.Formats.SourceFormat.Material.MaterialSurfaceState Surface) Texture(string material) => _textures[material];
@@ -144,8 +143,9 @@ internal sealed class WalkPlayerPreview
         {
             WalkVertex vertex = _vertices[index];
             Vector3 position = Vector3.Zero, normal = Vector3.Zero;
-            foreach (XModelExportBoneWeight weight in vertex.Weights)
+            for (int i = 0; i < vertex.Weights.Count; i++)
             {
+                XModelExportBoneWeight weight = vertex.Weights[i];
                 int bone = checked(vertex.BoneOffset + weight.BoneIndex);
                 Matrix4x4 transform = palette[bone];
                 position += Vector3.Transform(vertex.BindPosition, transform) * weight.Weight;

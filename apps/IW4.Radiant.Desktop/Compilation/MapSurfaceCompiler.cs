@@ -133,7 +133,9 @@ internal static class MapSurfaceCompiler
 
         // PatchGeometry uses the editor's eight samples per quadratic span. Keep
         // the control grid untouched; render and collision consume the same policy.
-        MapTerrain[] meshes = entity.Terrains.Select(CompiledTerrain).ToArray();
+        // Caulk collision patches have no render projection.
+        MapTerrain[] meshes = entity.Terrains.Where(terrain => !CaulkMaterial.IsCaulk(terrain.Material))
+            .Select(CompiledTerrain).ToArray();
         var meshIndices = meshes.Select((terrain, index) => (terrain, index: index + surfaces.Count))
             .ToDictionary(pair => pair.terrain, pair => pair.index);
         var terrainNormals = new TerrainNormals(meshes);

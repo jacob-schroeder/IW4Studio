@@ -16,9 +16,8 @@ internal sealed class PreparedPreview(PreparedVariant[] variants, string? error)
         SoundAliasPicker.Validate(aliases);
         foreach (SndAlias alias in aliases)
         {
-            if (alias.Flags.UsesFullDryLevel || alias.Flags.UsesNoWetLevel ||
-                alias.Flags.UsesRandomStartPosition)
-                throw new InvalidDataException("This alias requests dry/wet gain or random start behavior unsupported by the preview.");
+            if (alias.Flags.UsesFullDryLevel || alias.Flags.UsesNoWetLevel)
+                throw new InvalidDataException("This alias requests dry/wet gain unsupported by the preview.");
             if (!float.IsFinite(alias.VolumeMin) || !float.IsFinite(alias.VolumeMax) ||
                 alias.VolumeMin < 0 || alias.VolumeMax < alias.VolumeMin ||
                 !float.IsFinite(alias.PitchMin) || !float.IsFinite(alias.PitchMax) ||
@@ -52,7 +51,8 @@ internal sealed class PreparedPreview(PreparedVariant[] variants, string? error)
         float pitch = alias.PitchMin + (alias.PitchMax - alias.PitchMin) * random.NextValue();
         SoundEmitterPlayback profile = (settings ?? new SoundEmitterSettings()).Resolve(alias, volume, pitch,
             spatial: settings is not null);
-        selected.Add(new PreparedSelection(variant, profile));
+        double fraction = random.StartFraction(alias, alias.SoundFiles[0].Loaded?.LoadedSound);
+        selected.Add(new PreparedSelection(variant, profile, variant.Sound.StartFrame(fraction)));
         if (variant.Secondary is { } secondary && depth + 1 < 11)
             secondary.SelectInto(selected, random, settings, depth + 1);
     }
@@ -64,4 +64,4 @@ internal sealed record PreparedVariant(SndAlias Alias, PreparedSound Sound)
     internal PreparedPreview? Chain { get; set; }
 }
 
-internal sealed record PreparedSelection(PreparedVariant Variant, SoundEmitterPlayback Profile);
+internal sealed record PreparedSelection(PreparedVariant Variant, SoundEmitterPlayback Profile, int StartFrame);

@@ -62,7 +62,7 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
                 }
             }
             lock (_sync) ObjectDisposedException.ThrowIf(_disposed, this);
-            PreparedSound prepared = new(new MacBuffer(nativeBuffer), pcm.Bytes.Length, pcm.Frames / 48000.0);
+            PreparedSound prepared = new(new MacBuffer(nativeBuffer), pcm.Bytes.Length);
             nativeBuffer = 0;
             return prepared;
         }
@@ -73,7 +73,7 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
         }
     }
 
-    public PreviewVoice Play(PreparedSound sound, bool looping, float volume, float pan, float pitch)
+    public PreviewVoice? TryPlay(PreparedSound sound, int startFrame, bool looping, float volume, float pan, float pitch)
     {
         if (sound.NativeBuffer is not MacBuffer buffer)
             throw new ArgumentException("The sound belongs to another audio backend.", nameof(sound));
@@ -82,22 +82,55 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            Node? node = _nodes.FirstOrDefault(candidate => !candidate.Busy);
-            if (node is null)
-                throw new InvalidOperationException("All prepared sound preview voices are in use.");
-            node.Busy = true;
+            Node? node = _nodes.FirstOrDefault(candidate => candidate.Sound is null);
+            if (node is null) return null;
+            node.Sound = sound;
             try
             {
                 ObjC.SendVoid(node.Handle, S.Stop);
                 ObjC.SendVoidFloat(node.Varispeed, S.SetRate, pitch);
                 ObjC.SendVoidFloat(node.Handle, S.SetVolume, Math.Clamp(volume, 0, 1));
                 ObjC.SendVoidFloat(node.Handle, S.SetPan, Math.Clamp(pan, -1, 1));
-                ObjC.SendSchedule(node.Handle, S.ScheduleBuffer, buffer.Handle, 0, (nuint)(looping ? 1 : 0), 0);
+                int remaining = sound.FrameCount - startFrame;
+                if (startFrame > 0)
+                    ScheduleTail(node.Handle, buffer.Handle, startFrame, remaining);
+                if (startFrame == 0 || looping)
+                    ObjC.SendSchedule(node.Handle, S.ScheduleBuffer, buffer.Handle, 0, (nuint)(looping ? 1 : 0), 0);
                 ObjC.SendVoid(node.Handle, S.Play);
-                return new MacVoice(this, node, sound, looping, pitch);
+                double duration = remaining / (double)PreparedSound.SampleRate / pitch;
+                return new MacVoice(this, node, looping, duration);
             }
-            catch { node.Busy = false; throw; }
+            catch
+            {
+                ObjC.SendVoid(node.Handle, S.Stop);
+                node.Sound = null;
+                throw;
+            }
         }
+    }
+
+    private void ScheduleTail(nint player, nint buffer, int startFrame, int remaining)
+    {
+        // Each node keeps the prepared PCM alive until stop unschedules its buffers.
+        // Only the first pass uses this view. Subsequent loops play the entire sample.
+        nint channels = ObjC.SendPtr(buffer, S.FloatChannelData);
+        int offset = checked(startFrame * sizeof(float));
+        uint bytes = checked((uint)remaining * sizeof(float));
+        var planes = new MacAudioBufferList
+        {
+            Count = 2,
+            First = new MacAudioBuffer { Channels = 1, ByteCount = bytes, Data = Marshal.ReadIntPtr(channels) + offset },
+            Second = new MacAudioBuffer { Channels = 1, ByteCount = bytes, Data = Marshal.ReadIntPtr(channels, IntPtr.Size) + offset }
+        };
+        nint tail = ObjC.InitBufferNoCopy(ObjC.SendPtr(ObjC.Class("AVAudioPCMBuffer"), S.Alloc),
+            S.InitWithBufferList, _format, in planes, 0);
+        if (tail == 0) throw new InvalidOperationException("Could not schedule the requested sound start position.");
+        try
+        {
+            ObjC.SendVoidUInt(tail, S.SetFrameLength, (uint)remaining);
+            ObjC.SendSchedule(player, S.ScheduleBuffer, tail, 0, 0, 0);
+        }
+        finally { ObjC.SendVoid(tail, S.Release); }
     }
 
     private void EnsureEngine()
@@ -107,7 +140,7 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
         try
         {
             format = ObjC.SendFormat(ObjC.SendPtr(ObjC.Class("AVAudioFormat"), S.Alloc),
-                S.InitFormat, 1, 48000, 2, 0);
+                S.InitFormat, 1, PreparedSound.SampleRate, 2, 0);
             if (format == 0) throw new InvalidOperationException("AVAudioFormat initialization failed.");
             engine = ObjC.SendPtr(ObjC.SendPtr(ObjC.Class("AVAudioEngine"), S.Alloc), S.Init);
             if (engine == 0) throw new InvalidOperationException("AVAudioEngine initialization failed.");
@@ -171,6 +204,7 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
             foreach (Node node in _nodes)
             {
                 ObjC.SendVoid(node.Handle, S.Stop);
+                node.Sound = null;
                 ObjC.SendVoidPtr(_engine, S.DetachNode, node.Varispeed);
                 ObjC.SendVoidPtr(_engine, S.DetachNode, node.Handle);
                 ObjC.SendVoid(node.Varispeed, S.Release);
@@ -214,7 +248,7 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
     {
         internal nint Handle { get; } = handle;
         internal nint Varispeed { get; } = varispeed;
-        internal bool Busy;
+        internal PreparedSound? Sound;
     }
 
     private sealed class MacBuffer(nint handle) : IDisposable
@@ -230,15 +264,14 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
         }
     }
 
-    private sealed class MacVoice(MacAudioPreviewBackend owner, Node node, PreparedSound sound,
-        bool looping, float pitch) : PreviewVoice
+    private sealed class MacVoice(MacAudioPreviewBackend owner, Node node, bool looping, double duration) : PreviewVoice
     {
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private double _elapsed;
         private bool _paused;
         private bool _disposed;
         internal override bool HasEnded => !_disposed && !looping && !_paused &&
-            _elapsed + _clock.Elapsed.TotalSeconds >= sound.Duration / pitch;
+            _elapsed + _clock.Elapsed.TotalSeconds >= duration;
         internal override void Play()
         {
             lock (owner._sync)
@@ -279,7 +312,7 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
                 if (_disposed) return;
                 _disposed = true;
                 if (!owner._disposed) ObjC.SendVoid(node.Handle, S.Stop);
-                node.Busy = false;
+                node.Sound = null;
             }
         }
     }
@@ -290,6 +323,7 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
             Release = ObjC.Selector("release"), Retain = ObjC.Selector("retain"),
             InitFormat = ObjC.Selector("initWithCommonFormat:sampleRate:channels:interleaved:"),
             InitWithFormatCapacity = ObjC.Selector("initWithPCMFormat:frameCapacity:"),
+            InitWithBufferList = ObjC.Selector("initWithPCMFormat:bufferListNoCopy:deallocator:"),
             FloatChannelData = ObjC.Selector("floatChannelData"),
             SetFrameLength = ObjC.Selector("setFrameLength:"),
             StartAndReturnError = ObjC.Selector("startAndReturnError:"),
@@ -315,6 +349,9 @@ internal sealed class MacAudioPreviewBackend : IPreviewAudioBackend
         internal static extern nint SendPtrPtr(nint receiver, nint selector, nint value);
         [DllImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
         internal static extern nint SendPtrPtrUInt(nint receiver, nint selector, nint value, uint count);
+        [DllImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
+        internal static extern nint InitBufferNoCopy(nint receiver, nint selector, nint format,
+            in MacAudioBufferList buffers, nint deallocator);
         [DllImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
         internal static extern nint SendFormat(nint receiver, nint selector, nuint commonFormat,
             double sampleRate, uint channels, byte interleaved);

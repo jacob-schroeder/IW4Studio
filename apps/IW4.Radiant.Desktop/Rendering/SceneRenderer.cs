@@ -33,7 +33,10 @@ internal sealed unsafe class SceneRenderer
     private ScenePipelines? _pipelines;
     private RenderPipeline* _sunPipeline;
     private RenderPipeline* _localShadowPipeline;
-    private Buffer* _frameBuffer, _vertexBuffer, _lightmapUvBuffer;
+    private Buffer* _frameBuffer;
+    private SceneVertexBuffers? _vertexBuffers;
+    private SceneVertexBuffers VertexBuffers => _vertexBuffers ??
+        throw new InvalidOperationException("Camera vertex buffers are unavailable.");
     private readonly Dictionary<nint, nint> _frameGroups = [];
     private BindGroup* _sunFrameGroup;
     private TextureView* _sunShadowView;
@@ -53,12 +56,16 @@ internal sealed unsafe class SceneRenderer
     private TextureView* _depthView;
     private TextureView* _filmView;
     private PixelSize _depthSize;
-    private readonly Dictionary<(string Name, nint Pipeline, int Lightmap, byte Primary), nint> _materialGroups = [];
+    private readonly Dictionary<(string Name, nint Pipeline, int Lightmap, byte Primary),
+        (nint Group, GpuResources Resources)> _materialGroups = [];
+    private readonly HashSet<string> _shadowAlphaTextures = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Name, nint Pipeline), nint> _skyGroups = [];
     private readonly List<SceneDraw> _draws = [];
     private readonly SceneDrawOrder _order = new();
     private IReadOnlyList<SceneDraw> _cameraDraws = [];
     private readonly Dictionary<string, MaterialSource?> _sources = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SceneTerrainBlend> _terrainBlends = new(StringComparer.Ordinal);
+    private RecoveredMapLighting? _recoveredLighting;
     private readonly SceneGeometry.Workspace _workspace = new();
     private readonly SceneGeometry.BrushMeshCache _brushCache = new();
     private readonly SceneGeometry.TerrainMeshCache _terrainCache = new();
@@ -83,6 +90,8 @@ internal sealed unsafe class SceneRenderer
     private readonly SceneUnderwater _underwater = new();
     private readonly Stopwatch _waterClock = Stopwatch.StartNew();
     private WalkPlayerPreview? _walkPlayer;
+    private WalkPlayerBuffers? _walkBuffers;
+    private SceneFxBuffers? _fxBuffers;
     private FxSpritePreview? _fxPreview;
     private FxSpritePreview? _fxOutgoingPreview;
     private readonly Stopwatch _fxTransitionClock = new();
@@ -116,7 +125,6 @@ internal sealed unsafe class SceneRenderer
     internal bool IsMapFxPreviewFinished => HasActiveMapFxPreview &&
         _mapFxPreviews.All(item => item.Preview.IsFinished);
     internal string? MapFxPreviewNotice => _mapFxPreviewNotice;
-    internal string? WalkPlayerNotice { get; private set; }
     internal LeakPath? LeakPath { get; set; }
     internal int LeakPointIndex { get; set; }
     internal bool PreviewLighting
@@ -153,6 +161,7 @@ internal sealed unsafe class SceneRenderer
             _preview = new GpuPreviewTarget(_gpu);
             _permanent = new GpuResources(_gpu);
             _sceneResources = new GpuResources(_gpu);
+            _vertexBuffers = new SceneVertexBuffers(_gpu);
             _targets = new GpuResources(_gpu);
             _bindings = new GpuResources(_gpu);
             _textures = new SceneMaterialTextures(_gpu);
@@ -184,30 +193,45 @@ internal sealed unsafe class SceneRenderer
         FilmPreview filmPreview, FogPreview fogPreview, bool showWalkPlayer, double walkPlayerSeconds,
         Vector3 walkForward, float horizontalMotionAmount, bool running)
     {
-        if (_gpu is null || _preview is null || _preview.Pending || size.Width < 1 || size.Height < 1)
+        if (_gpu is null || _preview is null || _textures is null || _pipelines is null ||
+            _preview.Pending || size.Width < 1 || size.Height < 1)
             return;
         try
         {
+            if (!ReferenceEquals(_recoveredLighting, session.RecoveredLighting))
+            {
+                _recoveredLighting = session.RecoveredLighting;
+                _texturesDirty = _sceneDirty = true;
+            }
             if (_texturesDirty)
             {
                 ClearBindings();
                 ClearWaves();
-                _textures!.Reload();
+                _textures.Reload();
                 _texturesDirty = false;
             }
             _reflectionsDirty |= _sceneDirty;
-            if (HasPlayingFxPreview || HasPlayingMapFxPreview || showWalkPlayer && _walkPlayer is not null)
-                _sceneDirty = true;
-            if (_sceneDirty) BuildScene(session, resolveMaterial, eye, showWalkPlayer, walkPlayerSeconds,
-                walkForward, horizontalMotionAmount, running);
-            bool posesChanged = UpdatePhysicsDraws(_gpu);
-            _cameraDraws = _order.ForCamera(eye, _physicsTransforms, posesChanged);
-            UpdateLightSweep(session);
-            if (_textures!.UploadReady() is { } uploaded)
+            if (_sceneDirty) BuildScene(session, resolveMaterial);
+            SceneDrawOrder? effects = UpdateEffects(_gpu, _pipelines, eye, resolveMaterial);
+            WalkPlayerBuffers? player = null;
+            if (showWalkPlayer && _walkPlayer is { } preview)
             {
-                ClearBindings();
+                if (_walkBuffers is null)
+                {
+                    _walkBuffers = new WalkPlayerBuffers(_gpu, preview);
+                    _walkBuffers.Prepare(this, _pipelines, _textures);
+                }
+                player = _walkBuffers;
+                player.Update(eye, walkForward, walkPlayerSeconds, horizontalMotionAmount, running);
+            }
+            bool posesChanged = UpdatePhysicsDraws(_gpu);
+            _cameraDraws = _order.ForCamera(eye, viewProjection, _physicsTransforms, posesChanged, effects);
+            UpdateLightSweep(session);
+            if (_textures.UploadReady() is { Count: > 0 } uploaded)
+            {
+                InvalidateMaterialGroups(uploaded);
                 _reflectionsDirty = true;
-                if (_draws.Any(draw => draw.CastsShadow && draw.Material == uploaded))
+                if (_shadowAlphaTextures.Overlaps(uploaded))
                     _sunShadowDirty = _localShadowDirty = true;
             }
             if (_destructiblePreparation is not null)
@@ -287,7 +311,7 @@ internal sealed unsafe class SceneRenderer
                 }
                 foreach (var wave in _waves.Values)
                     wave.Update(encoder, simulationTime);
-                DrawScene(encoder, composite ? _filmView : color, resolveMaterial);
+                DrawScene(encoder, composite ? _filmView : color, resolveMaterial, player: player);
                 if (composite)
                     _film!.Draw(encoder, color, _filmView, size, filmPreview, underwater);
             });
@@ -378,7 +402,7 @@ internal sealed unsafe class SceneRenderer
     }
 
     internal void DrawScene(CommandEncoder* encoder, TextureView* colorView,
-        Func<string, MaterialSource?>? resolveMaterial, TextureView* probeDepth = null)
+        Func<string, MaterialSource?>? resolveMaterial, TextureView* probeDepth = null, WalkPlayerBuffers? player = null)
     {
         GpuDevice gpu = _gpu!;
         var color = new RenderPassColorAttachment
@@ -407,11 +431,42 @@ internal sealed unsafe class SceneRenderer
         RenderPassEncoder* pass = gpu.Api.CommandEncoderBeginRenderPass(encoder, &descriptor);
         try
         {
-            gpu.Api.RenderPassEncoderSetVertexBuffer(pass, 0, _vertexBuffer, 0, WebGPU.WholeSize);
-            gpu.Api.RenderPassEncoderSetVertexBuffer(pass, 1, _lightmapUvBuffer, 0, WebGPU.WholeSize);
-            foreach (SceneDraw draw in _cameraDraws)
+            int boundPage = -1;
+            bool effectsBound = false;
+            // A probe sees all six directions, including geometry behind the camera.
+            foreach (SceneDraw draw in probeDepth == null ? _cameraDraws : _draws)
             {
                 if (draw.Count <= 0 || probeDepth != null && !draw.Reflect) continue;
+                BindDraw(draw);
+                if (draw.IsEffect)
+                {
+                    if (!effectsBound)
+                    {
+                        var effects = _fxBuffers ?? throw new InvalidOperationException("FX buffers are unavailable.");
+                        effects.Bind(pass);
+                        effectsBound = true;
+                        boundPage = -1;
+                    }
+                    gpu.Api.RenderPassEncoderDraw(pass, (uint)draw.Count, 1, (uint)draw.Start, 0);
+                }
+                else
+                {
+                    VertexBuffers.Draw(gpu.Api, pass, draw, ref boundPage);
+                    effectsBound = false;
+                }
+            }
+            if (player is not null)
+            {
+                player.Bind(pass);
+                foreach (var draw in player.Draws)
+                {
+                    BindDraw(draw);
+                    gpu.Api.RenderPassEncoderDraw(pass, (uint)draw.Count, 1, (uint)draw.Start, 0);
+                }
+            }
+
+            void BindDraw(in SceneDraw draw)
+            {
                 var pipeline = (RenderPipeline*)draw.Pipeline;
                 gpu.Api.RenderPassEncoderSetPipeline(pass, pipeline);
                 gpu.Api.RenderPassEncoderSetBindGroup(pass, 0, (BindGroup*)draw.Frame, 0, null);
@@ -420,8 +475,8 @@ internal sealed unsafe class SceneRenderer
                 gpu.Api.RenderPassEncoderSetBindGroup(pass, 2, (BindGroup*)draw.Constants, 0, null);
                 string sky = draw.Sky ? draw.Material : draw.Water ? _sceneSkyMaterial ?? "" : "";
                 gpu.Api.RenderPassEncoderSetBindGroup(pass, 3,
-                    SkyGroup(sky, draw.Water ? draw.ReflectionProbeIndex : (byte)0, pipeline), 0, null);
-                gpu.Api.RenderPassEncoderDraw(pass, (uint)draw.Count, 1, (uint)draw.Start, 0);
+                    SkyGroup(sky, draw.Water || _recoveredLighting is not null ? draw.ReflectionProbeIndex : (byte)0,
+                        pipeline, draw.Water), 0, null);
             }
         }
         finally
@@ -448,8 +503,7 @@ internal sealed unsafe class SceneRenderer
         try
         {
             gpu.Api.RenderPassEncoderSetPipeline(pass, pipeline);
-            gpu.Api.RenderPassEncoderSetVertexBuffer(pass, 0, _vertexBuffer, 0, WebGPU.WholeSize);
-            gpu.Api.RenderPassEncoderSetVertexBuffer(pass, 1, _lightmapUvBuffer, 0, WebGPU.WholeSize);
+            int boundPage = -1;
             int faces = local ? _localShadowFrameGroups.Count : 1;
             for (int face = 0; face < faces; face++)
             {
@@ -467,11 +521,12 @@ internal sealed unsafe class SceneRenderer
                 foreach (SceneDraw draw in _draws)
                 {
                     if (!draw.CastsShadow) continue;
+                    string shadowMaterial = _shadowAlphaTextures.Contains(draw.Material) ? draw.Material : "";
                     gpu.Api.RenderPassEncoderSetBindGroup(pass, 1,
-                        MaterialGroup(draw.Material, resolveMaterial, pipeline, CompiledBspPreview.NoLightmap, 0), 0, null);
+                        MaterialGroup(shadowMaterial, resolveMaterial, pipeline, CompiledBspPreview.NoLightmap, 0), 0, null);
                     var constants = local ? draw.LocalConstants : draw.SunConstants;
                     gpu.Api.RenderPassEncoderSetBindGroup(pass, 2, (BindGroup*)constants, 0, null);
-                    gpu.Api.RenderPassEncoderDraw(pass, (uint)draw.Count, 1, (uint)draw.Start, 0);
+                    VertexBuffers.Draw(gpu.Api, pass, draw, ref boundPage);
                 }
             }
         }
@@ -487,68 +542,111 @@ internal sealed unsafe class SceneRenderer
         int lightmapIndex, byte primaryLightIndex)
     {
         var key = (name, (nint)pipeline, lightmapIndex, primaryLightIndex);
-        if (_materialGroups.TryGetValue(key, out nint group)) return (BindGroup*)group;
+        if (_materialGroups.TryGetValue(key, out var cached)) return (BindGroup*)cached.Group;
         TextureView* fallback = _textures!.Neutral();
         _waves.TryGetValue(name, out var wave);
         _sources.TryGetValue(name, out var source);
         var layers = PreviewMaterialShaders && wave is null ? source : null;
         var detail = layers?.NormalMap is null ? null : layers.DetailMap;
         var sampler = _textures.SamplerFor(source);
-        TextureView* view = name.Length == 0 || wave is not null ? fallback : _textures.Get(name, Resolve);
+        _terrainBlends.TryGetValue(name, out var blend);
+        TextureView* view = name.Length == 0 || wave is not null ? fallback : _textures.Get(blend?.Base.Name ?? name, Resolve);
         MaterialSource? Resolve(string key) => source ?? resolve?.Invoke(key);
-        BindGroup* binding = pipeline == _sunPipeline || pipeline == _localShadowPipeline
-            ? _bindings!.Bind(pipeline, 1,
-            [
-                new BindGroupEntry { Binding = 0, TextureView = view },
-                new BindGroupEntry { Binding = 1, Sampler = sampler }
-            ])
-            : _bindings!.Bind(pipeline, 1,
-            [
-                new BindGroupEntry { Binding = 0, TextureView = view },
-                new BindGroupEntry { Binding = 1, Sampler = sampler },
-                new BindGroupEntry { Binding = 2, TextureView = _compiledLightmaps!.Diffuse(lightmapIndex) },
-                new BindGroupEntry { Binding = 3, TextureView = _compiledLightmaps.SunVisibility(lightmapIndex, primaryLightIndex) },
-                new BindGroupEntry { Binding = 4, Sampler = _compiledLightmaps.Sampler },
-                new BindGroupEntry { Binding = 5, TextureView = wave is null ? fallback : wave.Height },
-                new BindGroupEntry { Binding = 6, Sampler = wave is null ? _textures.Sampler : wave.Sampler },
-                new BindGroupEntry { Binding = 7, TextureView = wave is null || wave.Foam == null ? _textures.Layer(null) : wave.Foam },
-                new BindGroupEntry { Binding = 8, TextureView = _textures.Layer(layers?.NormalMap, normal: true) },
-                new BindGroupEntry { Binding = 9, TextureView = _textures.Layer(detail, normal: true) },
-                new BindGroupEntry { Binding = 10, TextureView = _textures.Layer(layers?.SpecularMap) },
-                new BindGroupEntry { Binding = 11, Sampler = _textures.SamplerFor(layers?.NormalMap) },
-                new BindGroupEntry { Binding = 12, Sampler = _textures.SamplerFor(detail) },
-                new BindGroupEntry { Binding = 13, Sampler = _textures.SamplerFor(layers?.SpecularMap) }
-            ]);
-        _materialGroups[key] = (nint)binding;
-        return binding;
+        Span<BindGroupEntry> entries = stackalloc BindGroupEntry[25];
+        entries[0] = new BindGroupEntry { Binding = 0, TextureView = view };
+        entries[1] = new BindGroupEntry { Binding = 1, Sampler = sampler };
+        int count = 2;
+        if (pipeline != _sunPipeline && pipeline != _localShadowPipeline)
+        {
+            entries[count++] = new BindGroupEntry { Binding = 2, TextureView = _compiledLightmaps!.Diffuse(lightmapIndex) };
+            entries[count++] = new BindGroupEntry { Binding = 3, TextureView = _compiledLightmaps.SunVisibility(lightmapIndex, primaryLightIndex) };
+            entries[count++] = new BindGroupEntry { Binding = 4, Sampler = _compiledLightmaps.Sampler };
+            if (blend is null)
+            {
+                entries[count++] = new BindGroupEntry { Binding = 5, TextureView = wave is null ? fallback : wave.Height };
+                entries[count++] = new BindGroupEntry { Binding = 6, Sampler = wave is null ? _textures.Sampler : wave.Sampler };
+                entries[count++] = new BindGroupEntry { Binding = 7, TextureView = wave is null || wave.Foam == null ? _textures.Layer(null) : wave.Foam };
+            }
+            entries[count++] = new BindGroupEntry { Binding = 8, TextureView = _textures.Layer(layers?.NormalMap, normal: true) };
+            entries[count++] = new BindGroupEntry { Binding = 9, TextureView = _textures.Layer(detail, normal: true) };
+            entries[count++] = new BindGroupEntry { Binding = 10, TextureView = _textures.Layer(layers?.SpecularMap) };
+            entries[count++] = new BindGroupEntry { Binding = 11, Sampler = _textures.SamplerFor(layers?.NormalMap) };
+            entries[count++] = new BindGroupEntry { Binding = 12, Sampler = _textures.SamplerFor(detail) };
+            entries[count++] = new BindGroupEntry { Binding = 13, Sampler = _textures.SamplerFor(layers?.SpecularMap) };
+            if (blend is not null)
+            {
+                blend.Bind(entries[count..], _textures, PreviewMaterialShaders);
+                count = entries.Length;
+            }
+        }
+        var resources = new GpuResources(_gpu ?? throw new InvalidOperationException("WebGPU device is unavailable."));
+        try
+        {
+            BindGroup* binding = resources.Bind(pipeline, 1, entries[..count]);
+            _materialGroups.Add(key, ((nint)binding, resources));
+            return binding;
+        }
+        catch
+        {
+            resources.Dispose();
+            throw;
+        }
     }
 
-    private BindGroup* SkyGroup(string name, byte probe, RenderPipeline* pipeline)
+    private BindGroup* SkyGroup(string name, byte probe, RenderPipeline* pipeline, bool water)
     {
-        string keyName = probe > 0 ? "\0probe:" + probe : name;
+        bool baked = probe > 0 && (_compiledPreview is not null || !water);
+        string keyName = probe > 0 ? (baked ? "\0probe:" : "\0water:") + probe : name;
         var key = (keyName, (nint)pipeline);
         if (_skyGroups.TryGetValue(key, out nint group)) return (BindGroup*)group;
         TextureView* view = null;
-        if (probe > 0 && _compiledPreview is null && _reflections is not null)
+        if (probe > 0 && !baked && _reflections is not null)
             view = _reflections.View(probe);
         if (view == null)
         {
-            string cube = _compiledPreview is null ? name : keyName;
+            string cube = baked ? keyName : name;
             view = _textures!.Cube(cube, _sources.GetValueOrDefault(cube));
         }
         BindGroup* binding = _bindings!.Bind(pipeline, 3,
         [
             new BindGroupEntry { Binding = 0, TextureView = view },
-            new BindGroupEntry { Binding = 1, Sampler = _textures!.Sampler }
+            new BindGroupEntry { Binding = 1, Sampler = baked ? _compiledLightmaps!.ProbeSampler : _textures!.Sampler }
         ]);
         _skyGroups[key] = (nint)binding;
         return binding;
     }
 
-    private void BuildScene(EditorSession session, Func<string, MaterialSource?>? resolveMaterial, Vector3 eye,
-        bool showWalkPlayer, double walkPlayerSeconds, Vector3 walkForward, float horizontalMotionAmount, bool running)
+    internal nint FrameGroup(RenderPipeline* pipeline)
+    {
+        if (_frameGroups.TryGetValue((nint)pipeline, out nint group)) return group;
+        var resources = _sceneResources ?? throw new InvalidOperationException("The camera scene is unavailable.");
+        group = (nint)resources.Bind(pipeline, 0,
+        [
+            new BindGroupEntry { Buffer = _frameBuffer, Size = (ulong)sizeof(FrameUniform) },
+            new BindGroupEntry { Binding = 1, Buffer = _lightsBuffer,
+                Size = (ulong)Math.Max(1, _lightCount) * (ulong)sizeof(PreviewLight) },
+            new BindGroupEntry { Binding = 2, TextureView = _sunShadowView },
+            new BindGroupEntry { Binding = 3, Sampler = _sunShadowSampler },
+            new BindGroupEntry { Binding = 4, TextureView = _localShadowView }
+        ]);
+        _frameGroups[(nint)pipeline] = group;
+        return group;
+    }
+
+    private MaterialSource? ResolveSource(string name, Func<string, MaterialSource?>? resolveMaterial)
+    {
+        if (_sources.TryGetValue(name, out var cached)) return cached;
+        MaterialSource? source = resolveMaterial?.Invoke(name);
+        if (MaterialMode == CameraMaterialMode.Game) source = source?.GameMaterial ?? source;
+        _sources.Add(name, source);
+        return source;
+    }
+
+    private void BuildScene(EditorSession session, Func<string, MaterialSource?>? resolveMaterial)
     {
         ClearBindings();
+        ReleaseWalkBuffers();
+        ReleaseFxBuffers();
         _sceneResources!.Dispose();
         _activeWater.Clear();
         _probes.Clear();
@@ -556,11 +654,15 @@ internal sealed unsafe class SceneRenderer
         _physicsDraws.Clear();
         _order.Clear();
         _sources.Clear();
+        _terrainBlends.Clear();
+        _shadowAlphaTextures.Clear();
         _sunShadowDirty = true;
         _localShadowDirty = true;
         _sceneSkyMaterial = null;
         _compiledProbeNotice = null;
-        _compiledLightmaps!.Load(_compiledPreview);
+        var recovered = _compiledPreview is null && PreviewLighting ? _recoveredLighting : null;
+        var lighting = _compiledPreview ?? recovered?.Preview;
+        _compiledLightmaps!.Load(lighting);
         var previewLights = new List<PreviewLight>();
         var shadowLights = new List<MapLight>();
         var lightOwners = new List<MapEntity>();
@@ -638,49 +740,32 @@ internal sealed unsafe class SceneRenderer
         _frameGroups.Clear();
         var pipelines = _pipelines ?? throw new InvalidOperationException("The scene pipelines are unavailable.");
         RenderState previousState = RenderState.Default;
-        nint FrameGroup(RenderPipeline* pipeline)
-        {
-            if (_frameGroups.TryGetValue((nint)pipeline, out nint group)) return group;
-            group = (nint)_sceneResources.Bind(pipeline, 0,
-            [
-                new BindGroupEntry { Buffer = _frameBuffer, Size = (ulong)sizeof(FrameUniform) },
-                new BindGroupEntry { Binding = 1, Buffer = _lightsBuffer,
-                    Size = (ulong)lightData.Length * (ulong)sizeof(PreviewLight) },
-                new BindGroupEntry { Binding = 2, TextureView = _sunShadowView },
-                new BindGroupEntry { Binding = 3, Sampler = _sunShadowSampler },
-                new BindGroupEntry { Binding = 4, TextureView = _localShadowView }
-            ]);
-            _frameGroups[(nint)pipeline] = group;
-            return group;
-        }
 
-        MaterialSource? Resolve(string name)
-        {
-            if (_sources.TryGetValue(name, out var cached)) return cached;
-            MaterialSource? source = resolveMaterial?.Invoke(name);
-            if (MaterialMode == CameraMaterialMode.Game) source = source?.GameMaterial ?? source;
-            _sources.Add(name, source);
-            return source;
-        }
+        MaterialSource? Resolve(string name) => ResolveSource(name, resolveMaterial);
+
         SceneVertex[] vertices;
         int count;
         SceneVertex[]? reusableVertices = null;
+        Vector2[] lightmapUvs = [];
         var additionalVertices = new List<SceneVertex>();
-        if (_compiledPreview is { } compiled)
+        if (lighting is not null)
         {
-            for (int probe = 1; probe < compiled.ReflectionProbeRgbaMips.Count; probe++)
+            for (int probe = 1; probe < lighting.ReflectionProbeRgbaMips.Count; probe++)
             {
-                if (compiled.ReflectionProbeRgbaMips[probe] is not { Count: > 0 } mips) continue;
+                if (lighting.ReflectionProbeRgbaMips[probe] is not { Count: > 0 } mips) continue;
                 try
                 {
                     _textures!.UploadCube("\0probe:" + probe, GfxReflectionProbeCodec.ReflectionProbeEdgeLength,
-                        mips[0]);
+                        mips);
                 }
                 catch (Exception exception) when (exception is InvalidDataException or NotSupportedException)
                 {
-                    _compiledProbeNotice ??= $"Compiled water reflection probe {probe}: {exception.Message}";
+                    _compiledProbeNotice ??= $"Could not load reflection probe {probe}. {exception.Message}";
                 }
             }
+        }
+        if (_compiledPreview is { } compiled)
+        {
             vertices = compiled.Vertices;
             count = vertices.Length;
             foreach (var batch in compiled.Batches)
@@ -692,10 +777,17 @@ internal sealed unsafe class SceneRenderer
         {
             var geometry = new SceneGeometry(session.Scene, session.TransformMode, session.Tool, Resolve,
                 LeakPath, LeakPointIndex, _fxPreviewOutlinesMarkers || _mapFxPreviews.Count != 0,
-                PreviewWater, _workspace, _brushCache, _terrainCache, materialMode: MaterialMode);
+                PreviewWater, _workspace, _brushCache, _terrainCache, materialMode: MaterialMode,
+                blendTerrain: session.AlphaPreviewEnabled);
             vertices = geometry.Vertices;
             count = geometry.VertexCount;
             reusableVertices = vertices;
+            if (recovered is not null) lightmapUvs = new Vector2[count];
+            foreach (var (key, blend) in geometry.TerrainBlends)
+            {
+                _terrainBlends.Add(key, blend);
+                _sources.Add(key, blend.Base);
+            }
             if (PreviewWater && geometry.Batches.Any(batch => Resolve(batch.Material)?.IsWater == true))
             {
                 _probes.Add(new GfxReflectionProbe(0, 0, 0));
@@ -712,6 +804,16 @@ internal sealed unsafe class SceneRenderer
             }
             foreach (var batch in geometry.Batches)
             {
+                if (recovered is not null && batch.Count > 0 &&
+                    Resolve(batch.Material) is { IsSky: false, IsWater: false, Surface.IsBlended: false } world &&
+                    world.TechniqueSetBasename.StartsWith('w'))
+                {
+                    foreach (var range in recovered.GroupTriangles(vertices, lightmapUvs, batch.Start, batch.Count))
+                        AddBatch(batch.Material, range.Start, range.Count, 0, 0, null, range.Probe,
+                            sourceLightmap: range.Lightmap, sourcePrimary: range.Primary);
+                    if (MaterialMode == CameraMaterialMode.Outlines) AddLines(batch.WireStart, batch.WireCount);
+                    continue;
+                }
                 if (_probes.Count <= 1 || Resolve(batch.Material)?.IsWater != true)
                 {
                     AddBatch(batch.Material, batch.Start, batch.Count, batch.WireStart, batch.WireCount, null);
@@ -723,7 +825,8 @@ internal sealed unsafe class SceneRenderer
             }
             foreach (var batch in geometry.PhysicsBatches)
                 AddBatch(batch.Material, batch.Start, batch.Count, batch.WireStart, batch.WireCount, batch.Owner);
-            AddLines(geometry.GridStart, geometry.GridCount);
+            if (!session.IsRecoveredMap || MaterialMode != CameraMaterialMode.Game)
+                AddLines(geometry.GridStart, geometry.GridCount);
             AddLines(geometry.HighlightStart, geometry.HighlightCount);
             AddLines(geometry.OutlineStart, geometry.OutlineCount);
             AddLines(geometry.AxesStart, geometry.AxesCount);
@@ -737,6 +840,191 @@ internal sealed unsafe class SceneRenderer
                 session.Scene.DestructiblePreviewModel is { } previewModel)
                 AddModel(previewModel, XModelGeometry.Transform(destructible));
         }
+        if (additionalVertices.Count != 0)
+        {
+            var combined = new SceneVertex[count + additionalVertices.Count];
+            Array.Copy(vertices, combined, count);
+            additionalVertices.CopyTo(combined, count);
+            vertices = combined;
+            count = combined.Length;
+        }
+        _staticShadowBounds = null;
+        foreach (SceneDraw draw in _draws)
+        {
+            if (!draw.CastsShadow || draw.Owner is not null) continue;
+            for (int index = draw.Start; index < draw.Start + draw.Count; index++)
+                IncludePosition(ref _staticShadowBounds, vertices[index].Position);
+        }
+        if (_compiledPreview is { } previewWithUvs) lightmapUvs = previewWithUvs.LightmapUvs;
+        if (lightmapUvs.Length < count) Array.Resize(ref lightmapUvs, count);
+        VertexBuffers.Upload(_sceneResources, vertices.AsSpan(0, count), lightmapUvs);
+        if (reusableVertices is not null)
+            _workspace.Release(reusableVertices, count);
+        _sceneDirty = false;
+        foreach (string name in _waves.Keys.Where(name => !_activeWater.Contains(name)).ToArray())
+        {
+            _waves[name].Dispose();
+            _waves.Remove(name);
+        }
+        foreach (string name in _waterErrors.Keys.Where(name => !_activeWater.Contains(name)).ToArray())
+            _waterErrors.Remove(name);
+        _underwater.SetVolumes(HasVisibleAnimatedWater && _compiledPreview is null
+            ? session.Scene.Document.World.Brushes : [], Resolve);
+
+        void AddBatch(string material, int start, int triangles, int wireStart, int wires, MapEntity? owner,
+            byte sourceProbe = 0, int sourceLightmap = CompiledBspPreview.NoLightmap,
+            byte sourcePrimary = 0)
+        {
+            MaterialSource? source = Resolve(material);
+            MaterialSurfaceState state = source?.Surface ?? MaterialSurfaceState.Opaque;
+            bool water = PreviewWater && triangles > 0 && source is { IsWater: true } && PrepareWater(material, source);
+            if (source?.IsWater == true)
+            {
+                state = state with
+                {
+                    BlendOperation = water ? GfxBlendOperation.Add : GfxBlendOperation.Disabled,
+                    Source = water ? GfxBlend.SourceAlpha : GfxBlend.One,
+                    Destination = water ? GfxBlend.InverseSourceAlpha : GfxBlend.Zero,
+                    DepthWrite = true,
+                    CullFace = GfxCullFace.None,
+                    AlphaTest = null,
+                    SortKey = (int)WaterMaterialAuthoring.SurfaceSortKey
+                };
+            }
+            else if (!session.AlphaPreviewEnabled && state.IsBlended)
+            {
+                state = state with
+                {
+                    BlendOperation = GfxBlendOperation.Disabled, Source = GfxBlend.One,
+                    Destination = GfxBlend.Zero, DepthWrite = true
+                };
+            }
+            if (source?.IsSky == true) _sceneSkyMaterial ??= material;
+            if (triangles > 0)
+            {
+                (int lightmapIndex, byte primaryIndex, byte reflectionProbe) = _compiledPreview is { } compiled &&
+                    start < compiled.Vertices.Length
+                    ? compiled.LightingAt(start)
+                    : (sourceLightmap, sourcePrimary, sourceProbe);
+                AddDraw(material, start, triangles, false, owner, state,
+                    new Vector4(1,
+                        source?.IsSky == true ? -1 : water ? 2 :
+                            PreviewLighting || _compiledPreview is not null ? 1 : 0,
+                        (float)state.AlphaTest.GetValueOrDefault(),
+                        state.IgnoresVertexColor ? 1 : 0), source?.IsSky == true, water, source,
+                    lightmapIndex, primaryIndex, reflectionProbe);
+            }
+            AddLines(wireStart, wires, owner);
+        }
+
+        void AddModel(XModelSource model, Matrix4x4 transform)
+        {
+            if (!Matrix4x4.Invert(transform, out Matrix4x4 inverse)) return;
+            Matrix4x4 normalTransform = Matrix4x4.Transpose(inverse);
+            if (!_preparedModels.TryGetValue(model, out var mesh))
+                mesh = PreparedPreviewModelMesh.Build(model);
+            foreach (var (material, offset, length) in mesh.Batches)
+            {
+                if (_compiledPreview is null && MaterialMode != CameraMaterialMode.Authoring &&
+                    MaterialSource.IsEditorOnlyMaterial(material, Resolve(material))) continue;
+                int start = count + additionalVertices.Count;
+                foreach (SceneVertex vertex in mesh.Vertices.AsSpan(offset, length))
+                    additionalVertices.Add(vertex.Transform(transform, normalTransform));
+                AddBatch(material, start, length, 0, 0, null);
+            }
+        }
+
+        void AddLines(int start, int lines, MapEntity? owner = null)
+        {
+            if (lines <= 0) return;
+            AddDraw("", start, lines, true, owner, MaterialSurfaceState.Opaque, Vector4.Zero);
+        }
+
+        void AddDraw(string material, int start, int length, bool lines, MapEntity? owner,
+            MaterialSurfaceState state, Vector4 flags, bool sky = false,
+            bool water = false, MaterialSource? source = null,
+            int lightmapIndex = CompiledBspPreview.NoLightmap, byte primaryIndex = 0,
+            byte reflectionProbe = 0)
+        {
+            var data = new DrawUniform(state, flags, source, PreviewMaterialShaders && !water && !sky);
+            if (owner is not null && _physicsTransforms?.TryGetValue(owner, out var pose) == true)
+                data.Model = pose;
+            if (water && source is not null)
+            {
+                (data.WaterShape, data.WaterMotion) = source.Ocean?.GetParameters() ??
+                    (Vector4.Zero, new Vector4(0, 1, 1, 0));
+                data.Material.Z = _compiledPreview is null && reflectionProbe != 0 ? 1 : 0;
+                data.WaterColor = source.WaterColor;
+                data.Environment = source.EnvMapParms;
+            }
+            bool terrain = _terrainBlends.TryGetValue(material, out var blend);
+            if (blend is not null) blend.SetUniforms(ref data, PreviewMaterialShaders);
+            if (lighting is not null)
+            {
+                int mode = _compiledLightmaps!.Mode(lightmapIndex, primaryIndex);
+                data.Compiled = new Vector4(mode, 0, 0, lighting.HasNativeLightmaps && mode is 1 or 3 ? 1 : 0);
+                if (data.Compiled.W != 0 && reflectionProbe > 0 && reflectionProbe < lighting.ReflectionProbeRgbaMips.Count &&
+                    lighting.ReflectionProbeRgbaMips[reflectionProbe] is { Count: > 0 }) data.Material.Z = 1;
+                if (mode == 3 && lighting.DirectionalSuns.TryGetValue(primaryIndex, out var sun))
+                {
+                    data.Compiled.Y = 1;
+                    data.CompiledSunDirection = new Vector4(sun.Direction, 0);
+                    data.CompiledSunColor = new Vector4(sun.ColorLinear, 0);
+                }
+                else if (mode == 3 && lighting.PrimaryLocalLights.TryGetValue(primaryIndex, out var local))
+                {
+                    data.Compiled.Y = local.IsSpotlight ? 3 : 2;
+                    data.PrimaryPositionRadius = new Vector4(local.Origin, local.Radius);
+                    data.PrimaryColor = new Vector4(local.ColorLinear, 0);
+                    data.PrimaryDirectionOuter = new Vector4(local.Direction, local.OuterCos);
+                    data.PrimaryInnerExponent = new Vector4(local.InnerCos, local.Exponent, 0, 0);
+                }
+            }
+            data.Compiled.Z = !lines && !sky && _compiledPreview is null ? 1 : 0;
+            Buffer* buffer = _sceneResources.Buffer((ulong)sizeof(DrawUniform), BufferUsage.Uniform, &data);
+            var pipeline = pipelines.Camera(state, lines, terrain, ref previousState);
+            bool caster = !lines && !sky && !water && !state.IsBlended && state.HasShadowMapTechnique;
+            if (caster && state.ShadowAlphaTest.HasValue)
+            {
+                _shadowAlphaTextures.Add(material);
+                if (blend is not null) _shadowAlphaTextures.Add(blend.Base.Name);
+            }
+            bool reflect = !lines && !water && !state.IsBlended;
+            var draw = new SceneDraw(material, start, length, lines, sky, water, reflect, state.SortKey,
+                lightmapIndex, primaryIndex, reflectionProbe, owner, (nint)pipeline, FrameGroup(pipeline),
+                Constants(pipeline), caster ? Constants(_sunPipeline) : 0, caster ? Constants(_localShadowPipeline) : 0);
+            _draws.Add(draw);
+            if (owner is not null)
+            {
+                // The geometry workspace reuses its vertices once this scene is uploaded.
+                Vector3[] positions = caster && PreviewLighting ? new Vector3[length] : [];
+                for (int i = 0; i < positions.Length; i++)
+                    positions[i] = vertices[start + i].Position;
+                _physicsDraws.Add((owner, (nint)buffer, data.Model, positions));
+            }
+            if (start >= count && length > 0)
+            {
+                var appended = CollectionsMarshal.AsSpan(additionalVertices);
+                _order.Add(draw, state, appended, count);
+            }
+            else
+                _order.Add(draw, state, vertices);
+
+            nint Constants(RenderPipeline* target) => ScenePipelines.BindDraw(_sceneResources, target, buffer);
+        }
+    }
+
+    private SceneDrawOrder? UpdateEffects(GpuDevice gpu, ScenePipelines pipelines, Vector3 eye,
+        Func<string, MaterialSource?>? resolveMaterial)
+    {
+        if (!HasActiveFxPreview && !HasActiveMapFxPreview)
+        {
+            ReleaseFxBuffers();
+            return null;
+        }
+
+        var buffers = _fxBuffers ??= new SceneFxBuffers(gpu, this, pipelines);
+        buffers.BeginFrame();
         if (_fxPreview is { HasDrawableElements: true } previewEffect)
         {
             if (_fxOutgoingPreview is { } previous && _fxTransitionClock.ElapsedMilliseconds < 350)
@@ -766,244 +1054,23 @@ internal sealed unsafe class SceneRenderer
                 AddFx(samples, 1);
             }
         }
-        if (showWalkPlayer && _walkPlayer is { } player)
-            AddWalkPlayer(player);
-        if (additionalVertices.Count != 0)
-        {
-            var combined = new SceneVertex[count + additionalVertices.Count];
-            Array.Copy(vertices, combined, count);
-            additionalVertices.CopyTo(combined, count);
-            vertices = combined;
-            count = combined.Length;
-        }
-        _staticShadowBounds = null;
-        foreach (SceneDraw draw in _draws)
-        {
-            if (!draw.CastsShadow || draw.Owner is not null) continue;
-            for (int index = draw.Start; index < draw.Start + draw.Count; index++)
-                IncludePosition(ref _staticShadowBounds, vertices[index].Position);
-        }
-        if (count == 0)
-            vertices = [new SceneVertex(Vector3.Zero, Vector3.UnitZ, Vector2.Zero, Vector4.Zero)];
-        fixed (SceneVertex* pointer = vertices)
-            _vertexBuffer = _sceneResources.Buffer((ulong)Math.Max(count, 1) * (ulong)sizeof(SceneVertex),
-                BufferUsage.Vertex, pointer);
-        if (reusableVertices is not null)
-            _workspace.Release(reusableVertices, count);
-        var lightmapUvs = new Vector2[Math.Max(count, 1)];
-        if (_compiledPreview is { } previewWithUvs)
-            Array.Copy(previewWithUvs.LightmapUvs, lightmapUvs,
-                Math.Min(previewWithUvs.LightmapUvs.Length, count));
-        fixed (Vector2* pointer = lightmapUvs)
-            _lightmapUvBuffer = _sceneResources.Buffer((ulong)lightmapUvs.Length * (ulong)sizeof(Vector2),
-                BufferUsage.Vertex, pointer);
-        _sceneDirty = false;
-        foreach (string name in _waves.Keys.Where(name => !_activeWater.Contains(name)).ToArray())
-        {
-            _waves[name].Dispose();
-            _waves.Remove(name);
-        }
-        foreach (string name in _waterErrors.Keys.Where(name => !_activeWater.Contains(name)).ToArray())
-            _waterErrors.Remove(name);
-        _underwater.SetVolumes(HasVisibleAnimatedWater && _compiledPreview is null
-            ? session.Scene.Document.World.Brushes : [], Resolve);
-
-        void AddBatch(string material, int start, int triangles, int wireStart, int wires, MapEntity? owner,
-            byte sourceProbe = 0, bool effect = false)
-        {
-            MaterialSource? source = Resolve(material);
-            MaterialSurfaceState state = source?.Surface ?? MaterialSurfaceState.Opaque;
-            bool water = PreviewWater && triangles > 0 && source is { IsWater: true } && PrepareWater(material, source);
-            if (source?.IsWater == true)
-            {
-                state = state with
-                {
-                    BlendOperation = water ? GfxBlendOperation.Add : GfxBlendOperation.Disabled,
-                    Source = water ? GfxBlend.SourceAlpha : GfxBlend.One,
-                    Destination = water ? GfxBlend.InverseSourceAlpha : GfxBlend.Zero,
-                    DepthWrite = true,
-                    CullFace = GfxCullFace.None,
-                    AlphaTest = null,
-                    SortKey = (int)WaterMaterialAuthoring.SurfaceSortKey
-                };
-            }
-            else if (!session.AlphaPreviewEnabled && !effect && state.IsBlended)
-            {
-                state = state with
-                {
-                    BlendOperation = GfxBlendOperation.Disabled, Source = GfxBlend.One,
-                    Destination = GfxBlend.Zero, DepthWrite = true
-                };
-            }
-            if (source?.IsSky == true) _sceneSkyMaterial ??= material;
-            if (triangles > 0)
-            {
-                (int lightmapIndex, byte primaryIndex, byte reflectionProbe) = _compiledPreview is { } compiled &&
-                    start < compiled.Vertices.Length
-                    ? compiled.LightingAt(start)
-                    : (CompiledBspPreview.NoLightmap, (byte)0, sourceProbe);
-                AddDraw(material, start, triangles, false, owner, state,
-                    new Vector4(1,
-                        source?.IsSky == true ? -1 : water ? 2 :
-                            PreviewLighting || _compiledPreview is not null ? 1 : 0,
-                        (float)state.AlphaTest.GetValueOrDefault(),
-                        state.IgnoresVertexColor ? 1 : 0), source?.IsSky == true, water, source,
-                    lightmapIndex, primaryIndex, reflectionProbe);
-            }
-            if (wires > 0 && (MaterialMode == CameraMaterialMode.Outlines || source?.IsSky == true))
-                AddDraw("", wireStart, wires, true, owner, MaterialSurfaceState.Opaque, Vector4.Zero);
-        }
-
-        void AddModel(XModelSource model, Matrix4x4 transform)
-        {
-            if (!Matrix4x4.Invert(transform, out Matrix4x4 inverse)) return;
-            Matrix4x4 normalTransform = Matrix4x4.Transpose(inverse);
-            if (!_preparedModels.TryGetValue(model, out var mesh))
-                mesh = PreparedPreviewModelMesh.Build(model);
-            foreach (var (material, offset, length) in mesh.Batches)
-            {
-                if (_compiledPreview is null && MaterialMode != CameraMaterialMode.Authoring &&
-                    MaterialSource.IsEditorOnlyMaterial(material, Resolve(material))) continue;
-                int start = count + additionalVertices.Count;
-                foreach (SceneVertex vertex in mesh.Vertices.AsSpan(offset, length))
-                    additionalVertices.Add(vertex.Transform(transform, normalTransform));
-                AddBatch(material, start, length, 0, 0, null);
-            }
-        }
+        return buffers.Upload();
 
         void AddFx(IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)> samples, float opacity)
         {
             foreach (var (material, sampled) in samples)
             {
-                if (Resolve(material) is not { } source ||
+                if (ResolveSource(material, resolveMaterial) is not { } source ||
                     source.Surface.SortKey == (int)MaterialSortKey.Distortion) continue;
-                int start = count + additionalVertices.Count;
-                foreach (FxPreviewVertex vertex in sampled)
-                {
-                    Vector4 color = vertex.Color;
-                    color.W *= opacity;
-                    additionalVertices.Add(new SceneVertex(vertex.Position, vertex.Normal, vertex.Uv, color));
-                }
-                if (sampled.Length != 0)
-                    AddBatch(material, start, sampled.Length, 0, 0, null, effect: true);
+                buffers.Add(material, source, sampled, opacity);
             }
         }
+    }
 
-        void AddWalkPlayer(WalkPlayerPreview player)
-        {
-            SceneVertex[] sampled = player.Sample(walkPlayerSeconds, horizontalMotionAmount, running,
-                out Vector3 viewOrigin);
-            Vector3 forward = Vector3.Normalize(walkForward);
-            Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
-            Vector3 up = Vector3.Cross(right, forward);
-            var rotation = new Matrix4x4(
-                forward.X, forward.Y, forward.Z, 0,
-                -right.X, -right.Y, -right.Z, 0,
-                up.X, up.Y, up.Z, 0,
-                0, 0, 0, 1);
-            Matrix4x4 transform = rotation;
-            transform.Translation = eye - Vector3.TransformNormal(viewOrigin, rotation);
-            int baseVertex = count + additionalVertices.Count;
-            foreach (SceneVertex vertex in sampled)
-            {
-                Vector3 normal = Vector3.TransformNormal(vertex.Normal, rotation);
-                additionalVertices.Add(new SceneVertex(Vector3.Transform(vertex.Position, transform),
-                    normal, vertex.Uv, vertex.Color));
-            }
-            foreach (var batch in player.Batches)
-            {
-                var texture = player.Texture(batch.Material);
-                string key = "\0walk:" + batch.Material;
-                _textures!.UploadRaw(key, texture.Width, texture.Height, texture.Pixels);
-                AddDraw(key, baseVertex + batch.Start, batch.Count, false, null, texture.Surface,
-                    new Vector4(1, PreviewLighting ? 1 : 0, (float)texture.Surface.AlphaTest.GetValueOrDefault(), 0));
-            }
-        }
-
-        void AddLines(int start, int lines, MapEntity? owner = null)
-        {
-            if (lines <= 0) return;
-            AddDraw("", start, lines, true, owner, MaterialSurfaceState.Opaque, Vector4.Zero);
-        }
-
-        void AddDraw(string material, int start, int length, bool lines, MapEntity? owner,
-            MaterialSurfaceState state, Vector4 flags, bool sky = false,
-            bool water = false, MaterialSource? source = null,
-            int lightmapIndex = CompiledBspPreview.NoLightmap, byte primaryIndex = 0,
-            byte reflectionProbe = 0)
-        {
-            var data = new DrawUniform
-            {
-                Model = owner is not null && _physicsTransforms?.TryGetValue(owner, out var pose) == true
-                    ? pose : Matrix4x4.Identity,
-                Tint = new Vector4(source?.ColorTint ?? Vector3.One, 1),
-                Flags = flags,
-                Material = new Vector4((float)state.ShadowAlphaTest.GetValueOrDefault(),
-                    state.BlendOperation == GfxBlendOperation.Add && state.Source == GfxBlend.One &&
-                    state.Destination == GfxBlend.InverseSourceAlpha ? 1 : 0, 0, 0)
-            };
-            if (PreviewMaterialShaders && source is not null && !water && !sky)
-            {
-                data.Maps = new Vector4(source.DetailScale,
-                    source.NormalMap is null ? 0 : source.DetailMap is null ? 1 : 2,
-                    source.SpecularMap is null ? 0 : 1);
-            }
-            if (water && source is not null)
-            {
-                (data.WaterShape, data.WaterMotion) = source.Ocean?.GetParameters() ??
-                    (Vector4.Zero, new Vector4(0, 1, 1, 0));
-                data.Material.Z = _compiledPreview is null && reflectionProbe != 0 ? 1 : 0;
-                data.WaterColor = source.WaterColor;
-                data.Environment = source.EnvMapParms;
-            }
-            if (_compiledPreview is { } compiled)
-            {
-                int mode = _compiledLightmaps!.Mode(lightmapIndex, primaryIndex);
-                data.Compiled = new Vector4(mode, 0, 0, 0);
-                if (mode == 3 && compiled.DirectionalSuns.TryGetValue(primaryIndex, out var sun))
-                {
-                    data.Compiled.Y = 1;
-                    data.CompiledSunDirection = new Vector4(sun.Direction, 0);
-                    data.CompiledSunColor = new Vector4(sun.ColorLinear, 0);
-                }
-                else if (mode == 3 && compiled.PrimaryLocalLights.TryGetValue(primaryIndex, out var local))
-                {
-                    data.Compiled.Y = local.IsSpotlight ? 3 : 2;
-                    data.PrimaryPositionRadius = new Vector4(local.Origin, local.Radius);
-                    data.PrimaryColor = new Vector4(local.ColorLinear, 0);
-                    data.PrimaryDirectionOuter = new Vector4(local.Direction, local.OuterCos);
-                    data.PrimaryInnerExponent = new Vector4(local.InnerCos, local.Exponent, 0, 0);
-                }
-            }
-            data.Compiled.Z = !lines && !sky && _compiledPreview is null &&
-                !material.StartsWith("\0walk:", StringComparison.Ordinal) ? 1 : 0;
-            Buffer* buffer = _sceneResources.Buffer((ulong)sizeof(DrawUniform), BufferUsage.Uniform, &data);
-            var pipeline = pipelines.Camera(state, lines, ref previousState);
-            bool caster = !lines && !sky && !water && !state.IsBlended && state.HasShadowMapTechnique;
-            bool reflect = !lines && !water && !state.IsBlended && !material.StartsWith("\0walk:", StringComparison.Ordinal);
-            var draw = new SceneDraw(material, start, length, sky, water, reflect, state.SortKey,
-                lightmapIndex, primaryIndex, reflectionProbe, owner, (nint)pipeline, FrameGroup(pipeline),
-                Constants(pipeline), caster ? Constants(_sunPipeline) : 0, caster ? Constants(_localShadowPipeline) : 0);
-            _draws.Add(draw);
-            if (owner is not null)
-            {
-                // The geometry workspace reuses its vertices once this scene is uploaded.
-                Vector3[] positions = caster && PreviewLighting ? new Vector3[length] : [];
-                for (int i = 0; i < positions.Length; i++)
-                    positions[i] = vertices[start + i].Position;
-                _physicsDraws.Add((owner, (nint)buffer, data.Model, positions));
-            }
-            if (start >= count && length > 0)
-            {
-                var appended = CollectionsMarshal.AsSpan(additionalVertices);
-                _order.Add(draw, lines, state, appended, count);
-            }
-            else
-                _order.Add(draw, lines, state, vertices);
-
-            nint Constants(RenderPipeline* target) => (nint)_sceneResources.Bind(target, 2,
-                [new BindGroupEntry { Buffer = buffer, Size = (ulong)sizeof(DrawUniform) }]);
-        }
+    private void ReleaseFxBuffers()
+    {
+        _fxBuffers?.Dispose();
+        _fxBuffers = null;
     }
 
     internal string? SetFxPreview(string? sourceDirectory, string? assetName, Vector3 origin, Matrix4x4 orientation)
@@ -1204,7 +1271,19 @@ internal sealed unsafe class SceneRenderer
         _physicsTransforms = transforms;
         _sceneDirty = true;
     }
-    internal void SetWalkPlayer(WalkPlayerPreview? preview) { _walkPlayer = preview; WalkPlayerNotice = null; }
+
+    internal void SetWalkPlayer(WalkPlayerPreview? preview)
+    {
+        ReleaseWalkBuffers();
+        _walkPlayer = preview;
+    }
+
+    private void ReleaseWalkBuffers()
+    {
+        _walkBuffers?.Dispose();
+        _walkBuffers = null;
+    }
+
     internal void SetFoliagePreview(IReadOnlyList<(MapEntity Entity, XModelSource Model)> preview)
     {
         _foliagePreview = preview;
@@ -1299,9 +1378,27 @@ internal sealed unsafe class SceneRenderer
         HasRenderingError = failure;
         StatusChanged?.Invoke(this, EventArgs.Empty);
     }
+    private void InvalidateMaterialGroups(IReadOnlySet<string> uploaded)
+    {
+        foreach (var (key, binding) in _materialGroups)
+        {
+            if (!uploaded.Contains(key.Name) && !Changed(_sources.GetValueOrDefault(key.Name)) &&
+                !(_terrainBlends.TryGetValue(key.Name, out var blend) && (Changed(blend.First) || Changed(blend.Second))))
+                continue;
+            binding.Resources.Dispose();
+            _materialGroups.Remove(key);
+        }
+
+        bool Changed(MaterialSource? source) => source is not null &&
+            (uploaded.Contains(source.Name) || source.NormalMap is { } normal && uploaded.Contains(normal.Name) ||
+             source.DetailMap is { } detail && uploaded.Contains(detail.Name) ||
+             source.SpecularMap is { } specular && uploaded.Contains(specular.Name));
+    }
+
     private void ClearBindings()
     {
         _bindings?.Dispose();
+        foreach (var binding in _materialGroups.Values) binding.Resources.Dispose();
         _materialGroups.Clear();
         _skyGroups.Clear();
     }
@@ -1338,6 +1435,8 @@ internal sealed unsafe class SceneRenderer
         _preview?.Dispose();
         _preview = null;
         ClearBindings();
+        ReleaseWalkBuffers();
+        ReleaseFxBuffers();
         _sceneResources?.Dispose();
         _targets?.Dispose();
         _film?.Dispose();
@@ -1357,8 +1456,7 @@ internal sealed unsafe class SceneRenderer
         _depthSize = default;
         _filmView = null;
         _depthView = null;
-        _vertexBuffer = null;
-        _lightmapUvBuffer = null;
+        _vertexBuffers = null;
         _lightsBuffer = null;
         _localShadowView = null;
         _localShadowFrameGroups.Clear();

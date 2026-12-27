@@ -45,6 +45,7 @@ public partial class ViewportWorkspace : UserControl
     private MapFogProperties? _authoredFog;
     private string? _fogSourceError;
     private bool _compiledPreviewVisible;
+    private CameraMaterialMode? _materialModeBeforeRecovery;
     private bool _updatingCameraControls;
     private string? _walkError;
     private string? _glassShatterError;
@@ -514,6 +515,23 @@ public partial class ViewportWorkspace : UserControl
     private void PreviewMaterialShaders_Changed(object? sender, RoutedEventArgs e)
     {
         if (CameraView is not null) CameraView.PreviewMaterialShaders = PreviewMaterialShaders.IsChecked == true;
+    }
+
+    internal void SetRecoveredPreview(bool recovered)
+    {
+        if (!recovered)
+        {
+            if (_materialModeBeforeRecovery is { } previous && CameraView.MaterialMode == CameraMaterialMode.Game)
+                PreviewMaterialMode.SelectedIndex = (int)previous;
+            _materialModeBeforeRecovery = null;
+            return;
+        }
+
+        // Full-map trigger and player clip volumes can enclose the entire arena.
+        _materialModeBeforeRecovery ??= CameraView.MaterialMode;
+        PreviewMaterialMode.SelectedIndex = (int)CameraMaterialMode.Game;
+        EnablePreviewLights();
+        PreviewMaterialShaders.IsChecked = true;
     }
 
     internal void EnablePreviewLights()

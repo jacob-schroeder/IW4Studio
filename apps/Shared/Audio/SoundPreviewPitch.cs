@@ -31,7 +31,7 @@ internal static class SoundPreviewPitch
             uint sourceFrameBytes = channels * sizeof(float);
             var client = new AudioStreamBasicDescription
             {
-                SampleRate = 48000,
+                SampleRate = PreparedSound.SampleRate,
                 FormatId = 0x6c70636d, // 'lpcm'
                 FormatFlags = 9, // IEEE float, packed, native little endian
                 BytesPerPacket = sourceFrameBytes,
@@ -49,10 +49,10 @@ internal static class SoundPreviewPitch
                 while (true)
                 {
                     uint frames = 8192;
-                    var buffers = new AudioBufferList
+                    var buffers = new MacAudioBufferList
                     {
                         Count = 1,
-                        Buffer = new AudioBuffer { Channels = channels, ByteCount = (uint)chunk.Length, Data = (IntPtr)data }
+                        First = new MacAudioBuffer { Channels = channels, ByteCount = (uint)chunk.Length, Data = (nint)data }
                     };
                     Require(ExtAudioFileRead(file, ref frames, ref buffers));
                     if (frames == 0) break;
@@ -94,20 +94,6 @@ internal static class SoundPreviewPitch
         internal uint FormatId, FormatFlags, BytesPerPacket, FramesPerPacket, BytesPerFrame, Channels, BitsPerChannel, Reserved;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct AudioBuffer
-    {
-        internal uint Channels, ByteCount;
-        internal IntPtr Data;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct AudioBufferList
-    {
-        internal uint Count;
-        internal AudioBuffer Buffer;
-    }
-
     [DllImport(CoreFoundation)]
     private static extern IntPtr CFURLCreateFromFileSystemRepresentation(IntPtr allocator, byte[] bytes, nint length, byte isDirectory);
     [DllImport(CoreFoundation)]
@@ -121,5 +107,5 @@ internal static class SoundPreviewPitch
     [DllImport(AudioToolbox)]
     private static extern unsafe int ExtAudioFileSetProperty(IntPtr file, uint property, uint size, void* data);
     [DllImport(AudioToolbox)]
-    private static extern int ExtAudioFileRead(IntPtr file, ref uint frames, ref AudioBufferList buffers);
+    private static extern int ExtAudioFileRead(IntPtr file, ref uint frames, ref MacAudioBufferList buffers);
 }

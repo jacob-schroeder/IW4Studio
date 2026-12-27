@@ -55,6 +55,13 @@ internal sealed class MapTerrain
 
     public IEnumerable<(int A, int B, int C)> GetTriangles()
     {
+        // A native single-triangle mesh repeats its last corner in both
+        // columns. The empty half must not become a second collision triangle.
+        if (Width == 2 && Height == 2 && Vertices[1] == Vertices[3])
+        {
+            yield return (0, 2, (EdgeFlags[0] & 1) != 0 ? 1 : 3);
+            yield break;
+        }
         for (int x = 0; x < Width - 1; x++)
         for (int y = 0; y < Height - 1; y++)
         {
@@ -117,6 +124,14 @@ internal sealed class MapTerrain
         for (int i = 0; i < indices.Length; i++)
             Vertices[indices[i]] = positions[i];
         return true;
+    }
+
+    internal MapTerrain CreateOverlay(string material)
+    {
+        MapTerrain overlay = Clone();
+        overlay.Material = material;
+        TerrainContents.SetNonColliding(overlay, true);
+        return overlay;
     }
 
     public MapTerrain Clone()

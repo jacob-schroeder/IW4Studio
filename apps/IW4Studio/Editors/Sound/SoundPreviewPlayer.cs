@@ -182,6 +182,18 @@ internal sealed class SoundPreviewPlayer : PreviewVoice
         }
     }
 
+    internal void SetStartFraction(double fraction)
+    {
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+            double seconds = fraction * SendDouble(_player, Selectors.Duration);
+            SendVoidWithDouble(_player, Selectors.SetCurrentTime, seconds);
+            _hasStarted = false;
+            _isPaused = false;
+        }
+    }
+
     internal void SetRate(float rate)
     {
         lock (_sync)

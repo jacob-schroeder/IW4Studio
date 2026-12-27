@@ -8,7 +8,8 @@ namespace IW4.Render.WebGpu.Maps;
 
 internal sealed unsafe class MapPipelines(GpuDevice gpu, GpuResources resources)
 {
-    private readonly ShaderModule* _shader = resources.Shader("Graphics.RsxTexture", "Maps.Placement", "Maps.Frame", "Maps.Map");
+    private readonly ShaderModule* _shader = resources.Shader("Graphics.RsxTexture", "Maps.Placement", "Maps.Frame",
+        "Maps.WorldLighting", "Maps.Map");
     private readonly Dictionary<RenderState, nint> _surfaces = [];
     private readonly Dictionary<RenderState, nint> _depth = [];
     private RenderPipeline* _sky;

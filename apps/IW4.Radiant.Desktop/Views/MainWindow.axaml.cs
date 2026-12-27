@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -35,7 +36,8 @@ public partial class MainWindow : Window
         _destructibleAudio = new(_previewAudio);
         InitializeComponent();
         _dialogs = new EditorDialogs(this, SetStatus);
-        _files = new MapFileCommands(this, _session, _dialogs, FinishGestures, FrameAll, SetStatus, ClearLeakPath);
+        _files = new MapFileCommands(this, _session, _dialogs, FinishGestures, FrameLoadedMap, SetStatus,
+            ClearLeakPath, LoadRecoveredAssetsAsync);
         Inspector.InitializeActions(_session, _dialogs, FinishGestures, Workspace.Materials,
             ResolveMaterial, () => Workspace.ActivePlane, name => ResolveMaterial(name)?.Surface.SupportsAlpha == true,
             name => ResolveMaterial(name)?.UsesVertexColor == true, SetStatus,
@@ -360,6 +362,31 @@ public partial class MainWindow : Window
         FinishGestures();
         Workspace.Camera.FrameAll();
         foreach (var view in Workspace.GridViews) view.FrameAll();
+    }
+
+    private void FrameLoadedMap()
+    {
+        Workspace.SetRecoveredPreview(_session.IsRecoveredMap);
+        if (!_session.IsRecoveredMap)
+        {
+            FrameAll();
+            return;
+        }
+        Vector3? minimum = null, maximum = null;
+        foreach (MapEntity entity in _session.Document.Entities)
+        {
+            if (entity.ClassName != "mp_dm_spawn" || !entity.TryGetOrigin(out Vector3 origin)) continue;
+            minimum = minimum is { } min ? Vector3.Min(min, origin) : origin;
+            maximum = maximum is { } max ? Vector3.Max(max, origin) : origin;
+        }
+        if (minimum is { } lower && maximum is { } upper)
+        {
+            FinishGestures();
+            var padding = new Vector3(256, 256, 128);
+            Workspace.Camera.FrameBounds(lower - padding, upper + padding);
+            foreach (var view in Workspace.GridViews) view.FrameBounds(lower - padding, upper + padding);
+        }
+        else FrameAll();
     }
 
     private void RefreshLayoutControls()

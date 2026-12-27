@@ -16,6 +16,15 @@ public sealed partial class D3dbspEditorView : UserControl
     private void CancelImport_Click(object? sender, RoutedEventArgs e) =>
         (DataContext as D3dbspEditorViewModel)?.CancelImport();
 
+    private async void OpenInRadiant_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is D3dbspEditorViewModel viewModel)
+            await viewModel.OpenInRadiantAsync();
+    }
+
+    private void OpenInLivePreview_Click(object? sender, RoutedEventArgs e) =>
+        (DataContext as D3dbspEditorViewModel)?.OpenInLivePreview();
+
     private async void ImportButton_Click(object? sender, RoutedEventArgs e)
     {
         if (_isImportInProgress || DataContext is not D3dbspEditorViewModel viewModel)
@@ -79,7 +88,7 @@ public sealed partial class D3dbspEditorView : UserControl
                     Title = "Export compiled IW4 D3DBSP",
                     SuggestedStartLocation = downloads,
                     SuggestedFileName = SaveFilePickerName.WithoutDefaultExtension(
-                        Path.GetFileName(viewModel.AssetName.Replace('\\', '/')),
+                        viewModel.FileName,
                         "d3dbsp"),
                     DefaultExtension = "d3dbsp",
                     ShowOverwritePrompt = true,

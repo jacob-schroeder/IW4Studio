@@ -1,4 +1,5 @@
 using System.Numerics;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using IW4.Formats.SourceFormat.Material;
 using IW4.Radiant.Desktop.Editing;
@@ -14,6 +15,7 @@ public partial class MainWindow
     private IReadOnlyDictionary<string, WaterMaterialDefinition> _waterDefinitions =
         new Dictionary<string, WaterMaterialDefinition>(StringComparer.Ordinal);
     private bool _waterDefinitionsDirty = true;
+    private bool _loadingRecovery;
     private readonly SoundAliasAudition _soundAudition;
     private readonly MapSoundPreview _mapSoundPreview;
     private readonly Dictionary<string, MaterialSource?> _emitterMaterials = new(StringComparer.Ordinal);
@@ -29,6 +31,19 @@ public partial class MainWindow
     private MapDocument? _mapPreviewDocument;
     private string? _mapFxSource;
     private (MapEntity Owner, string Name, Vector3 Origin, Matrix4x4 Orientation)[] _mapFxEmitters = [];
+
+    private async Task LoadRecoveredAssetsAsync(string root)
+    {
+        _loadingRecovery = true;
+        try
+        {
+            if (Directory.Exists(Path.Combine(root, "materials")) &&
+                await Workspace.Materials.LoadFolderAsync(root)) return;
+            if (Directory.Exists(Path.Combine(root, "xmodel")))
+                await Workspace.Models.LoadFolderAsync(root);
+        }
+        finally { _loadingRecovery = false; }
+    }
 
     private void InitializeAuthoring()
     {
@@ -164,11 +179,14 @@ public partial class MainWindow
         bool suppressRelatedModelRestore = false;
         Workspace.Materials.FolderLoaded += async (root, nonBlocking) =>
         {
-            settings.MaterialFolder = root;
-            settings.Save();
+            if (!_loadingRecovery)
+            {
+                settings.MaterialFolder = root;
+                settings.Save();
+            }
             root = MaterialCatalog.NormalizeRoot(root);
             SuggestEmitterSource(root);
-            if (suppressRelatedModelRestore) return;
+            if (suppressRelatedModelRestore && !_loadingRecovery) return;
             if (Directory.Exists(Path.Combine(root, "xmodel"))) await Workspace.Models.LoadFolderAsync(root, nonBlocking);
         };
         Workspace.Models.PlacementRequested += (model, align) => BeginPlacement(model.Name,
@@ -217,8 +235,11 @@ public partial class MainWindow
         Inspector.Painter.PrefabsRequested += Workspace.ShowPrefabs;
         Workspace.Models.FolderLoaded += root =>
         {
-            settings.XModelFolder = root;
-            settings.Save();
+            if (!_loadingRecovery)
+            {
+                settings.XModelFolder = root;
+                settings.Save();
+            }
             SuggestEmitterSource(root);
         };
         Workspace.Prefabs.PlacementRequested += path =>
@@ -229,8 +250,17 @@ public partial class MainWindow
         _session.Scene.ResolveModel = ResolveSceneModel;
         _session.Scene.ResolveMaterial = ResolveMaterial;
         RefreshFoliagePainting();
-        Opened += (_, _) => _ = RestoreAssetFoldersAsync(settings, () => suppressRelatedModelRestore = true,
-            () => suppressRelatedModelRestore = false);
+        Opened += async (_, _) =>
+        {
+            if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime
+                { Args: ["--recover-map", string input, string group] })
+            {
+                await _files.RecoverAsync(input, group);
+                return;
+            }
+            await RestoreAssetFoldersAsync(settings, () => suppressRelatedModelRestore = true,
+                () => suppressRelatedModelRestore = false);
+        };
     }
 
     private async Task RestoreAssetFoldersAsync(RadiantSettings settings, Action markExplicitModelsRestored,

@@ -32,22 +32,23 @@ internal static class MapOrganization
     internal static string Layer(object item)
     {
         foreach (string directive in Directives(EditorSelection.Owner(item)))
-        {
-            if (IsLayerDirective(directive)) return MapTokenizer.Tokenize(directive)[1].Value;
-        }
+            if (ReadLayerName(directive) is { } name) return name;
         return GlobalLayer;
     }
 
-    internal static bool IsLayerDirective(string directive)
+    internal static bool IsLayerDirective(string directive) => ReadLayerName(directive) is not null;
+
+    private static string? ReadLayerName(string directive)
     {
-        var tokens = MapTokenizer.Tokenize(directive);
-        return tokens.Count == 2 && !tokens[0].Quoted && tokens[0].Value == "layer" && tokens[1].Quoted;
+        var scanner = new MapTokenizer(directive);
+        return scanner.TryRead(out var key) && !key.Quoted && key.Span is "layer" &&
+            scanner.TryRead(out var name) && name.Quoted && !scanner.TryRead(out _) ? name.Value : null;
     }
 
     internal static void Assign(object item, string layer)
     {
         var directives = Directives(EditorSelection.Owner(item));
-        directives.RemoveAll(line => MapTokenizer.Tokenize(line).FirstOrDefault().Value == "layer");
+        directives.RemoveAll(line => new MapTokenizer(line).TryRead(out var first) && first.Span is "layer");
         if (layer != GlobalLayer) directives.Add("layer " + Quote(layer));
     }
 
@@ -57,10 +58,15 @@ internal static class MapOrganization
 
     internal static void CreateLayer(MapDocument document, string name)
     {
-        ValidateName(name);
         if (Layers(document).Contains(name, StringComparer.Ordinal))
             throw new ArgumentException("A layer with that name already exists.");
-        document.Header.Add(Quote(name) + " flags");
+        DeclareLayer(document, name);
+    }
+
+    internal static void DeclareLayer(MapDocument document, string name, bool hidden = false)
+    {
+        ValidateName(name);
+        document.Header.Add(Quote(name) + (hidden ? " flags hidden" : " flags"));
     }
 
     internal static void RenameLayer(MapDocument document, string oldName, string name)

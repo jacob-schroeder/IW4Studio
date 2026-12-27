@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using IW4.Game.Assets.GfxMap;
 using IW4.Formats.D3dbsp;
 using IW4.Game.Zone;
@@ -25,13 +26,17 @@ public sealed class D3dbspEditorViewModel
     private readonly AssetEditorSession _session;
     private readonly string _assetName;
     private readonly bool _supportsFileRoundTrip;
-    private bool _forceFullbright;
+    private readonly Func<string, Task>? _openInRadiant;
+    private readonly Action? _openInLivePreview;
     private bool _isBusy;
     private CancellationTokenSource? _importing;
     private string _statusMessage;
     private IReadOnlyList<AssetValidationIssue> _diagnostics = [];
 
-    public D3dbspEditorViewModel(AssetEditorSession session)
+    public D3dbspEditorViewModel(
+        AssetEditorSession session,
+        Func<string, Task>? openInRadiant,
+        Action? openInLivePreview)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
         if (!D3dbspAssetTypeFacts.IsMultiplayerType(session.Entry.AssetType) ||
@@ -44,12 +49,17 @@ public sealed class D3dbspEditorViewModel
         _assetName = session.CaptureD3dbspGroup().AssetName;
         _supportsFileRoundTrip =
             D3dbspAssetTypeFacts.IsOwnedD3dbspName(_assetName);
+        _openInRadiant = openInRadiant;
+        _openInLivePreview = openInLivePreview;
         _statusMessage = _supportsFileRoundTrip
             ? string.Empty
             : "Import and export require an owned asset name ending in .d3dbsp.";
     }
 
     public string AssetName => _assetName;
+    public string FileName => Path.GetFileName(AssetName.Replace('\\', '/'));
+    public string FileStem => Path.GetFileNameWithoutExtension(FileName);
+    public string FileExtension => Path.GetExtension(FileName);
 
     public string SelectedAssetType => _session.Entry.AssetType.ToString();
 
@@ -64,10 +74,33 @@ public sealed class D3dbspEditorViewModel
 
     public bool CanExport => !IsBusy && _supportsFileRoundTrip;
 
-    public bool ForceFullbright
+    public bool ShowsOpenInRadiant => _openInRadiant is not null;
+    public bool CanPreviewLoadedMap => _openInLivePreview is not null;
+
+    internal void OpenInLivePreview()
     {
-        get => _forceFullbright;
-        set => SetProperty(ref _forceFullbright, value);
+        if (!IsBusy) _openInLivePreview?.Invoke();
+    }
+
+    internal async Task OpenInRadiantAsync()
+    {
+        if (IsBusy || _openInRadiant is not { } open) return;
+
+        IsBusy = true;
+        try
+        {
+            await open(AssetName);
+            SetDiagnostics([]);
+            StatusMessage = "Started IW4 Radiant. Map recovery continues in its window.";
+        }
+        catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException)
+        {
+            ReportFailure(exception.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     public bool IsBusy
@@ -125,19 +158,14 @@ public sealed class D3dbspEditorViewModel
                 .OfType<GfxWorldAsset>()
                 .Single()
                 .FragmentProgramUploadCapacity;
-            bool forceFullbright = ForceFullbright;
             D3dbspWorkspaceImportResult imported =
                 await _session.ImportD3dbspAsync(
                     path,
-                    forceFullbright,
+                    forceFullbright: false,
                     fragmentProgramUploadCapacity, operation.Token);
-            string discardedLighting = imported.DiscardedLightByteCount == 0
-                ? string.Empty
-                : $" Discarded {imported.DiscardedLightByteCount:N0} bytes of compiled lighting for the fullbright import.";
             StatusMessage =
-                $"Imported {sourceName} as {imported.AssetName}: " +
-                $"replaced {imported.ReplacedRowCount} and added {imported.AddedRowCount} assets." +
-                discardedLighting;
+                $"Imported {sourceName} as {imported.AssetName}. " +
+                $"Replaced {imported.ReplacedRowCount} and added {imported.AddedRowCount} assets.";
             return true;
         }
         catch (OperationCanceledException)

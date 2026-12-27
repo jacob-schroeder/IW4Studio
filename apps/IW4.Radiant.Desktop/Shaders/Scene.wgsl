@@ -28,6 +28,11 @@ struct Draw {
     primary_inner_exponent: vec4<f32>,
     compiled_sun_direction: vec4<f32>,
     compiled_sun_color: vec4<f32>,
+    overlay_tint1: vec4f,
+    overlay_tint2: vec4f,
+    overlay_environment1: vec4f,
+    overlay_environment2: vec4f,
+    overlay_detail: vec4f,
 };
 
 struct PreviewLight {
@@ -54,6 +59,20 @@ struct PreviewLight {
 @group(1) @binding(11) var normal_sampler: sampler;
 @group(1) @binding(12) var detail_sampler: sampler;
 @group(1) @binding(13) var specular_sampler: sampler;
+@group(1) @binding(14) var overlay_color1: texture_2d<f32>;
+@group(1) @binding(15) var overlay_color1_sampler: sampler;
+@group(1) @binding(16) var overlay_normal1: texture_2d<f32>;
+@group(1) @binding(17) var overlay_normal1_sampler: sampler;
+@group(1) @binding(18) var overlay_specular1: texture_2d<f32>;
+@group(1) @binding(19) var overlay_specular1_sampler: sampler;
+@group(1) @binding(20) var overlay_color2: texture_2d<f32>;
+@group(1) @binding(21) var overlay_color2_sampler: sampler;
+@group(1) @binding(22) var overlay_normal2: texture_2d<f32>;
+@group(1) @binding(23) var overlay_normal2_sampler: sampler;
+@group(1) @binding(24) var overlay_specular2: texture_2d<f32>;
+@group(1) @binding(25) var overlay_specular2_sampler: sampler;
+@group(1) @binding(26) var overlay_detail: texture_2d<f32>;
+@group(1) @binding(27) var overlay_detail_sampler: sampler;
 @group(2) @binding(0) var<uniform> draw: Draw;
 @group(3) @binding(0) var sky_image: texture_cube<f32>;
 @group(3) @binding(1) var sky_sampler: sampler;
@@ -74,6 +93,7 @@ struct Vertex {
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
     @location(4) lightmap_uv: vec2<f32>,
+    @location(5) overlay_uvs: vec4f,
 };
 
 struct Fragment {
@@ -86,6 +106,7 @@ struct Fragment {
     @location(5) lightmap_uv: vec2<f32>,
     @location(6) slope: vec2f,
     @location(7) crest: f32,
+    @location(8) overlay_uvs: vec4f,
 };
 
 // Port of ocean-waves.cginc, adapted from xoxor4d/cod4-shader-ocean
@@ -127,11 +148,17 @@ fn vs(input: Vertex) -> Fragment {
         output.water_depth = input.color.w * draw.water_motion.z + draw.water_motion.w + rise / 12.0;
     }
     output.position = frame.view_projection * world;
+    // A sky shell can extend past the far plane at its corners. Keep the
+    // original ray for cubemap sampling and only clamp its projected depth.
+    if (draw.flags.y < -0.5) {
+        output.position.z = min(output.position.z, output.position.w);
+    }
     output.world = world.xyz;
     output.normal = normal;
     output.uv = input.uv;
     output.color = input.color;
     output.lightmap_uv = input.lightmap_uv;
+    output.overlay_uvs = input.overlay_uvs;
     return output;
 }
 
@@ -229,63 +256,81 @@ fn local_visibility(index: i32, from_light: vec3<f32>, radius: f32, diffuse: f32
     return visible / 9.0;
 }
 
-// Radiant source geometry has no tangent stream. Reconstruct the local frame
-// from screen derivatives, accounting for WebGPU's downward pixel Y axis.
-fn preview_normal(input: Fragment, front: bool) -> vec3f {
-    let geometric = normalize(select(-input.normal, input.normal, front));
-    if (draw.maps.z < 0.5) { return geometric; }
-    var xy = textureSample(normal_map, normal_sampler, input.uv).ag * 2.0 - 1.0;
-    if (draw.maps.z > 1.5) {
-        xy += textureSample(detail_map, detail_sampler, input.uv * draw.maps.xy).ag * 2.0 - 1.0;
-    }
-    let mapped = vec3f(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
-    let dx = dpdx(input.uv);
-    let dy = -dpdy(input.uv);
+// Source geometry has no tangent stream. Reconstruct a frame per UV set so
+// rotated and mirrored overlay normals can be projected onto the base frame.
+fn surface_frame(input: Fragment, geometric: vec3f, uv: vec2f) -> mat3x3f {
+    let dx = dpdx(uv);
+    let dy = -dpdy(uv);
     let a = cross(-dpdy(input.world), geometric);
     let b = cross(geometric, dpdx(input.world));
     let tangent = a * dx.x + b * dy.x;
     let bitangent = a * dx.y + b * dy.y;
-    let extent = max(dot(tangent, tangent), dot(bitangent, bitangent));
-    if (extent < 1e-8) { return geometric; }
-    return normalize((tangent * mapped.x + bitangent * mapped.y) * inverseSqrt(extent) + geometric * mapped.z);
+    let scale = inverseSqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-8));
+    return mat3x3f(tangent * scale, bitangent * scale, geometric);
 }
 
-// The editor uses a broad highlight until the source technique supplies gloss.
-fn preview_highlight(normal: vec3f, light: vec3f, view: vec3f, strength: f32) -> f32 {
-    if (strength <= 0.0 || dot(normal, light) <= 0.0) { return 0.0; }
-    return strength * pow(saturate(dot(normal, normalize(light + view))), 32.0);
+fn albedo(texel: vec4f, tint: vec3f) -> vec4f {
+    let rgb = select(texel.rgb, texel.rgb * texel.rgb, draw.compiled.w > 0.5);
+    return vec4f(rgb * tint, texel.a);
+}
+
+fn base_response(input: Fragment, texel: vec4f) -> SurfaceResponse {
+    var response: SurfaceResponse;
+    response.color = albedo(texel, draw.tint.rgb);
+    if (draw.maps.z > 0.5) {
+        let encoded = textureSample(normal_map, normal_sampler, input.uv).ag;
+        response.xy = select(encoded * 2.0 - 1.0, slope(encoded), draw.compiled.w > 0.5);
+        if (draw.maps.z > 1.5) {
+            response.xy += textureSample(detail_map, detail_sampler, input.uv * draw.maps.xy).ag * 2.0 - 1.0;
+        }
+    }
+    if (draw.maps.w > 0.5) {
+        let spec = textureSample(specular_map, specular_sampler, input.uv);
+        response.specular = spec.rgb * spec.rgb;
+        response.gloss = spec.a;
+        response.environment = draw.environment.xyz;
+    }
+    return response;
+}
+
+fn preview_highlight(normal: vec3f, light: vec3f, view: vec3f, response: SurfaceResponse) -> vec3f {
+    if (dot(normal, light) <= 0.0) { return vec3f(0); }
+    if (any(response.environment != vec3f(0))) {
+        return response.specular * environmentFresnel(response.environment, normal, -view) *
+            glossHighlight(response.gloss, reflect(-view, normal), light);
+    }
+    return vec3f(sqrt(response.specular.r) * pow(saturate(dot(normal, normalize(light + view))), 32.0));
 }
 
 @fragment
 fn fs(input: Fragment, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let normal = preview_normal(input, front);
-    var specular = 0.0;
-    if (draw.maps.w > 0.5) {
-        specular = textureSample(specular_map, specular_sampler, input.uv).r;
+    if (draw.flags.y < -0.5) {
+        return textureSample(sky_image, sky_sampler, normalize(input.world - frame.eye_fog_start.xyz));
     }
+    if (draw.flags.y > 1.5) { return water_color(input, front); }
+    var texel = input.color;
+    if (draw.flags.x > 0.5) {
+        let color = textureSample(image, image_sampler, input.uv);
+        texel = select(color * input.color, color, draw.flags.w > 0.5);
+    }
+    let geometric = normalize(select(-input.normal, input.normal, front));
+    return shade_surface(input, surface_frame(input, geometric, input.uv), base_response(input, texel));
+}
+
+fn shade_surface(input: Fragment, basis: mat3x3f, response: SurfaceResponse) -> vec4f {
     if (frame.cubic_clip.w > 0.0 && draw.compiled.z > 0.5 &&
         any(abs(input.world - frame.cubic_clip.xyz) > vec3<f32>(frame.cubic_clip.w))) {
         discard;
     }
-    if (draw.flags.y < -0.5) {
-        return textureSample(sky_image, sky_sampler, normalize(input.world - frame.eye_fog_start.xyz));
+    let surface = response.color;
+    if (!passesAlphaTest(surface.a, draw.flags.z)) { discard; }
+    var rgb = surface.rgb;
+    if (draw.material.w > 0.5) {
+        let control = saturate(input.color.a);
+        return vec4f(mix(vec3f(1.0), rgb, control), control);
     }
-    if (draw.flags.y > 1.5) {
-        return water_color(input, front);
-    }
-    var surface = input.color;
-    if (draw.flags.x > 0.5) {
-        let texel = textureSample(image, image_sampler, input.uv);
-        if (draw.flags.w > 0.5) {
-            surface = texel;
-        } else {
-            surface = texel * surface;
-        }
-    }
-    if (!passesAlphaTest(surface.a, draw.flags.z)) {
-        discard;
-    }
-    var rgb = surface.rgb * draw.tint.rgb;
+    let z = select(sqrt(max(1.0 - dot(response.xy, response.xy), 0.0)), 1.0, draw.compiled.w > 0.5);
+    let normal = normalize(basis * vec3f(response.xy, z));
     if (draw.flags.y > 0.5 && draw.flags.y < 1.5 && draw.compiled.x < 0.5) {
         let toward_sun = normalize(frame.sun_direction.xyz);
         let diffuse = max(dot(normal, toward_sun), 0.0);
@@ -303,7 +348,7 @@ fn fs(input: Fragment, @builtin(front_facing) front: bool) -> @location(0) vec4<
         }
         var illumination = vec3<f32>(0.24) + frame.sun_color.rgb * diffuse * visibility;
         let view = normalize(frame.eye_fog_start.xyz - input.world);
-        var highlights = frame.sun_color.rgb * visibility * preview_highlight(normal, toward_sun, view, specular);
+        var highlights = frame.sun_color.rgb * visibility * preview_highlight(normal, toward_sun, view, response);
         for (var index = 0; index < i32(frame.fog_enabled_max_sun.z); index++) {
             let light = lights[index];
             let toward_light = light.position_radius.xyz - input.world;
@@ -327,45 +372,59 @@ fn fs(input: Fragment, @builtin(front_facing) front: bool) -> @location(0) vec4<
             let shadow = local_visibility(index, -toward_light, light.position_radius.w, local_diffuse);
             let radiance = light.color_exponent.rgb * attenuation * shadow;
             illumination += radiance * local_diffuse;
-            highlights += radiance * preview_highlight(normal, direction, view, specular);
+            highlights += radiance * preview_highlight(normal, direction, view, response);
         }
         rgb = rgb * illumination + highlights;
     }
-    if (draw.compiled.x > 0.5 && draw.compiled.x < 1.5) {
-        rgb = rgb * textureSample(diffuse_lightmap, lightmap_sampler, input.lightmap_uv).rgb;
-    } else if (draw.compiled.x > 1.5 && draw.compiled.x < 2.5) {
-        rgb = mix(rgb, vec3<f32>(1.0, 0.0, 1.0), 0.35);
-    } else if (draw.compiled.x > 2.5) {
-        let diffuse = textureSample(diffuse_lightmap, lightmap_sampler, input.lightmap_uv).rgb;
+    if (draw.compiled.w > 0.5 || draw.compiled.x > 2.5) {
+        let original_bake = draw.compiled.w > 0.5;
+        let uv = input.lightmap_uv * vec2f(1, select(1.0, 0.5, original_bake));
+        let upper = textureSample(diffuse_lightmap, lightmap_sampler, uv);
+        var diffuse = upper.rgb * upper.rgb;
+        if (original_bake) {
+            let lower = textureSample(diffuse_lightmap, lightmap_sampler, uv + vec2f(0, 0.5));
+            diffuse = bakedIrradiance(upper, lower, response.xy);
+        }
         let visibility = textureSample(sun_visibility, lightmap_sampler, input.lightmap_uv).r;
-        var direct = vec3<f32>(0.0);
-        if (draw.compiled.y > 0.5 && draw.compiled.y < 1.5) {
-            direct = draw.compiled_sun_color.rgb *
-                max(dot(normal, draw.compiled_sun_direction.xyz), 0.0);
-        } else if (draw.compiled.y > 1.5) {
+        var direction = draw.compiled_sun_direction.xyz;
+        var radiance = draw.compiled_sun_color.rgb;
+        if (draw.compiled.y > 1.5) {
             let toward_light = draw.primary_position_radius.xyz - input.world;
             let distance = length(toward_light);
-            if (distance < draw.primary_position_radius.w) {
-                let direction = toward_light / max(distance, 0.0001);
-                let incidence = max(dot(normal, direction), 0.0);
-                let ratio = clamp(distance / draw.primary_position_radius.w, 0.0, 1.0);
-                let falloff = (1.0 - ratio) * (1.0 - ratio);
-                var cone = 1.0;
-                if (draw.compiled.y > 2.5) {
-                    let cosine = dot(direction, draw.primary_direction_outer.xyz);
-                    let factor = clamp((cosine - draw.primary_direction_outer.w) /
-                        max(draw.primary_inner_exponent.x - draw.primary_direction_outer.w, 0.0001),
-                        0.0, 1.0);
-                    cone = pow(factor, draw.primary_inner_exponent.y);
-                }
-                direct = draw.primary_color.rgb * incidence * falloff * cone;
+            direction = toward_light / max(distance, 0.0001);
+            let falloff = 1.0 - saturate(distance / draw.primary_position_radius.w);
+            var cone = 1.0;
+            if (draw.compiled.y > 2.5) {
+                let cosine = dot(direction, draw.primary_direction_outer.xyz);
+                let factor = saturate((cosine - draw.primary_direction_outer.w) /
+                    max(draw.primary_inner_exponent.x - draw.primary_direction_outer.w, 0.0001));
+                cone = pow(factor, draw.primary_inner_exponent.y);
             }
+            radiance = draw.primary_color.rgb * falloff * falloff * cone;
         }
-        rgb = rgb * sqrt(diffuse * diffuse + direct * visibility);
+        let direct = radiance * visibility * saturate(dot(normal, direction));
+        if (original_bake) {
+            let incident = normalize(input.world - frame.eye_fog_start.xyz);
+            let reflected = reflect(incident, normal);
+            var spec_light = radiance * visibility * glossHighlight(response.gloss, reflected, direction);
+            if (draw.material.z > 0.5) {
+                // Radiant already operates in game axes. Sample the original mip chain.
+                let probe = textureSampleLevel(sky_image, sky_sampler, reflected, 6.0 - 8.0 * response.gloss).rgb;
+                spec_light += probe * probe;
+            }
+            let fresnel = environmentFresnel(response.environment, normal, incident);
+            rgb = packSrgb(rgb * (diffuse + direct) + response.specular * fresnel * spec_light);
+        } else {
+            rgb *= sqrt(diffuse + direct);
+        }
+    } else if (draw.compiled.x > 1.5) {
+        rgb = mix(rgb, vec3f(1.0, 0.0, 1.0), 0.35);
+    } else if (draw.compiled.x > 0.5) {
+        rgb *= textureSample(diffuse_lightmap, lightmap_sampler, input.lightmap_uv).rgb;
     }
     rgb = preview_fog(rgb, input.world);
     let alpha = surface.a * draw.tint.a;
-    return vec4<f32>(select(rgb, rgb * alpha, draw.material.y > 0.5), alpha);
+    return vec4f(select(rgb, rgb * alpha, draw.material.y > 0.5), alpha);
 }
 
 fn preview_fog(rgb: vec3f, world: vec3f) -> vec3f {

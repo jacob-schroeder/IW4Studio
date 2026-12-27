@@ -84,6 +84,14 @@ internal readonly record struct SurfaceProjection(
             throw new ArgumentException("Texture locking requires corresponding face vertices.");
         var mapping = GetMapping(oldNormal);
         Vector2[] coordinates = before.Select(point => Coordinates(mapping, point)).ToArray();
+        return FitCoordinates(newNormal, after, coordinates);
+    }
+
+    internal SurfaceProjection FitCoordinates(Vector3 newNormal, IReadOnlyList<Vector3> after,
+        IReadOnlyList<Vector2> coordinates)
+    {
+        if (after.Count != coordinates.Count || after.Count < 3)
+            throw new ArgumentException("A projection requires corresponding face vertices and texture coordinates.");
         var (s, t) = Axes(newNormal);
         int second = -1, third = -1;
         double determinant = 0;
@@ -159,12 +167,17 @@ internal readonly record struct SurfaceProjection(
         new((float)(BrushGeometry.Dot(mapping.U, point) + mapping.Offset.X),
             (float)(BrushGeometry.Dot(mapping.V, point) + mapping.Offset.Y));
 
-    private static void RequireCoordinates((Vector3 U, Vector3 V, Vector2 Offset) mapping, Vector3 point, Vector2 expected)
+    internal static bool MatchesCoordinates((Vector3 U, Vector3 V, Vector2 Offset) mapping, Vector3 point, Vector2 expected)
     {
         Vector2 actual = Coordinates(mapping, point);
-        if (!float.IsFinite(actual.X) || !float.IsFinite(actual.Y) ||
-            Math.Abs(actual.X - expected.X) > 0.00002 + 0.000002 * Math.Abs(expected.X) ||
-            Math.Abs(actual.Y - expected.Y) > 0.00002 + 0.000002 * Math.Abs(expected.Y))
+        return float.IsFinite(actual.X) && float.IsFinite(actual.Y) &&
+            Math.Abs(actual.X - expected.X) <= 0.00002 + 0.000002 * Math.Abs(expected.X) &&
+            Math.Abs(actual.Y - expected.Y) <= 0.00002 + 0.000002 * Math.Abs(expected.Y);
+    }
+
+    private static void RequireCoordinates((Vector3 U, Vector3 V, Vector2 Offset) mapping, Vector3 point, Vector2 expected)
+    {
+        if (!MatchesCoordinates(mapping, point, expected))
             throw new ArgumentException("Texture locking cannot preserve this face's projection after the edit. Turn off texture lock to change its shape without preserving the UVs.");
     }
 }

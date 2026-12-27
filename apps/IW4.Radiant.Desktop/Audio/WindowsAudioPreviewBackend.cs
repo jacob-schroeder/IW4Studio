@@ -7,7 +7,6 @@ namespace IW4.Radiant.Desktop.Audio;
 internal sealed unsafe class WindowsAudioPreviewBackend : IPreviewAudioBackend
 {
     private const int MaxVoices = 24;
-    private const int SampleRate = 48000;
     private readonly object _sync = new();
     private readonly List<SourceVoice> _voices = [];
     private nint _engine;
@@ -34,7 +33,7 @@ internal sealed unsafe class WindowsAudioPreviewBackend : IPreviewAudioBackend
             data = 0;
             try
             {
-                return new PreparedSound(buffer, pcm.Length, pcm.Length / (SampleRate * 8.0));
+                return new PreparedSound(buffer, pcm.Length);
             }
             catch
             {
@@ -45,7 +44,7 @@ internal sealed unsafe class WindowsAudioPreviewBackend : IPreviewAudioBackend
         finally { if (data != 0) Marshal.FreeHGlobal(data); }
     }
 
-    public PreviewVoice Play(PreparedSound sound, bool looping, float volume, float pan, float pitch)
+    public PreviewVoice? TryPlay(PreparedSound sound, int startFrame, bool looping, float volume, float pan, float pitch)
     {
         if (sound.NativeBuffer is not PcmBuffer buffer)
             throw new ArgumentException("The sound belongs to another audio backend.", nameof(sound));
@@ -55,8 +54,7 @@ internal sealed unsafe class WindowsAudioPreviewBackend : IPreviewAudioBackend
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             SourceVoice? voice = _voices.FirstOrDefault(candidate => !candidate.Busy && IsDrained(candidate));
-            if (voice is null)
-                throw new InvalidOperationException("All prepared sound preview voices are in use.");
+            if (voice is null) return null;
             voice.Busy = true;
             try
             {
@@ -67,16 +65,10 @@ internal sealed unsafe class WindowsAudioPreviewBackend : IPreviewAudioBackend
                     (voice.Handle, pitch, 0), "set sound pitch");
                 SetVolume(voice.Handle, volume);
                 SetPan(voice.Handle, pan);
-                var submission = new XAudioBuffer
-                {
-                    Flags = 0x0040, // XAUDIO2_END_OF_STREAM
-                    AudioBytes = checked((uint)buffer.Length),
-                    AudioData = buffer.Data,
-                    LoopCount = looping ? 255u : 0u // XAUDIO2_LOOP_INFINITE
-                };
-                Check(((delegate* unmanaged[Stdcall]<nint, XAudioBuffer*, nint, int>)Slot(voice.Handle, 21))
-                    (voice.Handle, &submission, 0), "queue sound");
                 voice.Sound = sound;
+                if (looping && startFrame > 0)
+                    Submit(voice.Handle, buffer, startFrame, looping: false, final: false);
+                Submit(voice.Handle, buffer, looping ? 0 : startFrame, looping, final: true);
                 Check(((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)Slot(voice.Handle, 19))
                     (voice.Handle, 0, 0), "start sound");
                 return new WindowsVoice(this, voice, sound, looping);
@@ -89,6 +81,20 @@ internal sealed unsafe class WindowsAudioPreviewBackend : IPreviewAudioBackend
                 throw;
             }
         }
+    }
+
+    private static void Submit(nint voice, PcmBuffer buffer, int startFrame, bool looping, bool final)
+    {
+        int offset = checked(startFrame * PreparedSound.BytesPerFrame);
+        var submission = new XAudioBuffer
+        {
+            Flags = final ? 0x0040u : 0u, // XAUDIO2_END_OF_STREAM
+            AudioBytes = checked((uint)(buffer.Length - offset)),
+            AudioData = buffer.Data + offset,
+            LoopCount = looping ? 255u : 0u // XAUDIO2_LOOP_INFINITE
+        };
+        Check(((delegate* unmanaged[Stdcall]<nint, XAudioBuffer*, nint, int>)Slot(voice, 21))
+            (voice, &submission, 0), "queue sound");
     }
 
     private static bool IsDrained(SourceVoice voice)
@@ -119,14 +125,14 @@ internal sealed unsafe class WindowsAudioPreviewBackend : IPreviewAudioBackend
         {
             Check(XAudio2Create(out engine, 0, 1), "initialize XAudio2");
             Check(((delegate* unmanaged[Stdcall]<nint, nint*, uint, uint, uint, nint, nint, uint, int>)Slot(engine, 7))
-                (engine, &master, 2, SampleRate, 0, 0, 0, 0), "open the default audio output");
+                (engine, &master, 2, PreparedSound.SampleRate, 0, 0, 0, 0), "open the default audio output");
             var format = new WaveFormat
             {
                 Tag = 3, // WAVE_FORMAT_IEEE_FLOAT
                 Channels = 2,
-                SamplesPerSecond = SampleRate,
-                AverageBytesPerSecond = SampleRate * 8,
-                BlockAlign = 8,
+                SamplesPerSecond = PreparedSound.SampleRate,
+                AverageBytesPerSecond = PreparedSound.SampleRate * PreparedSound.BytesPerFrame,
+                BlockAlign = PreparedSound.BytesPerFrame,
                 BitsPerSample = 32
             };
             for (int i = 0; i < MaxVoices; i++)

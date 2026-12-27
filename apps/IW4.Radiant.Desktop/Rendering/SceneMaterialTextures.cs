@@ -20,14 +20,16 @@ internal sealed unsafe class SceneMaterialTextures(GpuDevice gpu) : IDisposable
     private readonly Dictionary<MaterialSamplerState, nint> _samplers = [];
     private TextureView* _flatNormal;
     private TextureView* _empty;
-    private Task<(PixelSize Size, byte[] Pixels)>? _decode;
-    private string? _decodingMaterial;
-    private MaterialSource? _decodingSource;
-    private int _revision, _decodeRevision;
+    // Cap the decoded images waiting for the render thread (4 MiB each at 1024²).
+    private const int DecodeLimit = 4;
+    private readonly Dictionary<string, (int Revision, Task<(PixelSize Size, byte[] Pixels)> Task)> _decoding =
+        new(StringComparer.Ordinal);
+    private readonly HashSet<string> _uploaded = new(StringComparer.Ordinal);
+    private int _revision;
     private TextureView* _fallback;
     private TextureView* _fallbackCube;
     internal Sampler* Sampler { get; private set; }
-    internal bool HasPendingTextures => _pending.Count != 0 || _decode is not null;
+    internal bool HasPendingTextures => _pending.Count != 0 || _decoding.Count != 0;
     internal string? Error { get; private set; }
 
     internal TextureView* Get(string name, Func<string, MaterialSource?>? resolve)
@@ -109,18 +111,20 @@ internal sealed unsafe class SceneMaterialTextures(GpuDevice gpu) : IDisposable
         }
     }
 
-    internal void UploadCube(string name, int edge, ReadOnlySpan<byte> faces)
+    internal void UploadCube(string name, int edge, IReadOnlyList<byte[]> mips)
     {
         if (_cubes.ContainsKey(name)) return;
-        int faceBytes = checked(edge * edge * 4);
-        if (faces.Length != faceBytes * 6)
-            throw new InvalidDataException($"Reflection probe '{name}' has an invalid face payload.");
         Texture* cube = _resources.Image(edge, edge, TextureFormat.Rgba8Unorm, 1,
-            TextureUsage.TextureBinding | TextureUsage.CopyDst, depth: 6);
-        for (int face = 0; face < 6; face++)
-            _resources.Write(cube, 0, edge, edge, edge * 4,
-                faces.Slice(face * faceBytes, faceBytes), layer: face);
-        _cubes[name] = (nint)_resources.View(cube, dimension: TextureViewDimension.DimensionCube);
+            TextureUsage.TextureBinding | TextureUsage.CopyDst, levels: (uint)mips.Count, depth: 6);
+        for (int level = 0; level < mips.Count; level++)
+        {
+            int size = Math.Max(1, edge >> level);
+            int faceBytes = checked(size * size * 4);
+            if (mips[level].Length != faceBytes * 6)
+                throw new InvalidDataException($"Reflection probe '{name}' has an invalid mip {level}.");
+            _resources.Write(cube, level, size, size, size * 4, mips[level], depth: 6);
+        }
+        _cubes[name] = (nint)_resources.View(cube, (uint)mips.Count, TextureViewDimension.DimensionCube);
     }
 
     internal void UploadRaw(string name, int width, int height, byte[] pixels)
@@ -137,41 +141,39 @@ internal sealed unsafe class SceneMaterialTextures(GpuDevice gpu) : IDisposable
         return _resources.View(image);
     }
 
-    internal string? UploadReady()
+    internal IReadOnlySet<string> UploadReady()
     {
-        if (_decode is null && _pending.Count != 0)
+        _uploaded.Clear();
+        foreach (var (name, decode) in _decoding)
         {
-            (string pendingName, MaterialSource pendingSource) = _pending.First();
-            _decodingMaterial = pendingName;
-            _decodingSource = pendingSource;
-            _decodeRevision = _revision;
-            _decode = Task.Run(() => Decode(pendingSource));
+            if (!decode.Task.IsCompleted) continue;
+            _decoding.Remove(name);
+            if (decode.Revision != _revision)
+            {
+                _ = decode.Task.Exception;
+                continue;
+            }
+            _pending.Remove(name);
+            try
+            {
+                var (size, pixels) = decode.Task.GetAwaiter().GetResult();
+                _textures[name] = (nint)Upload(size.Width, size.Height, pixels);
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or
+                                               FormatException or NotSupportedException or ArgumentException)
+            {
+                Fail(name, exception.Message);
+                _textures[name] = (nint)Fallback();
+            }
+            _uploaded.Add(name);
         }
-        if (_decode is not { IsCompleted: true } ready) return null;
-        string name = _decodingMaterial ?? "";
-        _decode = null;
-        _decodingMaterial = null;
-        bool current = _decodeRevision == _revision && _pending.TryGetValue(name, out MaterialSource? source) &&
-            ReferenceEquals(source, _decodingSource);
-        _decodingSource = null;
-        if (!current)
+        foreach (var (name, source) in _pending)
         {
-            _ = ready.Exception;
-            return null;
+            if (_decoding.Count >= DecodeLimit) break;
+            if (!_decoding.ContainsKey(name))
+                _decoding.Add(name, (_revision, Task.Run(() => Decode(source))));
         }
-        _pending.Remove(name);
-        try
-        {
-            var (size, pixels) = ready.GetAwaiter().GetResult();
-            _textures[name] = (nint)Upload(size.Width, size.Height, pixels);
-        }
-        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or
-                                           FormatException or NotSupportedException or ArgumentException)
-        {
-            Fail(name, exception.Message);
-            _textures[name] = (nint)Fallback();
-        }
-        return name;
+        return _uploaded;
     }
 
     internal void Reload()

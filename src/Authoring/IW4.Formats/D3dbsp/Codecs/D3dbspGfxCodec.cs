@@ -1199,6 +1199,22 @@ internal static partial class D3dbspGfxCodec
         return (trianglesData, vertexData, indexData);
     }
 
+    internal static IEnumerable<(GfxSurface Surface, int LayerStride)> EnumerateSourceSurfaces(GfxWorldAsset world)
+    {
+        int[] slots = world.Dpvs.GetRuntimeSlotByAuthoredIndex();
+        for (int i = 0; i < slots.Length; i++)
+        {
+            GfxSurface surface = world.Dpvs.Surfaces[slots[i]];
+            SrfTriangles range = surface.Triangles;
+            int stride = ResolveLayerStride(world, surface, i);
+            ValidateLayerSlice(range, stride, world.WorldDraw.VertexLayerData.PackedLayerData.Count, i);
+            ValidateSlice(checked(range.BaseVertex + (int)range.MinVertexIndex), range.VertexCount,
+                world.WorldDraw.VertexData.PackedVertices.Count / PositionStride, "Source surface vertices");
+            ValidateSlice(range.BaseIndex, range.TriCount * 3, world.WorldDraw.Indices.Count, "Source surface indices");
+            yield return (surface, stride);
+        }
+    }
+
     private static int ResolveLayerStride(
         GfxWorldAsset world,
         GfxSurface surface,
@@ -1231,14 +1247,21 @@ internal static partial class D3dbspGfxCodec
         }
         long firstOffset = triangles.VertexLayerData +
             (long)triangles.MinVertexIndex * layerStride;
-        long lastEnd = firstOffset +
-            (long)(triangles.VertexCount - 1) * layerStride +
-            LayerStride;
+        long lastEnd = firstOffset + (long)triangles.VertexCount * layerStride;
         if (firstOffset < 0 || lastEnd > layerByteCount)
         {
             throw new InvalidDataException(
                 $"Render surface row {surfaceIndex} vertex-layer slice {firstOffset}..{lastEnd} exceeds the {layerByteCount}-byte payload.");
         }
+    }
+
+    internal static byte SourceLightmapIndex(GfxSurface surface)
+    {
+        // Stock PS3 unlit HDR portals can retain an atlas index with non-UV
+        // values in the lightmap slot (mp_crash, correlated with R_SurfCalculateMagicPortalVerts).
+        const MaterialGameFlags lighting = MaterialGameFlags.MagicPortal | MaterialGameFlags.HasLightmap;
+        return (surface.Material?.Info.GameFlags & lighting) == MaterialGameFlags.MagicPortal
+            ? NoLightmapIndex : surface.LightmapIndex;
     }
 
     private static D3dbspLightmapTile? ResolveLightmapTile(
@@ -1249,7 +1272,7 @@ internal static partial class D3dbspGfxCodec
         IReadOnlyList<D3dbspLightmapTile> lightmapTiles,
         int surfaceIndex)
     {
-        if (surface.LightmapIndex == NoLightmapIndex)
+        if (SourceLightmapIndex(surface) == NoLightmapIndex)
             return null;
 
         D3dbspLightmapTile[] candidates = lightmapTiles
