@@ -30,10 +30,10 @@ namespace IW4.Studio.Tests;
 
 public sealed class StockFastFileRoundTripTests
 {
-    private const string RepositoryDirectory = "/Users/jacob/Repositories/IW4Studio";
-    private const string StockFastFilesDirectory = "/Users/jacob/Repositories/MW2/fastfiles";
-    private const string MapPack1Directory = "/Users/jacob/Repositories/MW2/fastfiles/mappack1";
-    private const string MapPack2Directory = "/Users/jacob/Repositories/MW2/fastfiles/mappack2";
+    private static readonly string RepositoryDirectory = FindRepositoryDirectory();
+    private static readonly string StockFastFilesDirectory = ResolveStockFastFilesDirectory();
+    private static readonly string MapPack1Directory = Path.Combine(StockFastFilesDirectory, "mappack1");
+    private static readonly string MapPack2Directory = Path.Combine(StockFastFilesDirectory, "mappack2");
     private const string StockFastFileAllowlistEnvironmentVariable = "IW4_STOCK_FASTFILE_ALLOWLIST";
     private const string TemporaryDirectoryNamePrefix = "IW4.Studio.Tests.StockFastFileRoundTrip.";
     private const int ComparisonBufferSize = 1024 * 1024;
@@ -832,6 +832,30 @@ public sealed class StockFastFileRoundTripTests
         {
             DeleteTemporaryDirectory(temporaryDirectory);
         }
+    }
+
+    private static string FindRepositoryDirectory()
+    {
+        foreach (string start in new[] { AppContext.BaseDirectory, Environment.CurrentDirectory })
+        {
+            for (DirectoryInfo? directory = new(start); directory is not null; directory = directory.Parent)
+            {
+                if (File.Exists(Path.Combine(directory.FullName, "IW4Studio.sln")))
+                    return directory.FullName;
+            }
+        }
+
+        throw new DirectoryNotFoundException(
+            "Could not locate IW4Studio.sln above the test output or working directory.");
+    }
+
+    private static string ResolveStockFastFilesDirectory()
+    {
+        string? configured = Environment.GetEnvironmentVariable("IW4_STOCK_FASTFILES_DIRECTORY");
+        string path = string.IsNullOrWhiteSpace(configured)
+            ? Path.Combine("..", "MW2", "fastfiles")
+            : configured;
+        return Path.GetFullPath(path, RepositoryDirectory);
     }
 
     private static IEnumerable<string> DiscoverStockFastFiles()
