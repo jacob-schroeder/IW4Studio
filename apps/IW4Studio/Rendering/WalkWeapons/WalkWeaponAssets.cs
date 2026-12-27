@@ -1,7 +1,9 @@
 using IW4.Formats.SourceFormat.XAnim;
+using IW4.Game.Assets.GameMap;
 using IW4.Game.Assets.Sound;
 using IW4.Game.Assets.Weapon;
 using IW4.Game.Assets.XAnim;
+using IW4.Game.Assets.XModel;
 using IW4.Game.Zone;
 using IW4.Render;
 using IW4.Render.EditorPreview;
@@ -59,8 +61,9 @@ internal static class WalkWeaponAssets
 
         WeaponDef definition = weapon.Definition ??
             throw new InvalidDataException($"Weapon '{name}' has no weapon definition.");
+        XModelAsset? fallbackHands = definition.HandModel is null ? CampaignHands(workspace) : null;
         if (!WeaponAnimationAssembly.TryResolve(workspace, definition, includeKnife: false,
-                out var components, out string? reason))
+                out var components, out string? reason, fallbackHands))
             throw new InvalidDataException($"Weapon '{name}' - {reason}");
         var hands = components[0].Model;
         cancellationToken.ThrowIfCancellationRequested();
@@ -102,6 +105,31 @@ internal static class WalkWeaponAssets
         if (pool.Revision != revision)
             throw new InvalidDataException("The asset pool changed while loading the weapon. Select it again.");
         return new WalkWeapon(lod, hiddenBones, pose, weapon.Variant, definition, sounds, effects);
+    }
+
+    private static XModelAsset? CampaignHands(FastFileWorkspace workspace)
+    {
+        if (workspace.GetSingleTargetAsset<GameWorldSpAsset>()?.Name is not { } world)
+            return null;
+
+        // Campaign assigns the player's viewmodel in maps/_loadout.gsc, or in
+        // maps/gulag_code.gsc for Gulag. The separate viewhands_player_* rigs are for scripted scenes.
+        string? missionHands = Path.GetFileNameWithoutExtension(world).ToLowerInvariant() switch
+        {
+            "af_caves" or "af_chase" or "ending" or "estate" => "viewhands_tf141",
+            "airport" => "viewhands_airport",
+            "boneyard" => "viewhands_marine_sniper",
+            "cliffhanger" or "contingency" => "viewhands_arctic",
+            "dcemp" => "viewhands_us_army_dmg",
+            "favela" or "favela_escape" => "viewhands_tf141_favela",
+            "gulag" or "oilrig" => "viewhands_udt",
+            _ => null
+        };
+        if (missionHands is not null &&
+            XAnimModelPreview.TryResolveModel(workspace, missionHands, out var hands, out _))
+            return hands;
+        XAnimModelPreview.TryResolveModel(workspace, "viewmodel_base_viewhands", out var fallback, out _);
+        return fallback;
     }
 
     private static int FindBone(XAnimPreviewScene scene, string name, int start, int end)

@@ -1,10 +1,10 @@
 using IW4.Game.Database;
 using IW4.Game.Database.Streaming;
-using IW4.Game.Zone;
 using IW4.Linker.Linking;
 using IW4.Linker.Packaging;
 using IW4.Loaders.Database;
 using IW4.Loaders.Database.Planning;
+using IW4.Studio.Documents.Memory;
 
 namespace IW4.Studio.Documents;
 
@@ -251,7 +251,7 @@ public sealed class TransactionalSaveAsService
             Stage(staging, path, "sound", sound, streams.SoundPath);
 
             Report(SaveAsStage.VerifyingCandidate, "Fresh-loading the flushed fastfile candidate.");
-            XFile layout = Reload(session.Workspace, path, candidate.Path);
+            ZoneMemoryBreakdown memory = Reload(session.Workspace, path, candidate.Path);
             if (request.CandidateValidator is { } validator)
             {
                 Report(SaveAsStage.VerifyingCandidate, "Applying caller candidate constraints.");
@@ -272,7 +272,7 @@ public sealed class TransactionalSaveAsService
                 var changes = sidecars.Select(item => SaveFileChange.Capture(item.Pending, item.Previous)).ToArray();
                 journal = new(staging.Id, SaveFileChange.Capture(candidate, previous), changes);
             }
-            if (session.CommitSaveIfCurrentRevision(revision.Revision, header, (path, candidate.ContentSha256, layout),
+            if (session.CommitSaveIfCurrentRevision(revision.Revision, header, (path, candidate.ContentSha256, memory),
                 () => Publish(path, candidate, recovery, journal))) return path;
             messages.Add($"Semantic revision {revision.Revision} became stale before publication.");
             return null;
@@ -317,7 +317,7 @@ public sealed class TransactionalSaveAsService
             committed = true;
         }
 
-        private XFile Reload(FastFileWorkspace workspace, string destinationPath, string candidatePath)
+        private ZoneMemoryBreakdown Reload(FastFileWorkspace workspace, string destinationPath, string candidatePath)
         {
             ArgumentNullException.ThrowIfNull(workspace);
             ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
@@ -339,9 +339,9 @@ public sealed class TransactionalSaveAsService
                     candidatePath, root, access.AdditionalDirectories);
             }
             token.ThrowIfCancellationRequested();
-            _ = zone.FreezeLinkRoots();
+            var roots = zone.FreezeLinkRoots();
             token.ThrowIfCancellationRequested();
-            return zone.XFile;
+            return ZoneMemoryBreakdown.FromLoaded(zone, roots);
         }
 
         private bool Cleanup(Action action, string diagnostic)

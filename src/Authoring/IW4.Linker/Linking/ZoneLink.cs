@@ -403,7 +403,7 @@ public sealed class ZoneLinker
         }
     }
 
-    public ZoneLinkResult Link(ZoneLinkRequest request)
+    public ZoneLinkResult Link(ZoneLinkRequest request, Action<LinkRoot, Ps3ZoneMemory>? measureRoot = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         try
@@ -412,7 +412,7 @@ public sealed class ZoneLinker
             graph.Schedule(false);
             graph.CheckLanguages();
             graph.CheckPublication();
-            return Serialize(graph, Strings(graph));
+            return Serialize(graph, Strings(graph), measureRoot);
         }
         catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidDataException
             or InvalidOperationException or NotSupportedException or OverflowException)
@@ -421,7 +421,8 @@ public sealed class ZoneLinker
         }
     }
 
-    private static ZoneLinkResult Serialize(Graph graph, ScriptStringValue[] strings)
+    private static ZoneLinkResult Serialize(Graph graph, ScriptStringValue[] strings,
+        Action<LinkRoot, Ps3ZoneMemory>? measureRoot)
     {
         const XFileBlockType large = XFileBlockType.LARGE;
         var request = graph.Input;
@@ -460,11 +461,17 @@ public sealed class ZoneLinker
                 writer.WriteInt32((int)root.SerializedType);
                 writer.WriteInt32(root.OpaqueHeader ?? 0);
             }
+            Func<XFileBlockType, int> position = writer.GetPosition;
+            Ps3ZoneMemory previous = measureRoot is null ? default : Ps3ZoneMemory.MeasurePersistent(position);
             for (int i = 0; i < count; ++i)
             {
                 if (graph.Nodes[i] is not Node provider) continue;
                 int cell = 8 * i + 4;
                 Publish(provider, new(large, checked(table.Offset + cell)), checked(source + cell));
+                if (measureRoot is null) continue;
+                Ps3ZoneMemory current = Ps3ZoneMemory.MeasurePersistent(position);
+                measureRoot(request.Roots[i], current - previous);
+                previous = current;
             }
         }
 

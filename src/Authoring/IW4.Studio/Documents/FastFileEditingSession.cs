@@ -18,6 +18,7 @@ using IW4.Linker.D3dbsp;
 using IW4.Linker.Linking;
 using IW4.Linker.Packaging;
 using IW4.Loaders.Database;
+using IW4.Studio.Documents.Memory;
 
 namespace IW4.Studio.Documents;
 
@@ -93,7 +94,7 @@ public sealed partial class FastFileEditingSession : IDisposable
     private DbHeaderAuthoringMetadata _savedHeaderMetadata;
     private uint _savedLanguageMask;
     private IReadOnlyList<string?> _savedScriptStrings;
-    private (string Path, ReadOnlyMemory<byte> Digest, XFile Layout)? _savedFile;
+    private (string Path, ReadOnlyMemory<byte> Digest, ZoneMemoryBreakdown Memory)? _savedFile;
     private FastFileSaveRevision _revision;
     private bool _disposed;
 
@@ -107,7 +108,8 @@ public sealed partial class FastFileEditingSession : IDisposable
         _savedLanguageMask = workspace.InitialLinkRequest.LanguageMask;
         _savedScriptStrings = workspace.InitialLinkRequest.ScriptStrings;
         if (!workspace.IsBlank && !workspace.LoadedZone.SourceSha256.IsEmpty)
-            _savedFile = (workspace.SourcePath, workspace.LoadedZone.SourceSha256, workspace.LoadedZone.XFile);
+            _savedFile = (workspace.SourcePath, workspace.LoadedZone.SourceSha256,
+                ZoneMemoryBreakdown.FromLoaded(workspace.LoadedZone, workspace.InitialLinkRequest.Roots));
         _revision = new FastFileSaveRevision(
             Revision: 0,
             HeaderMetadata: workspace.Document.InitialHeaderMetadata,
@@ -689,20 +691,20 @@ public sealed partial class FastFileEditingSession : IDisposable
     }
 
     /// <summary>Measures the applied zone without packaging or writing a fastfile.</summary>
-    public XFile CaptureAppliedZoneLayout()
+    public ZoneMemoryBreakdown CaptureAppliedZoneMemory(CancellationToken cancellationToken)
     {
         FastFileSaveRevision revision;
         lock (_gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Save As normally copies an unchanged file. Relinking a retail zone
             // can change its layout even when no authoring changes were made.
             if (!IsDirty && _savedFile is { } saved)
-                return saved.Layout;
+                return saved.Memory;
             revision = CaptureRevision();
         }
 
-        ZoneLinkResult link = new ZoneLinker().Link(revision.LinkRequest);
-        return link.XFile ?? throw new InvalidDataException(string.Join(" ", link.Errors));
+        return ZoneMemoryBreakdown.FromLink(revision.LinkRequest, cancellationToken);
     }
 
     /// <summary>Captures the values used by the target assets and any standalone declarations.</summary>
@@ -2599,7 +2601,7 @@ public sealed partial class FastFileEditingSession : IDisposable
     internal bool CommitSaveIfCurrentRevision(
         long revision,
         DbHeaderAuthoringMetadata savedHeader,
-        (string Path, ReadOnlyMemory<byte> Digest, XFile Layout) savedFile,
+        (string Path, ReadOnlyMemory<byte> Digest, ZoneMemoryBreakdown Memory) savedFile,
         Action commit)
     {
         ArgumentNullException.ThrowIfNull(savedHeader);

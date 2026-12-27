@@ -163,6 +163,8 @@ public sealed class XAssetDispatcher
     public IReadOnlyList<XAssetLoadResult> LoadAll(FastFileCursor cursor, XAssetListSnapshot assetList, DbLoadContext context)
     {
         var output = new List<XAssetLoadResult>(assetList.AssetCount);
+        Func<XFileBlockType, int> position = context.Blocks.GetPosition;
+        Ps3ZoneMemory previous = Ps3ZoneMemory.MeasurePersistent(position);
         foreach (var row in assetList.Assets)
         {
             var type = row.Type;
@@ -187,7 +189,9 @@ public sealed class XAssetDispatcher
                     }
                     value = route(this, cursor, row.AssetPointer.Untyped, context);
                 }
-                output.Add(new(index, value, scope.Complete(cursor.Offset)));
+                Ps3ZoneMemory current = Ps3ZoneMemory.MeasurePersistent(position);
+                output.Add(new(index, value, scope.Complete(cursor.Offset)) { PersistentMemory = current - previous });
+                previous = current;
             }
             finally
             {

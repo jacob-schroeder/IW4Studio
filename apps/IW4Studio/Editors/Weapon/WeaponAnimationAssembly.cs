@@ -9,7 +9,8 @@ namespace IW4.Studio.Desktop.Editors.Weapon;
 internal static class WeaponAnimationAssembly
 {
     internal static bool TryResolve(FastFileWorkspace workspace, WeaponDef definition, bool includeKnife,
-        out IReadOnlyList<XAnimPreviewModelComponent> components, out string? reason)
+        out IReadOnlyList<XAnimPreviewModelComponent> components, out string? reason,
+        XModelAsset? fallbackHands = null)
     {
         components = [];
         XModelAsset? Resolve(XModelAsset? reference) =>
@@ -17,7 +18,7 @@ internal static class WeaponAnimationAssembly
             XAnimModelPreview.TryResolveModel(workspace, reference.Name, out var model, out _)
                 ? model : null;
 
-        if (Resolve(definition.HandModel) is not { } hands)
+        if ((Resolve(definition.HandModel) ?? fallbackHands) is not { } hands)
         {
             reason = "The first-person hand/arms model is unresolved.";
             return false;

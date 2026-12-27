@@ -26,8 +26,7 @@ public sealed class FastFileWorkspace : IDisposable
         DbLoadSession? loadSession = null,
         IReadOnlyList<WorkspaceZone>? loadedZones = null,
         string? zonePlanProfileName = null,
-        FastFileDependencyGraph? dependencyGraph = null,
-        Ps3ZoneMemory peakDependencyMemory = default)
+        FastFileDependencyGraph? dependencyGraph = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         if (document.IsBlank != (loadSession is null))
@@ -44,7 +43,8 @@ public sealed class FastFileWorkspace : IDisposable
             : [new WorkspaceZone(document.LoadedZone, document.SourcePath, true, true)])).ToArray());
         ActiveZones = Array.AsReadOnly(LoadedZones.Where(zone => zone.IsActive).ToArray());
         ZonePlanProfileName = zonePlanProfileName;
-        PeakDependencyMemory = peakDependencyMemory;
+        foreach (WorkspaceZone zone in LoadedZones)
+            PeakDependencyMemory += zone.PeakDependencyContribution;
         DependencyGraph = dependencyGraph ?? (document.IsBlank
             ? null
             : new FastFileDependencyGraph([new FastFileDependencyNode(

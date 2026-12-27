@@ -321,8 +321,8 @@ public sealed partial class EditorWindow : Window
                 if (Volatile.Read(ref _navigationInProgress) == 0)
                     await RequestSaveAsAsync(fromNavigation: false);
                 break;
-            case StudioMenuAction.ValidateMemoryBudget:
-                await RequestMemoryValidationAsync();
+            case StudioMenuAction.MemoryBudget:
+                if (!_disposed) _workbench?.ShowMemoryBudget();
                 break;
             case StudioMenuAction.ExtractZone:
                 await RequestExtractZoneAsync();
@@ -456,25 +456,6 @@ public sealed partial class EditorWindow : Window
             if (!_disposed && editorContent is not null)
                 editorContent.IsEnabled = wasContentEnabled;
             Volatile.Write(ref _navigationInProgress, 0);
-        }
-    }
-
-    private async Task RequestMemoryValidationAsync()
-    {
-        if (_disposed || _workbench is not { } workbench ||
-            Volatile.Read(ref _navigationInProgress) != 0 ||
-            Interlocked.CompareExchange(ref _fileOperationInProgress, 1, 0) != 0)
-            return;
-
-        try
-        {
-            ToolbarStatusText.Text = "Checking memory budget";
-            await workbench.ValidateMemoryBudgetAsync();
-        }
-        finally
-        {
-            Volatile.Write(ref _fileOperationInProgress, 0);
-            if (!_disposed) ToolbarStatusText.Text = null;
         }
     }
 

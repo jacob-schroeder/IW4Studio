@@ -89,9 +89,10 @@ public static class DbLoadPlanExecutor
 
 public enum DbDependencyRequestLoadStatus { Loaded, SkippedOptional }
 public sealed record DbDependencyRequestStatus(string PhysicalPath, DbDependencyRequestLoadStatus Status, bool IsTarget);
-public sealed record DbDependencyLoadedZone(LoadedXZone LoadResult, string PhysicalPath, bool IsTarget, bool IsActive);
+public sealed record DbDependencyLoadedZone(LoadedXZone LoadResult, string PhysicalPath, bool IsTarget, bool IsActive,
+    Ps3ZoneMemory PeakContribution);
 public sealed record DbDependencyLoadExecution(IReadOnlyList<DbDependencyLoadedZone> LoadedZones,
-    IReadOnlyList<DbDependencyRequestStatus> Requests, Ps3ZoneMemory PeakDependencyMemory);
+    IReadOnlyList<DbDependencyRequestStatus> Requests);
 
 public static class DbDefaultZoneDependencyLoader
 {
@@ -136,6 +137,7 @@ public static class DbDefaultZoneDependencyLoader
         // while the target is resident so an edited target can replace it once.
         DbZoneHandle targetHandle = default;
         Ps3ZoneMemory peak = default;
+        HashSet<DbZoneHandle> mainPeak = [], localPeak = [];
         var dependencies = new Dictionary<DbZoneHandle, Ps3ZoneMemory>();
         var run = DbLoadPlanExecutor.Execute(plan, session, (request, zone) =>
         {
@@ -146,10 +148,14 @@ public static class DbDefaultZoneDependencyLoader
             }
             else dependencies.Add(zone.Context.ZoneOwner, Ps3ZoneMemory.Measure(zone.XFile));
 
-            if (targetHandle.IsNone || !session.ActiveZones.Any(active => active.Handle == targetHandle)) return;
+            var resident = session.ActiveZones;
+            if (targetHandle.IsNone || !resident.Any(active => active.Handle == targetHandle)) return;
             Ps3ZoneMemory current = default;
-            foreach (var activeZone in session.ActiveZones)
+            foreach (var activeZone in resident)
                 current += dependencies.GetValueOrDefault(activeZone.Handle);
+            // Main and RSX can peak in different batches, before a preload is retired.
+            if (current.MainBytes > peak.MainBytes) mainPeak = resident.Select(active => active.Handle).ToHashSet();
+            if (current.LocalBytes > peak.LocalBytes) localPeak = resident.Select(active => active.Handle).ToHashSet();
             peak = new(Math.Max(peak.MainBytes, current.MainBytes), Math.Max(peak.LocalBytes, current.LocalBytes));
         }, deferDependencyPayloads: true);
 
@@ -166,15 +172,18 @@ public static class DbDefaultZoneDependencyLoader
             {
                 var zone = run.LoadedZones[results.Count];
                 bool isTarget = ReferenceEquals(zone, run.Target);
-                bool isActive = active.Contains(zone.Context.ZoneOwner);
-                results.Add(new(zone, path, isTarget, isActive));
+                DbZoneHandle handle = zone.Context.ZoneOwner;
+                Ps3ZoneMemory memory = dependencies.GetValueOrDefault(handle);
+                var contribution = new Ps3ZoneMemory(mainPeak.Contains(handle) ? memory.MainBytes : 0,
+                    localPeak.Contains(handle) ? memory.LocalBytes : 0);
+                results.Add(new(zone, path, isTarget, active.Contains(handle), contribution));
             }
             else if (!row.MissingIsNonFatal)
                 throw new InvalidDataException("A completed dependency plan contains a missing required request.");
             statuses.Add(new(path, row.FileExists ? DbDependencyRequestLoadStatus.Loaded :
                 DbDependencyRequestLoadStatus.SkippedOptional, row.IsTarget));
         }
-        return new(results.AsReadOnly(), statuses.AsReadOnly(), peak);
+        return new(results.AsReadOnly(), statuses.AsReadOnly());
     }
 
     public static LoadedXZone LoadIsolatedCandidateForValidation(DbLoadSession session, string candidatePath)

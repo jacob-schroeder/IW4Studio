@@ -5,6 +5,7 @@
              xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
              xmlns:composition="using:IW4.Studio.Desktop.Workbench.Composition"
              xmlns:assets="using:IW4.Studio.Desktop.Workbench.Tools.FastFileAssets"
+             xmlns:memory="using:IW4.Studio.Desktop.Workbench.Tools.MemoryBudget"
              xmlns:docking="using:IW4.Studio.Desktop.Workbench.Docking"
              x:Class="IW4.Studio.Desktop.Workbench.Composition.StudioWorkbenchView"
              x:DataType="composition:StudioWorkbenchViewModel"
@@ -173,7 +174,7 @@
                 Background="{DynamicResource StudioSurfaceSunkenBrush}"
                 BorderBrush="{DynamicResource StudioBorderBrush}"
                 BorderThickness="0,0,0,1">
-          <Grid ColumnDefinitions="Auto,*">
+          <Grid ColumnDefinitions="Auto,Auto,*">
             <Button Grid.Column="0"
                     MinHeight="32"
                     Padding="12,0"
@@ -189,9 +190,26 @@
             </Button>
             <Border Grid.Column="0" Height="2" VerticalAlignment="Bottom"
                     Background="{DynamicResource StudioAccentBrush}"
-                    IsVisible="{Binding HasNoSelection}" IsHitTestVisible="False" />
+                    IsVisible="{Binding IsContentsSelected}" IsHitTestVisible="False" />
+            <Grid Grid.Column="1" ColumnDefinitions="Auto,Auto" IsVisible="{Binding IsMemoryBudgetOpen}">
+              <Button MinHeight="32" Padding="12,0,6,0" CornerRadius="0" Background="Transparent"
+                      BorderThickness="0" Command="{Binding ShowMemoryBudgetCommand}" AutomationProperties.Name="Memory Budget">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                  <materialIcons:MaterialIcon Kind="Memory" Width="15" Height="15" />
+                  <TextBlock Text="Memory Budget" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" />
+                </StackPanel>
+              </Button>
+              <Button Grid.Column="1" Classes="studioEditorTabClose" Margin="0,0,6,0" Opacity="1"
+                      Command="{Binding CloseMemoryBudgetCommand}" AutomationProperties.Name="Close Memory Budget"
+                      ToolTip.Tip="Close tab">
+                <materialIcons:MaterialIcon Kind="Close" Width="13" Height="13" />
+              </Button>
+              <Border Grid.ColumnSpan="2" Height="2" VerticalAlignment="Bottom"
+                      Background="{DynamicResource StudioAccentBrush}"
+                      IsVisible="{Binding IsMemoryBudgetSelected}" IsHitTestVisible="False" />
+            </Grid>
             <ListBox x:Name="EditorTabStrip"
-                     Grid.Column="1"
+                     Grid.Column="2"
                      Classes="studioEditorTabStrip"
                      ItemsSource="{Binding OpenEditorTabs}"
                      SelectedItem="{Binding SelectedEditorTab, Mode=TwoWay}"
@@ -260,9 +278,18 @@
         </Border>
 
         <Grid Grid.Row="1">
-          <Grid IsVisible="{Binding HasNoSelection}">
+          <Grid IsVisible="{Binding IsContentsSelected}">
             <assets:FastFileContentsView DataContext="{Binding FastFileAssets}" />
           </Grid>
+
+          <ContentControl Content="{Binding OpenMemoryBudget}" IsVisible="{Binding IsMemoryBudgetSelected}"
+                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+            <ContentControl.ContentTemplate>
+              <DataTemplate x:DataType="memory:MemoryBudgetViewModel">
+                <memory:MemoryBudgetView />
+              </DataTemplate>
+            </ContentControl.ContentTemplate>
+          </ContentControl>
 
           <Grid IsVisible="{Binding HasSelection}">
             <ScrollViewer x:Name="CenterEditorScrollViewer"

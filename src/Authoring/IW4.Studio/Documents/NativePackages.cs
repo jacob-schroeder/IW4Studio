@@ -3,12 +3,12 @@ using IW4.Game.Assets.Image;
 using IW4.Game.Assets.Sound;
 using IW4.Game.Database;
 using IW4.Game.Database.Streaming;
-using IW4.Game.Zone;
 using IW4.Linker.Contracts;
 using IW4.Linker.Packaging;
 using IW4.Loaders.Database;
 using IW4.Runtime.Assets.Images;
 using IW4.Runtime.Assets.Sound;
+using IW4.Studio.Documents.Memory;
 
 namespace IW4.Studio.Documents;
 
@@ -31,7 +31,7 @@ public sealed partial class FastFileEditingSession
     }
 
     internal (FastFileSaveRevision Revision, NativeStreamPackageBase Streams,
-        (string Path, ReadOnlyMemory<byte> Digest, XFile Layout)? UnchangedFile) CaptureSaveInputs()
+        (string Path, ReadOnlyMemory<byte> Digest, ZoneMemoryBreakdown Memory)? UnchangedFile) CaptureSaveInputs()
     {
         lock (_gate)
             return (CaptureRevision(), CurrentSidecars(), IsDirty ? null : _savedFile);

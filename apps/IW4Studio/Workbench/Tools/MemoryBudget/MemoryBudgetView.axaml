@@ -1,0 +1,194 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:memory="using:IW4.Studio.Desktop.Workbench.Tools.MemoryBudget"
+             xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             x:Class="IW4.Studio.Desktop.Workbench.Tools.MemoryBudget.MemoryBudgetView"
+             x:DataType="memory:MemoryBudgetViewModel">
+  <UserControl.Styles>
+    <Style Selector="TextBlock">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.note">
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextMutedBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.near">
+      <Setter Property="Foreground" Value="{DynamicResource StudioWarningBrush}" />
+    </Style>
+    <Style Selector="TextBlock.over">
+      <Setter Property="Foreground" Value="{DynamicResource StudioErrorBrush}" />
+    </Style>
+    <Style Selector="ProgressBar">
+      <Setter Property="Height" Value="7" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioAccentBrush}" />
+      <Setter Property="Background" Value="{DynamicResource StudioBorderStrongBrush}" />
+    </Style>
+    <Style Selector="ProgressBar.near">
+      <Setter Property="Foreground" Value="{DynamicResource StudioWarningBrush}" />
+    </Style>
+    <Style Selector="ProgressBar.over">
+      <Setter Property="Foreground" Value="{DynamicResource StudioErrorBrush}" />
+    </Style>
+    <Style Selector="Button.asset, Button.heading">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+    </Style>
+    <Style Selector="Button.heading">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Button.heading.size">
+      <Setter Property="HorizontalContentAlignment" Value="Right" />
+    </Style>
+    <Style Selector="ListBox.budgetAssets > ListBoxItem">
+      <Setter Property="Padding" Value="0" />
+    </Style>
+  </UserControl.Styles>
+
+  <UserControl.Resources>
+    <DataTemplate x:Key="Arena" x:DataType="memory:MemoryArenaUsage">
+      <StackPanel Spacing="7">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" />
+          <TextBlock Grid.Column="1" Text="{Binding PeakText}" FontSize="15" FontWeight="SemiBold" />
+          <TextBlock Grid.Column="2" Classes="note" Text="{Binding Capacity}" />
+        </Grid>
+        <ProgressBar Value="{Binding Percent, Mode=OneWay}" IsVisible="{Binding HasLimit}"
+                     Classes.near="{Binding IsNear}" Classes.over="{Binding IsOver}"
+                     AutomationProperties.Name="{Binding Name}" />
+        <TextBlock Text="{Binding Margin}" TextWrapping="Wrap" Classes.near="{Binding IsNear}" Classes.over="{Binding IsOver}"
+                   FontWeight="SemiBold" />
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+          <TextBlock Classes="note" Text="Target fastfile" />
+          <TextBlock Grid.Column="1" Text="{Binding TargetText}" HorizontalAlignment="Right" />
+          <TextBlock Grid.Row="1" Classes="note" Text="Dependencies at peak" />
+          <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DependenciesText}" HorizontalAlignment="Right" />
+          <TextBlock Grid.Row="2" Classes="note" Text="Since opening" />
+          <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Change}" HorizontalAlignment="Right" />
+        </Grid>
+      </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate x:Key="Allocation" x:DataType="memory:MemoryBudgetRow">
+      <Border BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,0,0,1"
+              Padding="8,8" ToolTip.Tip="{Binding ToolTip}">
+        <Grid ColumnDefinitions="*,86,76,76,Auto" ColumnSpacing="4">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+            <icons:MaterialIcon Grid.Column="1" Kind="OpenInNew" Width="13" Height="13" Margin="4,0"
+                                IsVisible="{Binding CanOpen}" Foreground="{DynamicResource StudioTextSubtleBrush}" />
+          </Grid>
+          <TextBlock Grid.Column="1" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
+                     Foreground="{DynamicResource StudioTextMutedBrush}" />
+          <TextBlock Grid.Column="2" Text="{Binding MainText}" HorizontalAlignment="Right" />
+          <TextBlock Grid.Column="3" Text="{Binding LocalText}" HorizontalAlignment="Right" />
+          <TextBlock Grid.Column="4" Width="76" Text="{Binding TotalText}" TextAlignment="Right"
+                     IsVisible="{Binding IsAsset}" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+
+    <DataTemplate x:Key="Asset" x:DataType="memory:MemoryBudgetRow">
+      <Button Classes="asset" Click="OpenAsset_Click" IsEnabled="{Binding CanOpen}" AutomationProperties.Name="{Binding Name}"
+              Content="{Binding}" ContentTemplate="{StaticResource Allocation}" />
+    </DataTemplate>
+
+    <DataTemplate x:Key="ColumnHeadings" x:DataType="x:String">
+      <Border Background="{DynamicResource StudioSurfaceSunkenBrush}" Padding="8,7">
+        <Grid ColumnDefinitions="*,86,76,76,Auto" ColumnSpacing="4">
+          <TextBlock Text="{Binding}" FontWeight="SemiBold" Grid.ColumnSpan="2" />
+          <TextBlock Grid.Column="2" Text="Main" HorizontalAlignment="Right" FontWeight="SemiBold" />
+          <TextBlock Grid.Column="3" Text="RSX" HorizontalAlignment="Right" FontWeight="SemiBold" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <ScrollViewer x:Name="BudgetScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+    <Border Width="{Binding #BudgetScroll.Bounds.Width}" Height="{Binding #BudgetScroll.Bounds.Height}"
+            MinWidth="476" MinHeight="552" Padding="14">
+      <Grid RowDefinitions="Auto,*" RowSpacing="13">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Memory Budget" FontSize="19" FontWeight="SemiBold" />
+            <TextBlock Classes="note" Text="{Binding Report.Scope}" IsVisible="{Binding HasReport}" />
+            <TextBlock Classes="near" Text="Apply pending edits to include them in the estimate."
+                       TextWrapping="Wrap" IsVisible="{Binding HasDrafts}" />
+          </StackPanel>
+          <Button Grid.Column="1" Content="Show diagnostics" VerticalAlignment="Center"
+                  Command="{Binding ShowDiagnosticsCommand}" />
+        </Grid>
+        <StackPanel Grid.Row="1" IsVisible="{Binding !HasReport}" Spacing="10">
+          <TextBlock Text="{Binding Status}" FontWeight="SemiBold" />
+          <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" TextWrapping="Wrap" Classes="over" />
+          <Button Content="Retry" Command="{Binding RetryCommand}" IsVisible="{Binding HasError}" />
+        </StackPanel>
+        <Grid Grid.Row="1" IsVisible="{Binding HasReport}" RowDefinitions="Auto,Auto,*" RowSpacing="14">
+          <Grid ColumnDefinitions="*,1,*" ColumnSpacing="12">
+            <ContentControl Content="{Binding Report.Main}" ContentTemplate="{StaticResource Arena}"
+                            HorizontalContentAlignment="Stretch" />
+            <Border Grid.Column="1" Background="{DynamicResource StudioBorderBrush}" />
+            <ContentControl Grid.Column="2" Content="{Binding Report.Local}" ContentTemplate="{StaticResource Arena}"
+                            HorizontalContentAlignment="Stretch" />
+          </Grid>
+          <TextBlock Grid.Row="1" Classes="note" Text="{Binding Report.Limits}" />
+          <TabControl Grid.Row="2" Classes="studioInspectorTabs" Padding="0,10,0,0">
+            <TabItem Header="Assets">
+              <Grid RowDefinitions="Auto,Auto,Auto,*">
+                <TextBox PlaceholderText="Filter by asset name or type" Text="{Binding Assets.Filter}"
+                         AutomationProperties.Name="Filter assets" />
+                <TextBlock Grid.Row="1" Classes="note" Margin="0,8"
+                           Text="Shared data counts once, with the first target asset to load it. Temporary storage and zone overhead are excluded." />
+                <Border Grid.Row="2" Background="{DynamicResource StudioSurfaceSunkenBrush}" Padding="8,0">
+                  <Grid ColumnDefinitions="*,86,76,76,Auto" ColumnSpacing="4">
+                    <Button Classes="heading" Content="{Binding Assets.AssetHeader}" Click="SortAssets_Click"
+                            Tag="{x:Static memory:MemoryAssetColumn.Asset}" ToolTip.Tip="Sort by asset name" />
+                    <Button Grid.Column="1" Classes="heading" Content="{Binding Assets.TypeHeader}" Click="SortAssets_Click"
+                            Tag="{x:Static memory:MemoryAssetColumn.Type}" ToolTip.Tip="Sort by asset type" />
+                    <Button Grid.Column="2" Classes="heading size" Content="{Binding Assets.MainHeader}" Click="SortAssets_Click"
+                            Tag="{x:Static memory:MemoryAssetColumn.Main}" ToolTip.Tip="Sort by main memory" />
+                    <Button Grid.Column="3" Classes="heading size" Content="{Binding Assets.RsxHeader}" Click="SortAssets_Click"
+                            Tag="{x:Static memory:MemoryAssetColumn.Rsx}" ToolTip.Tip="Sort by RSX memory" />
+                    <Button Grid.Column="4" Width="76" Classes="heading size" Content="{Binding Assets.TotalHeader}"
+                            Click="SortAssets_Click" Tag="{x:Static memory:MemoryAssetColumn.Total}"
+                            ToolTip.Tip="Sort by combined main and RSX memory" />
+                  </Grid>
+                </Border>
+                <ListBox x:Name="AssetList" Grid.Row="3" Classes="studioOutputList studioAssetList budgetAssets"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemsSource="{Binding Assets.Rows}"
+                         ItemTemplate="{StaticResource Asset}" AutomationProperties.Name="Target asset allocations" />
+                <TextBlock Grid.Row="3" Text="No matching assets." IsVisible="{Binding Assets.IsEmpty}"
+                           VerticalAlignment="Top" Margin="8,12" />
+              </Grid>
+            </TabItem>
+            <TabItem Header="Peak by zone">
+              <ScrollViewer>
+                <StackPanel>
+                  <TextBlock Classes="note" Margin="0,0,0,10" Text="Each column shows the zones present at that arena’s peak while the target was loaded. Main and RSX can peak at different times." />
+                  <ContentControl Content="Fastfile" ContentTemplate="{StaticResource ColumnHeadings}" HorizontalContentAlignment="Stretch" />
+                  <ItemsControl ItemsSource="{Binding Report.Zones}" ItemTemplate="{StaticResource Allocation}" />
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+            <TabItem Header="Target blocks">
+              <ScrollViewer>
+                <StackPanel>
+                  <TextBlock Classes="note" Margin="0,0,0,10" Text="Each block is rounded up to 4 KiB. The change since opening includes this alignment." />
+                  <ContentControl Content="Block and requested bytes" ContentTemplate="{StaticResource ColumnHeadings}" HorizontalContentAlignment="Stretch" />
+                  <ItemsControl ItemsSource="{Binding Report.Blocks}" ItemTemplate="{StaticResource Allocation}" />
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+          </TabControl>
+        </Grid>
+      </Grid>
+    </Border>
+  </ScrollViewer>
+</UserControl>

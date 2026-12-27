@@ -62,7 +62,7 @@ internal static class StudioMenu
                     StudioMenuAction.LivePreview,
                     IsVisibleBinding: "LivePreview.CanLaunch"),
                 new("Clear Render Cache", StudioMenuAction.ClearRenderCache),
-                new("Validate Memory Budget", StudioMenuAction.ValidateMemoryBudget),
+                new("Memory Budget", StudioMenuAction.MemoryBudget),
                 new("Extract Loaded Zone…", StudioMenuAction.ExtractZone),
                 new(
                     "Dump Applied Source Assets…",
@@ -288,7 +288,7 @@ internal enum StudioMenuAction
     ShowAbout,
     ShowMapConverter,
     SaveAs,
-    ValidateMemoryBudget,
+    MemoryBudget,
     ExtractZone,
     DumpSourceAssets,
     OpenAnother,

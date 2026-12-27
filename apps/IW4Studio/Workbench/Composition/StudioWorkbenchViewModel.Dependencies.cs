@@ -22,7 +22,8 @@ public sealed partial class StudioWorkbenchViewModel
 
         void RefreshAppliedAssets()
         {
-            InvalidateMemoryBudget();
+            if (_disposed) return;
+            MemoryBudget.Refresh();
             RefreshAssetDependencies();
         }
     }
@@ -35,6 +36,7 @@ public sealed partial class StudioWorkbenchViewModel
 
     private WorkspaceAssetCatalogEntry? SelectedDependencyAsset()
     {
+        if (IsMemoryBudgetSelected) return null;
         if (SelectedEditorTab is not { } tab)
         {
             FastFileContentsRow? row = FastFileAssets.SelectedContentsRow;

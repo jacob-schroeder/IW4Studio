@@ -18,7 +18,10 @@ public sealed record XAssetListEntrySnapshot(int Index, int SerializedOffset, XB
     public bool IsOpaqueHeader => HeaderKind is XAssetHeaderKind.Opaque;
 }
 
-public sealed record XAssetLoadResult(int Index, BaseAsset? Asset, XAssetRowMaterialization Materialization);
+public sealed record XAssetLoadResult(int Index, BaseAsset? Asset, XAssetRowMaterialization Materialization)
+{
+    public Ps3ZoneMemory PersistentMemory { get; init; }
+}
 
 public enum XAssetMaterializationDisposition
 {

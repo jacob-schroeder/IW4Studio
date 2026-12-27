@@ -314,6 +314,13 @@ public sealed partial class StudioWorkbenchView : UserControl
         if (!hasCloseModifier || e.Key != Key.W)
             return;
 
+        if (DataContext is StudioWorkbenchViewModel { IsMemoryBudgetSelected: true } budget)
+        {
+            budget.CloseMemoryBudget();
+            e.Handled = true;
+            return;
+        }
+
         if (DataContext is StudioWorkbenchViewModel
             {
                 SelectedEditorTab: { } selectedTab

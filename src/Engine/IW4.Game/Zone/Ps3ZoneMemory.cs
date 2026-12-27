@@ -1,6 +1,6 @@
 namespace IW4.Game.Zone;
 
-/// <summary>Aligned zone allocations in the two PS3 PMem arenas.</summary>
+/// <summary>Byte counts in the two PS3 PMem arenas.</summary>
 public readonly record struct Ps3ZoneMemory(long MainBytes, long LocalBytes)
 {
     // default_mp.elf 0x27A718 requests main PMem, subject to the 0x2EAFA0
@@ -16,6 +16,21 @@ public readonly record struct Ps3ZoneMemory(long MainBytes, long LocalBytes)
 
     public static long AlignedBytes(uint size) => (size + 4095L) & ~4095L;
 
+    // TEMP rewinds when a provider finishes. Charge its high-water mark and
+    // page rounding to the zone, never to each individual asset.
+    public static Ps3ZoneMemory MeasurePersistent(Func<XFileBlockType, int> position)
+    {
+        long main = 0, local = 0;
+        for (int i = 0; i < XFile.BlockCount; i++)
+        {
+            var block = (XFileBlockType)i;
+            if (block == XFileBlockType.TEMP) continue;
+            if (IsLocal(block)) local += position(block);
+            else main += position(block);
+        }
+        return new(main, local);
+    }
+
     public static Ps3ZoneMemory Measure(XFile file)
     {
         long main = 0, local = 0;
@@ -30,4 +45,7 @@ public readonly record struct Ps3ZoneMemory(long MainBytes, long LocalBytes)
 
     public static Ps3ZoneMemory operator +(Ps3ZoneMemory left, Ps3ZoneMemory right) =>
         new(left.MainBytes + right.MainBytes, left.LocalBytes + right.LocalBytes);
+
+    public static Ps3ZoneMemory operator -(Ps3ZoneMemory left, Ps3ZoneMemory right) =>
+        new(left.MainBytes - right.MainBytes, left.LocalBytes - right.LocalBytes);
 }

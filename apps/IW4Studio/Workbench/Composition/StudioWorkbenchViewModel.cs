@@ -33,6 +33,7 @@ using IW4.Studio.Desktop.Workbench.Tools.GscFindings;
 using IW4.Studio.Desktop.Workbench.Tools.GscUsages;
 using IW4.Studio.Desktop.Workbench.Tools.ImageFilePak;
 using IW4.Studio.Desktop.Workbench.Tools.MapRender;
+using IW4.Studio.Desktop.Workbench.Tools.MemoryBudget;
 using IW4.Studio.Desktop.Workbench.Tools.PackFilePak;
 using IW4.Studio.Desktop.Workbench.Tools.Properties;
 using IW4.Studio.Desktop.Workbench.Tools.ZoneDetails;
@@ -67,7 +68,8 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
     private readonly Dictionary<WorkbenchEditorTabKey, WorkbenchEditorTabViewModel>
         _editorTabsByKey = [];
     private int _sourceDumpInProgress;
-    private long? _memoryBudgetRevision;
+    private MemoryBudgetViewModel? _openMemoryBudget;
+    private bool _isMemoryBudgetSelected;
     private string? _saveBlockedMessage;
     private string? _savedFastFilePath;
     private WorkbenchEditorTabViewModel? _selectedEditorTab;
@@ -192,6 +194,10 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             ConsoleOutput = new ConsoleOutputBuffer();
             Diagnostics = new DiagnosticsAggregator();
             constructionResources.Add(Diagnostics);
+            MemoryBudget = new MemoryBudgetViewModel(editingSession, Diagnostics, OpenAssetReference, ShowDiagnostics);
+            constructionResources.Add(MemoryBudget);
+            ShowMemoryBudgetCommand = new ViewModelCommand(ShowMemoryBudget);
+            CloseMemoryBudgetCommand = new ViewModelCommand(CloseMemoryBudget);
             GscFindings = new GscFindingsToolViewModel();
             _editorDiagnosticsBridge =
                 new WorkbenchEditorDiagnosticsBridge(
@@ -261,6 +267,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 region.PropertyChanged += DockRegion_PropertyChanged;
             ((INotifyCollectionChanged)DockLayout.State.Bottom.Tools).CollectionChanged += BottomTools_CollectionChanged;
 
+            MemoryBudget.Refresh();
             AppendInitialOutput();
             foreach (WorkspaceZone zone in Workspace.LoadedZones)
             {
@@ -346,6 +353,10 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
 
     public DiagnosticsAggregator Diagnostics { get; }
 
+    public MemoryBudgetViewModel MemoryBudget { get; }
+    public ViewModelCommand ShowMemoryBudgetCommand { get; }
+    public ViewModelCommand CloseMemoryBudgetCommand { get; }
+
     public GscFindingsToolViewModel GscFindings { get; }
 
     public GscUsagesToolViewModel GscUsages { get; }
@@ -398,7 +409,17 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
 
     public bool HasSelection => SelectedEditorTab is not null;
 
-    public bool HasNoSelection => !HasSelection;
+    public bool IsContentsSelected => !HasSelection && !IsMemoryBudgetSelected;
+    public MemoryBudgetViewModel? OpenMemoryBudget
+    {
+        get => _openMemoryBudget;
+        private set
+        {
+            if (SetProperty(ref _openMemoryBudget, value)) OnPropertyChanged(nameof(IsMemoryBudgetOpen));
+        }
+    }
+    public bool IsMemoryBudgetOpen => OpenMemoryBudget is not null;
+    public bool IsMemoryBudgetSelected => _isMemoryBudgetSelected;
 
     public bool HasEditorFallback =>
         HasSelection && !HasSelectedHostedView;
@@ -495,11 +516,25 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         }
     }
 
-    internal void ShowContents()
-    {
-        if (SelectedEditorTab is null)
-            return;
+    internal void ShowContents() => ShowWorkspacePage(memoryBudget: false);
 
+    internal void ShowMemoryBudget()
+    {
+        OpenMemoryBudget = MemoryBudget;
+        MemoryBudget.Refresh();
+        ShowWorkspacePage(memoryBudget: true);
+    }
+
+    internal void CloseMemoryBudget()
+    {
+        if (IsMemoryBudgetSelected) ShowContents();
+        OpenMemoryBudget = null;
+    }
+
+    private void ShowWorkspacePage(bool memoryBudget)
+    {
+        if (SelectedEditorTab is null && IsMemoryBudgetSelected == memoryBudget) return;
+        SetProperty(ref _isMemoryBudgetSelected, memoryBudget, nameof(IsMemoryBudgetSelected));
         SetSelectedEditorTab(null);
         Editor.DeactivateSelection();
         if (_selectionContext.Current is { } selection)
@@ -555,10 +590,17 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
     {
         if (args.PropertyName is nameof(ZoneDetailsToolViewModel.ScriptStrings)
             or nameof(FastFileDetailsToolViewModel.HasDraftChanges))
-            InvalidateMemoryBudget();
-        if (IsSaveBlocked && args.PropertyName is (nameof(WorkbenchEditorTabViewModel.IsDirty)
-            or nameof(LocalizeTableViewModel.PendingCount) or nameof(FastFileDetailsToolViewModel.HasDraftChanges)))
-            RefreshSaveBlocker();
+            MemoryBudget.Refresh();
+        if (args.PropertyName is nameof(WorkbenchEditorTabViewModel.IsDirty)
+            or nameof(LocalizeTableViewModel.PendingCount) or nameof(FastFileDetailsToolViewModel.HasDraftChanges))
+            RefreshDraftStatus();
+    }
+
+    private void RefreshDraftStatus()
+    {
+        MemoryBudget.HasDrafts = FastFileAssets.LocalizeTable.HasPendingChanges ||
+            FastFileDetails.HasDraftChanges || _openEditorTabs.Any(tab => tab.IsDirty);
+        if (IsSaveBlocked) RefreshSaveBlocker();
     }
 
     private WorkbenchEditorTabViewModel? RefreshSaveBlocker()
@@ -575,7 +617,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
 
     public void RefreshAfterSave()
     {
-        InvalidateMemoryBudget();
+        MemoryBudget.Refresh(force: true);
         Editor.RefreshAfterSave();
         FastFileDetails.RefreshAfterSave();
     }
@@ -681,7 +723,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         _editorTabsByKey.Remove(tab.Key);
         tab.PropertyChanged -= PendingInputChanged;
         _openEditorTabs.RemoveAt(closingIndex);
-        if (IsSaveBlocked) RefreshSaveBlocker();
+        RefreshDraftStatus();
         UpdateGscToolVisibility();
         if (tab.CatalogEditor is { } catalogEditor)
             Editor.CloseEditor(catalogEditor);
@@ -771,50 +813,10 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         return RadiantMapLauncher.OpenAsync(path, assetName);
     }
 
-    private void InvalidateMemoryBudget()
+    private void ShowDiagnostics()
     {
-        if (_disposed || _memoryBudgetRevision is not long revision || revision == Editor.EditingSession.Revision)
-            return;
-
-        _memoryBudgetRevision = null;
-        Diagnostics.ReplaceBySource(MemoryBudgetDiagnostics.Source, [new("stale", WorkbenchDiagnosticSeverity.Information,
-            MemoryBudgetDiagnostics.Source, "The fastfile has changed. Use Tools > Validate Memory Budget to update the figures.")]);
-    }
-
-    internal async Task ValidateMemoryBudgetAsync()
-    {
-        if (_disposed) return;
-        const string source = MemoryBudgetDiagnostics.Source;
-        FastFileEditingSession session = Editor.EditingSession;
-        long revision = session.Revision;
-        _memoryBudgetRevision = revision;
         if (DockLayout.State.Bottom.ActiveToolId != StudioToolIds.Diagnostics)
             ActivateTool(StudioToolIds.Diagnostics);
-        Diagnostics.ReplaceBySource(source,
-            [new("progress", WorkbenchDiagnosticSeverity.Information, source, "Measuring applied changes")],
-            insertFirst: true);
-        try
-        {
-            XFile layout = await Task.Run(session.CaptureAppliedZoneLayout, session.CancellationToken);
-            if (_disposed) return;
-            InvalidateMemoryBudget();
-            if (_memoryBudgetRevision is null) return;
-
-            bool hasDrafts = PendingInputCount != 0 || _openEditorTabs.Any(tab => tab.IsDirty);
-            Diagnostics.ReplaceBySource(source, MemoryBudgetDiagnostics.Describe(Workspace, layout, revision, hasDrafts));
-        }
-        catch (OperationCanceledException) when (_disposed || session.CancellationToken.IsCancellationRequested)
-        {
-            if (!_disposed) Diagnostics.ClearSource(source);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
-            or InvalidOperationException or NotSupportedException or ArgumentException or KeyNotFoundException or OverflowException)
-        {
-            InvalidateMemoryBudget();
-            if (!_disposed && _memoryBudgetRevision is not null)
-                Diagnostics.ReplaceBySource(source, [new("error", WorkbenchDiagnosticSeverity.Error,
-                    source, $"Could not measure applied revision {revision:N0}. {error.Message}")]);
-        }
     }
 
     public async Task DumpSourceAssetsAsync(string sourceDirectory)
@@ -949,6 +951,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         foreach (DockRegionState region in DockLayout.State.Regions)
             region.PropertyChanged -= DockRegion_PropertyChanged;
         ((INotifyCollectionChanged)DockLayout.State.Bottom.Tools).CollectionChanged -= BottomTools_CollectionChanged;
+        MemoryBudget.Dispose();
         _editorDiagnosticsBridge.Dispose();
         _gscUsagesPresenter.Dispose();
         FastFileAssets.Dispose();
@@ -1304,6 +1307,8 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         if (ReferenceEquals(_selectedEditorTab, tab))
             return;
 
+        if (tab is not null)
+            SetProperty(ref _isMemoryBudgetSelected, false, nameof(IsMemoryBudgetSelected));
         _selectedEditorTab = tab;
         OnPropertyChanged(nameof(SelectedEditorTab));
         NotifySelectedWeaponEditorChanged();
@@ -1341,6 +1346,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
         if (_disposed)
             return;
 
+        MemoryBudget.Refresh();
         HashSet<TargetZoneRowIdentity> liveRows = Editor.EditingSession.Document.Rows
             .Select(entry => entry.TargetRowIdentity ??
                 throw new InvalidDataException(
@@ -1424,7 +1430,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
             SelectedEditorTab?.CatalogEditor?.HostedViewModel as
             IAssetEditorPropertiesRevealSource);
         OnPropertyChanged(nameof(HasSelection));
-        OnPropertyChanged(nameof(HasNoSelection));
+        OnPropertyChanged(nameof(IsContentsSelected));
         OnPropertyChanged(nameof(HasEditorFallback));
         OnPropertyChanged(nameof(SelectedHostedView));
         OnPropertyChanged(nameof(HasSelectedHostedView));

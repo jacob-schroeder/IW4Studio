@@ -23,6 +23,7 @@ internal sealed class ZoneEmissionWriter
 
     public int PatchPosition => (int)tape.Length;
     public int SourceLength => checked(PatchPosition + borrowedLength);
+    public int GetPosition(Block block) => cursors[(int)block];
 
     public int? WriteTemplate(LinkStorageDefinition body)
     {

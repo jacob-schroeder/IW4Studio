@@ -93,20 +93,48 @@
     <composition:StudioWorkbenchView Grid.Row="2" />
 
     <Border Grid.Row="3" Padding="12,0">
-      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="18">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="14">
         <ContentPresenter Classes="platformBadge" />
+        <Button Grid.Column="1" Classes="ghost" Padding="5,0" MinHeight="22" Height="22"
+                VerticalAlignment="Center" Command="{Binding ShowMemoryBudgetCommand}"
+                AutomationProperties.Name="Open Memory Budget" ToolTip.Tip="{Binding MemoryBudget.ToolTip}">
+          <Button.Styles>
+            <Style Selector="TextBlock">
+              <Setter Property="FontSize" Value="11" />
+              <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style Selector="TextBlock.near">
+              <Setter Property="Foreground" Value="{DynamicResource StudioWarningBrush}" />
+            </Style>
+            <Style Selector="TextBlock.over">
+              <Setter Property="Foreground" Value="{DynamicResource StudioErrorBrush}" />
+            </Style>
+          </Button.Styles>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <materialIcons:MaterialIcon Kind="Memory" Width="14" Height="14" />
+            <TextBlock Text="{Binding MemoryBudget.Report.Main.Status}" IsVisible="{Binding MemoryBudget.HasReport}"
+                       Classes.near="{Binding MemoryBudget.Report.Main.IsNear}"
+                       Classes.over="{Binding MemoryBudget.Report.Main.IsOver}" />
+            <TextBlock Text="{Binding MemoryBudget.Report.Local.Status}" IsVisible="{Binding MemoryBudget.HasReport}"
+                       Classes.near="{Binding MemoryBudget.Report.Local.IsNear}"
+                       Classes.over="{Binding MemoryBudget.Report.Local.IsOver}" />
+            <TextBlock Text="{Binding MemoryBudget.Status}" IsVisible="{Binding !MemoryBudget.HasReport}"
+                       Classes.over="{Binding MemoryBudget.HasError}" />
+            <TextBlock Text="Applied only" Classes="near" IsVisible="{Binding MemoryBudget.HasDrafts}" />
+          </StackPanel>
+        </Button>
         <composition:WorkbenchActivityIndicator
-            Grid.Column="1"
+            Grid.Column="2"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
             IsActive="{Binding ActivityStatus.IsActive}"
             Label="{Binding ActivityStatus.Label}" />
-        <TextBlock Grid.Column="2"
+        <TextBlock Grid.Column="3"
                    Text="{Binding ModeName}"
                    VerticalAlignment="Center"
                    FontSize="10"
                    Foreground="{DynamicResource StudioTextMutedBrush}" />
-        <TextBlock Grid.Column="3"
+        <TextBlock Grid.Column="4"
                    Text="{Binding CatalogCountText}"
                    VerticalAlignment="Center"
                    FontSize="10"
