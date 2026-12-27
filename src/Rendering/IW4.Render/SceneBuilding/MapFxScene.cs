@@ -1,5 +1,6 @@
 using IW4.Render.Collision;
 using IW4.Render.Lighting;
+using IW4.Render.Materials;
 
 namespace IW4.Render.SceneBuilding;
 
@@ -15,5 +16,6 @@ internal sealed record MapFxScene(
     PinnedModelLightingTiles LightingTiles,
     IReadOnlyList<string> Diagnostics)
 {
+    internal IReadOnlyDictionary<byte, MapRenderWorldMaterialSamplerBinding>? MarkLightmaps { get; init; }
     internal IReadOnlyList<MapFxPlacement> SoundPlacements { get; init; } = [];
 }

@@ -11,9 +11,9 @@ internal static class MapFxScriptReader
     internal const float DefaultDelaySeconds = -15;
     private static readonly Regex Registration = new(
         "level\\._effect\\s*\\[\\s*\"(?<id>[^\"]+)\"\\s*\\]\\s*=\\s*loadfx\\s*\\(\\s*\"(?<asset>[^\"]+)\"",
-        RegexOptions.CultureInvariant);
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex Start = new(
-        "\\bcreate(?<kind>OneshotEffect|LoopSound)\\s*\\(", RegexOptions.CultureInvariant);
+        "\\bcreate(?<kind>OneshotEffect|LoopSound|LoopEffect|Exploder)\\s*\\(", RegexOptions.CultureInvariant);
     private static readonly Regex Field = new(
         "\\bent\\.v\\s*\\[\\s*\"(?<key>[^\"]+)\"\\s*\\]\\s*=\\s*(?<value>[^;]+);",
         RegexOptions.CultureInvariant);
@@ -28,14 +28,15 @@ internal static class MapFxScriptReader
                 ? name : string.Empty;
     }
 
-    internal static IReadOnlyDictionary<string, string> ReadRegistrations(string script, Action<string> warning)
+    internal static IReadOnlyDictionary<string, string> ReadRegistrations(string script, Action<string> warning,
+        bool multiplayer = true)
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (Match match in Registration.Matches(script))
         {
             string id = match.Groups["id"].Value;
             string asset = match.Groups["asset"].Value;
-            if (!names.ContainsKey(id) && names.Count == 32)
+            if (multiplayer && !names.ContainsKey(id) && names.Count == 32)
             {
                 warning($"FX registration '{id}' exceeds the native 32-entry limit.");
                 continue;
@@ -47,7 +48,8 @@ internal static class MapFxScriptReader
         return names;
     }
 
-    internal static IEnumerable<MapFxScriptPlacement> ReadPlacements(string script, Action<string> warning)
+    internal static IEnumerable<MapFxScriptPlacement> ReadPlacements(string script, Action<string> warning,
+        bool multiplayer = true)
     {
         int effectIndex = 0, soundIndex = 0;
         MapFxScriptPlacement? current = null;
@@ -59,8 +61,11 @@ internal static class MapFxScriptReader
             if (start.Success)
             {
                 if (current is { } completed) yield return completed;
-                bool sound = start.Groups["kind"].Value == "LoopSound";
-                current = new MapFxScriptPlacement(sound, sound ? soundIndex++ : effectIndex++);
+                // Even a constructor the MP client doesn't play ends the preceding ent.v block.
+                var kind = Enum.Parse<MapFxScriptKind>(start.Groups["kind"].ValueSpan);
+                current = multiplayer && kind is MapFxScriptKind.LoopEffect or MapFxScriptKind.Exploder
+                    ? null
+                    : new MapFxScriptPlacement(kind, kind == MapFxScriptKind.LoopSound ? soundIndex++ : effectIndex++);
                 continue;
             }
             if (current is not { } placement) continue;
@@ -71,6 +76,12 @@ internal static class MapFxScriptReader
             {
                 case "fxid":
                     current = placement with { EffectId = ReadString(value) };
+                    break;
+                case "exploder":
+                    current = placement with { Exploder = ReadString(value) ?? value };
+                    break;
+                case "flag":
+                    current = placement with { Flag = ReadString(value) };
                     break;
                 case "soundalias":
                     string? soundAlias = ReadString(value);

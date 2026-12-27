@@ -18,13 +18,17 @@ internal static class RecoveredMapLayers
         return name;
     }
 
-    internal static void Assign(MapDocument document, IReadOnlySet<string> sky)
+    internal static void Assign(MapDocument document, IReadOnlySet<string> sky, int missionStart)
     {
         var world = document.World;
         var layers = new HashSet<string>(MapOrganization.Layers(document), StringComparer.Ordinal);
-        foreach (var entity in document.Entities)
+        for (int index = 0; index < document.Entities.Count; index++)
         {
+            var entity = document.Entities[index];
             string? layer = entity == world ? null : EntityLayer(entity);
+            if (index >= missionStart)
+                layer = entity.ClassName == "fx_origin" ? "Spec Ops/Effects" :
+                    entity.Brushes.Count > 0 ? "Spec Ops/Triggers" : "Spec Ops/Entities";
             if (layer is not null) Place(entity, layer);
             foreach (var brush in entity.Brushes)
                 Place(brush, layer ?? BrushLayer(brush, sky));

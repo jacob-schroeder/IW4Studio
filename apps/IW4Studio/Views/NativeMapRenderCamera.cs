@@ -17,18 +17,36 @@ internal static class NativeMapRenderCamera
     // Select the eye before material selection so fog and vision use the
     // same location as the first frame. Only the far plane needs scene bounds.
     internal static (RenderCamera? View, IReadOnlyList<RenderCamera> PlayerStarts) SelectMapView(
-        string? mapIdentity, string? mapEntityString, IReadOnlyList<PathNode>? pathNodes)
+        string? mapIdentity, string? mapEntityString, IReadOnlyList<PathNode>? pathNodes,
+        string? missionEntities)
     {
+        var playerStarts = new List<RenderCamera>();
+        if (missionEntities is not null)
+        {
+            // The base campaign route can be far outside the mission's playable area.
+            ReadCameras(missionEntities, ending: false, mission: true, playerStarts);
+            if (playerStarts.Count > 0)
+                return (playerStarts[0], playerStarts);
+        }
+
         bool ending = MapRenderEditorPreviewCreateArtFogResolver.TryGetMapName(
             mapIdentity, out string mapName, out _) && mapName == "ending";
+        var (fixedView, start) = ReadCameras(mapEntityString, ending, mission: false, playerStarts);
+        if (fixedView is not null || pathNodes is null)
+            return (fixedView, playerStarts);
+        return (pathNodes.Count > 0 ? SelectNavigationView(pathNodes, start) : start, playerStarts);
+    }
+
+    private static (RenderCamera? FixedView, RenderCamera? Start) ReadCameras(
+        string? entities, bool ending, bool mission, List<RenderCamera> playerStarts)
+    {
         RenderCamera? start = null;
         RenderCamera? fixedView = null;
-        var playerStarts = new List<RenderCamera>();
-        ReadOnlySpan<char> source = mapEntityString.AsSpan();
+        ReadOnlySpan<char> source = entities.AsSpan();
         int offset = 0;
         while (TryReadEntity(source, ref offset, out ReadOnlySpan<char> entity))
         {
-            if (!TryReadCameraEntity(entity, ending, out MapCameraKind kind, out Vector3 origin, out float yaw, out float pitch))
+            if (!TryReadCameraEntity(entity, ending, mission, out MapCameraKind kind, out Vector3 origin, out float yaw, out float pitch))
                 continue;
             Vector3 position = RenderCoordinateConverter.GameToRenderPosition(origin);
             if (kind == MapCameraKind.Fixed)
@@ -38,12 +56,10 @@ internal static class NativeMapRenderCamera
             }
 
             playerStarts.Add(CreateCamera(position + Vector3.UnitY * MapWalkMovement.EyeHeight, yaw, pitch));
-            if (kind == MapCameraKind.PlayerStart && pathNodes is not null)
+            if (kind == MapCameraKind.PlayerStart)
                 start ??= CreateCamera(position + Vector3.UnitY * PreviewEyeHeight, yaw, pitch);
         }
-
-        RenderCamera? view = fixedView ?? (pathNodes is { Count: > 0 } ? SelectNavigationView(pathNodes, start) : start);
-        return (view, playerStarts);
+        return (fixedView, start);
     }
 
     internal static RenderCamera CreateInitial(RenderBounds bounds, RenderCamera? mapView)
@@ -204,6 +220,7 @@ internal static class NativeMapRenderCamera
     private static bool TryReadCameraEntity(
         ReadOnlySpan<char> entity,
         bool ending,
+        bool mission,
         out MapCameraKind kind,
         out Vector3 origin,
         out float yaw,
@@ -243,7 +260,8 @@ internal static class NativeMapRenderCamera
                     value.Equals("mp_tdm_spawn_allies_start", StringComparison.OrdinalIgnoreCase) ||
                     value.Equals("mp_tdm_spawn_axis_start", StringComparison.OrdinalIgnoreCase);
                 isStart = value.Equals("info_player_start", StringComparison.OrdinalIgnoreCase) ||
-                    value.Equals("info_player_start_so", StringComparison.OrdinalIgnoreCase);
+                    value.Equals("info_player_start_so", StringComparison.OrdinalIgnoreCase) ||
+                    (mission && value.StartsWith("info_player_start_", StringComparison.OrdinalIgnoreCase));
             }
             else if (ending && key.Equals("targetname", StringComparison.OrdinalIgnoreCase))
                 wakeup = value.Equals("end_scene_org", StringComparison.OrdinalIgnoreCase);

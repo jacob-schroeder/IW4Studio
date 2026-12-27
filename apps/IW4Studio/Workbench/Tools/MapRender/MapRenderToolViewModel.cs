@@ -18,6 +18,7 @@ public sealed class MapRenderToolViewModel : ObservableObject, IDisposable
     private const string LevelBriefingMaterialName = "$levelbriefing";
 
     private readonly CancellationTokenSource _previewCancellation = new();
+    private readonly string? _targetName;
     private FastFileWorkspace? _previewWorkspace;
     private Bitmap? _levelBriefingPreview;
     private bool _disposed;
@@ -25,9 +26,10 @@ public sealed class MapRenderToolViewModel : ObservableObject, IDisposable
     public MapRenderToolViewModel(FastFileWorkspace workspace)
     {
         ArgumentNullException.ThrowIfNull(workspace);
-        if (FastFileRenderViewService.GetUnavailableReason(workspace) is not null)
+        if (LivePreviewMap.Find(workspace) is not { } map)
             return;
 
+        _targetName = map.TargetName;
         CanLaunch = true;
         DocumentName = Path.GetFileName(workspace.Document.Request.Path);
         ZoneName = workspace.LoadedZone.Zone.Name;
@@ -69,6 +71,10 @@ public sealed class MapRenderToolViewModel : ObservableObject, IDisposable
     public bool HasNoLevelBriefingPreview => !HasLevelBriefingPreview;
 
     public bool CanLaunch { get; }
+
+    internal Action? GetLaunchAction(WorkspaceAssetCatalogEntry entry) =>
+        CanLaunch && entry.TargetRowIdentity is not null && !entry.IsReferencePlaceholder &&
+        entry.NormalizedName == _targetName ? RequestLaunch : null;
 
     public void RequestLaunch()
     {

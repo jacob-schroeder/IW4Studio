@@ -23,7 +23,8 @@ public sealed class D3dbspEditorViewModel
                     DescribeAssetType(assetType)))
                 .ToArray());
 
-    private readonly AssetEditorSession _session;
+    private readonly AssetEditorSession? _session;
+    private readonly AssetEditorSurface _surface;
     private readonly string _assetName;
     private readonly bool _supportsFileRoundTrip;
     private readonly Func<string, Task>? _openInRadiant;
@@ -39,6 +40,7 @@ public sealed class D3dbspEditorViewModel
         Action? openInLivePreview)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        _surface = session;
         if (!D3dbspAssetTypeFacts.IsMultiplayerType(session.Entry.AssetType) ||
             !D3dbspAssetTypeFacts.IsD3dbspName(session.Entry.OriginalName))
         {
@@ -56,16 +58,30 @@ public sealed class D3dbspEditorViewModel
             : "Import and export require an owned asset name ending in .d3dbsp.";
     }
 
+    public D3dbspEditorViewModel(
+        AssetEditorSurface surface,
+        Func<string, Task>? openInRadiant,
+        Action? openInLivePreview)
+    {
+        _surface = surface ?? throw new ArgumentNullException(nameof(surface));
+        _assetName = surface.Entry.OriginalName ??
+            throw new InvalidDataException("Single-player map recovery requires an asset name.");
+        _openInRadiant = openInRadiant;
+        _openInLivePreview = openInLivePreview;
+        _statusMessage = string.Empty;
+    }
+
     public string AssetName => _assetName;
     public string FileName => Path.GetFileName(AssetName.Replace('\\', '/'));
     public string FileStem => Path.GetFileNameWithoutExtension(FileName);
     public string FileExtension => Path.GetExtension(FileName);
 
-    public string SelectedAssetType => _session.Entry.AssetType.ToString();
+    public string SelectedAssetType => _surface.Entry.AssetType.ToString();
 
-    public bool IsEditable => _session.CanEdit;
+    public bool IsEditable => _session?.CanEdit ??
+        _surface.Entry.Access == WorkspaceAssetAccess.Editable;
 
-    public bool CanImport => IsEditable && _session.IsDraftOpen && !IsBusy && _supportsFileRoundTrip;
+    public bool CanImport => _session is { IsDraftOpen: true } && IsEditable && !IsBusy && _supportsFileRoundTrip;
     public bool IsImporting => _importing is not null;
 
     public void CancelImport() => _importing?.Cancel();
@@ -73,6 +89,7 @@ public sealed class D3dbspEditorViewModel
     public void Dispose() => CancelImport();
 
     public bool CanExport => !IsBusy && _supportsFileRoundTrip;
+    public bool ShowsFileActions => _session is not null;
 
     public bool ShowsOpenInRadiant => _openInRadiant is not null;
     public bool CanPreviewLoadedMap => _openInLivePreview is not null;
@@ -123,16 +140,22 @@ public sealed class D3dbspEditorViewModel
     }
 
     public IReadOnlyList<D3dbspGeneratedAssetTypeItem> GeneratedAssetTypes =>
-        GeneratedAssetTypesValue;
+        ShowsFileActions ? GeneratedAssetTypesValue : [];
 
-    public string PropertySectionName => "D3DBSP group";
+    public string PropertySectionName => ShowsFileActions ? "D3DBSP group" : "Single-player map";
 
     public IReadOnlyList<AssetEditorProperty> EditorProperties =>
+        ShowsFileActions ?
     [
         new("Wire name", AssetName),
         new("Selected asset type", SelectedAssetType),
         new("Group members", GeneratedAssetTypes.Count.ToString()),
         new("D3DBSP file I/O", _supportsFileRoundTrip ? "Available" : "Unavailable for this wire name"),
+        new("Access", IsEditable ? "Editable" : "Read only")
+    ] :
+    [
+        new("Wire name", AssetName),
+        new("Selected asset type", SelectedAssetType),
         new("Access", IsEditable ? "Editable" : "Read only")
     ];
 
@@ -142,7 +165,7 @@ public sealed class D3dbspEditorViewModel
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceName);
-        if (!CanImport)
+        if (!CanImport || _session is not { } session)
             return false;
 
         using var operation = new CancellationTokenSource();
@@ -153,13 +176,13 @@ public sealed class D3dbspEditorViewModel
         StatusMessage = "Importing D3DBSP assets…";
         try
         {
-            D3dbspWorkspaceAssetGroup current = _session.CaptureD3dbspGroup();
+            D3dbspWorkspaceAssetGroup current = session.CaptureD3dbspGroup();
             int fragmentProgramUploadCapacity = current.Assets
                 .OfType<GfxWorldAsset>()
                 .Single()
                 .FragmentProgramUploadCapacity;
             D3dbspWorkspaceImportResult imported =
-                await _session.ImportD3dbspAsync(
+                await session.ImportD3dbspAsync(
                     path,
                     forceFullbright: false,
                     fragmentProgramUploadCapacity, operation.Token);
@@ -191,7 +214,7 @@ public sealed class D3dbspEditorViewModel
 
     public async Task<D3dbspFile?> CreateExportAsync()
     {
-        if (!CanExport)
+        if (!CanExport || _session is not { } session)
             return null;
 
         IsBusy = true;
@@ -201,7 +224,7 @@ public sealed class D3dbspEditorViewModel
         try
         {
             D3dbspFile file = await Task.Run(
-                _session.CreateD3dbspFile);
+                session.CreateD3dbspFile);
             StatusMessage = "D3DBSP is ready to export.";
             handedOffForWrite = true;
             return file;

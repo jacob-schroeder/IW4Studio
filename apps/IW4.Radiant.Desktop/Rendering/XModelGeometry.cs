@@ -20,7 +20,7 @@ internal static class XModelGeometry
         if (entity.Properties.TryGetValue("modelscale_vec", out string? text))
         {
             string[] values = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (values.Length != 3) throw new ArgumentException("Model scale requires three positive numbers.");
+            if (values.Length != 3) throw new ArgumentException("Model scale requires three nonzero numbers.");
             return new Vector3(Number(values[0]), Number(values[1]), Number(values[2]));
         }
         return new Vector3(entity.Properties.TryGetValue("modelscale", out text) ? Number(text) : 1);
@@ -56,11 +56,12 @@ internal static class XModelGeometry
         Matrix4x4 transform = Transform(entity);
         if (!Matrix4x4.Invert(transform, out var inverse)) throw new ArgumentException("The model transform must be invertible.");
         Matrix4x4 normalTransform = Matrix4x4.Transpose(inverse);
+        bool mirrored = transform.GetDeterminant() < 0;
         foreach (var triangle in GetLocalTriangles(source))
             yield return (triangle.Material,
                 triangle.A.Transform(transform, normalTransform),
-                triangle.B.Transform(transform, normalTransform),
-                triangle.C.Transform(transform, normalTransform));
+                (mirrored ? triangle.C : triangle.B).Transform(transform, normalTransform),
+                (mirrored ? triangle.B : triangle.C).Transform(transform, normalTransform));
     }
 
     internal static IEnumerable<(string Material, SceneVertex A, SceneVertex B, SceneVertex C)> GetLocalTriangles(
@@ -79,5 +80,5 @@ internal static class XModelGeometry
     }
 
     private static float Number(string text) => float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) &&
-        float.IsFinite(value) && value > 0 ? value : throw new ArgumentException("Model scale must contain positive finite numbers.");
+        float.IsFinite(value) && value != 0 ? value : throw new ArgumentException("Model scale must contain nonzero finite numbers.");
 }

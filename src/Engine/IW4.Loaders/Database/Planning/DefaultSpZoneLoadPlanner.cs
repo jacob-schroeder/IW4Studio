@@ -313,7 +313,7 @@ public sealed class DefaultSpZoneLoadPlanner
     /// contains another underscore after that prefix. The base is the suffix
     /// following that second underscore.
     /// </summary>
-    private static bool TryGetSpecOpsBaseZone(
+    public static bool TryGetSpecOpsBaseZone(
         string targetName,
         out string? baseZone)
     {

@@ -921,6 +921,7 @@ internal sealed unsafe class SceneRenderer
         {
             if (!Matrix4x4.Invert(transform, out Matrix4x4 inverse)) return;
             Matrix4x4 normalTransform = Matrix4x4.Transpose(inverse);
+            bool mirrored = transform.GetDeterminant() < 0;
             if (!_preparedModels.TryGetValue(model, out var mesh))
                 mesh = PreparedPreviewModelMesh.Build(model);
             foreach (var (material, offset, length) in mesh.Batches)
@@ -928,8 +929,12 @@ internal sealed unsafe class SceneRenderer
                 if (_compiledPreview is null && MaterialMode != CameraMaterialMode.Authoring &&
                     MaterialSource.IsEditorOnlyMaterial(material, Resolve(material))) continue;
                 int start = count + additionalVertices.Count;
-                foreach (SceneVertex vertex in mesh.Vertices.AsSpan(offset, length))
-                    additionalVertices.Add(vertex.Transform(transform, normalTransform));
+                for (int index = offset; index < offset + length; index += 3)
+                {
+                    additionalVertices.Add(mesh.Vertices[index].Transform(transform, normalTransform));
+                    additionalVertices.Add(mesh.Vertices[index + (mirrored ? 2 : 1)].Transform(transform, normalTransform));
+                    additionalVertices.Add(mesh.Vertices[index + (mirrored ? 1 : 2)].Transform(transform, normalTransform));
+                }
                 AddBatch(material, start, length, 0, 0, null);
             }
         }

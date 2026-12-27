@@ -138,7 +138,7 @@ public sealed class WorkbenchAssetSelectionRouter
         {
             if (string.IsNullOrWhiteSpace(candidate.NormalizedName)) continue;
             canonical.Add((CanonicalType(candidate.AssetType), candidate.NormalizedName), candidate);
-            if (D3dbspAssetTypeFacts.IsMultiplayerType(candidate.AssetType) &&
+            if (D3dbspAssetTypeFacts.IsMapGroupType(candidate.AssetType) &&
                 D3dbspAssetTypeFacts.IsD3dbspName(candidate.OriginalName ?? candidate.NormalizedName))
                 d3dbsp.Add(candidate.NormalizedName, candidate);
         }
@@ -154,7 +154,7 @@ public sealed class WorkbenchAssetSelectionRouter
 
     private static bool IsD3dbspSelection(
         WorkbenchAssetSelection selection) =>
-        D3dbspAssetTypeFacts.IsMultiplayerType(selection.AssetType) &&
+        D3dbspAssetTypeFacts.IsMapGroupType(selection.AssetType) &&
         D3dbspAssetTypeFacts.IsD3dbspName(selection.DisplayName) &&
         !string.IsNullOrWhiteSpace(selection.NormalizedName);
 }

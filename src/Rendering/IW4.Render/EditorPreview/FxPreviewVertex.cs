@@ -16,4 +16,13 @@ public readonly struct FxPreviewVertex(
     public readonly Vector3 Tangent = tangent;
     public readonly bool HasTangent = hasTangent;
     public readonly float PositionW = positionW;
+    internal byte? LightmapIndex { get; init; }
+    internal Vector2 LightmapUv { get; init; }
+
+    internal FxPreviewVertex WithColor(Vector4 color) =>
+        new(Position, Normal, Uv, color, Tangent, HasTangent, PositionW)
+        {
+            LightmapIndex = LightmapIndex,
+            LightmapUv = LightmapUv
+        };
 }

@@ -23,6 +23,10 @@ namespace IW4.Render.SceneBuilding;
 internal static class FxMaterialSceneBuilder
 {
     private const int FxBackendRow = (int)MaterialVertexDeclarationType.Generic;
+    private const string MarkLightmapResource = "fx/receiver-secondary-lightmap";
+    internal static MaterialSamplerBinding MarkLightmapSampler { get; } = new(
+        new MaterialSamplerIdentity(-1, 3, 0, 0), MarkLightmapResource, null, null,
+        ExternalResourceIdentity: MarkLightmapResource);
     private static readonly FxPreviewVertex[] ReferenceTriangle =
     [
         new(Vector3.Zero, -Vector3.UnitY, new Vector2(0f, 1f), Vector4.One,
@@ -42,7 +46,8 @@ internal static class FxMaterialSceneBuilder
         IReadOnlyList<string> materialNames,
         RenderAssetSource assetSource,
         IGfxImagePayloadResolver imagePayloadResolver,
-        CancellationToken cancellationToken = default, OutdoorLookup? outdoor = null)
+        CancellationToken cancellationToken = default, OutdoorLookup? outdoor = null,
+        FxMarkWorld? markWorld = null)
     {
         ArgumentNullException.ThrowIfNull(materialNames);
         ArgumentNullException.ThrowIfNull(assetSource);
@@ -109,19 +114,25 @@ internal static class FxMaterialSceneBuilder
                     XModelMaterialSamplerBindingBuilder.Build(
                         material, sourcePass, selectedPass.Arguments, lookup,
                         imagePayloadResolver, textureCache, failedTextureCacheKeys);
-                ShaderVertexInputBinding[] genericInputs =
+                bool worldMark = markWorld?.Materials.Contains(name) == true;
+                int backendRow = worldMark ? (int)MaterialVertexDeclarationType.World : FxBackendRow;
+                ShaderVertexInputBinding[] vertexInputs =
                     MaterialVertexInputBindingPlanner.Resolve(
-                        techniqueSet, lookup, passIdentity, FxBackendRow);
-                int backendRow = genericInputs.Any(input =>
-                    input.Source == MaterialStreamSource.Tangent)
-                    ? (int)MaterialVertexDeclarationType.StaticModelCache
-                    : FxBackendRow;
-                ShaderVertexInputBinding[] vertexInputs = backendRow == FxBackendRow
-                    ? genericInputs
-                    : MaterialVertexInputBindingPlanner.Resolve(
                         techniqueSet, lookup, passIdentity, backendRow);
+                if (!worldMark && vertexInputs.Any(input => input.Source == MaterialStreamSource.Tangent))
+                {
+                    backendRow = (int)MaterialVertexDeclarationType.StaticModelCache;
+                    vertexInputs = MaterialVertexInputBindingPlanner.Resolve(
+                        techniqueSet, lookup, passIdentity, backendRow);
+                }
                 MaterialSamplerBinding[] samplers = resolvedSamplers
                     .Select(sampler => WithFxUvRoute(sampler, backendRow)).ToArray();
+                if (worldMark && markWorld is { Lightmaps.Count: > 0 } &&
+                    new MaterialCustomSamplerSelection(sourcePass.CustomSamplerFlags).BindsSecondaryLightmap)
+                {
+                    // Each fragment run supplies the secondary lightmap of its own receiving surface.
+                    samplers = [.. samplers, MarkLightmapSampler];
+                }
                 bool payloadReady = FxRenderVertexPayload.Project(
                     ReferenceTriangle, vertexInputs, out float[] payload,
                     out string payloadBlocker);

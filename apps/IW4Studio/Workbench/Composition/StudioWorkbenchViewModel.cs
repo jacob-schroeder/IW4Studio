@@ -107,6 +107,8 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 GscUsages,
                 _gscSourceNavigation);
             constructionResources.Add(_gscUsagesPresenter);
+            LivePreview = new MapRenderToolViewModel(workspace);
+            constructionResources.Add(LivePreview);
             AssetEditorViewRegistry editorViewRegistry =
                 AssetEditorViewRegistry.CreateDefault(
                     gscWorkspace,
@@ -116,7 +118,9 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                     workspace,
                     OpenPhysPreset,
                     OpenAssetReference,
-                    ImportBlenderModelAsync);
+                    ImportBlenderModelAsync,
+                    OpenMapInRadiantAsync,
+                    LivePreview.GetLaunchAction);
             editorViewRegistry.Register(new FontViewFactory(
                 menuMaterialResolver));
             editorViewRegistry.Register(new MenuEditorViewFactory(
@@ -131,13 +135,21 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                 assetReferencePicker,
                 menuMaterialResolver,
                 _menuTextResourceResolver));
-            LivePreview = new MapRenderToolViewModel(workspace);
-            constructionResources.Add(LivePreview);
-            editorViewRegistry.Register(
-                new D3dbspViewFactory(
-                    OpenD3dbspInRadiantAsync,
-                    LivePreview.CanLaunch ? LivePreview.RequestLaunch : null),
-                D3dbspAssetTypeFacts.MultiplayerTypes,
+            // A custom MP map can also live directly under maps/. The collision
+            // asset identifies which editor operations apply to the shared rows.
+            bool IsSinglePlayerMap(string? name) =>
+                name is not null && name.StartsWith("maps/", StringComparison.OrdinalIgnoreCase) &&
+                name.EndsWith(".d3dbsp", StringComparison.OrdinalIgnoreCase) && !name.AsSpan(5).Contains('/') &&
+                editingSession.Document.Rows.Concat(workspace.AssetCatalog.DependencyEntries).Any(entry =>
+                    entry.AssetType == XAssetType.ColMapSp &&
+                    string.Equals(entry.OriginalName, name, StringComparison.OrdinalIgnoreCase));
+
+            var mapViewFactory = new D3dbspViewFactory(
+                OpenMapInRadiantAsync,
+                LivePreview.GetLaunchAction,
+                IsSinglePlayerMap);
+            editorViewRegistry.Register(mapViewFactory, [XAssetType.ColMapSp, XAssetType.GameMapSp], IsSinglePlayerMap);
+            editorViewRegistry.Register(mapViewFactory, D3dbspAssetTypeFacts.MultiplayerTypes,
                 D3dbspAssetTypeFacts.IsD3dbspName);
             Editor = new EditorViewModel(
                 workspace,
@@ -748,7 +760,7 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
                             "Save As was blocked.")));
     }
 
-    private Task OpenD3dbspInRadiantAsync(string assetName)
+    private Task OpenMapInRadiantAsync(string assetName)
     {
         if (Editor.EditingSession.IsDirty || PendingInputCount != 0 || OpenEditorTabs.Any(tab => tab.IsDirty))
             throw new InvalidOperationException("Apply pending editor changes and save the fastfile before opening this map in Radiant.");
@@ -1382,8 +1394,8 @@ public sealed partial class StudioWorkbenchViewModel : ObservableObject, IDispos
     private static bool RepresentsSameD3dbspGroup(
         AssetExplorerEntryViewModel left,
         AssetExplorerEntryViewModel right) =>
-        D3dbspAssetTypeFacts.IsMultiplayerType(left.AssetType) &&
-        D3dbspAssetTypeFacts.IsMultiplayerType(right.AssetType) &&
+        D3dbspAssetTypeFacts.IsMapGroupType(left.AssetType) &&
+        D3dbspAssetTypeFacts.IsMapGroupType(right.AssetType) &&
         D3dbspAssetTypeFacts.IsD3dbspName(left.Name) &&
         D3dbspAssetTypeFacts.IsD3dbspName(right.Name) &&
         string.Equals(

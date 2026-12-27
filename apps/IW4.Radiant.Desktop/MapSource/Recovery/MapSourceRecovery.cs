@@ -1,7 +1,4 @@
-using IW4.Game.Assets.ColMap;
-using IW4.Game.Assets.ComWorld;
 using IW4.Game.Assets.GfxMap;
-using IW4.Game.Assets.MapEnts;
 using IW4.Game.Zone;
 using IW4.Studio.D3dbsp;
 using IW4.Studio.Documents;
@@ -14,16 +11,17 @@ internal static class MapSourceRecovery
     internal static (string Raw, string Bsp)? FindProject(string mapPath)
     {
         var source = new FileInfo(mapPath).Directory;
-        if (source?.Parent?.Parent is not { } project ||
-            !source.Name.Equals("mp", StringComparison.OrdinalIgnoreCase) ||
-            !source.Parent.Name.Equals("map_source", StringComparison.OrdinalIgnoreCase)) return null;
+        bool multiplayer = source?.Name.Equals("mp", StringComparison.OrdinalIgnoreCase) == true;
+        var mapSource = multiplayer ? source?.Parent : source;
+        if (mapSource?.Parent is not { } project ||
+            !mapSource.Name.Equals("map_source", StringComparison.OrdinalIgnoreCase)) return null;
         string raw = Path.Combine(project.FullName, "raw");
-        string bsp = LightingPath(raw, Path.GetFileNameWithoutExtension(mapPath));
+        string bsp = Path.Combine(LightingDirectory(raw, multiplayer), Path.GetFileNameWithoutExtension(mapPath) + ".d3dbsp");
         return File.Exists(bsp) ? (raw, bsp) : null;
     }
 
-    private static string LightingDirectory(string raw) => Path.Combine(raw, "maps", "mp");
-    private static string LightingPath(string raw, string name) => Path.Combine(LightingDirectory(raw), $"{name}.d3dbsp");
+    private static string LightingDirectory(string raw, bool multiplayer) =>
+        Path.Combine(raw, "maps", multiplayer ? "mp" : "");
 
     internal static (string Path, MapDocument Document) Recover(string fastFile, string output,
         string? expectedGroup, Action<string> warning)
@@ -33,47 +31,40 @@ internal static class MapSourceRecovery
             throw new IOException($"Recovery destination '{destination}' already exists.");
 
         using var workspace = new FastFileDocumentService().OpenWithDefaultProfile(Path.GetFullPath(fastFile));
-        var gfx = workspace.GetSingleTargetAsset<GfxWorldAsset>() ??
-            throw new InvalidDataException("The fastfile has no GfxMap definition.");
-        var clip = workspace.GetSingleTargetAsset<ClipMapAsset>() ??
-            throw new InvalidDataException("The fastfile has no ColMap definition.");
-        var com = workspace.GetSingleTargetAsset<ComWorldAsset>() ??
-            throw new InvalidDataException("The fastfile has no ComMap definition.");
-        var ents = workspace.GetSingleTargetAsset<MapEntsAsset>() ?? clip.MapEnts ??
-            throw new InvalidDataException("The fastfile has no MapEnts definition.");
-
-        string group = Normalize(gfx.Name);
-        if (!group.StartsWith("maps/mp/", StringComparison.OrdinalIgnoreCase) ||
-            !group.EndsWith(".d3dbsp", StringComparison.OrdinalIgnoreCase) ||
-            !SameGroup(clip.Name) || !SameGroup(com.Name) || !SameGroup(ents.Name) ||
-            (expectedGroup is not null && !SameGroup(expectedGroup)))
-            throw new InvalidDataException("Recovery requires one matching multiplayer map group in the saved fastfile.");
-        string name = Path.GetFileNameWithoutExtension(group);
-        if (name.Length == 0 || name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_'))
-            throw new InvalidDataException($"Unsupported map name '{name}'.");
-
+        var source = new MapRecoverySource(workspace, expectedGroup);
+        var gfx = source.Gfx;
+        var clip = source.Clip;
         var brushModels = new Dictionary<int, MapEntity>();
-        var map = MapEntityRecovery.Recover(ents, gfx, com, clip, brushModels, warning);
+        var map = MapEntityRecovery.Recover(source.Entities, gfx, source.Com, clip, brushModels, warning);
+        MapEmitterRecovery.Recover(source.WorldZone, source.WorldName, source.IsMultiplayer, map, warning);
+        int missionStart = map.Entities.Count;
+        if (source.Mission is { } mission)
+        {
+            MapEntityRecovery.AppendMission(map, mission, brushModels, warning);
+            MapEmitterRecovery.Recover(workspace.LoadedZone, source.Name, false, map, warning);
+        }
+
         var brushes = new MapBrushRecovery(gfx);
         brushes.Recover(clip, map, brushModels, warning);
-        MapEmitterRecovery.Recover(workspace, name, map, warning);
 
         string staging = $"{destination}.{Guid.NewGuid():N}.recovering";
-        string relative = Path.Combine("map_source", "mp", $"{name}.map");
+        string directory = Path.Combine("map_source", source.IsMultiplayer ? "mp" : "");
+        string relative = Path.Combine(directory, $"{source.Name}.map");
         Directory.CreateDirectory(staging);
         try
         {
             string raw = Path.Combine(staging, "raw");
             FastFileSourceExporter.ExportRecoveredAssets(workspace, raw, AssetReferences(map, gfx).Distinct(), warning);
             new MapSurfaceRecovery(gfx, brushes, new TerrainMaterialRecovery(raw)).Recover(clip, map, brushModels, warning);
-            RecoveredMapLayers.Assign(map, brushes.SkyMaterials);
-            Directory.CreateDirectory(Path.Combine(staging, "map_source", "mp"));
+            RecoveredMapLayers.Assign(map, brushes.SkyMaterials, missionStart);
+            Directory.CreateDirectory(Path.Combine(staging, directory));
             MapFile.Write(map, Path.Combine(staging, relative));
             try
             {
-                var bsp = D3dbspUnlinker.UnlinkLighting(gfx, clip, com);
-                Directory.CreateDirectory(LightingDirectory(raw));
-                bsp.Write(LightingPath(raw, name));
+                var bsp = D3dbspUnlinker.UnlinkLighting(gfx, clip, source.Com);
+                string lighting = LightingDirectory(raw, source.IsMultiplayer);
+                Directory.CreateDirectory(lighting);
+                bsp.Write(Path.Combine(lighting, $"{source.Name}.d3dbsp"));
             }
             catch (Exception exception) when (exception is InvalidDataException or NotSupportedException or OverflowException)
             {
@@ -86,9 +77,6 @@ internal static class MapSourceRecovery
         {
             if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         }
-
-        bool SameGroup(string? other) => group.Equals(Normalize(other), StringComparison.OrdinalIgnoreCase);
-        static string Normalize(string? path) => path?.TrimStart(',').Replace('\\', '/') ?? "";
     }
 
     private static IEnumerable<(XAssetType Type, string Name)> AssetReferences(MapDocument map, GfxWorldAsset gfx)

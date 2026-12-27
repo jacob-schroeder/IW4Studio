@@ -6,8 +6,8 @@ namespace IW4.Render.EditorPreview;
 // the active viewport, and drop particles that left its sampling window.
 internal sealed class FxSimulation(MapCollisionWorld? world)
 {
-    private Dictionary<FxParticleMotion, FxParticlePath> _previous = [];
-    private Dictionary<FxParticleMotion, FxParticlePath> _active = [];
+    private readonly FxFrameCache<FxParticlePath> _paths = new();
+    internal FxFrameCache<FxPreviewVertex[]> Marks { get; } = new();
 
     internal Dictionary<string, FxDrawBatch>? ViewModelBatches { get; init; }
     internal List<FxSceneLight> Lights { get; } = [];
@@ -15,17 +15,16 @@ internal sealed class FxSimulation(MapCollisionWorld? world)
 
     internal void BeginFrame()
     {
-        (_previous, _active) = (_active, _previous);
-        _active.Clear();
+        _paths.BeginFrame();
+        Marks.BeginFrame();
         Lights.Clear();
     }
 
     internal FxParticlePath Path(in FxParticleMotion motion)
     {
-        if (_active.TryGetValue(motion, out var current)) return current;
-        if (!_previous.TryGetValue(motion, out var path))
-            path = new FxParticlePath();
-        _active.Add(motion, path);
+        if (_paths.TryGetValue(motion, out var path)) return path;
+        path = new FxParticlePath();
+        _paths.Add(motion, path);
         return path;
     }
 }

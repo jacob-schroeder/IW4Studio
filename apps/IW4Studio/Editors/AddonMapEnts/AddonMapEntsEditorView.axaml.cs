@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -23,6 +24,7 @@ public sealed partial class AddonMapEntsEditorView : UserControl
     private bool _basePrepared;
     private string? _basePath;
     private ClipMapAsset? _loadedBase;
+    private Func<Task>? _openInRadiant;
 
     public AddonMapEntsEditorView()
     {
@@ -65,6 +67,7 @@ public sealed partial class AddonMapEntsEditorView : UserControl
             if (Editor.Selected?.Properties.Any(p => p.Key == NewKey.Text?.Trim()) == true) NewKey.Text = "";
         };
         BaseButton.Click += async (_, _) => await ToggleBase();
+        OpenInRadiantButton.Click += async (_, _) => await OpenInRadiantAsync();
         SizeChanged += (_, _) => UpdateLayoutMode();
         KeyDown += (_, e) =>
         {
@@ -73,9 +76,20 @@ public sealed partial class AddonMapEntsEditorView : UserControl
         };
     }
 
-    internal AddonMapEntsEditorView(AddonMapEntsEditorViewModel editor, FastFileWorkspace? workspace) : this()
+    internal AddonMapEntsEditorView(
+        AddonMapEntsEditorViewModel editor,
+        FastFileWorkspace? workspace,
+        Func<Task>? openInRadiant,
+        Action? openInLivePreview) : this()
     {
         DataContext = editor;
+        _openInRadiant = openInRadiant;
+        OpenInRadiantButton.IsVisible = openInRadiant is not null;
+        if (openInLivePreview is not null)
+        {
+            LivePreviewButton.IsVisible = true;
+            LivePreviewButton.Click += (_, _) => openInLivePreview();
+        }
         editor.Changed += Refresh;
         if (workspace?.LoadedZones.FirstOrDefault() is { } zone)
             _loadedBase = MissionBaseMap.Find(zone.LoadResult.Context.AssetPool.Entries.Select(e => e.Asset).OfType<ClipMapAsset>(), editor.Heading);
@@ -85,6 +99,26 @@ public sealed partial class AddonMapEntsEditorView : UserControl
         ToolTip.SetTip(BaseButton, "Show read-only collision triangles and brush bounds from the matching map");
         Refresh();
         if (_loadedBase != null) _ = ToggleBase();
+    }
+
+    private async Task OpenInRadiantAsync()
+    {
+        if (_openInRadiant is not { } open || !OpenInRadiantButton.IsEnabled) return;
+
+        OpenInRadiantButton.IsEnabled = false;
+        try
+        {
+            await open();
+            Editor.Message("Started IW4 Radiant. Map recovery continues in its window.");
+        }
+        catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException)
+        {
+            Editor.Message(exception.Message);
+        }
+        finally
+        {
+            OpenInRadiantButton.IsEnabled = true;
+        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)

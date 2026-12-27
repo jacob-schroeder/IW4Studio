@@ -491,6 +491,7 @@ public partial class MainWindow
         _session.Scene.Document.Entities
             .Where(entity => entity.ClassName == "fx_origin" &&
                 (entity.Properties.GetValueOrDefault("is_sound") == "1") == isSound &&
+                entity.Properties.GetValueOrDefault("fx_playback") != "script" &&
                 entity.TryGetOrigin(out _));
 
     private MaterialSource? ResolveEmitterMaterial(string name)

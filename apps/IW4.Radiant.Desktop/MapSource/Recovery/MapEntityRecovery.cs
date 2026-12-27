@@ -17,19 +17,64 @@ internal static class MapEntityRecovery
     internal static MapDocument Recover(MapEntsAsset ents, GfxWorldAsset gfx, ComWorldAsset com, ClipMapAsset clip,
         Dictionary<int, MapEntity> brushModels, Action<string> warning)
     {
-        MapTriggers triggers = ents.Trigger;
+        if (ents.StageCount != ents.Stages.Count)
+            throw new InvalidDataException("The retained MapEnts stage table has inconsistent counts.");
+        var document = new MapDocument();
+        var owners = AppendEntities(document, D3dbspMapEntsCodec.DecodeEntities(ents), ents.Trigger, brushModels);
+        MapLightingRecovery.Recover(document, ents.Stages, gfx.SunPrimaryLightIndex, com,
+            ents.Trigger.Models.Count, owners, warning);
+        RecoverTriggers(ents.Trigger, owners, warning);
+        AddStaticModels(document, gfx);
+        AddDynamicEntities(document, clip, brushModels, warning);
+        AddProbes(document, gfx);
+        return document;
+    }
+
+    internal static void AppendMission(MapDocument document, AddonMapEntsAsset mission,
+        Dictionary<int, MapEntity> brushModels, Action<string> warning)
+    {
+        if (mission.NumEntityChars != mission.EntityStringBytes.Count)
+            throw new InvalidDataException($"Mission '{mission.Name}' has an inconsistent entity byte count.");
+        var entities = D3dbspMapEntsCodec.DecodeEntities(mission.EntityStringBytes.ToArray());
+        // Each AddonMapEnts owns a separate ?0-based trigger table. Brush models
+        // still refer to the shared ClipMap and must have a single owner.
+        var owners = AppendEntities(document, entities, mission.Trigger, brushModels);
+        RecoverTriggers(mission.Trigger, owners, warning);
+    }
+
+    private static Dictionary<int, MapEntity> AppendEntities(MapDocument document,
+        IReadOnlyList<IReadOnlyDictionary<string, string>> entities, MapTriggers triggers,
+        Dictionary<int, MapEntity> brushModels)
+    {
         if (triggers.Count != triggers.Models.Count || triggers.HullCount != triggers.Hulls.Count ||
-            triggers.SlabCount != triggers.Slabs.Count || ents.StageCount != ents.Stages.Count)
-            throw new InvalidDataException("The retained MapEnts trigger or stage table has inconsistent counts.");
+            triggers.SlabCount != triggers.Slabs.Count)
+            throw new InvalidDataException("The retained trigger table has inconsistent counts.");
         D3dbspMapEntsCodec.ValidateTriggerTableRanges(triggers);
 
-        var document = new MapDocument();
+        MapEntity? baseWorld = document.Entities.Count == 0 ? null : document.World;
         var triggerOwners = new Dictionary<int, MapEntity>();
-        foreach (IReadOnlyDictionary<string, string> properties in D3dbspMapEntsCodec.DecodeEntities(ents))
+        bool foundWorld = false;
+        foreach (var properties in entities)
         {
             var entity = new MapEntity();
             foreach (var property in properties)
                 entity.Properties.Add(property.Key, property.Value);
+            if (entity.ClassName == "worldspawn")
+            {
+                if (foundWorld) throw new InvalidDataException("The entity table has multiple worldspawns.");
+                foundWorld = true;
+                if (baseWorld is null)
+                    document.Entities.Insert(0, entity);
+                else
+                {
+                    // The original bake and stages belong to the base world. Mission
+                    // worldspawns often repeat template lighting unrelated to the bake.
+                    foreach (var (key, value) in properties)
+                        if (!baseWorld.Properties.Keys.Contains(key, StringComparer.OrdinalIgnoreCase))
+                            baseWorld.Properties.Add(key, value);
+                }
+                continue;
+            }
             document.Entities.Add(entity);
             if (!entity.Properties.TryGetValue("model", out string? reference)) continue;
             if (reference.StartsWith('*'))
@@ -48,23 +93,16 @@ internal static class MapEntityRecovery
             }
         }
 
-        MapEntity[] worlds = document.Entities.Where(entity => entity.ClassName == "worldspawn").ToArray();
-        if (worlds.Length != 1)
-            throw new InvalidDataException("MapEnts recovery needs exactly one retained worldspawn.");
-        document.Entities.Remove(worlds[0]);
-        document.Entities.Insert(0, worlds[0]);
+        if (!foundWorld) throw new InvalidDataException("The entity table has no worldspawn.");
+        return triggerOwners;
+    }
 
-        MapLightingRecovery.Recover(document, ents.Stages, gfx.SunPrimaryLightIndex, com,
-            triggers.Models.Count, triggerOwners, warning);
-        foreach (var (index, entity) in triggerOwners)
+    private static void RecoverTriggers(MapTriggers triggers, Dictionary<int, MapEntity> owners, Action<string> warning)
+    {
+        foreach (var (index, entity) in owners)
             AddTriggerBrushes(entity, triggers, index, warning);
-        if (triggerOwners.Count != triggers.Models.Count)
-            warning($"{triggers.Models.Count - triggerOwners.Count} compiled trigger models have no retained entity owner.");
-
-        AddStaticModels(document, gfx);
-        AddDynamicEntities(document, clip, brushModels, warning);
-        AddProbes(document, gfx);
-        return document;
+        if (owners.Count != triggers.Models.Count)
+            warning($"{triggers.Models.Count - owners.Count} compiled trigger models have no retained entity owner.");
     }
 
     private static void AddTriggerBrushes(MapEntity entity, MapTriggers triggers, int index, Action<string> warning)
@@ -100,31 +138,24 @@ internal static class MapEntityRecovery
             }
             Vector3 midpoint = ToVector(hull.Bounds.MidPoint);
             Vector3 halfSize = ToVector(hull.Bounds.HalfSize);
-            MapBrush? brush = BrushHullRecovery.Create(midpoint - halfSize, midpoint + halfSize,
-                planes, _ => (material, false), out double planeOffset, out _);
+            MapBrush? brush = BrushHullRecovery.CreateTrigger(midpoint, halfSize, planes,
+                material, transform, out double planeOffset, out float inset);
             if (brush is null)
             {
                 warning($"Trigger model '?{index}' hull {hullIndex} could not be recovered as a closed brush.");
                 continue;
             }
-            try
-            {
-                if (transform != Matrix4x4.Identity) brush.Transform(transform, textureLock: false);
-            }
-            catch (ArgumentException exception)
-            {
-                warning($"Trigger model '?{index}' hull {hullIndex} could not be placed in world space. {exception.Message}");
-                continue;
-            }
             if (planeOffset != 0)
                 warning($"Trigger model '?{index}' hull {hullIndex} needed a {planeOffset:G4} unit plane offset to close.");
+            if (inset != 0)
+                warning($"Trigger model '?{index}' hull {hullIndex} needed a {inset:G4} unit inset to close.");
             entity.Brushes.Add(brush);
         }
     }
 
     private static void AddStaticModels(MapDocument document, GfxWorldAsset gfx)
     {
-        foreach (D3dbspStaticModelEntity model in D3dbspMapEntsCodec.ReconstructStaticModelEntities(gfx))
+        foreach (D3dbspStaticModelEntity model in D3dbspMapEntsCodec.ReconstructStaticModelEntities(gfx, allowMirroredScale: true))
         {
             var entity = new MapEntity();
             foreach (var (key, value, _) in D3dbspMapEntsCodec.StaticModelProperties(model))

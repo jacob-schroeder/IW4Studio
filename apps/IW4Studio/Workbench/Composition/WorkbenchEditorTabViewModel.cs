@@ -183,7 +183,7 @@ internal readonly record struct WorkbenchEditorTabKey(
             selection.Access != WorkspaceAssetAccess.Editable;
         if (route is { CatalogEntry: { } entry })
         {
-            if (D3dbspAssetTypeFacts.IsMultiplayerType(entry.AssetType) &&
+            if (D3dbspAssetTypeFacts.IsMapGroupType(entry.AssetType) &&
                 D3dbspAssetTypeFacts.IsD3dbspName(
                     entry.OriginalName ?? entry.NormalizedName) &&
                 !string.IsNullOrWhiteSpace(entry.NormalizedName))

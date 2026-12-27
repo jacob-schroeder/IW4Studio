@@ -121,14 +121,15 @@ public sealed class FxSpritePreview
             fromSourceDirectory: true);
     }
 
-    internal static FxSpritePreview Load(FxEffectDefAsset effect, XAssetPool pool, int? selectedElementIndex = null)
+    internal static FxSpritePreview Load(FxEffectDefAsset effect, XAssetPool pool, int? selectedElementIndex = null,
+        Lazy<FxMarkWorld>? markWorld = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(effect.Name);
         return LoadGraph(effect.Name, Vector3.Zero, Matrix4x4.Identity, Resolve,
             model => pool.TryResolve(XAssetType.XModel, model, out XModelAsset? loaded) && loaded is not null
                 ? FxModelPreviewGeometry.FromModel(loaded)
                 : throw new InvalidDataException($"FX model '{model}' is unavailable."),
-            selectedElementIndex);
+            selectedElementIndex, markWorld: markWorld);
 
         FxEffectDefAsset Resolve(string name)
         {
@@ -142,7 +143,7 @@ public sealed class FxSpritePreview
         Func<string, FxEffectDefAsset> resolveEffect,
         Func<string, IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)>> resolveModel,
         int? selectedElementIndex = null,
-        bool fromSourceDirectory = false)
+        bool fromSourceDirectory = false, Lazy<FxMarkWorld>? markWorld = null)
     {
         var cache = new Dictionary<string, FxEffectNode>(StringComparer.Ordinal);
         var modelCache = new Dictionary<string, IReadOnlyList<(string Material, FxPreviewVertex[] Vertices)>>(StringComparer.Ordinal);
@@ -180,6 +181,7 @@ public sealed class FxSpritePreview
                     continue;
                 FxElemDef element = effect.ElemDefs[index];
                 bool light = element.ElemType is FxElemType.OmniLight or FxElemType.SpotLight;
+                FxMarkWorld? receivers = element.ElemType == FxElemType.Decal ? markWorld?.Value : null;
                 bool looping = index < effect.ElemDefCountLooping;
                 FxTrailDef? trail = null;
                 if (element.ElemType == FxElemType.Trail && !fromSourceDirectory)
@@ -198,7 +200,8 @@ public sealed class FxSpritePreview
                         continue;
                     }
                 }
-                else if (!light && element.ElemType is not (FxElemType.Sound or FxElemType.SpriteBillboard or FxElemType.SpriteOriented or
+                else if (!light && receivers is null &&
+                    element.ElemType is not (FxElemType.Sound or FxElemType.SpriteBillboard or FxElemType.SpriteOriented or
                     FxElemType.Tail or FxElemType.Cloud or FxElemType.SparkCloud or
                     FxElemType.SparkFountain or FxElemType.Model or FxElemType.Runner))
                 {
@@ -217,6 +220,18 @@ public sealed class FxSpritePreview
                 if (light)
                 {
                     elements.Add(new FxElementNode(index, element, looping, [], null, impact, death, emission));
+                    continue;
+                }
+                if (receivers is not null)
+                {
+                    if (element.MarkVisualArray.Count != element.VisualCount)
+                    {
+                        notices.Add("incomplete Decal visual array");
+                        continue;
+                    }
+                    var marks = element.MarkVisualArray.Select(receivers.Register).ToArray();
+                    if (marks.Any(mark => mark.Material is null)) notices.Add("Decal world material unavailable");
+                    elements.Add(new FxElementNode(index, element, looping, marks, null, impact, death, emission, receivers));
                     continue;
                 }
                 var visuals = new List<FxVisualNode>();
@@ -498,6 +513,16 @@ public sealed class FxSpritePreview
                 }
                 float life = LifeSpan(element, seed);
                 if (life <= 0) continue;
+                if (node.MarkWorld is { } world)
+                {
+                    if (simulation is null || elapsed >= life) continue;
+                    var impact = new FxParticleMotion(element, seed, life, origin, orientation);
+                    int used = SampleMark(world, node, impact, elapsed, eye, rootLighting, simulation,
+                        output, Math.Min(budget, elementBudget));
+                    elementBudget -= used;
+                    budget -= used;
+                    continue;
+                }
                 float age = Math.Min((float)elapsed, life);
                 FxVisualNode? visual = node.Visuals.Count > 0 ? SelectVisual(node, seed) : null;
                 var motion = CreateMotion(element, seed, life, origin, orientation, visual?.Body);
@@ -611,6 +636,34 @@ public sealed class FxSpritePreview
                 elementBudget -= 6;
             }
         }
+    }
+
+    private static int SampleMark(FxMarkWorld world, FxElementNode node, in FxParticleMotion impact,
+        double elapsed, Vector3 eye, Vector3 lighting, FxSimulation simulation,
+        Dictionary<string, FxDrawBatch> batches, int budget)
+    {
+        // default_mp.elf 0x14C6F0 selects a mark pair on channel 21. The impact frame,
+        // size and rotation stay fixed while 0x14CA98 ramps the mark's initial alpha.
+        FxElemDef element = impact.Element;
+        int index = (int)(Random(impact.Seed, 21) * element.VisualCount);
+        if (node.Visuals[index].Material is not { } name ||
+            element.MarkVisualArray[index].Material1 is not { } material) return 0;
+        var sample = SampleParticle(impact, 0, 0, impact.Origin, eye, true, lighting);
+        Vector4 color = sample.Color;
+        if (element.MarkFadeInMilliseconds > 0)
+            color.W *= Math.Min(1, (float)elapsed / element.MarkFadeInMilliseconds);
+        if (color.W <= 0) return 0;
+        if (!simulation.Marks.TryGetValue(impact, out var vertices))
+        {
+            vertices = world.Project(sample, material.Info.SurfaceTypeBits);
+            simulation.Marks.Add(impact, vertices);
+        }
+        int count = Math.Min(budget - budget % 3, vertices.Length);
+        if (count == 0) return 0;
+        var output = Batch(batches, name).Vertices;
+        foreach (ref readonly var vertex in vertices.AsSpan(0, count))
+            output.Add(vertex.WithColor(color));
+        return count;
     }
 
     private static float SpawnDelay(FxElemDef element, uint seed) =>

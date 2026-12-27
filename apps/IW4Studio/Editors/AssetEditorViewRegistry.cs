@@ -88,7 +88,9 @@ public sealed class AssetEditorViewRegistry
         FastFileWorkspace? workspace = null,
         Action<PhysPresetAsset>? openPhysPreset = null,
         Action<XAssetType, string>? openAssetReference = null,
-        Func<Window, Task>? importBlenderModel = null)
+        Func<Window, Task>? importBlenderModel = null,
+        Func<string, Task>? openMapInRadiant = null,
+        Func<WorkspaceAssetCatalogEntry, Action?>? getPreviewAction = null)
     {
         var registry = new AssetEditorViewRegistry();
         registry.Register(new RawFileViewFactory(
@@ -106,7 +108,7 @@ public sealed class AssetEditorViewRegistry
         registry.Register(new FxViewFactory(workspace));
         registry.Register(new ImpactFxViewFactory(assetReferencePicker));
         registry.Register(new LeaderboardViewFactory());
-        registry.Register(new AddonMapEntsViewFactory(workspace), [XAssetType.AddonMapEnts],
+        registry.Register(new AddonMapEntsViewFactory(workspace, openMapInRadiant, getPreviewAction), [XAssetType.AddonMapEnts],
             name => !IW4.Formats.D3dbsp.D3dbspAssetTypeFacts.IsD3dbspName(name));
         registry.Register(new LightDefViewFactory(workspace));
         registry.Register(new PhysPresetViewFactory());

@@ -106,23 +106,13 @@ internal sealed class MapBrushRecovery
     private void RecoverBrush(ClipMapAsset clip, int index, MapDocument map, MapEntity owner, Matrix4x4 world,
         string description, ISet<uint> approximatedContents, Action<string> warning)
     {
-        MapBrush? brush = ReadBrush(clip, index, out double planeOffset, out var shell);
+        MapBrush? brush = ReadBrush(clip, index, world, out double planeOffset, out var shell);
         if (brush is null)
         {
             if (shell.Length > 0 && AppendShell(map, owner, world, shell))
                 warning($"{description} brush {index} was recovered as editable collision meshes instead of a solid.");
             else
                 warning($"{description} brush {index} could not be recovered.");
-            return;
-        }
-
-        try
-        {
-            if (world != Matrix4x4.Identity) brush.Transform(world, textureLock: false);
-        }
-        catch (ArgumentException exception)
-        {
-            warning($"{description} brush {index} could not be placed in world space. {exception.Message}");
             return;
         }
 
@@ -172,7 +162,8 @@ internal sealed class MapBrushRecovery
         owner.Brushes.Add(brush);
     }
 
-    private static MapBrush? ReadBrush(ClipMapAsset clip, int index, out double planeOffset, out Vector3[][] shell)
+    private static MapBrush? ReadBrush(ClipMapAsset clip, int index, Matrix4x4 world,
+        out double planeOffset, out Vector3[][] shell)
     {
         planeOffset = 0;
         shell = [];
@@ -193,7 +184,7 @@ internal sealed class MapBrushRecovery
         }
         return BrushHullRecovery.Create(center - extent, center + extent, sides,
             axis => (FaceMaterial(clip, source.AxialMaterialNum[axis]), hasAxialEdgeCounts && source.EdgeCount[axis] >= 3),
-            out planeOffset, out shell);
+            world, out planeOffset, out shell);
     }
 
     private static string FaceMaterial(ClipMapAsset clip, int index)

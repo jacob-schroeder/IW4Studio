@@ -64,9 +64,14 @@ public sealed partial class MapRenderWindow : Window
             return;
         }
 
-        var native = new NativeMapRenderWindow(devices, workspace, _previewDiagnostic);
+        NativeMapRenderWindow? native = null;
         try
         {
+            var token = _buildWaitCancellation.Token;
+            workspace = await renderViewService.PrepareWorkspaceAsync(workspace, token);
+            if (_closed)
+                return;
+            native = new NativeMapRenderWindow(devices, workspace, _previewDiagnostic);
             LivePreviewDebugDump.Write(
                 $"Live Preview scene build started; " +
                 $"targetZone={workspace.LoadedZone.Zone.Name}");
@@ -74,7 +79,6 @@ public sealed partial class MapRenderWindow : Window
             RenderViewSceneBuildResult result;
             try
             {
-                var token = _buildWaitCancellation.Token;
                 var warmup = new MapPipelineWarmup();
                 async Task<RenderViewSceneBuildResult> BuildAsync()
                 {
@@ -137,7 +141,7 @@ public sealed partial class MapRenderWindow : Window
         {
             // Preparation owns the hidden window until the worker has stopped,
             // including when the user closes this dialog during warmup.
-            if (!ReferenceEquals(_nativeRenderWindow, native))
+            if (native is not null && !ReferenceEquals(_nativeRenderWindow, native))
                 native.Dispose();
         }
     }

@@ -2649,7 +2649,8 @@ public sealed partial class MapSceneBuilder
             ? new(() => new MapCollisionWorld(clip))
             : null;
         MapFxScene? mapFx = input.GfxMap is { } fxWorld
-            ? MapFxSceneBuilder.Build(fxWorld, collision, input.AssetSource, input.ImagePayloadResolver, lookup, outdoor,
+            ? MapFxSceneBuilder.Build(fxWorld, sceneWorldTexturedBatches, collision, input.AssetSource,
+                input.ImagePayloadResolver, lookup, outdoor,
                 worldSourceBuildResult.Source?.AssetPoolRevisionAtConstruction ?? input.AssetSource.AssetPool.Revision,
                 dynamicEntities?.LightingTiles.FirstEntry ?? ModelLightingAtlasLayout.StaticEntryCapacity,
                 probe => CreateWorldReflectionProbeSamplerBinding(

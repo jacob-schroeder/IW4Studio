@@ -134,7 +134,7 @@
         </Grid>
       </Border>
 
-      <Border Classes="actionRow">
+      <Border Classes="actionRow" IsVisible="{Binding ShowsFileActions}">
         <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
           <icons:MaterialIcon Classes="actionIcon" Kind="TrayArrowUp" />
           <StackPanel Classes="actionText">
@@ -146,7 +146,7 @@
         </Grid>
       </Border>
 
-      <Border Classes="actionRow">
+      <Border Classes="actionRow" IsVisible="{Binding ShowsFileActions}">
         <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
           <icons:MaterialIcon Classes="actionIcon" Kind="TrayArrowDown" />
           <StackPanel Classes="actionText">
@@ -160,7 +160,8 @@
         </Grid>
       </Border>
 
-      <Border BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,0">
+      <Border BorderBrush="{DynamicResource StudioBorderBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,0"
+              IsVisible="{Binding ShowsFileActions}">
         <Grid ColumnDefinitions="*,Auto">
           <Button Classes="ghost details" HorizontalAlignment="Left" AutomationProperties.Name="Linked assets">
             <StackPanel Orientation="Horizontal" Spacing="6">

@@ -21,26 +21,32 @@ internal sealed class FastFileRenderViewService : IDisposable
     private readonly Dictionary<SceneBuildCacheKey, SceneBuildCacheEntry>
         _sceneBuilds = [];
     private readonly CancellationTokenSource _lifetimeCancellation = new();
+    private Task<FastFileWorkspace>? _missionWorkspace;
     private bool _disposed;
 
-    internal static string? GetUnavailableReason(FastFileWorkspace workspace)
+    internal Task<FastFileWorkspace> PrepareWorkspaceAsync(
+        FastFileWorkspace workspace, CancellationToken cancellationToken)
     {
-        WorkspaceZone? target = workspace.LoadedZones.SingleOrDefault(zone => zone.IsTarget);
-        if (target is null)
-            return "Open a fastfile containing a map to use Live Preview.";
-        if (!target.IsActive)
-            return "The target fastfile is no longer active.";
+        cancellationToken.ThrowIfCancellationRequested();
+        if (LivePreviewMap.Find(workspace) is not { World: null })
+            return Task.FromResult(workspace);
 
-        bool hasWorld = target.LoadResult.LoadedAssets.Any(asset => asset.Asset is GfxWorldAsset);
-        if (hasWorld)
-            return null;
-        return target.LoadResult.LoadedAssets.Any(asset => asset.Asset is ClipMapAsset)
-            ? null
-            : "The target fastfile contains neither a GfxWorld nor a ClipMap asset.";
+        // Isolated missions need a separate session so the renderer, audio and
+        // weapon picker all see the same pool without changing the open document.
+        lock (_sceneBuildCacheLock)
+        {
+            ThrowIfDisposed();
+            CancellationToken lifetime = _lifetimeCancellation.Token;
+            _missionWorkspace ??= Task.Run(
+                () => new FastFileDocumentService(_ => lifetime.ThrowIfCancellationRequested())
+                    .OpenWithDefaultProfile(workspace.SourcePath), lifetime);
+            return _missionWorkspace.WaitAsync(cancellationToken);
+        }
     }
 
     private RenderViewSceneBuildResult BuildSceneCore(
-        FastFileWorkspace workspace,
+        WorkspaceZone world,
+        string? missionEntities,
         Action<string> progress,
         Action<MapShaderCandidate>? publishShader,
         CancellationToken cancellationToken)
@@ -53,9 +59,9 @@ internal sealed class FastFileRenderViewService : IDisposable
             progress(message);
         }
 
-        LoadedXZone loadedZone = workspace.LoadedZone;
-        GfxWorldAsset? gfxWorld = workspace.GetSingleTargetAsset<GfxWorldAsset>();
-        ClipMapAsset? clipMap = workspace.GetSingleTargetAsset<ClipMapAsset>();
+        LoadedXZone loadedZone = world.LoadResult;
+        GfxWorldAsset? gfxWorld = loadedZone.GetSingleAsset<GfxWorldAsset>();
+        ClipMapAsset? clipMap = loadedZone.GetSingleAsset<ClipMapAsset>();
         var assetSource = new RenderAssetSource(
             loadedZone.Context.Blocks,
             loadedZone.Context.AssetPool,
@@ -64,11 +70,11 @@ internal sealed class FastFileRenderViewService : IDisposable
             loadedZone.XAssetList.Assets);
         var (mapView, playerStarts) = NativeMapRenderCamera.SelectMapView(
             gfxWorld?.Name, clipMap?.MapEnts?.EntityString,
-            workspace.GetSingleTargetAsset<GameWorldSpAsset>()?.Path.Nodes);
+            loadedZone.GetSingleAsset<GameWorldSpAsset>()?.Path.Nodes, missionEntities);
         var input = new MapRenderInput(
             assetSource,
             loadedZone.Context.AssetRuntimeLifecycle.GfxWorld,
-            workspace.Document.Request.Path,
+            world.PhysicalPath,
             gfxWorld,
             clipMap,
             ReportProgress)
@@ -100,16 +106,16 @@ internal sealed class FastFileRenderViewService : IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfDisposed();
-        if (GetUnavailableReason(workspace) is { } reason)
-            return new RenderViewSceneBuildResult(reason);
+        if (LivePreviewMap.Find(workspace) is not { World: { } world } map)
+            return new RenderViewSceneBuildResult("Open the map with its base fastfile and dependencies to use Live Preview.");
 
         for (int attempt = 1;
              attempt <= MaxRuntimeStabilityBuildAttempts;
              attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            SceneBuildCacheKey key = SceneBuildCacheKey.Capture(workspace);
-            long textureRevision = CaptureWorldTextureRevision(workspace);
+            SceneBuildCacheKey key = SceneBuildCacheKey.Capture(workspace, world);
+            long textureRevision = CaptureWorldTextureRevision(world);
             SceneBuildCacheEntry entry;
             lock (_sceneBuildCacheLock)
             {
@@ -120,7 +126,7 @@ internal sealed class FastFileRenderViewService : IDisposable
                 {
                     CancellationToken lifetime = _lifetimeCancellation.Token;
                     cached = new SceneBuildCacheEntry(
-                        report => BuildSceneCore(workspace, report, publishShader, lifetime),
+                        report => BuildSceneCore(world, map.Mission?.EntityString, report, publishShader, lifetime),
                         lifetime);
                     _sceneBuilds[key] = cached;
                 }
@@ -132,8 +138,8 @@ internal sealed class FastFileRenderViewService : IDisposable
                 await entry.JoinAsync(progress, cancellationToken)
                     .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (key == SceneBuildCacheKey.Capture(workspace) &&
-                result.MatchesTextureRevision(CaptureWorldTextureRevision(workspace)))
+            if (key == SceneBuildCacheKey.Capture(workspace, world) &&
+                result.MatchesTextureRevision(CaptureWorldTextureRevision(world)))
             {
                 return result;
             }
@@ -155,16 +161,16 @@ internal sealed class FastFileRenderViewService : IDisposable
 
     public void Dispose()
     {
-        Task<RenderViewSceneBuildResult>[] activeBuilds;
+        List<Task> activeBuilds;
         lock (_sceneBuildCacheLock)
         {
             if (_disposed)
                 return;
 
             _disposed = true;
-            activeBuilds = _sceneBuilds.Values
-                .Select(entry => entry.BuildTask)
-                .ToArray();
+            activeBuilds = [.. _sceneBuilds.Values.Select(entry => entry.BuildTask)];
+            if (_missionWorkspace is not null)
+                activeBuilds.Add(_missionWorkspace);
             _sceneBuilds.Clear();
         }
 
@@ -174,6 +180,8 @@ internal sealed class FastFileRenderViewService : IDisposable
         // Waiting windows handle build failures. The workspace must outlive every build.
         Task pending = Task.WhenAll(activeBuilds);
         pending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+        if (_missionWorkspace is { IsCompletedSuccessfully: true } opening)
+            opening.Result.Dispose();
         _lifetimeCancellation.Dispose();
     }
 
@@ -195,7 +203,7 @@ internal sealed class FastFileRenderViewService : IDisposable
     }
 
     private static long CaptureWorldTextureRevision(
-        FastFileWorkspace workspace) =>
-        workspace.LoadedZone.Context.AssetRuntimeLifecycle.GfxWorld
+        WorkspaceZone world) =>
+        world.LoadResult.Context.AssetRuntimeLifecycle.GfxWorld
             .TextureState?.Revision ?? -1;
 }

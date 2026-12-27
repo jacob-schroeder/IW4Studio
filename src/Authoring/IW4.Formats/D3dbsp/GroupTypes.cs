@@ -11,6 +11,8 @@ public static class D3dbspAssetTypeFacts
          XAssetType.MapEnts, XAssetType.FxMap, XAssetType.GfxMap]);
 
     public static bool IsMultiplayerType(XAssetType assetType) => MultiplayerTypes.Contains(assetType);
+    public static bool IsMapGroupType(XAssetType assetType) =>
+        IsMultiplayerType(assetType) || assetType is XAssetType.ColMapSp or XAssetType.GameMapSp;
     public static bool IsD3dbspName(string? name) => name?.IndexOf(Extension, StringComparison.OrdinalIgnoreCase) >= 0;
     public static bool IsOwnedD3dbspGroupName(string? name) =>
         IsD3dbspName(name) && name![0] != ',' && name.IndexOf('\0') < 0;

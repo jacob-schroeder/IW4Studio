@@ -64,11 +64,12 @@ public sealed class FastFileWorkspace : IDisposable
     public Ps3ZoneMemory PeakDependencyMemory { get; }
     public FastFileDependencyGraph? DependencyGraph { get; }
 
+    public WorkspaceZone? FindActiveDependency(string logicalName) =>
+        ActiveZones.SingleOrDefault(zone => !zone.IsTarget &&
+            zone.LogicalZoneName.Equals(logicalName, StringComparison.OrdinalIgnoreCase));
+
     public TAsset? GetSingleTargetAsset<TAsset>() where TAsset : class =>
-        LoadedZone.LoadedAssets
-            .Select(result => result.Asset)
-            .OfType<TAsset>()
-            .SingleOrDefault();
+        LoadedZone.GetSingleAsset<TAsset>();
 
     public IGfxImagePayloadResolver? FindPackageImageResolver(GfxImageAsset image) =>
         _editingSessionOwner?.FindPackageStreamOwner(image)?.ImagePayloadResolver;

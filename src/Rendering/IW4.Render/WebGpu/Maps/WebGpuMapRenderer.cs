@@ -87,7 +87,8 @@ internal sealed unsafe class WebGpuMapRenderer : IDisposable
             {
                 _fxDiagnostics.AddRange(mapFx.Diagnostics);
                 var playback = new MapFxPlayback(gpu, _scene, rsx, mapFx.Materials,
-                    mapFx.Placements, mapFx.Collision, _fxDiagnostics, mapFx.LitMaterials);
+                    mapFx.Placements, mapFx.Collision, _fxDiagnostics, mapFx.LitMaterials,
+                    markLightmaps: mapFx.MarkLightmaps);
                 if (playback.HasDraws) _fx = playback;
                 else playback.Dispose();
             }

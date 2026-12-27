@@ -149,7 +149,7 @@ internal sealed class CameraPrefabPlacementSimulation : IDisposable
                     var bounds = model.Bounds;
                     Vector3 scale = XModelGeometry.Scale(source);
                     Vector3 center = (bounds.Min + bounds.Max) / 2 * scale;
-                    Vector3 half = (bounds.Max - bounds.Min) / 2 * scale;
+                    Vector3 half = (bounds.Max - bounds.Min) / 2 * Vector3.Abs(scale);
                     if (!Finite(center) || !Finite(half) || half.X <= 0 || half.Y <= 0 || half.Z <= 0)
                         throw new NotSupportedException($"Model '{name}' needs nondegenerate local bounds for a box collider.");
                     box = (center, half);

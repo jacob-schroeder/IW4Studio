@@ -25,6 +25,9 @@ public sealed record LoadedXZone(string SourceName, XZone Zone, DbLoadContext Co
     public ReadOnlyMemory<byte> DecodedZone => Context.DecodedZoneBytes.GetValueOrDefault();
     public ReadOnlyMemory<byte> SourceSha256 { get; init; }
 
+    public TAsset? GetSingleAsset<TAsset>() where TAsset : class =>
+        LoadedAssets.Select(row => row.Asset).OfType<TAsset>().SingleOrDefault();
+
     // A source can be replaced between opening and saving. Verify the bytes
     // actually read into the encoder's buffer before reusing any frame.
     public int ReadMatchingPackedFrame(Stream source, int decodedOffset, ReadOnlySpan<byte> page, Span<byte> destination)

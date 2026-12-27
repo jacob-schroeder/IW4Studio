@@ -78,8 +78,10 @@ internal static class FxRenderVertexPayload
                     binding.RsxType == RsxVertexElementType.Float32,
                 MaterialStreamSource.Color => binding.ComponentCount == 4 &&
                     binding.RsxType == RsxVertexElementType.Unsigned8Normalized,
-                MaterialStreamSource.TexCoord0 => binding.ComponentCount == 2 &&
-                    binding.RsxType is RsxVertexElementType.Float32 or RsxVertexElementType.Float16,
+                MaterialStreamSource.TexCoord0 => binding.ComponentCount == 4
+                    ? binding.RsxType == RsxVertexElementType.Float32
+                    : binding.ComponentCount == 2 &&
+                      binding.RsxType is RsxVertexElementType.Float32 or RsxVertexElementType.Float16,
                 MaterialStreamSource.Normal => binding.ComponentCount == 1 &&
                     binding.RsxType == RsxVertexElementType.Signed11_11_10Normalized,
                 MaterialStreamSource.Tangent => binding.ComponentCount == 1 &&
@@ -116,7 +118,9 @@ internal static class FxRenderVertexPayload
                 {
                     MaterialStreamSource.Position => new Vector4(vertex.Position, vertex.PositionW),
                     MaterialStreamSource.Color => vertex.Color,
-                    MaterialStreamSource.TexCoord0 => new Vector4(vertex.Uv, 0f, 1f),
+                    MaterialStreamSource.TexCoord0 => binding.ComponentCount == 4
+                        ? new Vector4(vertex.Uv, vertex.LightmapUv.X, vertex.LightmapUv.Y)
+                        : new Vector4(vertex.Uv, 0f, 1f),
                     MaterialStreamSource.Normal => new Vector4(vertex.Normal, 1f),
                     MaterialStreamSource.Tangent => new Vector4(vertex.Tangent, 1f),
                     _ => default

@@ -32,6 +32,7 @@ internal sealed unsafe class MapFxPlayback : IDisposable
     private readonly List<MapFxDraw> _viewModel = [];
     private readonly List<string> _diagnostics;
     private readonly HashSet<string> _runtimeBlockers = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _lightmappedMarks = new(StringComparer.Ordinal);
     private int _runCount;
 
     internal bool HasDraws => _materials.Count != 0 || _placements.Any(item => item.Definition.HasLights);
@@ -43,7 +44,8 @@ internal sealed unsafe class MapFxPlayback : IDisposable
 
     internal MapFxPlayback(GpuDevice gpu, GpuResources resources, MapRsxMaterials materials,
         XModelRenderScene scene, IReadOnlyList<MapFxPlacement> placements, MapCollisionWorld? collision,
-        List<string> diagnostics, IReadOnlySet<string>? litMaterials = null, Buffer* viewModelFrame = null)
+        List<string> diagnostics, IReadOnlySet<string>? litMaterials = null, Buffer* viewModelFrame = null,
+        IReadOnlyDictionary<byte, MapRenderWorldMaterialSamplerBinding>? markLightmaps = null)
     {
         _placements = placements;
         _litMaterials = litMaterials;
@@ -54,13 +56,21 @@ internal sealed unsafe class MapFxPlayback : IDisposable
         };
         _diagnostics = diagnostics;
         var environment = new PreviewEnvironment(resources);
-        var programs = new Dictionary<(XModelRenderAuthoredPass, MapRenderWorldMaterialSamplerBinding?), MapSurfaceDraw?>();
+        var programs = new Dictionary<(XModelRenderAuthoredPass, MapRenderWorldMaterialSamplerBinding?, byte?), MapSurfaceDraw?>();
         try
         {
             foreach (XModelRenderSurface surface in scene.Lods[0].Surfaces)
             {
                 if (!surface.AuthoredGroupReady || surface.AuthoredPasses.Count == 0)
                     continue;
+                if (markLightmaps is not null && surface.AuthoredPasses.Any(pass =>
+                    pass.MaterialSamplers.Contains(FxMaterialSceneBuilder.MarkLightmapSampler)))
+                {
+                    _lightmappedMarks.Add(surface.MaterialName);
+                    foreach (var lightmap in markLightmaps.Values)
+                        Prepare(surface, null, lightmap);
+                    continue;
+                }
                 if (litMaterials?.Contains(surface.MaterialName) != true)
                 {
                     Prepare(surface, null);
@@ -79,9 +89,10 @@ internal sealed unsafe class MapFxPlayback : IDisposable
             throw;
         }
 
-        void Prepare(XModelRenderSurface surface, MapFxLighting? lighting)
+        void Prepare(XModelRenderSurface surface, MapFxLighting? lighting,
+            MapRenderWorldMaterialSamplerBinding? lightmap = null)
         {
-            var variant = new MapFxVariant(surface.MaterialName, lighting);
+            var variant = new MapFxVariant(surface.MaterialName, lighting, lightmap?.RuntimeTextureIdentity?.Ordinal);
             if (_materials.ContainsKey(variant)) return;
             var passes = new List<MapFxDraw>();
             RenderState inherited = RenderState.Default;
@@ -94,15 +105,23 @@ internal sealed unsafe class MapFxPlayback : IDisposable
                     inherited = MapPipelines.ResolveState(packet.State, inherited);
                     early |= inherited.DepthWriteEnabled || inherited.StencilEnabled;
                     MapRenderWorldMaterialSamplerBinding? probe = lighting?.Reflection;
-                    if (!programs.TryGetValue((packet, probe), out var program))
+                    var key = (packet, probe, variant.LightmapIndex);
+                    if (!programs.TryGetValue(key, out var program))
                     {
-                        var samplers = packet.MaterialSamplers
-                            .Select(binding => probe is not null && binding.ExternalResourceIdentity ==
-                                XModelRenderAuthoredPass.ViewerReflectionProbeResourceIdentity
-                                    ? probe : new MapRenderWorldMaterialSamplerBinding(binding)).ToArray();
+                        MapRenderWorldMaterialSamplerBinding Resolve(MaterialSamplerBinding binding)
+                        {
+                            if (lightmap is not null && binding == FxMaterialSceneBuilder.MarkLightmapSampler)
+                                return lightmap;
+                            if (probe is not null && binding.ExternalResourceIdentity ==
+                                XModelRenderAuthoredPass.ViewerReflectionProbeResourceIdentity)
+                                return probe;
+                            return new MapRenderWorldMaterialSamplerBinding(binding);
+                        }
+                        var samplers = packet.MaterialSamplers.Select(Resolve).ToArray();
+                        // All streamed FX, including clipped world marks, use PreviewEnvironment's native XYZ placement.
                         program = materials.Prepare(packet.ShaderExecution, inherited, samplers,
                             0, world: false, processedDepthAvailable: true, resolvedPostSunAvailable: true, fx: true);
-                        programs.Add((packet, probe), program);
+                        programs.Add(key, program);
                     }
                     if (program?.Inputs is not { Length: > 0 })
                     {
@@ -197,18 +216,45 @@ internal sealed unsafe class MapFxPlayback : IDisposable
         foreach (var (name, batch) in batches)
         {
             if (batch.IsEmpty) continue;
+            if (_lightmappedMarks.Count > 0 && _lightmappedMarks.Contains(name))
+            {
+                AppendMarkRuns(name, CollectionsMarshal.AsSpan(batch.Vertices), viewModel);
+                continue;
+            }
             var material = new MapFxVariant(name, _litMaterials?.Contains(name) == true ? lighting : null);
             if (!_materials.ContainsKey(material)) continue;
-            if (_runCount == 0 || _runs[_runCount - 1].Material != material || _runs[_runCount - 1].ViewModel != viewModel)
-            {
-                if (_runCount == _runs.Count)
-                    _runs.Add((material, new FxDrawBatch(), viewModel));
-                else
-                    _runs[_runCount] = (material, _runs[_runCount].Batch, viewModel);
-                _runCount++;
-            }
-            _runs[_runCount - 1].Batch.Append(batch);
+            Run(material, viewModel).Append(batch);
         }
+    }
+
+    private void AppendMarkRuns(string name, ReadOnlySpan<FxPreviewVertex> vertices, bool viewModel)
+    {
+        // One projected mark can span surfaces on different lightmap pages.
+        while (!vertices.IsEmpty)
+        {
+            byte? page = vertices[0].LightmapIndex;
+            int count = 3;
+            while (count < vertices.Length && vertices[count].LightmapIndex == page) count += 3;
+            var variant = new MapFxVariant(name, null, page);
+            if (_materials.ContainsKey(variant))
+                Run(variant, viewModel).Vertices.AddRange(vertices[..count]);
+            else if (_runtimeBlockers.Add(name))
+                _diagnostics.Add($"FX material '{name}' has no prepared draw for receiver lightmap {page}.");
+            vertices = vertices[count..];
+        }
+    }
+
+    private FxDrawBatch Run(MapFxVariant material, bool viewModel)
+    {
+        if (_runCount == 0 || _runs[_runCount - 1].Material != material || _runs[_runCount - 1].ViewModel != viewModel)
+        {
+            if (_runCount == _runs.Count)
+                _runs.Add((material, new FxDrawBatch(), viewModel));
+            else
+                _runs[_runCount] = (material, _runs[_runCount].Batch, viewModel);
+            _runCount++;
+        }
+        return _runs[_runCount - 1].Batch;
     }
 
     internal void DrawViewModel(RenderPassEncoder* pass)

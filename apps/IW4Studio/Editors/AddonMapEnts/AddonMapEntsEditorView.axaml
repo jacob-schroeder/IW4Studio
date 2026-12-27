@@ -44,6 +44,10 @@
             <Button x:Name="FitButton" Classes="tool" Content="Fit all" ToolTip.Tip="Show the entire mission"/>
             <Button x:Name="ZoomOutButton" Classes="tool" Content="−" AutomationProperties.Name="Zoom out"/>
             <Button x:Name="ZoomInButton" Classes="tool" Content="+" AutomationProperties.Name="Zoom in"/>
+            <Button x:Name="OpenInRadiantButton" Classes="tool" Content="Open in Radiant"
+                    AutomationProperties.Name="Open in Radiant" IsVisible="False"/>
+            <Button x:Name="LivePreviewButton" Classes="tool" Content="Open in Live Preview" IsVisible="False"
+                    ToolTip.Tip="Preview the loaded mission. Save and reopen the fastfile to see edits."/>
           </WrapPanel>
           <scene:AddonEntityScene x:Name="Scene" Grid.Row="1" ClipToBounds="True" AutomationProperties.Name="Interactive mission scene"/>
           <Border x:Name="Drawer" Grid.Row="1" Classes="panel" IsVisible="False" Width="290" HorizontalAlignment="Left"

@@ -9,6 +9,7 @@ using IW4.Render.Assets;
 using IW4.Render.Collision;
 using IW4.Render.EditorPreview;
 using IW4.Render.Execution;
+using IW4.Render.Geometry;
 using IW4.Render.Lighting;
 using IW4.Render.Materials;
 using static IW4.Render.Lighting.ModelLightingAtlasLayout;
@@ -48,7 +49,8 @@ internal static class MapFxSceneBuilder
         return sounds.ToArray();
     }
 
-    internal static MapFxScene? Build(GfxWorldAsset world, Lazy<MapCollisionWorld>? worldCollision, RenderAssetSource source,
+    internal static MapFxScene? Build(GfxWorldAsset world, IReadOnlyList<MapRenderTexturedBatch> surfaces,
+        Lazy<MapCollisionWorld>? worldCollision, RenderAssetSource source,
         IGfxImagePayloadResolver images, RenderAssetLookup lookup, OutdoorLookup? outdoor, long revision,
         int lightingLimit, Func<byte, MapRenderWorldMaterialSamplerBinding> resolveProbe)
     {
@@ -71,6 +73,7 @@ internal static class MapFxSceneBuilder
         var diagnostics = new List<string>();
         var names = MapFxScriptReader.ReadRegistrations(registrationsText, diagnostics.Add);
 
+        var markWorld = new Lazy<FxMarkWorld>(() => new FxMarkWorld(world, surfaces));
         var definitions = new Dictionary<string, (FxSpritePreview Preview, bool NeedsLighting)>(StringComparer.Ordinal);
         var placements = new List<MapFxPlacement>();
         var loopSounds = new List<MapSoundSource>();
@@ -119,7 +122,7 @@ internal static class MapFxSceneBuilder
                 }
                 try
                 {
-                    FxSpritePreview prototype = FxSpritePreview.Load(effect, source.AssetPool);
+                    FxSpritePreview prototype = FxSpritePreview.Load(effect, source.AssetPool, markWorld: markWorld);
                     definition = (prototype, (effect.Flags & FxEffectFlags.NeedsLighting) != 0);
                     definitions.Add(asset, definition);
                     if (!string.IsNullOrEmpty(prototype.Notice))
@@ -143,9 +146,10 @@ internal static class MapFxSceneBuilder
         }
         if (!lookup.HasCanonicalAssetPoolRevision(revision))
             throw new InvalidOperationException("The canonical asset pool changed while building map FX.");
+        FxMarkWorld? receivers = markWorld.IsValueCreated ? markWorld.Value : null;
         var materials = FxMaterialSceneBuilder.Build(
             placements.SelectMany(placement => placement.Definition.Materials).Distinct(StringComparer.Ordinal).ToArray(),
-            source, images, outdoor: outdoor);
+            source, images, outdoor: outdoor, markWorld: receivers);
         diagnostics.AddRange(materials.Diagnostics);
         var lit = new HashSet<string>(StringComparer.Ordinal);
         var reflective = new HashSet<string>(StringComparer.Ordinal);
@@ -176,6 +180,7 @@ internal static class MapFxSceneBuilder
         return new MapFxScene(names.Count, sourceIndex, loopSoundCount,
             placements.ToArray(), loopSounds.ToArray(), collision, materials, lit, tiles, diagnostics.ToArray())
         {
+            MarkLightmaps = receivers?.Lightmaps,
             SoundPlacements = placements.Where(placement =>
                 placement.SoundAlias is not null || placement.Definition.HasSounds).ToArray()
         };

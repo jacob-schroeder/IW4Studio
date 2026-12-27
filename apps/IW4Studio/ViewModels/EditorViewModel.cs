@@ -377,7 +377,7 @@ public sealed class EditorViewModel : ObservableObject, IDisposable
         {
             ArgumentNullException.ThrowIfNull(entry);
             normalizedName = entry.NormalizedName;
-            return D3dbspAssetTypeFacts.IsMultiplayerType(entry.AssetType) &&
+            return D3dbspAssetTypeFacts.IsMapGroupType(entry.AssetType) &&
                    D3dbspAssetTypeFacts.IsD3dbspName(entry.Name) &&
                    !string.IsNullOrWhiteSpace(normalizedName);
         }

@@ -4,8 +4,48 @@ namespace IW4.Radiant.Desktop.MapSource.Recovery;
 
 internal static class BrushHullRecovery
 {
+    internal static MapBrush? CreateTrigger(Vector3 center, Vector3 halfSize, IReadOnlyList<BrushHullPlane> slabs,
+        string material, Matrix4x4 world, out double planeOffset, out float inset)
+    {
+        inset = 0;
+        MapBrush? brush = Build(halfSize, slabs, out planeOffset);
+        if (brush is not null || slabs.Count == 0) return brush;
+
+        // Tight trigger bounds can graze the edge of a sloping slab. Keep the
+        // slab directions and try successively larger inward trims. Limit the
+        // approximation to a quarter unit and never trim away a thin volume.
+        ReadOnlySpan<Vector3> axes = [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Vector3.One];
+        for (inset = 1f / 16; inset <= 0.25f; inset *= 2)
+        foreach (Vector3 axis in axes)
+        {
+            Vector3 extent = halfSize - axis * inset;
+            if (extent.X <= 0 || extent.Y <= 0 || extent.Z <= 0) continue;
+            brush = Build(extent, slabs, out planeOffset);
+            if (brush is not null) return brush;
+        }
+
+        // The sliver may instead be between two non-axial faces. Change only
+        // one supporting plane, leaving the opposing face and bounds intact.
+        BrushHullPlane[] clipped = slabs.ToArray();
+        for (inset = 1f / 16; inset <= 0.25f; inset *= 2)
+        for (int face = 0; face < clipped.Length; face++)
+        {
+            BrushHullPlane plane = slabs[face];
+            clipped[face] = plane with { Distance = plane.Distance - inset };
+            brush = Build(halfSize, clipped, out planeOffset);
+            if (brush is not null) return brush;
+            clipped[face] = plane;
+        }
+        inset = 0;
+        return null;
+
+        MapBrush? Build(Vector3 extent, IReadOnlyList<BrushHullPlane> planes, out double offset) =>
+            Create(center - extent, center + extent, planes, _ => (material, false), world, out offset, out _);
+    }
+
     internal static MapBrush? Create(Vector3 min, Vector3 max, IReadOnlyList<BrushHullPlane> additionalPlanes,
-        Func<int, (string Material, bool HasWinding)> axialSurface, out double planeOffset, out Vector3[][] shell)
+        Func<int, (string Material, bool HasWinding)> axialSurface, Matrix4x4 world,
+        out double planeOffset, out Vector3[][] shell)
     {
         planeOffset = 0;
         shell = [];
@@ -33,7 +73,41 @@ internal static class BrushHullRecovery
         }
 
         Vector3 center = min * 0.5f + max * 0.5f;
+        float span = MathF.Max(Vector3.Distance(min, max), 1);
+        if (!float.IsFinite(span)) return null;
         BrushHullPlane[] constraints = planes.Values.ToArray();
+        MapBrush? brush = CreateSolid(constraints, center, span, out planeOffset);
+        if (world != Matrix4x4.Identity && brush is not null)
+        {
+            try { brush.Transform(world, textureLock: false); }
+            catch (ArgumentException)
+            {
+                // At campaign distances, rounding three transformed face points can open
+                // a thin hull. Transform the rigid planes and solve again in world space.
+                var transformed = new BrushHullPlane[constraints.Length];
+                for (int index = 0; index < constraints.Length; index++)
+                {
+                    BrushHullPlane plane = constraints[index];
+                    Vector3 normal = Vector3.TransformNormal(plane.Normal, world);
+                    double distance = plane.Distance + BrushGeometry.Dot(normal, world.Translation);
+                    transformed[index] = plane with { Normal = normal, Distance = distance };
+                }
+                brush = CreateSolid(transformed, Vector3.Transform(center, world), span, out planeOffset);
+            }
+        }
+        if (brush is not null) return brush;
+
+        // Collision mesh fallback consumes model-local points.
+        var local = LocalPlanes(constraints, center);
+        shell = Enumerable.Range(0, local.Count).Select(face => GetWinding(local, face, span, 0))
+            .Where(points => points.Count >= 3)
+            .Select(points => points.Select(point => point + center).ToArray()).ToArray();
+        return null;
+    }
+
+    private static MapBrush? CreateSolid(BrushHullPlane[] constraints, Vector3 center, float span, out double planeOffset)
+    {
+        planeOffset = 0;
         BrushHullPlane[] nativeFaces = constraints.Where(plane => plane.HasNativeWinding).ToArray();
         MapBrush? native = BuildBrush(nativeFaces, constraints, center);
         if (native is not null) return native;
@@ -41,8 +115,6 @@ internal static class BrushHullRecovery
         MapBrush? complete = BuildBrush(constraints, constraints, center);
         if (complete is not null) return complete;
 
-        float span = MathF.Max(Vector3.Distance(min, max), 1);
-        if (!float.IsFinite(span)) return null;
         MapBrush? simplified = BuildWindingBrush(constraints, constraints, center, span);
         if (simplified is not null) return simplified;
 
@@ -59,11 +131,6 @@ internal static class BrushHullRecovery
             return adjusted;
         }
 
-        // Preserve clipped faces even when a sliver cannot survive brush welding.
-        var local = LocalPlanes(constraints, center);
-        shell = Enumerable.Range(0, local.Count).Select(face => GetWinding(local, face, span, 0))
-            .Where(points => points.Count >= 3)
-            .Select(points => points.Select(point => point + center).ToArray()).ToArray();
         return null;
     }
 

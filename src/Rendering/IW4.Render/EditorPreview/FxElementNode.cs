@@ -4,7 +4,7 @@ namespace IW4.Render.EditorPreview;
 
 internal sealed record FxElementNode(int Index, FxElemDef Definition, bool Looping,
     IReadOnlyList<FxVisualNode> Visuals, FxTrailDef? Trail, FxEffectNode? Impact,
-    FxEffectNode? Death, FxEffectNode? Emission)
+    FxEffectNode? Death, FxEffectNode? Emission, FxMarkWorld? MarkWorld = null)
 {
     internal IEnumerable<FxEffectNode> Children
     {
