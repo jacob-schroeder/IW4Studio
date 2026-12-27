@@ -60,17 +60,23 @@
                      MaxHeight="{Binding DockLayout.State.Bottom.SizeLimits.Maximum}" />
     </Grid.RowDefinitions>
 
-    <!-- Left Rider-style rail. Top tools own the left navigator; bottom tools
-         own the full-width console/diagnostics region. -->
+    <!-- Keep the workspace shortcut outside the reorderable navigator tools. -->
     <Border x:Name="LeftRail"
             Grid.RowSpan="3"
             Background="Transparent">
       <Grid RowDefinitions="Auto,*,Auto">
-        <ItemsControl x:Name="LeftTopToolItems"
-                      Grid.Row="0"
-                      Margin="0,5"
-                      ItemsSource="{Binding DockLayout.State.Left.Tools}"
-                      ItemTemplate="{StaticResource ToolRailButton}" />
+        <StackPanel Grid.Row="0" Margin="0,5">
+          <ItemsControl x:Name="LeftTopToolItems"
+                        ItemsSource="{Binding DockLayout.State.Left.Tools}"
+                        ItemTemplate="{StaticResource ToolRailButton}" />
+          <ToggleButton Classes="studioToolRailButton"
+                        IsChecked="{Binding IsMemoryBudgetSelected, Mode=OneWay}"
+                        Click="MemoryBudgetButton_Click"
+                        AutomationProperties.Name="Memory Budget"
+                        ToolTip.Tip="Memory Budget">
+            <materialIcons:MaterialIcon Kind="Memory" Width="19" Height="19" />
+          </ToggleButton>
+        </StackPanel>
 
         <ItemsControl x:Name="LeftBottomToolItems"
                       Grid.Row="2"

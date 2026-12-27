@@ -37,6 +37,13 @@ public sealed partial class StudioWorkbenchView : UserControl
         (DataContext as StudioWorkbenchViewModel)?.ShowContents();
     }
 
+    private void MemoryBudgetButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not StudioWorkbenchViewModel viewModel) return;
+        if (viewModel.IsMemoryBudgetSelected) viewModel.ShowContents();
+        else viewModel.ShowMemoryBudget();
+    }
+
     private void ToolButton_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Control { Tag: string toolId } ||
