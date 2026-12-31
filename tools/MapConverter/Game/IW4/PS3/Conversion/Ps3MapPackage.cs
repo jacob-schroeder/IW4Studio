@@ -162,28 +162,14 @@ internal static class Ps3MapPackage
             LanguageMask,
             []);
         ZoneLinkResult link = new ZoneLinker().Link(request);
-        if (!link.Succeeded || link.DecodedBytes is not { } decodedBytes)
+        if (!link.Succeeded)
         {
             throw new InvalidDataException(
                 $"{zoneDescription} fastfile link failed: " +
                 string.Join("; ", link.Errors));
         }
 
-        FastFilePackagingResult package = new FastFilePackager().PackageGreenfield(
-            decodedBytes,
-            link.LanguageMask,
-            link.SelectedLanguageMask,
-            link.ImageStreamLanguageTables);
-        if (!package.Succeeded || package.Bytes is not { } bytes)
-        {
-            throw new InvalidDataException(
-                $"{zoneDescription} fastfile packaging failed: " +
-                string.Join(
-                    "; ",
-                    package.Errors.Select(error =>
-                        $"{error.Code}: {error.Message}")));
-        }
-        return bytes.ToArray();
+        return new FastFilePackager().PackageLinkedZone(link);
     }
 
     private static LinkRoot CreateRoot(

@@ -53,7 +53,6 @@ internal sealed class LinkStorageSymbol
         FreezeOperations(operations);
     }
 
-    public static LinkStorageSymbol CString(ReadOnlySpan<byte> bytes) => SourceBytes(BlockId.LARGE, bytes, 1);
     public static LinkStorageSymbol CString(string value, string fieldPath) =>
         TakeOwnership(BlockId.LARGE, EncodeCString(value, fieldPath), 1);
 

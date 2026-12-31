@@ -41,15 +41,10 @@ public static class Ps3MapUiZoneBuilder
 
         ZoneLinkResult link = new ZoneLinker().Link(new ZoneLinkRequest(
             providers, roots, LanguageMask, LanguageMask, []));
-        if (!link.Succeeded || link.DecodedBytes is not { } decodedBytes)
+        if (!link.Succeeded)
             throw new InvalidDataException("UI fastfile link failed: " + string.Join("; ", link.Errors));
 
-        FastFilePackagingResult package = new FastFilePackager().PackageGreenfield(
-            decodedBytes, link.LanguageMask, link.SelectedLanguageMask, link.ImageStreamLanguageTables);
-        if (!package.Succeeded || package.Bytes is not { } bytes)
-            throw new InvalidDataException("UI fastfile packaging failed: " +
-                string.Join("; ", package.Errors.Select(error => $"{error.Code}: {error.Message}")));
-        return bytes.ToArray();
+        return new FastFilePackager().PackageLinkedZone(link);
     }
 
     public static bool IsResidentPreview(GfxImageAsset image) =>

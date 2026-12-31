@@ -6,6 +6,9 @@
 # Local agent instructions
 AGENTS.md
 
+# Local CodeGraph index
+/.codegraph/
+
 # Local documentation
 /docs/
 

@@ -2,6 +2,7 @@ using IW4.Formats.Codecs.D3dbsp;
 using IW4.Game.Assets.ComWorld;
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.Intrinsics.Arm;
 
 namespace IW4.Formats.D3dbsp;
 
@@ -12,6 +13,7 @@ public sealed class D3dbspFile
     private const int HeaderSize = 12;
     private const int ChunkDescriptorSize = 8;
     private const int MaximumChunkCount = 100;
+    private static uint[]? _crcTable;
 
     private D3dbspFile(IReadOnlyList<D3dbspLump> lumps)
     {
@@ -106,7 +108,12 @@ public sealed class D3dbspFile
         return new D3dbspFile(Array.AsReadOnly(created));
     }
 
-    public static D3dbspFile Read(string path)
+    public static D3dbspFile Read(string path) => ReadCore(path, calculateChecksum: false).File;
+
+    public static (D3dbspFile File, uint Checksum) ReadWithChecksum(string path) =>
+        ReadCore(path, calculateChecksum: true);
+
+    private static (D3dbspFile File, uint Checksum) ReadCore(string path, bool calculateChecksum)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
@@ -118,8 +125,23 @@ public sealed class D3dbspFile
             bufferSize: 1024 * 1024,
             FileOptions.SequentialScan);
 
+        // The map CRC covers the original header, directory, payloads and padding in file order.
+        uint crc = uint.MaxValue;
+        void ReadPart(Span<byte> buffer, string description)
+        {
+            try
+            {
+                stream.ReadExactly(buffer);
+            }
+            catch (EndOfStreamException exception)
+            {
+                throw new InvalidDataException($"The d3dbsp ended while reading {description}.", exception);
+            }
+            if (calculateChecksum) crc = UpdateChecksum(crc, buffer);
+        }
+
         Span<byte> header = stackalloc byte[HeaderSize];
-        ReadExactly(stream, header, "header");
+        ReadPart(header, "header");
 
         uint ident = BinaryPrimitives.ReadUInt32LittleEndian(header);
         if (ident != Ident)
@@ -141,7 +163,7 @@ public sealed class D3dbspFile
         Span<byte> descriptor = stackalloc byte[ChunkDescriptorSize];
         for (int index = 0; index < descriptors.Length; index++)
         {
-            ReadExactly(stream, descriptor, $"chunk descriptor {index}");
+            ReadPart(descriptor, $"chunk descriptor {index}");
             var type = (D3dbspLumpType)BinaryPrimitives.ReadUInt32LittleEndian(descriptor);
             if (!seenTypes.Add(type))
             {
@@ -176,12 +198,12 @@ public sealed class D3dbspFile
             }
 
             var data = new byte[(int)length];
-            ReadExactly(stream, data, $"chunk {index} ({FormatType(type)}) payload");
+            ReadPart(data, $"chunk {index} ({FormatType(type)}) payload");
 
             int paddingLength = GetPaddingLength(length);
             var padding = new byte[paddingLength];
             if (paddingLength != 0)
-                ReadExactly(stream, padding, $"chunk {index} ({FormatType(type)}) padding");
+                ReadPart(padding, $"chunk {index} ({FormatType(type)}) padding");
 
             lumps[index] = new D3dbspLump(type, data, padding);
         }
@@ -192,7 +214,7 @@ public sealed class D3dbspFile
                 $"The d3dbsp has {stream.Length - stream.Position} trailing bytes after its declared chunks.");
         }
 
-        return new D3dbspFile(Array.AsReadOnly(lumps));
+        return (new D3dbspFile(Array.AsReadOnly(lumps)), calculateChecksum ? ~crc : 0);
     }
 
     public void Write(string path) => Write(path, overwrite: false);
@@ -241,16 +263,36 @@ public sealed class D3dbspFile
 
     private static int GetPaddingLength(uint length) => (int)((0u - length) & 3u);
 
-    private static void ReadExactly(Stream stream, Span<byte> buffer, string description)
+    private static uint UpdateChecksum(uint crc, ReadOnlySpan<byte> buffer)
     {
-        try
+        if (Crc32.Arm64.IsSupported)
         {
-            stream.ReadExactly(buffer);
+            while (buffer.Length >= sizeof(ulong))
+            {
+                crc = Crc32.Arm64.ComputeCrc32(crc, BinaryPrimitives.ReadUInt64LittleEndian(buffer));
+                buffer = buffer[sizeof(ulong)..];
+            }
+            foreach (byte value in buffer) crc = Crc32.ComputeCrc32(crc, value);
+            return crc;
         }
-        catch (EndOfStreamException exception)
+
+        uint[] table = LazyInitializer.EnsureInitialized(ref _crcTable, CreateCrcTable);
+        foreach (byte value in buffer)
+            crc = table[(int)((crc ^ value) & 0xff)] ^ (crc >> 8);
+        return crc;
+    }
+
+    private static uint[] CreateCrcTable()
+    {
+        var table = new uint[256];
+        for (int index = 0; index < table.Length; index++)
         {
-            throw new InvalidDataException($"The d3dbsp ended while reading {description}.", exception);
+            uint crc = (uint)index;
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc >> 1) ^ (0xedb88320u & (uint)-(int)(crc & 1));
+            table[index] = crc;
         }
+        return table;
     }
 
     private static string FormatType(D3dbspLumpType type) =>

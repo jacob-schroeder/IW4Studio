@@ -16,6 +16,7 @@ public sealed class ZoneLinkResult
     internal IReadOnlyList<ReadOnlyMemory<byte>> Segments { get; private set; }
     public bool Succeeded => decoded is not null;
     public ReadOnlyMemory<byte>? DecodedBytes => decoded?.Value;
+    public int DecodedLength => Segments.Sum(segment => segment.Length);
 
     // Only consumers that request a contiguous decoded zone pay for one.
     private ReadOnlyMemory<byte> Flatten()
@@ -244,7 +245,7 @@ public sealed class ZoneLinker
         internal ZoneLinkRequest WithOrder(List<LinkRoot> list) => Roots.SequenceEqual(list) ? Input :
             new(Input.Assets, list, Input.LanguageMask, Input.SelectedLanguageMask, Input.ScriptStrings);
 
-        internal void Schedule(bool project)
+        internal void Schedule(bool project, ISet<AssetKey>? reachableFullProviders = null)
         {
             HashSet<Node> started = [], active = [], written = [];
             HashSet<LinkStorageSymbol> storage = [];
@@ -266,6 +267,8 @@ public sealed class ZoneLinker
             void Plan(Node node, int root)
             {
                 if (!started.Add(node)) return;
+                if (reachableFullProviders != null && !node.Plan.IsReferencePlaceholder)
+                    reachableFullProviders.Add(node.Key);
                 active.Add(node);
                 node.Plan.VisitReferences(dependency =>
                 {
@@ -302,33 +305,44 @@ public sealed class ZoneLinker
             }
         }
 
-        internal void CheckLanguages()
+        internal void WalkForLink(Action<Node, ScriptStringLinkOperation> collect)
         {
             int count = Input.LanguageCount;
-            Walk((node, _) =>
+            string? publicationError = null;
+            Walk((node, row) =>
             {
                 if (node.Plan is SoundLinkPlan { RequiredLanguageCount: { } required } && required != count)
                     throw new InvalidDataException($"Sound provider {node.Key} requires {required} SoundFile row(s) per alias, but the zone language count is {count}.");
-            });
+                // Schedule(false) retains input order. Language errors take precedence.
+                publicationError ??= PublicationError(node, row, null);
+            }, collect);
+            if (publicationError != null) throw new InvalidDataException(publicationError);
         }
 
-        internal void CheckPublication()
+        private string? PublicationError(Node node, int row, int[]? projectedRows)
+        {
+            if (!positions.TryGetValue(node, out int pos) || (projectedRows?[pos] ?? pos) <= row) return null;
+            return $"Asset row root '{Roots[Order[row]].EntryId}' reaches provider {node.Key} before its later root '{Roots[pos].EntryId}'. The stock-compatible profile requires every XAsset row to own an inline provider definition.";
+        }
+
+        internal void CheckProjectedPublication()
         {
             var rows = new int[Order.Length];
             for (int i = 0; i < Order.Length; i++) rows[Order[i]] = i;
             Walk((node, row) =>
             {
-                if (positions.TryGetValue(node, out int pos) && rows[pos] > row)
-                    throw new InvalidDataException($"Asset row root '{Roots[Order[row]].EntryId}' reaches provider {node.Key} before its later root '{Roots[pos].EntryId}'. The stock-compatible profile requires every XAsset row to own an inline provider definition.");
+                if (PublicationError(node, row, rows) is string error)
+                    throw new InvalidDataException(error);
             });
         }
     }
 
-    public static ZoneLinkRequest ProjectDependencyRootOrder(ZoneLinkRequest request)
+    public static ZoneLinkRequest ProjectDependencyRootOrder(ZoneLinkRequest request,
+        ISet<AssetKey>? reachableFullProviders = null)
     {
         var graph = new Graph(request);
-        graph.Schedule(true);
-        graph.CheckPublication();
+        graph.Schedule(true, reachableFullProviders);
+        graph.CheckProjectedPublication();
         return graph.WithOrder(graph.Order.Select(i => request.Roots[i]).ToList());
     }
 
@@ -359,14 +373,17 @@ public sealed class ZoneLinker
             else if (entry.Handle == fresh && handle != fresh) rank[key] = (handle, entry.Ordinal);
         }
 
-        graph.Walk(script: (asset, op) =>
+        void Collect(Node asset, ScriptStringLinkOperation op)
         {
             var value = new ScriptStringValue(op.Text);
             Include(value, op.Handle.IsNull ? fresh : op.Handle.Value);
             if (users == null) return;
             if (!users.TryGetValue(value, out var set)) users[value] = set = [];
             set.Add(asset.Key);
-        }, perAsset: users != null);
+        }
+
+        if (users == null) graph.WalkForLink(Collect);
+        else graph.Walk(script: Collect, perAsset: true);
 
         foreach (var text in graph.Input.ScriptStrings) Include(new(text), fresh);
         if (rank.Count - (rank.ContainsKey(new(null)) ? 1 : 0) > ushort.MaxValue)
@@ -410,8 +427,6 @@ public sealed class ZoneLinker
         {
             var graph = new Graph(request);
             graph.Schedule(false);
-            graph.CheckLanguages();
-            graph.CheckPublication();
             return Serialize(graph, Strings(graph), measureRoot);
         }
         catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidDataException

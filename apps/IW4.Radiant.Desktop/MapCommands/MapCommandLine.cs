@@ -174,10 +174,18 @@ internal static class MapCommandLine
         bool useStaticModelCollisionTree = false;
         bool includeStockCallsigns = false;
         bool compressRawFiles = false;
+        bool fastCompression = false;
         bool compactAirbornePrecache = false;
         for (int index = 0; index < optionsAndDependencies.Count; index++)
         {
             string value = optionsAndDependencies[index];
+            if (value == "--fast-compression")
+            {
+                if (fastCompression)
+                    throw new ArgumentException("The --fast-compression option may be supplied only once.");
+                fastCompression = true;
+                continue;
+            }
             if (value == "--compact-airborne-precache")
             {
                 if (!diskBuild || compactAirbornePrecache)
@@ -484,6 +492,7 @@ internal static class MapCommandLine
             residentSoundNames: residentSoundNames,
             includeStockCallsigns: includeStockCallsigns,
             compressRawFiles: compressRawFiles,
+            fastCompression: fastCompression,
             compactAirbornePrecache: compactAirbornePrecache,
             additionalWeaponNames: weaponNames, localizedText: localizedText, progress: Console.WriteLine);
         return 0;
@@ -610,6 +619,7 @@ internal static class MapCommandLine
         Console.Error.WriteLine("  --stock-callsigns adds the native gameplay title and icon materials with their retail PS3 imagefile bindings.");
         Console.Error.WriteLine("  --compact-airborne-precache keeps only the coarsest LOD for Spetsnaz startup models.");
         Console.Error.WriteLine("  --compress-rawfiles uses zlib for rawfile overrides when it reduces their zone size.");
+        Console.Error.WriteLine("  --fast-compression speeds up build and to-fastfile by allowing larger fastfiles.");
         Console.Error.WriteLine("  --resident-sound <exact-name> lets build use the installed game's secondary or chained Sound alias.");
         Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker build <input.d3dbsp> <map-asset-name> <output.ff> --asset-library <raw-root> [--weapon <exact-name>]... [--localize <key> <text>]... [--xanim <exact-name>]... [--character-assets <map-characters-root>] [--compiled-lighting] [asset options]");
         Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker import-character <body.glb> <hands.glb> <bootstrap-root> <new-output-root> <unique-model-prefix>");

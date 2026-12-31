@@ -134,8 +134,9 @@ internal abstract class AssetLinkPlan
         void Walk(LinkStorageSymbol node)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!visitedStorage.Add(node)) return;
-            foreach (var op in node.Definition.Operations)
+            var operations = node.Definition.Operations;
+            if (operations.Count == 0 || !visitedStorage.Add(node)) return;
+            foreach (var op in operations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 switch (op)

@@ -222,7 +222,8 @@ public static partial class D3dbspFastFileBuilder
         IReadOnlyDictionary<string, string>? localizedText = null,
         D3dbspStaticModelVisibility? staticModelVisibility = null,
         IReadOnlyList<GfxSky>? sourceSkies = null,
-        Sunflare? sourceSun = null)
+        Sunflare? sourceSun = null,
+        bool fastCompression = false)
     {
         ArgumentNullException.ThrowIfNull(dependencyFastFiles);
         ArgumentNullException.ThrowIfNull(providerFastFiles);
@@ -327,7 +328,7 @@ public static partial class D3dbspFastFileBuilder
         var availableMaterials = new Dictionary<AssetKey, MaterialAsset>();
         var availableImages = new Dictionary<AssetKey, GfxImageAsset>();
         var availableLightingImages = new Dictionary<AssetKey, GfxImageAsset>();
-        D3dbspFile sourceBsp = D3dbspFile.Read(inputPath);
+        var (sourceBsp, sourceBspChecksum) = D3dbspFile.ReadWithChecksum(inputPath);
         IReadOnlyList<string> renderNames = sourceBsp.GetRenderMaterialNames();
         var worldMaterialNames = renderNames.Concat(renderNames.Select(D3dbspAssetLinker.GetWorldMaterialName))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -526,6 +527,7 @@ public static partial class D3dbspFastFileBuilder
                 availableXModels.DistinctBy(AssetKey.FromDefinition).ToArray())
             {
                 WorldOnly = worldOnly,
+                SourceBsp = (sourceBsp, sourceBspChecksum),
                 UseSourceMaterials = useSourceMaterials,
                 UseCompiledLighting = useCompiledLighting,
                 StaticScriptModelNames = staticScriptModelNames,
@@ -728,7 +730,7 @@ public static partial class D3dbspFastFileBuilder
             additionalMaterialNames,
             XAssetType.Material,
             "requested Material");
-        string[] weaponNames = worldOnly ? [] : D3dbspFile.Read(inputPath).GetEntities()
+        string[] weaponNames = worldOnly ? [] : mapEntities
             .Where(entity => entity.GetValueOrDefault("classname") == "misc_turret")
             .Select(entity => entity.TryGetValue("weaponinfo", out string? name) && !string.IsNullOrWhiteSpace(name)
                 ? name : throw new InvalidDataException("A misc_turret requires a weaponinfo asset name."))
@@ -1181,7 +1183,7 @@ public static partial class D3dbspFastFileBuilder
         cancellationToken.ThrowIfCancellationRequested();
         ZoneLinkResult link = new ZoneLinker().Link(request);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!link.Succeeded || link.DecodedBytes is not { } decodedBytes)
+        if (!link.Succeeded)
         {
             throw new InvalidDataException(
                 "Fastfile link failed: " + string.Join("; ", link.Errors));
@@ -1207,21 +1209,7 @@ public static partial class D3dbspFastFileBuilder
             }
         }
 
-        FastFilePackagingResult package = new FastFilePackager().PackageGreenfield(
-            decodedBytes,
-            link.LanguageMask,
-            link.SelectedLanguageMask,
-            link.ImageStreamLanguageTables);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!package.Succeeded || package.Bytes is not { } packageBytes)
-        {
-            throw new InvalidDataException(
-                "Fastfile packaging failed: " +
-                string.Join(
-                    "; ",
-                    package.Errors.Select(error => $"{error.Code}: {error.Message}")));
-        }
-
+        long fastFileLength = 0;
         string imagePackagePath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outputPath))!,
             DbHeaderImageStreamEntry.GetPackageFileName(DbHeaderImageStreamEntry.NamedFileIndex, outputPath));
         string soundPackagePath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outputPath))!,
@@ -1243,7 +1231,16 @@ public static partial class D3dbspFastFileBuilder
                 wroteSoundPackage = true;
             }
             cancellationToken.ThrowIfCancellationRequested();
-            D3dbspOutputFile.WriteNew(outputPath, packageBytes);
+            D3dbspOutputFile.WriteNew(outputPath, stream =>
+            {
+                var policy = fastCompression
+                    ? new FastFilePackagingPolicy(CompressionLevel: CompressionLevel.Fastest)
+                    : FastFilePackagingPolicy.Canonical;
+                new FastFilePackager().WriteLinkedZone(stream, link, DbHeaderAuthoringMetadata.Canonical,
+                    cancellationToken: cancellationToken, policy: policy);
+                fastFileLength = stream.Length;
+                cancellationToken.ThrowIfCancellationRequested();
+            });
             wroteFastFile = true;
             cancellationToken.ThrowIfCancellationRequested();
         }
@@ -1308,8 +1305,8 @@ public static partial class D3dbspFastFileBuilder
         Report($"external-reference-fallbacks: {externalFallbackNames.Count}");
         foreach (string referenceName in externalFallbackNames)
             Report($"external-reference: {referenceName}");
-        Report($"decoded-zone-bytes: {decodedBytes.Length}");
-        Report($"fastfile-bytes: {packageBytes.Length}");
+        Report($"decoded-zone-bytes: {link.DecodedLength}");
+        Report($"fastfile-bytes: {fastFileLength}");
     }
 
     private static LinkRoot CreateOwnedRoot(BaseAsset asset, int index)

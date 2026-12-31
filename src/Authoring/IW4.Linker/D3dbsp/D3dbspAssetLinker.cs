@@ -47,6 +47,7 @@ public sealed record D3dbspLinkRequest(
     public IReadOnlyList<GfxSky>? SourceSkies { get; init; }
     public Sunflare? SourceSun { get; init; }
     public byte[]? SourceEntities { get; init; }
+    public (D3dbspFile File, uint Checksum)? SourceBsp { get; init; }
     public IReadOnlySet<string> RuntimeEntityPropertiesToRemove { get; init; } =
         new HashSet<string>(StringComparer.Ordinal);
 
@@ -191,10 +192,10 @@ public static class D3dbspAssetLinker
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        string path = Path.GetFullPath(inputPath);
-        D3dbspFile file = D3dbspFile.Read(path);
+        (D3dbspFile file, uint checksum) = request.SourceBsp ??
+            D3dbspFile.ReadWithChecksum(Path.GetFullPath(inputPath));
+        ArgumentNullException.ThrowIfNull(file);
         cancellationToken.ThrowIfCancellationRequested();
-        uint checksum = CalculateChecksum(path);
 
         ComWorldAsset comWorld = D3dbspPrimaryLightCodec.DecodeComWorld(
             assetName,
@@ -1566,29 +1567,5 @@ public static class D3dbspAssetLinker
                 $"The {description} lump length {data.Length} is not divisible by {elementSize}.");
         }
         return data.Length / elementSize;
-    }
-
-    private static uint CalculateChecksum(string path)
-    {
-        using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            bufferSize: 1024 * 1024,
-            FileOptions.SequentialScan);
-        var buffer = new byte[1024 * 1024];
-        uint crc = uint.MaxValue;
-        int count;
-        while ((count = stream.Read(buffer, 0, buffer.Length)) != 0)
-        {
-            for (int index = 0; index < count; index++)
-            {
-                crc ^= buffer[index];
-                for (int bit = 0; bit < 8; bit++)
-                    crc = (crc >> 1) ^ (0xedb88320u & (uint)-(int)(crc & 1));
-            }
-        }
-        return ~crc;
     }
 }

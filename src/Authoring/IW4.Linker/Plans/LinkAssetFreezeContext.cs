@@ -143,6 +143,7 @@ internal sealed class LinkAssetFreezeContext
         new(ImportSymbolKeyComparer.Instance);
     private readonly Dictionary<ImportSymbolKey, List<AuthoredXString>> _authoredXstrings =
         new(ImportSymbolKeyComparer.Instance);
+    private readonly Dictionary<string, LinkStorageSymbol> _generatedStrings = new(StringComparer.Ordinal);
     private readonly Dictionary<ImportSymbolKey, List<LinkAliasCellSymbol>> _authoredAliasCells =
         new(ImportSymbolKeyComparer.Instance);
     private readonly Dictionary<LinkStorageSymbol, List<LinkStorageSymbol>>
@@ -1167,11 +1168,19 @@ internal sealed class LinkAssetFreezeContext
         return false;
     }
 
+    internal LinkStorageSymbol InternGeneratedString(string value, string fieldPath)
+    {
+        if (_generatedStrings.TryGetValue(value, out var storage)) return storage;
+        storage = LinkStorageSymbol.CString(value, fieldPath);
+        _generatedStrings.Add(value, storage);
+        return storage;
+    }
+
     internal LinkStorageSymbol FreezeXString(
         LinkAssetFreezeScope scope,
         ILinkAssetImportResolver resolver,
         XStringReference captured,
-        ReadOnlySpan<byte> sourceTemplate,
+        byte[] bytes,
         string fieldPath)
     {
         ArgumentNullException.ThrowIfNull(scope);
@@ -1179,7 +1188,6 @@ internal sealed class LinkAssetFreezeContext
             captured.Symbol.Allocation,
             captured.Addend);
         ImportSymbolKey key = KeyFor(resolver, captured.Symbol.Occurrence);
-        byte[] bytes = sourceTemplate.ToArray();
         if (scope.IsAuthoredDetached)
         {
             return FreezeAuthoredXString(
@@ -1276,7 +1284,7 @@ internal sealed class LinkAssetFreezeContext
         if (equivalent is not null)
             return equivalent.Storage;
 
-        LinkStorageSymbol replacement = LinkStorageSymbol.CString(bytes);
+        LinkStorageSymbol replacement = LinkStorageSymbol.TakeOwnership(XFileBlockType.LARGE, bytes, 1);
         authored.Add(new AuthoredXString(bytes, replacement));
         return replacement;
     }
@@ -2227,7 +2235,6 @@ internal sealed class LinkAssetFreezeScope
         int? providerRootOffset,
         string fieldPath)
     {
-        byte[] bytes = LinkStorageSymbol.EncodeCString(value, fieldPath);
         if (_resolver is null)
         {
             bool retainsImportedCell = pointer is { CellAddress: not null };
@@ -2240,10 +2247,15 @@ internal sealed class LinkAssetFreezeScope
                     $"{fieldPath} retains imported pointer provenance but has no capture resolver.");
             }
 
-            return LinkStorageSymbol.CString(bytes);
+            // Only fresh fields can share by text. Provider names and imported
+            // cells retain their own storage identity even when the text matches.
+            if (_importedDefinition.StagingAddress is null &&
+                pointer is { CellAddress: null, Type: PointerType.Null })
+                return _context.InternGeneratedString(value, fieldPath);
+            return LinkStorageSymbol.CString(value, fieldPath);
         }
         if (pointer is { CellAddress: null } && providerRootOffset is null)
-            return LinkStorageSymbol.CString(bytes);
+            return LinkStorageSymbol.CString(value, fieldPath);
 
         PointerRelocation relocation = providerRootOffset is { } rootOffset
             ? _resolver.ResolveProviderRootPointer(
@@ -2269,7 +2281,7 @@ internal sealed class LinkAssetFreezeScope
             this,
             _resolver,
             captured,
-            bytes,
+            LinkStorageSymbol.EncodeCString(value, fieldPath),
             fieldPath);
     }
 }

@@ -32,7 +32,8 @@ public sealed record DbHeaderAuthoringMetadata(string Magic, XFileVersion Versio
 public enum FastFileMaxFileSizePolicy { AtLeastFileSize, ExactFileSize }
 
 public sealed record FastFilePackagingPolicy(
-    FastFileMaxFileSizePolicy MaxFileSizePolicy = FastFileMaxFileSizePolicy.AtLeastFileSize, bool EmitDoubleTerminator = true)
+    FastFileMaxFileSizePolicy MaxFileSizePolicy = FastFileMaxFileSizePolicy.AtLeastFileSize,
+    bool EmitDoubleTerminator = true, CompressionLevel CompressionLevel = CompressionLevel.SmallestSize)
 {
     public static FastFilePackagingPolicy Canonical { get; } = new();
 }
@@ -176,8 +177,16 @@ public sealed class FastFilePackager
         }
     }
 
+    public byte[] PackageLinkedZone(ZoneLinkResult link)
+    {
+        using var output = new MemoryStream();
+        WriteLinkedZone(output, link, DbHeaderAuthoringMetadata.Canonical);
+        return output.ToArray();
+    }
+
     public void WriteLinkedZone(Stream destination, ZoneLinkResult link, DbHeaderAuthoringMetadata metadata,
-        LoadedXZone? original, Stream? source, CancellationToken cancellationToken = default)
+        LoadedXZone? original = null, Stream? source = null, CancellationToken cancellationToken = default,
+        FastFilePackagingPolicy? policy = null)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(link);
@@ -188,7 +197,7 @@ public sealed class FastFilePackager
         var header = CreateHeader(link.LanguageMask, link.SelectedLanguageMask, link.ImageStreamLanguageTables, metadata);
         if (Problems(header).FirstOrDefault() is { } error)
             throw new InvalidDataException($"{error.Code}: {error.Message}");
-        WritePackage(destination, link.Segments, header, FastFilePackagingPolicy.Canonical, original, source, cancellationToken);
+        WritePackage(destination, link.Segments, header, policy ?? FastFilePackagingPolicy.Canonical, original, source, cancellationToken);
     }
 
     private static void WritePackage(Stream destination, IReadOnlyList<ReadOnlyMemory<byte>> segments,
@@ -199,7 +208,7 @@ public sealed class FastFilePackager
             header.LanguageTables.Length * (int)header.EntryCount * Entry.SerializedSize);
         destination.Position = boundary;
         PackedStreamEncoder.Write(destination, segments, segments.Sum(segment => segment.Length),
-            options.EmitDoubleTerminator ? 2 : 1, CompressionLevel.SmallestSize,
+            options.EmitDoubleTerminator ? 2 : 1, options.CompressionLevel,
             original: original, source: source, cancellationToken: cancellationToken);
         long end = destination.Position;
 

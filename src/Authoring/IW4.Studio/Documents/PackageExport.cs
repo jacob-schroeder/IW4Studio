@@ -158,20 +158,24 @@ public sealed partial class FastFileEditingSession
     static bool PackageMatches(AssetPackageMember? member, LinkAssetProvider provider) =>
         member != null && member.Type == provider.SerializedType && member.Included != provider.IsReferencePlaceholder;
 
-    ReadOnlyMemory<byte> PackageBytes(ZoneLinkRequest plan, bool export)
+    ReadOnlyMemory<byte> PackageBytes(ZoneLinkRequest plan, bool export, CancellationToken token = default)
     {
         var result = new ZoneLinker().Link(plan);
         var separator = export ? "; " : Environment.NewLine;
-        if (!result.Succeeded || export && result.DecodedBytes is null)
+        if (!result.Succeeded)
             throw new InvalidDataException((export ? "Asset package link failed: " : "") + string.Join(separator, result.Errors));
         var metadata = !export ? _revision.HeaderMetadata : Workspace.IsBlank ?
             DbHeaderAuthoringMetadata.Canonical : DbHeaderAuthoringMetadata.FromHeader(Workspace.LoadedZone.Header);
-        var image = new FastFilePackager().PackageGreenfield(result.DecodedBytes!.Value,
-            result.LanguageMask, result.SelectedLanguageMask, result.ImageStreamLanguageTables, headerMetadata: metadata);
-        if (!image.Succeeded || export && image.Bytes is null)
-            throw new InvalidDataException((export ? "Asset package container failed: " : "") +
-                string.Join(separator, image.Errors.Select(error => error.Message)));
-        return image.Bytes!.Value;
+        using var output = new MemoryStream();
+        try
+        {
+            new FastFilePackager().WriteLinkedZone(output, result, metadata, cancellationToken: token);
+            return output.GetBuffer().AsMemory(0, checked((int)output.Length));
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException or OverflowException)
+        {
+            throw new InvalidDataException((export ? "Asset package container failed: " : "") + error.Message, error);
+        }
     }
 
     public AssetPackageExportPreview PreviewAssetPackageExport(IReadOnlyList<WorkspaceAssetCatalogEntry> selections, CancellationToken token = default)
@@ -412,29 +416,37 @@ public sealed partial class FastFileEditingSession
             roots.Add(new($"package:external:{external++}", dependency.Type, LinkRootIntent.External, key, "," + key.NormalizedName, null));
         }
 
-        // Some named dependencies survive only when registered as roots.
+        // Name-only dependencies do not schedule provider bodies. Promote their
+        // included providers before packaging, then verify actual registration.
         HashSet<AssetKey> promoted = [];
+        bool PromoteMissing(Func<AssetKey, bool> contains)
+        {
+            int before = roots.Count;
+            foreach (var (key, item) in members)
+            {
+                if (!item.Included || contains(key)) continue;
+                if (!promoted.Add(key))
+                    throw new InvalidDataException($"Native package did not emit required provider {key}.");
+                Own($"package:named:{promoted.Count}", key, inputs[key].Definition);
+            }
+            return roots.Count != before;
+        }
+
         while (true)
         {
             token.ThrowIfCancellationRequested();
+            HashSet<AssetKey> reachable = [];
             var plan = ZoneLinker.ProjectDependencyRootOrder(new(pool, roots, current.LanguageMask,
-                current.SelectedLanguageMask, current.ScriptStrings));
-            var file = PackageBytes(plan, true);
+                current.SelectedLanguageMask, current.ScriptStrings), reachable);
+            if (PromoteMissing(reachable.Contains)) continue;
+            var file = PackageBytes(plan, true, token);
             using (var check = new AssetPackageZone(file, streams.ImagePackage, streams.SoundPackage))
             {
                 var found = PackageInventory(check.Request.Assets);
                 foreach (var (key, provider) in found)
                     if (!PackageMatches(members.GetValueOrDefault(key), provider))
                         throw new InvalidDataException($"Native package provider {key} differs from its inventory.");
-                int before = roots.Count;
-                foreach (var (key, item) in members)
-                {
-                    if (!item.Included || found.ContainsKey(key)) continue;
-                    if (!promoted.Add(key))
-                        throw new InvalidDataException($"Native package did not emit required provider {key}.");
-                    Own($"package:named:{promoted.Count}", key, inputs[key].Definition);
-                }
-                if (roots.Count != before) continue;
+                if (PromoteMissing(found.ContainsKey)) continue;
             }
             AssetPackageArchive.Write(archive, file, streams.ImagePackage, streams.SoundPackage, manifest, [.. members.Values], token);
             return;

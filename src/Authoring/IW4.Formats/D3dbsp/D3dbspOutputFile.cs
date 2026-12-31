@@ -6,6 +6,9 @@ public static class D3dbspOutputFile
     public static void WriteNew(string path, ReadOnlyMemory<byte> bytes) =>
         Write(path, overwrite: false, stream => stream.Write(bytes.Span));
 
+    public static void WriteNew(string path, Action<Stream> write) =>
+        Write(path, overwrite: false, write);
+
     internal static void Write(string path, bool overwrite, Action<Stream> write)
     {
         string outputPath = Path.GetFullPath(path);
