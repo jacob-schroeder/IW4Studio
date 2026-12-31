@@ -7,6 +7,10 @@ public sealed class Statement
 {
     public const int SerializedSize = 0x18;
 
+    public Statement() : this(new()) { }
+
+    internal Statement(Operand lastResult) => LastResult = lastResult;
+
     // Destination of the copied 0x18-byte object. UI runtime services use the
     // address to update the evaluator cache without conflating it with the
     // serialized source offset or an XAsset identity.
@@ -22,5 +26,5 @@ public sealed class Statement
     public int LastExecuteTime { get; init; }
 
     // Runtime expression-result cache.
-    public Operand LastResult { get; init; } = new();
+    public Operand LastResult { get; init; }
 }

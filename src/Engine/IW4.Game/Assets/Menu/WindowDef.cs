@@ -8,10 +8,18 @@ public sealed class WindowDef
 {
     public const int SerializedSize = 176;
 
+    public WindowDef() : this(new(), new()) { }
+
+    internal WindowDef(RectangleDef rect, RectangleDef rectClient)
+    {
+        Rect = rect;
+        RectClient = rectClient;
+    }
+
     public XString NamePointer { get; init; }
     public string? Name { get; set; }
-    public RectangleDef Rect { get; init; } = new();
-    public RectangleDef RectClient { get; init; } = new();
+    public RectangleDef Rect { get; init; }
+    public RectangleDef RectClient { get; init; }
     public XString GroupPointer { get; init; }
     public string? Group { get; set; }
     public WindowStyle Style { get; init; }

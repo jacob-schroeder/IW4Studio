@@ -8,8 +8,12 @@ public sealed class MenuDefAsset : BaseAsset
 {
     public const int SerializedSize = 752;
 
+    public MenuDefAsset() : this(new()) { }
+
+    internal MenuDefAsset(WindowDef window) => Window = window;
+
     public override XAssetType SerializedAssetType => XAssetType.Menu;
-    public WindowDef Window { get; init; } = new();
+    public WindowDef Window { get; init; }
     public override string? SerializedAssetName => Window.Name;
     public XString FontPointer { get; init; }
     public string? Font { get; set; }

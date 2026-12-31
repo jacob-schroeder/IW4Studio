@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using IW4.Game.Assets.XAnim;
 using IW4.Game.IO;
 using IW4.Game.Math;
@@ -10,6 +11,17 @@ namespace IW4.Loaders.Assets.XAnim;
 
 public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetType.XAnim, XAnimPartsAsset.SerializedSize, "XAnimParts")
 {
+    static readonly string[] BoneNameLabels = CreateStringLabels(false);
+    static readonly string[] NotifyNameLabels = CreateStringLabels(true);
+
+    static string[] CreateStringLabels(bool notification)
+    {
+        var labels = new string[byte.MaxValue];
+        for (int index = 0; index < labels.Length; index++)
+            labels[index] = notification ? $"XAnimParts.Notify[{index}].Name" : $"XAnimParts.Names[{index}]";
+        return labels;
+    }
+
     protected override XAnimPartsAsset? HandleUnresolvedReference(
         XPointerReference pointer, DbLoadExecutionContext context, bool requireAsset) =>
         requireAsset ? base.HandleUnresolvedReference(pointer, context, requireAsset) : null;
@@ -19,7 +31,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
     {
         const int length = XAnimPartsAsset.SerializedSize;
         var offset = cursor.Offset;
-        var bytes = context.Blocks.Load(cursor, length, out XBlockAddress start);
+        var bytes = context.Blocks.LoadBorrowed(cursor, length, out XBlockAddress start);
         if (start != expectedRootAddress)
             throw new InvalidDataException($"XAnim pointer patched to {expectedRootAddress}, but root loaded at {start}.");
 
@@ -127,18 +139,25 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
         {
             if (count == 0 || pointer.Type == PointerType.Null) return [];
             bool eventName = stride == 8;
-            var start = Patch(pointer, stride * count, eventName ? 4 : 2, eventName ? "XAnimNotifyInfo[]" : "XAnimParts.Names");
-            var src = new FastFileCursor(db.Blocks.LoadMemory(input, count * stride, out _), start);
+            int length = stride * count;
+            var start = Patch(pointer, length, eventName ? 4 : 2, eventName ? "XAnimNotifyInfo[]" : "XAnimParts.Names");
+            var src = new FastFileCursor(db.Blocks.LoadBorrowed(input, length, out _), start);
             var result = new T[count];
+            var labels = eventName ? NotifyNameLabels : BoneNameLabels;
+            // Only inline bone names occupy a fresh, contiguous array of handles.
+            // Keep the serialized window untouched and stage at most 255 ushorts.
+            bool inlineBoneNames = !eventName && pointer.Type == PointerType.Inline;
+            Span<byte> handles = inlineBoneNames ? stackalloc byte[length] : [];
             for (int index = 0; index < count; index++)
             {
                 var cell = start.Add(index * stride);
-                var label = eventName ? $"XAnimParts.Notify[{index}].Name" : $"XAnimParts.Names[{index}]";
-                var key = db.ZoneScriptStrings.Resolve(src.ReadUInt16(), cell, label);
-                db.Blocks.WriteUInt16(cell, key.RuntimeHandle.Value);
+                var key = db.ZoneScriptStrings.Resolve(src.ReadUInt16(), cell, labels[index]);
+                if (inlineBoneNames) BinaryPrimitives.WriteUInt16BigEndian(handles[(index * stride)..], key.RuntimeHandle.Value);
+                else db.Blocks.WriteUInt16(cell, key.RuntimeHandle.Value);
                 if (eventName) src.Skip(2);
                 result[index] = make(key, src);
             }
+            if (inlineBoneNames) db.Blocks.WriteBytes(start, handles);
             return result;
         }
 
@@ -160,7 +179,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
 
         FastFileCursor Inline(int length)
         {
-            var block = db.Blocks.Load(input, length, out XBlockAddress address);
+            var block = db.Blocks.LoadBorrowed(input, length, out XBlockAddress address);
             return new(block, address);
         }
 
@@ -170,7 +189,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
         {
             if (pointer.Type == PointerType.Null) return null;
             var start = Patch(pointer, 12, 4, "XAnimDeltaPart");
-            var deltaHeader = new FastFileCursor(db.Blocks.Load(input, 12), start);
+            var deltaHeader = new FastFileCursor(db.Blocks.LoadBorrowed(input, 12, out _), start);
             var translationPointer = Pointer<XAnimPartTrans>(deltaHeader);
             var pairPointer = Pointer<XAnimDeltaPartQuat2>(deltaHeader);
             var rotationPointer = Pointer<XAnimDeltaPartQuat>(deltaHeader);
@@ -184,7 +203,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
         (ushort, byte, byte) Header(XPointerReference pointer, string label)
         {
             var location = Patch(pointer, 4, 4, label);
-            var trackHeader = new FastFileCursor(db.Blocks.Load(input, 4), location);
+            var trackHeader = new FastFileCursor(db.Blocks.LoadBorrowed(input, 4, out _), location);
             return (trackHeader.ReadUInt16(), trackHeader.ReadByte(), trackHeader.ReadByte());
         }
 
@@ -194,7 +213,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
             var (size, small, pad) = Header(pointer, "XAnimPartTrans");
             if (size == 0)
             {
-                var origin = Vector(new FastFileCursor(db.Blocks.Load(input, 12)));
+                var origin = Vector(new FastFileCursor(db.Blocks.LoadBorrowed(input, 12, out _)));
                 return new() { SmallTrans = small, Pad3 = pad, Frame0 = new(origin.X, origin.Y, origin.Z) };
             }
 
@@ -230,7 +249,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
         {
             if (pointer.Type == PointerType.Null) return null;
             var (size, pad2, pad3) = Header(pointer, "XAnimDeltaPartQuat2");
-            if (size == 0) return new() { Pad2 = pad2, Pad3 = pad3, Frame0 = Pair(new(db.Blocks.Load(input, 4))) };
+            if (size == 0) return new() { Pad2 = pad2, Pad3 = pad3, Frame0 = Pair(new(db.Blocks.LoadBorrowed(input, 4, out _))) };
             var (framesPointer, times, values) = Keys(size + 1, 4, "XAnimDeltaPartQuatDataFrames2.Frames", Pair);
             return new()
             {
@@ -244,7 +263,7 @@ public sealed class XAnimPartsLoader() : XAssetLoader<XAnimPartsAsset>(XAssetTyp
         {
             if (pointer.Type == PointerType.Null) return null;
             var (size, pad2, pad3) = Header(pointer, "XAnimDeltaPartQuat");
-            if (size == 0) return new() { Pad2 = pad2, Pad3 = pad3, Frame0 = Rotation(new(db.Blocks.Load(input, 8))) };
+            if (size == 0) return new() { Pad2 = pad2, Pad3 = pad3, Frame0 = Rotation(new(db.Blocks.LoadBorrowed(input, 8, out _))) };
             var (framesPointer, times, values) = Keys(size + 1, 8, "XAnimDeltaPartQuatDataFrames.Frames", Rotation);
             return new()
             {

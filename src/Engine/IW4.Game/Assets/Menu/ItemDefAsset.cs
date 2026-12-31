@@ -9,10 +9,14 @@ public sealed class ItemDefAsset
 {
     public const int SerializedSize = 0x1cc;
 
+    public ItemDefAsset() : this(new()) { }
+
+    internal ItemDefAsset(WindowDef window) => Window = window;
+
     public int Offset { get; init; }
     public XRuntimeAddress? RuntimeAddress { get; init; }
 
-    public WindowDef Window { get; init; } = new();
+    public WindowDef Window { get; init; }
     public IReadOnlyList<RectangleDef> TextRect { get; init; } = [];
     public ItemDefType Type { get; init; }
     /// <summary>Native int32 discriminator for the allocated TypeData union arm.</summary>

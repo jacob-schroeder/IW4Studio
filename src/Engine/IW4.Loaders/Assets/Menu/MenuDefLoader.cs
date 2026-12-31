@@ -1,5 +1,4 @@
 using IW4.Loaders.Database;
-using System.Buffers.Binary;
 using IW4.Loaders.Assets.Material;
 using IW4.Loaders.Assets.Sound;
 using IW4.Game.Assets.Material;
@@ -61,7 +60,7 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         DbLoadExecutionContext context)
     {
         int offset = cursor.Offset;
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, MenuDefSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, MenuDefSize, out XBlockAddress rootAddress);
         if (rootAddress != targetAddress)
             throw new InvalidDataException($"MenuDef pointer patched to {targetAddress}, but root loaded at {rootAddress}.");
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
@@ -71,11 +70,10 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         int fullscreen = rootCursor.ReadInt32();
         int itemCount = rootCursor.ReadInt32();
 
-        var menu = new MenuDefAsset
+        var menu = new MenuDefAsset(window)
         {
             Offset = offset,
             RuntimeAddress = rootAddress,
-            Window = window,
             FontPointer = fontPointer,
             Fullscreen = fullscreen,
             ItemCount = itemCount,
@@ -210,7 +208,6 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         if (!context.PointerReader.HasInlinePayload(pointer))
             throw UnsupportedDirectTablePointer(pointer, "ItemDef*[]");
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
         ReadOnlyMemory<byte> pointerBytes = context.Blocks.LoadMemory(cursor, checked(count * sizeof(int)), out XBlockAddress tableAddress);
         var pointerCursor = new FastFileCursor(pointerBytes, tableAddress);
@@ -270,7 +267,6 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out ItemDefAsset? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
         ItemDefAsset item = ReadItemDefRoot(cursor, context);
         context.Blocks.Push(XFileBlockType.LARGE);
@@ -303,16 +299,18 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         DbLoadExecutionContext context)
     {
         int offset = cursor.Offset;
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, ItemDefSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, ItemDefSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
-        var item = new ItemDefAsset
+        WindowDef window = ReadWindow(rootCursor, context);
+        IReadOnlyList<RectangleDef> textRect = ReadRectangles(rootCursor, 4);
+        var itemType = (ItemDefType)rootCursor.ReadInt32();
+        var item = new ItemDefAsset(window)
         {
             Offset = offset,
             RuntimeAddress = rootAddress,
-            Window = ReadWindow(rootCursor, context),
-            TextRect = ReadRectangles(rootCursor, 4),
-            Type = (ItemDefType)rootCursor.ReadInt32(),
+            TextRect = textRect,
+            Type = itemType,
             DataType = rootCursor.ReadInt32(),
             Align = (ItemHorizontalAlignment)rootCursor.ReadInt32(),
             FontEnum = (ItemFont)rootCursor.ReadInt32(),
@@ -342,7 +340,7 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
             FocusSound = ReadNullablePointer<SoundAliasListAssetModel>(rootCursor, context, XPointerResolutionMode.AliasCell),
             Special = rootCursor.ReadSingle(),
             CursorPos = ReadInt32Array(rootCursor, 4),
-            TypeData = ReadItemDefData(rootCursor, itemType: (ItemDefType)BinaryPrimitives.ReadInt32BigEndian(rootBytes.Span.Slice(0x100, sizeof(int))), context),
+            TypeData = ReadItemDefData(rootCursor, itemType, context),
             ImageTrack = rootCursor.ReadInt32(),
             FloatExpressionCount = rootCursor.ReadInt32(),
             FloatExpressions = ReadPointer<ItemFloatExpression[]>(rootCursor, context, XPointerResolutionMode.Direct),
@@ -429,11 +427,10 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         DbLoadExecutionContext context)
     {
         int start = cursor.Offset;
-        var window = new WindowDef
+        var name = ReadXStringPointer(cursor, context);
+        var window = new WindowDef(ReadRectangle(cursor), ReadRectangle(cursor))
         {
-            NamePointer = ReadXStringPointer(cursor, context),
-            Rect = ReadRectangle(cursor),
-            RectClient = ReadRectangle(cursor),
+            NamePointer = name,
             GroupPointer = ReadXStringPointer(cursor, context),
             Style = (WindowStyle)cursor.ReadInt32(),
             Border = (WindowBorder)cursor.ReadInt32(),
@@ -526,9 +523,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out MenuEventHandlerSet? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, MenuEventHandlerSet.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, MenuEventHandlerSet.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var set = new MenuEventHandlerSet
@@ -575,7 +571,6 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         if (!context.PointerReader.HasInlinePayload(pointer))
             throw UnsupportedDirectTablePointer(pointer, "MenuEventHandler*[]");
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
         ReadOnlyMemory<byte> pointerBytes = context.Blocks.LoadMemory(cursor, checked(count * sizeof(int)), out XBlockAddress tableAddress);
         var pointerCursor = new FastFileCursor(pointerBytes, tableAddress);
@@ -608,15 +603,14 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out MenuEventHandler? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, MenuEventHandler.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, MenuEventHandler.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
-        int eventDataRaw = rootCursor.ReadInt32();
-        var eventType = (MenuEventHandlerType)rootCursor.ReadByte();
+        var eventType = (MenuEventHandlerType)rootBytes.Span[sizeof(int)];
         XPointerReference eventDataPointer = IsPointerEventData(eventType)
-            ? context.PointerReader.ReadCell(new FastFileCursor(rootBytes[..sizeof(int)], rootAddress), XPointerResolutionMode.Direct)
-            : XPointerReference.FromRaw(eventDataRaw, XPointerResolutionMode.Direct, rootAddress);
+            ? context.PointerReader.ReadCell(rootCursor, XPointerResolutionMode.Direct)
+            : ReadRawCell(rootCursor, XPointerResolutionMode.Direct);
+        rootCursor.Skip(1);
 
         var handler = new MenuEventHandler
         {
@@ -729,9 +723,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out ConditionalScript? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, ConditionalScript.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, ConditionalScript.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var script = new ConditionalScript
@@ -764,9 +757,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out SetLocalVarData? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, SetLocalVarData.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, SetLocalVarData.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var data = new SetLocalVarData
@@ -798,9 +790,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out ItemKeyHandler? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, ItemKeyHandler.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, ItemKeyHandler.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var handler = new ItemKeyHandler
@@ -833,20 +824,23 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out Statement? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         int offset = cursor.Offset;
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, Statement.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, Statement.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
-        var statement = new Statement
+        int numEntries = rootCursor.ReadInt32();
+        XPointer<ExpressionEntry[]> entries = ReadPointer<ExpressionEntry[]>(rootCursor, context, XPointerResolutionMode.Direct);
+        XPointer<ExpressionSupportingData> supportingData = ReadNullablePointer<ExpressionSupportingData>(rootCursor, context, XPointerResolutionMode.Direct);
+        int lastExecuteTime = rootCursor.ReadInt32();
+        Operand lastResult = ReadOperand(rootCursor.ReadInt32(), rootCursor.ReadInt32());
+        var statement = new Statement(lastResult)
         {
             DestinationAddress = rootAddress,
-            NumEntries = rootCursor.ReadInt32(),
-            Entries = ReadPointer<ExpressionEntry[]>(rootCursor, context, XPointerResolutionMode.Direct),
-            SupportingData = ReadNullablePointer<ExpressionSupportingData>(rootCursor, context, XPointerResolutionMode.Direct),
-            LastExecuteTime = rootCursor.ReadInt32(),
-            LastResult = ReadOperand(rootCursor.ReadInt32(), rootCursor.ReadInt32())
+            NumEntries = numEntries,
+            Entries = entries,
+            SupportingData = supportingData,
+            LastExecuteTime = lastExecuteTime
         };
 
         if (rootCursor.Offset != Statement.SerializedSize)
@@ -894,7 +888,6 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         if (!context.PointerReader.HasInlinePayload(pointer))
             throw UnsupportedDirectTablePointer(pointer, "ExpressionEntry[]");
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
         ReadOnlyMemory<byte> entryBytes = context.Blocks.LoadMemory(cursor, checked(count * ExpressionEntry.SerializedSize), out XBlockAddress tableAddress);
         var entryCursor = new FastFileCursor(entryBytes, tableAddress);
@@ -932,14 +925,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                     OperationCode = discriminatorOrOperation,
                     OperatorTail = encodedValueOrTail
                 },
-                ExpressionEntryKind.Operand => new ExpressionEntry
-                {
-                    Kind = kind,
-                    Operand = ReadOperand(
-                        discriminatorOrOperation,
-                        encodedValueOrTail,
-                        operandPointer)
-                },
+                ExpressionEntryKind.Operand => new ExpressionEntry(
+                    ReadOperand(discriminatorOrOperation, encodedValueOrTail, operandPointer)),
                 _ => new ExpressionEntry
                 {
                     Kind = kind,
@@ -967,10 +954,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         XPointerReference? retainedPointer = null)
     {
         var dataType = (ExpDataType)dataTypeRaw;
-        return new Operand
-        {
-            DataType = dataType,
-            Value = retainedPointer is { } pointer
+        return new Operand(dataType,
+            retainedPointer is { } pointer
                 ? dataType switch
                 {
                     ExpDataType.VAL_STRING =>
@@ -980,8 +965,7 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                     _ => throw new InvalidDataException(
                         $"Operand type {dataType} cannot retain a pointer cell.")
                 }
-                : OperandValueFactory.FromEncoded(dataType, encodedValue)
-        };
+                : OperandValueFactory.FromEncoded(dataType, encodedValue));
     }
 
     private static bool IsPointerOperand(ExpDataType dataType) =>
@@ -1102,18 +1086,15 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out ExpressionSupportingData? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         int offset = cursor.Offset;
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, ExpressionSupportingData.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, ExpressionSupportingData.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
-        var data = new ExpressionSupportingData
-        {
-            UiFunctions = ReadUiFunctionList(rootCursor, context),
-            StaticDvarList = ReadStaticDvarList(rootCursor, context),
-            UiStrings = ReadStringList(rootCursor, context)
-        };
+        var data = new ExpressionSupportingData(
+            ReadUiFunctionList(rootCursor, context),
+            ReadStaticDvarList(rootCursor, context),
+            ReadStringList(rootCursor, context));
 
         if (rootCursor.Offset != ExpressionSupportingData.SerializedSize)
             throw new InvalidDataException($"ExpressionSupportingData consumed 0x{rootCursor.Offset:X} bytes instead of 0x{ExpressionSupportingData.SerializedSize:X}.");
@@ -1203,9 +1184,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out StaticDvar? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, StaticDvar.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, StaticDvar.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
         int dvarCellOffset = rootCursor.Offset;
         int dvarRaw = rootCursor.ReadInt32();
@@ -1259,7 +1239,6 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
         if (!context.PointerReader.HasInlinePayload(pointer))
             throw UnsupportedDirectTablePointer(pointer, name);
 
-        AlignStream(cursor, context, 4);
         int tableOffset = cursor.Offset;
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
         ReadOnlyMemory<byte> pointerBytes = context.Blocks.LoadMemory(cursor, checked(count * sizeof(int)), out XBlockAddress tableAddress);
@@ -1347,9 +1326,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out EditFieldDef? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, EditFieldDef.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, EditFieldDef.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var edit = new EditFieldDef
@@ -1385,9 +1363,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out ListBoxDef? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, ListBoxDef.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, ListBoxDef.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var listBox = new ListBoxDef
@@ -1450,9 +1427,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out MultiDef? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, MultiDef.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, MultiDef.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var multi = new MultiDef
@@ -1517,9 +1493,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out NewsTickerDef? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, NewsTickerDef.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, NewsTickerDef.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var newsTicker = new NewsTickerDef
@@ -1555,9 +1530,8 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 out TextScrollDef? existing))
             return existing;
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, TextScrollDef.SerializedSize, out XBlockAddress rootAddress);
+        ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadBorrowed(cursor, TextScrollDef.SerializedSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var textScroll = new TextScrollDef
@@ -1603,7 +1577,6 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
                 pointer,
                 "ItemFloatExpression[]");
 
-        AlignStream(cursor, context, 4);
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
         ReadOnlyMemory<byte> rootBytes = context.Blocks.LoadMemory(cursor, checked(count * ItemFloatExpression.SerializedSize), out XBlockAddress tableAddress);
         var rootCursor = new FastFileCursor(rootBytes, tableAddress);
@@ -1737,13 +1710,5 @@ public sealed class MenuDefLoader : XAssetLoader<MenuDefAsset>
             $"Packed {targetName} pointer " +
             $"0x{unchecked((uint)pointer.Raw):X8} has no earlier " +
             "materialized Menu graph owner.");
-    }
-
-    internal static void AlignStream(
-        FastFileCursor cursor,
-        DbLoadExecutionContext context,
-        int alignment)
-    {
-        context.Blocks.AlignCurrent(alignment);
     }
 }

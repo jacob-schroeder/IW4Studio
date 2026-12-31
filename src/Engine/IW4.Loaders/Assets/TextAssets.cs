@@ -140,7 +140,7 @@ namespace IW4.Loaders.Assets.Menu
         protected override MenuFileAsset ReadBody(FastFileCursor cursor, XBlockAddress targetAddress, DbLoadExecutionContext context)
         {
             int start = cursor.Offset;
-            var memory = context.Blocks.LoadMemory(cursor, SerializedSize, out XBlockAddress at);
+            var memory = context.Blocks.LoadBorrowed(cursor, SerializedSize, out XBlockAddress at);
             if (at != targetAddress)
                 throw new InvalidDataException($"{AssetName} pointer patched to {targetAddress}, but root loaded at {at}.");
             var root = new FastFileCursor(memory, at);
@@ -176,7 +176,6 @@ namespace IW4.Loaders.Assets.Menu
             if (!reader.HasInlinePayload(pointer))
                 throw MenuDefLoader.UnsupportedDirectTablePointer(pointer, label);
 
-            MenuDefLoader.AlignStream(cursor, context, 4);
             reader.PatchInlinePointerCell(pointer, 4);
             var memory = context.Blocks.LoadMemory(cursor, checked(4 * count), out XBlockAddress address);
             var table = new FastFileCursor(memory, address);
