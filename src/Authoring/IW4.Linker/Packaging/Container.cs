@@ -36,6 +36,7 @@ public sealed record FastFilePackagingPolicy(
     bool EmitDoubleTerminator = true, CompressionLevel CompressionLevel = CompressionLevel.SmallestSize)
 {
     public static FastFilePackagingPolicy Canonical { get; } = new();
+    public static FastFilePackagingPolicy Fast { get; } = new(CompressionLevel: CompressionLevel.Fastest);
 }
 
 public sealed record FastFilePackagingError(string Code, string Message);
@@ -184,9 +185,9 @@ public sealed class FastFilePackager
         return output.ToArray();
     }
 
-    public void WriteLinkedZone(Stream destination, ZoneLinkResult link, DbHeaderAuthoringMetadata metadata,
+    public FastFileFrameIndex? WriteLinkedZone(Stream destination, ZoneLinkResult link, DbHeaderAuthoringMetadata metadata,
         LoadedXZone? original = null, Stream? source = null, CancellationToken cancellationToken = default,
-        FastFilePackagingPolicy? policy = null)
+        FastFilePackagingPolicy? policy = null, FastFileFrameIndex? previousFrames = null, bool captureFrames = false)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(link);
@@ -197,19 +198,36 @@ public sealed class FastFilePackager
         var header = CreateHeader(link.LanguageMask, link.SelectedLanguageMask, link.ImageStreamLanguageTables, metadata);
         if (Problems(header).FirstOrDefault() is { } error)
             throw new InvalidDataException($"{error.Code}: {error.Message}");
-        WritePackage(destination, link.Segments, header, policy ?? FastFilePackagingPolicy.Canonical, original, source, cancellationToken);
+        var index = captureFrames ? new FastFileFrameIndex(PackedStreamEncoder.PageCount(link.DecodedLength)) : null;
+        WritePackage(destination, link.Segments, header, policy ?? FastFilePackagingPolicy.Canonical,
+            original, source, cancellationToken, previousFrames, index);
+        return index;
+    }
+
+    // The caller verified the source and kept the same language mask, tables and zone data.
+    public static void CopyWithHeader(Stream destination, Stream source, DbHeader header, DbHeaderAuthoringMetadata metadata)
+    {
+        if (header.SerializedHeaderOffset != 0 || header.Magic != metadata.Magic || header.Version != metadata.Version ||
+            !metadata.HasSupportedMagic || !metadata.HasSupportedVersion || source.Length != header.SourceFileLength)
+            throw new InvalidDataException("The saved fastfile does not match the expected PS3 header.");
+        WriteHeader(destination, header, metadata, header.PackedStreamOffset, header.FileSize,
+            Math.Max(header.FileSize, metadata.MaxFileSize));
+        source.Position = header.PackedStreamOffset;
+        source.CopyTo(destination);
     }
 
     private static void WritePackage(Stream destination, IReadOnlyList<ReadOnlyMemory<byte>> segments,
         DbHeader header, FastFilePackagingPolicy options, LoadedXZone? original = null, Stream? source = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, FastFileFrameIndex? previousFrames = null,
+        FastFileFrameIndex? savedFrames = null)
     {
         int boundary = checked(DbHeader.UnsignedPrefixLength + 25 +
             header.LanguageTables.Length * (int)header.EntryCount * Entry.SerializedSize);
         destination.Position = boundary;
         PackedStreamEncoder.Write(destination, segments, segments.Sum(segment => segment.Length),
             options.EmitDoubleTerminator ? 2 : 1, options.CompressionLevel,
-            original: original, source: source, cancellationToken: cancellationToken);
+            original: original, source: source, cancellationToken: cancellationToken,
+            previousFrames: previousFrames, savedFrames: savedFrames);
         long end = destination.Position;
 
         // The second physical terminator is outside the declared file size.
@@ -220,11 +238,18 @@ public sealed class FastFilePackager
             FastFileMaxFileSizePolicy.AtLeastFileSize => Math.Max(length, header.MaxFileSize),
             _ => throw new InvalidDataException($"Unknown FastFileMaxFileSizePolicy '{options.MaxFileSizePolicy}'.")
         };
+        WriteHeader(destination, header, DbHeaderAuthoringMetadata.FromHeader(header), boundary, length, limit);
+        destination.Position = end;
+    }
+
+    private static void WriteHeader(Stream destination, DbHeader header, DbHeaderAuthoringMetadata metadata,
+        int boundary, uint length, uint limit)
+    {
         var file = new byte[boundary];
-        PackageFormat.WritePrefix(file, header.Magic, header.Version);
+        PackageFormat.WritePrefix(file, metadata.Magic, metadata.Version);
         int cursor = DbHeader.UnsignedPrefixLength;
-        file[cursor++] = Convert.ToByte(header.AllowOnlineUpdate);
-        BinaryPrimitives.WriteUInt64BigEndian(file.AsSpan(cursor), header.FileCreationTimeRaw);
+        file[cursor++] = Convert.ToByte(metadata.AllowOnlineUpdate);
+        BinaryPrimitives.WriteUInt64BigEndian(file.AsSpan(cursor), metadata.FileCreationTimeRaw);
         cursor += 8;
         void Word(uint value)
         {
@@ -248,6 +273,5 @@ public sealed class FastFilePackager
             throw new InvalidDataException("PS3 header writer produced an inconsistent byte count.");
         destination.Position = 0;
         destination.Write(file);
-        destination.Position = end;
     }
 }

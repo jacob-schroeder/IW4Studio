@@ -28,15 +28,15 @@ public sealed class ZoneMemoryBreakdown
         return new(zone.XFile, assets);
     }
 
-    internal static ZoneMemoryBreakdown FromLink(ZoneLinkRequest request, CancellationToken cancellationToken)
+    internal static (ZoneLinkResult Link, ZoneMemoryBreakdown? Memory) LinkAndMeasure(ZoneLinker linker,
+        ZoneLinkRequest request, bool projectDependencyRootOrder, CancellationToken cancellationToken)
     {
         var assets = new List<(LinkRoot, Ps3ZoneMemory)>(request.Roots.Count);
-        ZoneLinkResult link = new ZoneLinker().Link(request, (root, memory) =>
+        ZoneLinkResult link = linker.Link(request, (root, memory) =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (memory != default) assets.Add((root, memory));
-        });
-        if (link.XFile is null) throw new InvalidDataException(string.Join(" ", link.Errors));
-        return new(link.XFile, assets);
+        }, projectDependencyRootOrder);
+        return (link, link.XFile is null ? null : new ZoneMemoryBreakdown(link.XFile, assets));
     }
 }

@@ -245,12 +245,16 @@ public sealed class ZoneLinker
         internal ZoneLinkRequest WithOrder(List<LinkRoot> list) => Roots.SequenceEqual(list) ? Input :
             new(Input.Assets, list, Input.LanguageMask, Input.SelectedLanguageMask, Input.ScriptStrings);
 
-        internal void Schedule(bool project, ISet<AssetKey>? reachableFullProviders = null)
+        internal void Schedule(bool project, ISet<AssetKey>? reachableFullProviders = null,
+            Action<Node, ScriptStringLinkOperation>? script = null)
         {
             HashSet<Node> started = [], active = [], written = [];
             HashSet<LinkStorageSymbol> storage = [];
+            int languageCount = Input.LanguageCount;
+            string? languageError = null;
             int next = 0;
             for (int i = 0; i < Nodes.Length; ++i) Append(i);
+            if (languageError != null) throw new InvalidDataException(languageError);
 
             void Append(int root)
             {
@@ -267,6 +271,7 @@ public sealed class ZoneLinker
             void Plan(Node node, int root)
             {
                 if (!started.Add(node)) return;
+                if (script != null) languageError ??= LanguageError(node, languageCount);
                 if (reachableFullProviders != null && !node.Plan.IsReferencePlaceholder)
                     reachableFullProviders.Add(node.Key);
                 active.Add(node);
@@ -283,7 +288,7 @@ public sealed class ZoneLinker
                     }
                     else if (other > root)
                         throw new InvalidDataException($"Root '{Roots[root].EntryId}' reaches provider {child.Key} before its later root '{Roots[other].EntryId}'. Move the dependency root before its owner, or remove it as an explicit root, so every canonical top-level provider row remains inline.");
-                }, _ => { }, _ => { }, storage);
+                }, _ => { }, op => script?.Invoke(node, op), storage);
                 active.Remove(node);
             }
         }
@@ -305,35 +310,25 @@ public sealed class ZoneLinker
             }
         }
 
-        internal void WalkForLink(Action<Node, ScriptStringLinkOperation> collect)
+        private static string? LanguageError(Node node, int count) =>
+            node.Plan is SoundLinkPlan { RequiredLanguageCount: { } required } && required != count
+                ? $"Sound provider {node.Key} requires {required} SoundFile row(s) per alias, but the zone language count is {count}."
+                : null;
+
+        internal void CheckProjectedPublication(Action<Node, ScriptStringLinkOperation>? collect = null)
         {
             int count = Input.LanguageCount;
-            string? publicationError = null;
-            Walk((node, row) =>
-            {
-                if (node.Plan is SoundLinkPlan { RequiredLanguageCount: { } required } && required != count)
-                    throw new InvalidDataException($"Sound provider {node.Key} requires {required} SoundFile row(s) per alias, but the zone language count is {count}.");
-                // Schedule(false) retains input order. Language errors take precedence.
-                publicationError ??= PublicationError(node, row, null);
-            }, collect);
-            if (publicationError != null) throw new InvalidDataException(publicationError);
-        }
-
-        private string? PublicationError(Node node, int row, int[]? projectedRows)
-        {
-            if (!positions.TryGetValue(node, out int pos) || (projectedRows?[pos] ?? pos) <= row) return null;
-            return $"Asset row root '{Roots[Order[row]].EntryId}' reaches provider {node.Key} before its later root '{Roots[pos].EntryId}'. The stock-compatible profile requires every XAsset row to own an inline provider definition.";
-        }
-
-        internal void CheckProjectedPublication()
-        {
             var rows = new int[Order.Length];
             for (int i = 0; i < Order.Length; i++) rows[Order[i]] = i;
+            string? languageError = null;
             Walk((node, row) =>
             {
-                if (PublicationError(node, row, rows) is string error)
-                    throw new InvalidDataException(error);
-            });
+                if (positions.TryGetValue(node, out int pos) && rows[pos] > row)
+                    throw new InvalidDataException($"Asset row root '{Roots[Order[row]].EntryId}' reaches provider {node.Key} before its later root '{Roots[pos].EntryId}'. The stock-compatible profile requires every XAsset row to own an inline provider definition.");
+                // Standalone projection checks publication only. A full link reports language errors afterwards.
+                if (collect != null) languageError ??= LanguageError(node, count);
+            }, collect);
+            if (languageError != null) throw new InvalidDataException(languageError);
         }
     }
 
@@ -362,7 +357,7 @@ public sealed class ZoneLinker
     }
 
     private static ScriptStringValue[] Strings(Graph graph,
-        Dictionary<ScriptStringValue, HashSet<AssetKey>>? users = null)
+        Dictionary<ScriptStringValue, HashSet<AssetKey>>? users = null, bool projected = false)
     {
         const int fresh = int.MaxValue;
         var rank = new Dictionary<ScriptStringValue, (int Handle, int Ordinal)>();
@@ -382,8 +377,9 @@ public sealed class ZoneLinker
             set.Add(asset.Key);
         }
 
-        if (users == null) graph.WalkForLink(Collect);
-        else graph.Walk(script: Collect, perAsset: true);
+        if (users != null) graph.Walk(script: Collect, perAsset: true);
+        else if (projected) graph.CheckProjectedPublication(Collect);
+        else graph.Schedule(false, script: Collect);
 
         foreach (var text in graph.Input.ScriptStrings) Include(new(text), fresh);
         if (rank.Count - (rank.ContainsKey(new(null)) ? 1 : 0) > ushort.MaxValue)
@@ -420,14 +416,15 @@ public sealed class ZoneLinker
         }
     }
 
-    public ZoneLinkResult Link(ZoneLinkRequest request, Action<LinkRoot, Ps3ZoneMemory>? measureRoot = null)
+    public ZoneLinkResult Link(ZoneLinkRequest request, Action<LinkRoot, Ps3ZoneMemory>? measureRoot = null,
+        bool projectDependencyRootOrder = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         try
         {
             var graph = new Graph(request);
-            graph.Schedule(false);
-            return Serialize(graph, Strings(graph), measureRoot);
+            if (projectDependencyRootOrder) graph.Schedule(true);
+            return Serialize(graph, Strings(graph, projected: projectDependencyRootOrder), measureRoot);
         }
         catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidDataException
             or InvalidOperationException or NotSupportedException or OverflowException)
@@ -471,8 +468,9 @@ public sealed class ZoneLinker
         {
             var table = writer.Allocate(large, checked(8 * count), 4);
             int source = writer.PatchPosition;
-            foreach (var root in request.Roots)
+            foreach (int index in graph.Order)
             {
+                var root = request.Roots[index];
                 writer.WriteInt32((int)root.SerializedType);
                 writer.WriteInt32(root.OpaqueHeader ?? 0);
             }
@@ -480,12 +478,13 @@ public sealed class ZoneLinker
             Ps3ZoneMemory previous = measureRoot is null ? default : Ps3ZoneMemory.MeasurePersistent(position);
             for (int i = 0; i < count; ++i)
             {
-                if (graph.Nodes[i] is not Node provider) continue;
+                int index = graph.Order[i];
+                if (graph.Nodes[index] is not Node provider) continue;
                 int cell = 8 * i + 4;
                 Publish(provider, new(large, checked(table.Offset + cell)), checked(source + cell));
                 if (measureRoot is null) continue;
                 Ps3ZoneMemory current = Ps3ZoneMemory.MeasurePersistent(position);
-                measureRoot(request.Roots[i], current - previous);
+                measureRoot(request.Roots[index], current - previous);
                 previous = current;
             }
         }

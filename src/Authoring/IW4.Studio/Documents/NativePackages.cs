@@ -8,7 +8,6 @@ using IW4.Linker.Packaging;
 using IW4.Loaders.Database;
 using IW4.Runtime.Assets.Images;
 using IW4.Runtime.Assets.Sound;
-using IW4.Studio.Documents.Memory;
 
 namespace IW4.Studio.Documents;
 
@@ -30,11 +29,17 @@ public sealed partial class FastFileEditingSession
             ? NativeStreamPackageBase.Empty : NativeStreamPackageBase.Capture(Workspace.SourcePath, out _streamSnapshot);
     }
 
-    internal (FastFileSaveRevision Revision, NativeStreamPackageBase Streams,
-        (string Path, ReadOnlyMemory<byte> Digest, ZoneMemoryBreakdown Memory)? UnchangedFile) CaptureSaveInputs()
+    private bool CanReuseSavedZone() => _changeSet.IsEmpty &&
+        _revision.LinkRequest.LanguageMask == _savedLanguageMask && !HasPendingScriptStringChangeCore();
+
+    internal (FastFileSaveRevision Revision, NativeStreamPackageBase Streams, SavedFastFile? Saved,
+        bool ReuseZone, bool UpdateHeader) CaptureSaveInputs()
     {
         lock (_gate)
-            return (CaptureRevision(), CurrentSidecars(), IsDirty ? null : _savedFile);
+        {
+            Workspace.ThrowIfDisposed();
+            return (_revision, CurrentSidecars(), _savedFile, CanReuseSavedZone(), HasPendingHeaderPropertiesChangeCore());
+        }
     }
 }
 

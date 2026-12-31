@@ -1238,7 +1238,7 @@ public static partial class D3dbspFastFileBuilder
             D3dbspOutputFile.WriteNew(outputPath, stream =>
             {
                 var policy = fastCompression
-                    ? new FastFilePackagingPolicy(CompressionLevel: CompressionLevel.Fastest)
+                    ? FastFilePackagingPolicy.Fast
                     : FastFilePackagingPolicy.Canonical;
                 new FastFilePackager().WriteLinkedZone(stream, link, DbHeaderAuthoringMetadata.Canonical,
                     cancellationToken: cancellationToken, policy: policy);

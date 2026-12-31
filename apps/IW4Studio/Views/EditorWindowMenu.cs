@@ -41,6 +41,7 @@ internal static class StudioMenu
             Items:
             [
                 new("Save As…", StudioMenuAction.SaveAs),
+                new("Save As with Fast Compression…", StudioMenuAction.SaveAsFast),
                 new("Open another fastfile…", StudioMenuAction.OpenAnother),
                 MenuEntry.Separator,
                 new("Exit", StudioMenuAction.Exit)
@@ -288,6 +289,7 @@ internal enum StudioMenuAction
     ShowAbout,
     ShowMapConverter,
     SaveAs,
+    SaveAsFast,
     MemoryBudget,
     ExtractZone,
     DumpSourceAssets,

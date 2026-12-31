@@ -94,8 +94,17 @@ public sealed partial class FastFileEditingSession : IDisposable
     private DbHeaderAuthoringMetadata _savedHeaderMetadata;
     private uint _savedLanguageMask;
     private IReadOnlyList<string?> _savedScriptStrings;
-    private (string Path, ReadOnlyMemory<byte> Digest, ZoneMemoryBreakdown Memory)? _savedFile;
-    private FastFileSaveRevision _revision;
+    private SavedFastFile? _savedFile;
+    private Lazy<(ZoneLinkResult Link, ZoneMemoryBreakdown? Memory)>? _preparedLink;
+    private FastFileSaveRevision _revision
+    {
+        get;
+        set
+        {
+            field = value;
+            _preparedLink = null;
+        }
+    }
     private bool _disposed;
 
     public FastFileEditingSession(FastFileWorkspace workspace)
@@ -108,8 +117,8 @@ public sealed partial class FastFileEditingSession : IDisposable
         _savedLanguageMask = workspace.InitialLinkRequest.LanguageMask;
         _savedScriptStrings = workspace.InitialLinkRequest.ScriptStrings;
         if (!workspace.IsBlank && !workspace.LoadedZone.SourceSha256.IsEmpty)
-            _savedFile = (workspace.SourcePath, workspace.LoadedZone.SourceSha256,
-                ZoneMemoryBreakdown.FromLoaded(workspace.LoadedZone, workspace.InitialLinkRequest.Roots));
+            _savedFile = new(workspace.SourcePath, workspace.LoadedZone.SourceSha256, workspace.LoadedZone.Header,
+                ZoneMemoryBreakdown.FromLoaded(workspace.LoadedZone, workspace.InitialLinkRequest.Roots), null);
         _revision = new FastFileSaveRevision(
             Revision: 0,
             HeaderMetadata: workspace.Document.InitialHeaderMetadata,
@@ -693,28 +702,60 @@ public sealed partial class FastFileEditingSession : IDisposable
     /// <summary>Measures the applied zone without packaging or writing a fastfile.</summary>
     public ZoneMemoryBreakdown CaptureAppliedZoneMemory(CancellationToken cancellationToken)
     {
-        FastFileSaveRevision revision;
+        Lazy<(ZoneLinkResult Link, ZoneMemoryBreakdown? Memory)> prepared;
         lock (_gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // Save As normally copies an unchanged file. Relinking a retail zone
-            // can change its layout even when no authoring changes were made.
-            if (!IsDirty && _savedFile is { } saved)
+            ThrowIfDisposedCore();
+            // Header-only changes keep the saved zone's layout, including retail string order.
+            if (CanReuseSavedZone() && _savedFile is { } saved)
                 return saved.Memory;
-            revision = CaptureRevision();
+            prepared = PrepareLink(new ZoneLinker());
         }
 
-        return ZoneMemoryBreakdown.FromLink(revision.LinkRequest, cancellationToken);
+        var (link, memory) = prepared.Value;
+        cancellationToken.ThrowIfCancellationRequested();
+        return memory ?? throw new InvalidDataException(string.Join(" ", link.Errors));
+    }
+
+    internal ZoneLinkResult LinkForSave(FastFileSaveRevision revision, ZoneLinker linker)
+    {
+        Lazy<(ZoneLinkResult Link, ZoneMemoryBreakdown? Memory)> prepared;
+        lock (_gate)
+        {
+            ThrowIfDisposedCore();
+            if (!ReferenceEquals(_revision, revision))
+                throw new InvalidOperationException($"Semantic revision {revision.Revision} became stale before linking.");
+            prepared = PrepareLink(linker);
+        }
+        return prepared.Value.Link;
+    }
+
+    // Share in-flight work too. Cancelling a UI measurement must not cancel a save of the same revision.
+    private Lazy<(ZoneLinkResult Link, ZoneMemoryBreakdown? Memory)> PrepareLink(ZoneLinker linker)
+    {
+        if (_preparedLink is not null) return _preparedLink;
+        var request = CaptureLinkRequestCore(out bool project);
+        var token = _cancellation.Token;
+        return _preparedLink = new(() => ZoneMemoryBreakdown.LinkAndMeasure(linker, request, project, token));
     }
 
     /// <summary>Captures the values used by the target assets and any standalone declarations.</summary>
     public ScriptStringEditSnapshot CaptureScriptStrings()
     {
-        FastFileSaveRevision revision = CaptureRevision();
+        long revision;
+        ZoneLinkRequest request;
+        bool project;
+        lock (_gate)
+        {
+            revision = _revision.Revision;
+            request = CaptureLinkRequestCore(out project);
+        }
+        if (project) request = ZoneLinker.ProjectDependencyRootOrder(request);
         return new ScriptStringEditSnapshot(
             this,
-            revision.Revision,
-            new ZoneLinker().InspectScriptStrings(revision.LinkRequest));
+            revision,
+            new ZoneLinker().InspectScriptStrings(request));
     }
 
     /// <summary>Applies a complete edited table if its asset graph is still current.</summary>
@@ -1231,36 +1272,26 @@ public sealed partial class FastFileEditingSession : IDisposable
         }
     }
 
-    private FastFileSaveRevision CaptureRevision()
+    private ZoneLinkRequest CaptureLinkRequestCore(out bool projectDependencyRootOrder)
     {
-        lock (_gate)
-        {
-            ThrowIfDisposedCore();
-            Workspace.ThrowIfDisposed();
-            LinkAssetPool? authored = _authoredAssetsValue ?? _detachedEdits;
-            // A registration can reference a later Menu even without a package import
-            // in this session. Reorder only the link snapshot to keep editor row IDs stable.
-            if (_requiresDependencyRootOrder ||
-                authored?.Providers.Any(provider => provider.SerializedType == XAssetType.MenuFile &&
-                    !provider.IsReferencePlaceholder) == true)
-            {
-                return _revision with { LinkRequest = ZoneLinker.ProjectDependencyRootOrder(_revision.LinkRequest) };
-            }
-            if (authored is null)
-                return _revision;
-            HashSet<AssetKey> authoredImpactFx = authored.Providers
-                .Where(provider => provider.SerializedType == XAssetType.ImpactFx &&
-                    !provider.IsReferencePlaceholder)
-                .Select(provider => provider.Key)
-                .ToHashSet();
-            if (authoredImpactFx.Count == 0)
-                return _revision;
-            ZoneLinkRequest projected = ZoneLinker.ProjectImpactFxRootOrder(
-                _revision.LinkRequest, authoredImpactFx);
-            if (ReferenceEquals(projected, _revision.LinkRequest))
-                return _revision;
-            return _revision with { LinkRequest = projected };
-        }
+        ThrowIfDisposedCore();
+        Workspace.ThrowIfDisposed();
+        LinkAssetPool? authored = _authoredAssetsValue ?? _detachedEdits;
+        // A registration can reference a later Menu even without a package import
+        // in this session. Reorder only the link snapshot to keep editor row IDs stable.
+        projectDependencyRootOrder = _requiresDependencyRootOrder ||
+            authored?.Providers.Any(provider => provider.SerializedType == XAssetType.MenuFile &&
+                !provider.IsReferencePlaceholder) == true;
+        if (projectDependencyRootOrder || authored is null)
+            return _revision.LinkRequest;
+        HashSet<AssetKey> authoredImpactFx = authored.Providers
+            .Where(provider => provider.SerializedType == XAssetType.ImpactFx &&
+                !provider.IsReferencePlaceholder)
+            .Select(provider => provider.Key)
+            .ToHashSet();
+        if (authoredImpactFx.Count == 0)
+            return _revision.LinkRequest;
+        return ZoneLinker.ProjectImpactFxRootOrder(_revision.LinkRequest, authoredImpactFx);
     }
 
     /// <summary>
@@ -2601,7 +2632,7 @@ public sealed partial class FastFileEditingSession : IDisposable
     internal bool CommitSaveIfCurrentRevision(
         long revision,
         DbHeaderAuthoringMetadata savedHeader,
-        (string Path, ReadOnlyMemory<byte> Digest, ZoneMemoryBreakdown Memory) savedFile,
+        SavedFastFile savedFile,
         Action commit)
     {
         ArgumentNullException.ThrowIfNull(savedHeader);
@@ -2702,6 +2733,8 @@ public sealed partial class FastFileEditingSession : IDisposable
                 return;
 
             _disposed = true;
+            _preparedLink = null;
+            _savedFile = null;
             _linkPreparationDelay?.Cancel();
             linkPreparation = _linkPreparationStarted ? _linkPreparationTask : null;
             foreach (var package in _packageZones)

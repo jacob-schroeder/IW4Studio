@@ -318,8 +318,9 @@ public sealed partial class EditorWindow : Window
         switch (entry.Action)
         {
             case StudioMenuAction.SaveAs:
+            case StudioMenuAction.SaveAsFast:
                 if (Volatile.Read(ref _navigationInProgress) == 0)
-                    await RequestSaveAsAsync(fromNavigation: false);
+                    await RequestSaveAsAsync(fromNavigation: false, fastCompression: entry.Action == StudioMenuAction.SaveAsFast);
                 break;
             case StudioMenuAction.MemoryBudget:
                 if (!_disposed) _workbench?.ShowMemoryBudget();
@@ -459,16 +460,16 @@ public sealed partial class EditorWindow : Window
         }
     }
 
-    private Task<WorkspaceSaveStatus> RequestSaveAsAsync(bool fromNavigation)
+    private Task<WorkspaceSaveStatus> RequestSaveAsAsync(bool fromNavigation, bool fastCompression = false)
     {
         if (_disposed || _workbench is not { } workbench ||
             Interlocked.CompareExchange(ref _fileOperationInProgress, 1, 0) != 0)
             return Task.FromResult(WorkspaceSaveStatus.Cancelled);
-        return RequestSaveAsCoreAsync(workbench, fromNavigation);
+        return RequestSaveAsCoreAsync(workbench, fromNavigation, fastCompression);
     }
 
     private async Task<WorkspaceSaveStatus> RequestSaveAsCoreAsync(
-        StudioWorkbenchViewModel workbench, bool fromNavigation)
+        StudioWorkbenchViewModel workbench, bool fromNavigation, bool fastCompression)
     {
         string originalTitle = Title ?? "IW4 Studio";
         void ShowProgress(string message)
@@ -516,7 +517,7 @@ public sealed partial class EditorWindow : Window
             var progress = new Progress<SaveAsProgress>(value => ShowProgress(value.Message));
             SaveAsResult result = await Task.Run(() => _saveAsService.SaveAs(
                 workbench.Editor.EditingSession,
-                new SaveAsRequest(destination, AllowOverwrite: true),
+                new SaveAsRequest(destination, AllowOverwrite: true, FastCompression: fastCompression),
                 progress,
                 workbench.Editor.EditingSession.CancellationToken));
             workbench.RefreshAfterSave();
