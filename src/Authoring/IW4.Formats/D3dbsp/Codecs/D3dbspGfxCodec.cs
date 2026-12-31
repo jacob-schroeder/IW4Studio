@@ -14,8 +14,8 @@ namespace IW4.Formats.Codecs.D3dbsp;
 
 internal static partial class D3dbspGfxCodec
 {
-    private const int DiskTriangleSoupSize = 24;
-    private const int DiskVertexSize = 68;
+    internal const int DiskTriangleSoupSize = 24;
+    internal const int DiskVertexSize = 68;
     private const int DiskModelSize = 48;
     private const int PositionStride = WorldVertexCodec.PositionStride;
     private const int LayerStride = WorldVertexCodec.LayerStride;
@@ -128,7 +128,8 @@ internal static partial class D3dbspGfxCodec
         int[]? staticModelDrawStarts = null,
         D3dbspStaticModelVisibility? staticModelVisibility = null,
         IReadOnlyList<GfxSky>? sourceSkies = null,
-        Sunflare? sourceSun = null)
+        Sunflare? sourceSun = null,
+        bool shareStaticWorldDrawBases = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(assetName);
         ArgumentNullException.ThrowIfNull(file);
@@ -484,7 +485,7 @@ internal static partial class D3dbspGfxCodec
                 ref surfaceBounds,
                 ref outputIndices);
         }
-        else if (useSourceMaterials && (!hasRenderSpatial || hasNativeLayers))
+        else if (useSourceMaterials && (!hasRenderSpatial || hasNativeLayers || shareStaticWorldDrawBases))
         {
             // Canonical brush maps use the standard layer stream. Their adjacent
             // compatible surfaces can share a base just like extended-layer draws.
@@ -1399,14 +1400,14 @@ internal static partial class D3dbspGfxCodec
         WriteVec3LittleEndian(row, 56, binormal);
     }
 
-    public static byte[] EncodeCanonicalUnlayeredAabbTree(GfxWorldAsset world)
+    public static byte[] EncodeCanonicalUnlayeredAabbTree(GfxWorldAsset world, int? packedSurfaceCount)
     {
         ArgumentNullException.ThrowIfNull(world);
         var data = new byte[12];
         BinaryPrimitives.WriteUInt32LittleEndian(data, 0);
         BinaryPrimitives.WriteUInt32LittleEndian(
             data.AsSpan(4),
-            checked((uint)world.Dpvs.Surfaces.Count));
+            checked((uint)(packedSurfaceCount ?? world.Dpvs.Surfaces.Count)));
         BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(8), 0);
         return data;
     }
@@ -1457,7 +1458,7 @@ internal static partial class D3dbspGfxCodec
     public static byte[] EncodeModels(
         GfxWorldAsset world,
         ClipMapAsset clipMap,
-        D3dbspTriggerCollisionExport collisionExport)
+        D3dbspTriggerCollisionExport collisionExport, int? packedSurfaceCount)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(clipMap);
@@ -1493,7 +1494,8 @@ internal static partial class D3dbspGfxCodec
             BinaryPrimitives.WriteUInt16LittleEndian(row[26..],
                 model.SurfaceCount == 0 ? (ushort)0 : model.StartSurfIndex);
             BinaryPrimitives.WriteUInt16LittleEndian(row[28..], 0);
-            BinaryPrimitives.WriteUInt16LittleEndian(row[30..], model.SurfaceCount);
+            BinaryPrimitives.WriteUInt16LittleEndian(row[30..], index == 0 && packedSurfaceCount is { } count
+                ? checked((ushort)count) : model.SurfaceCount);
 
             if (index == 0)
                 continue;

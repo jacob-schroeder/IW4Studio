@@ -68,16 +68,17 @@ internal static class BrushRenderCompiler
         MapDocument document, string assetName, ClipMapAsset clip, ComWorldAsset com,
         IReadOnlyDictionary<string, MaterialSource> materialSources, IReadOnlyDictionary<string, XModelSource> models,
         IReadOnlyList<Vector3> probeOrigins, MapStageLighting stages,
-        IReadOnlyList<MapPolygon> portalOpenings, IReadOnlyList<MapBrush> lightGridVolumes, CancellationToken cancellationToken, IProgress<string>? progress = null)
+        IReadOnlyList<MapPolygon> portalOpenings, IReadOnlyList<MapBrush> lightGridVolumes,
+        MapBuildSettings settings, CancellationToken cancellationToken, IProgress<string>? progress = null)
     {
         progress?.Report("Compiling render surfaces…");
-        MapRenderSurface[] polygons = MapSurfaceCompiler.Compile(document, materialSources, stages);
+        MapRenderSurface[] polygons = MapSurfaceCompiler.Compile(document, materialSources, stages, settings);
         Matrix4x4[] modelTransforms = [Matrix4x4.Identity, .. MapCompiler.BrushEntities(document).Select(entity =>
             Matrix4x4.CreateTranslation(-EditorSession.EntityOrigin(entity)) * Matrix4x4.Transpose(EntityOrientation.Rotation(entity)))];
         if (polygons.Length == 0)
             throw new InvalidDataException("Compilation requires at least one renderable brush face or mesh triangle.");
         progress?.Report("Preparing lighting and shadow geometry…");
-        var lightingScene = new BrushLightingScene(document, polygons, materialSources, models, stages, cancellationToken);
+        var lightingScene = new BrushLightingScene(document, polygons, materialSources, models, stages, cancellationToken, settings);
         using WebGpuRayTraversal? traversal = lightingScene.CreateGpuTraversal();
         progress?.Report($"Lighting acceleration: {(traversal is null ? "CPU" : "WebGPU compute")}.");
         var (lightmaps, faceUvs, faceLightmapIndices) = BrushLightmapCompiler.BakeLightmaps(lightingScene, traversal, progress);

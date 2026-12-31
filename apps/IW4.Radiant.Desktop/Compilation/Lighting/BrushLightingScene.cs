@@ -92,10 +92,11 @@ internal sealed class BrushLightingScene
 
     internal BrushLightingScene(MapDocument document, IReadOnlyList<MapRenderSurface> polygons,
         IReadOnlyDictionary<string, MaterialSource> materials, IReadOnlyDictionary<string, XModelSource> models,
-        MapStageLighting stages, CancellationToken cancellationToken = default)
+        MapStageLighting stages, CancellationToken cancellationToken, MapBuildSettings settings)
     {
         Polygons = polygons;
         CancellationToken = cancellationToken;
+        Settings = settings;
         _stages = stages;
         _sunColors = new Vector3[stages.SunCount + 1];
         _sunDirections = new Vector3[stages.SunCount + 1];
@@ -301,6 +302,7 @@ internal sealed class BrushLightingScene
 
     internal IReadOnlyList<MapRenderSurface> Polygons { get; }
     internal CancellationToken CancellationToken { get; }
+    internal MapBuildSettings Settings { get; }
     internal Vector3 Minimum { get; }
     internal Vector3 Maximum { get; }
     internal byte SunCount => _stages.SunCount;
@@ -334,6 +336,7 @@ internal sealed class BrushLightingScene
     {
         if (IsSky(face)) return 0;
         if (!HasPrimaryLocalLights || IsWater(face)) return Polygons[face].SunPrimaryLightIndex;
+        if (Settings.KeepSunPrimary(Polygons[face])) return Polygons[face].SunPrimaryLightIndex;
         Vector3 minimum = Polygons[face].Vertices.Aggregate(Vector3.Min);
         Vector3 maximum = Polygons[face].Vertices.Aggregate(Vector3.Max);
         // Native selectors scan local primaries in ascending order. A face may

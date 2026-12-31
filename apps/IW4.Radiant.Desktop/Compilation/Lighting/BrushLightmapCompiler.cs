@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Numerics;
+using IW4.Formats.Codecs.D3dbsp;
 using IW4.Game.Assets.GfxMap;
 using IW4.Game.Codecs.GfxMap;
 using IW4.Render.WebGpu;
@@ -12,8 +13,6 @@ internal static class BrushLightmapCompiler
     // Brushes do not author a usable bake density; retain the existing four-unit baseline when capacity permits.
     private const float BrushLuxelSize = 4;
     private const int Border = 2;
-    // v22 has 31 baked arrays; index 31 is reserved for unlightmapped sky/water faces.
-    private const int LightmapLimit = 31;
 
     // Narrow faces need more rows to fill a ray batch. Keep the existing eight-row
     // minimum for wide faces and bound scratch space to about one sun batch (16 rays/luxel).
@@ -53,7 +52,8 @@ internal static class BrushLightmapCompiler
             // Subdivision must not turn every wave cell into an unused CPU lighting bake.
             if (scene.IsSky(faceIndex) || scene.IsWater(faceIndex))
             {
-                faceIndices[faceIndex] = LightmapLimit;
+                // Sky and water keep the native sentinel even with a smaller bake budget.
+                faceIndices[faceIndex] = D3dbspGfxCodec.NoLightmapIndex;
                 continue;
             }
             Vector3 normal = polygon.Normal, anchor = polygon.Vertices[0];
@@ -175,6 +175,8 @@ internal static class BrushLightmapCompiler
                     ArrayPool<Vector3>.Shared.Return(points);
                 }
             }
+            if (scene.Settings.StitchLightmaps)
+                TerrainLightmaps.FilterVisibility(primary, 2 * cursorX, 2 * cursorY, 2 * width, 2 * height);
             // Local-primary masks use local visibility. Only the cached bounce field also needs the Sun.
             bool NeedsSun(int x, int y) => primaryLight == sunIndex ||
                 recordDirect && BrushLightingScene.IsDirectCacheLuxel(x, y, width, height);
@@ -319,6 +321,21 @@ internal static class BrushLightmapCompiler
         progress?.Report($"Bounced lighting complete: {bouncedLuxels}/{totalLuxels} luxels.");
         if (traversal?.FailureReason is { } failureReason)
             progress?.Report($"Lighting acceleration failed; remaining ray queries used CPU: {failureReason}");
+        if (scene.Settings.StitchLightmaps)
+        {
+            TerrainLightmaps.Stitch(rawPages, scene.Polygons.Select((polygon, face) => (polygon, face))
+                .Where(pair => pair.polygon.LightmapSize.HasValue && pair.polygon.Vertices.Length == 3 &&
+                    faceIndices[pair.face] < rawPages.Count)
+                .Select(pair => new LightmapChartFace(pair.polygon.Material, pair.polygon.Vertices,
+                    pair.polygon.Normal, faceUvs[pair.face], faceIndices[pair.face],
+                    scene.PrimaryLightForFace(pair.face))), scene.Settings, scene.CancellationToken);
+            BrushLightmaps.Stitch(rawPages, scene.Polygons.Select((polygon, face) => (polygon, face))
+                .Where(pair => !pair.polygon.LightmapSize.HasValue && pair.polygon.ModelIndex == 0 &&
+                    faceIndices[pair.face] < rawPages.Count && !scene.IsWater(pair.face))
+                .Select(pair => new LightmapChartFace(pair.polygon.Material, pair.polygon.Vertices,
+                    pair.polygon.Normal, faceUvs[pair.face], faceIndices[pair.face],
+                    scene.PrimaryLightForFace(pair.face))), scene.CancellationToken);
+        }
         progress?.Report($"Lightmap packing: 0/{rawPages.Count} pages completed.");
         int packingBucket = 0;
         for (int page = 0; page < rawPages.Count; page++)
@@ -334,8 +351,8 @@ internal static class BrushLightmapCompiler
 
         void Flush()
         {
-            if (rawPages.Count >= LightmapLimit)
-                throw new NotSupportedException("The baked world exceeds the 31-lightmap v22 limit.");
+            if (rawPages.Count >= scene.Settings.LightmapPages)
+                throw new NotSupportedException($"The baked world exceeds the {scene.Settings.LightmapPages}-page lightmap budget.");
             if (scene.HasPrimaryLocalLights) PrimaryLocalLightProfile.WriteLookupRow(secondary);
             rawPages.Add((primary, secondary));
         }
@@ -387,7 +404,7 @@ internal static class BrushLightmapCompiler
 
         var sizes = new float[spans.Length];
         placements = new AtlasPlacement?[spans.Length];
-        if (PlanAtlas(scene, spans, 1, 1, sizes, placements) > LightmapLimit)
+        if (PlanAtlas(scene, spans, 1, 1, sizes, placements) > scene.Settings.LightmapPages)
             CoarsenAtlas(scene, spans, sizes, placements);
         totalLuxels = 0;
         foreach (var placement in placements)
@@ -400,7 +417,7 @@ internal static class BrushLightmapCompiler
         // Preserve authored terrain density until every brush is at its minimum resolution.
         float brushScale = 1, authoredScale = 1;
         if (!Fit(ref brushScale, authored: false) && !Fit(ref authoredScale, authored: true))
-            throw new NotSupportedException("The baked world exceeds the 31-lightmap v22 limit even at minimum lightmap density.");
+            throw new NotSupportedException($"The baked world exceeds the {scene.Settings.LightmapPages}-page lightmap budget even at minimum lightmap density.");
 
         bool Fit(ref float scale, bool authored)
         {
@@ -426,7 +443,7 @@ internal static class BrushLightmapCompiler
             return false;
 
             bool Fits(float candidate) => PlanAtlas(scene, spans,
-                authored ? brushScale : candidate, authored ? candidate : 1, sizes, tiles) <= LightmapLimit;
+                authored ? brushScale : candidate, authored ? candidate : 1, sizes, tiles) <= scene.Settings.LightmapPages;
         }
     }
 
@@ -477,11 +494,11 @@ internal static class BrushLightmapCompiler
         }
 
         // Both packers preserve tile dimensions and overwrite only the placement.
-        int pages = PackShelf(tiles, usableHeight);
-        return pages <= LightmapLimit ? pages : PackSkyline(tiles, usableHeight);
+        int pages = PackShelf(tiles, usableHeight, scene.Settings.LightmapPages);
+        return pages <= scene.Settings.LightmapPages ? pages : PackSkyline(tiles, usableHeight, scene.Settings.LightmapPages);
     }
 
-    private static int PackShelf(AtlasPlacement?[] tiles, int usableHeight)
+    private static int PackShelf(AtlasPlacement?[] tiles, int usableHeight, int pageBudget)
     {
         int page = 0, cursorX = 0, cursorY = 0, rowHeight = 0;
         for (int i = 0; i < tiles.Length; i++)
@@ -496,7 +513,7 @@ internal static class BrushLightmapCompiler
             }
             if (cursorY + height > usableHeight)
             {
-                if (++page >= LightmapLimit) return page + 1;
+                if (++page >= pageBudget) return page + 1;
                 cursorX = cursorY = rowHeight = 0;
             }
             tiles[i] = new AtlasPlacement(page, cursorX, cursorY, width, height);
@@ -506,7 +523,7 @@ internal static class BrushLightmapCompiler
         return page + 1;
     }
 
-    private static int PackSkyline(AtlasPlacement?[] tiles, int usableHeight)
+    private static int PackSkyline(AtlasPlacement?[] tiles, int usableHeight, int pageBudget)
     {
         int page = 0;
         var heights = new int[GfxLightmapCodec.SecondaryWidth];
@@ -537,7 +554,7 @@ internal static class BrushLightmapCompiler
             }
             if (bestX < 0)
             {
-                if (++page >= LightmapLimit) return page + 1;
+                if (++page >= pageBudget) return page + 1;
                 Array.Clear(heights);
                 bestX = bestY = 0;
             }

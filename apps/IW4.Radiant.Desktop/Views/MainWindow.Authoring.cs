@@ -558,21 +558,7 @@ public partial class MainWindow
     {
         MaterialSource? source = Workspace.Materials.ResolveMaterial(definition.SourceMaterial) ??
             Workspace.Models.ResolveMaterial(definition.SourceMaterial);
-        if (source?.Water is not { } water) return null;
-        return new MaterialSource(definition.Name, source.ImagePath, source.IsSky, source.SamplerState)
-        {
-            WaterFallback = source.WaterFallback,
-            TechniqueSet = source.TechniqueSet,
-            Water = WaterMaterialAuthoring.CreateWater(water, definition),
-            Ocean = definition.Ocean,
-            OceanFoamImagePath = source.OceanFoamImagePath,
-            WaterColor = new Vector4(definition.Red, definition.Green, definition.Blue, source.WaterColor.W),
-            EnvMapParms = new Vector4(definition.FresnelMinimum, definition.FresnelMaximum,
-                definition.FresnelExponent, source.EnvMapParms.W),
-            Surface = source.Surface,
-            GameFlags = source.GameFlags,
-            SurfaceTypeBits = source.SurfaceTypeBits
-        };
+        return source?.CreateAuthoredWater(definition);
     }
 
     private XModelSource? ResolveSceneModel(string name) =>

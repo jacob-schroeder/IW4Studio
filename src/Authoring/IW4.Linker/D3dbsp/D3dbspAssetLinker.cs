@@ -30,6 +30,7 @@ public sealed record D3dbspLinkRequest(
     public bool WorldOnly { get; init; }
     public bool UseSourceMaterials { get; init; }
     public bool UseCompiledLighting { get; init; }
+    public bool ShareStaticWorldDrawBases { get; init; }
     public bool UseStaticModelCollisionTree { get; init; }
     public D3dbspStaticModelVisibility? StaticModelVisibility { get; init; }
     public IReadOnlyDictionary<string, XModelAsset[]> StaticModelRenderParts { get; init; } =
@@ -460,7 +461,8 @@ public static class D3dbspAssetLinker
             staticModelDrawStarts: staticModelDrawStarts,
             staticModelVisibility: request.StaticModelVisibility,
             sourceSkies: request.SourceSkies,
-            sourceSun: request.SourceSun);
+            sourceSun: request.SourceSun,
+            shareStaticWorldDrawBases: request.ShareStaticWorldDrawBases);
 
         cancellationToken.ThrowIfCancellationRequested();
         var fxWorld = new FxWorldAsset

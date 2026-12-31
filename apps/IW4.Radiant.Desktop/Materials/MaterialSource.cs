@@ -100,6 +100,25 @@ internal sealed record MaterialSource(
     internal MaterialWater? Water { get; init; }
     internal OceanWaveSettings? Ocean { get; init; }
     internal string OceanFoamImagePath { get; init; } = "";
+    internal MaterialSource? CreateAuthoredWater(WaterMaterialDefinition definition)
+    {
+        if (Water is not { } water) return null;
+        return new MaterialSource(definition.Name, this.ImagePath, this.IsSky, this.SamplerState)
+        {
+            WaterFallback = this.WaterFallback,
+            TechniqueSet = this.TechniqueSet,
+            Water = WaterMaterialAuthoring.CreateWater(water, definition),
+            Ocean = definition.Ocean,
+            OceanFoamImagePath = this.OceanFoamImagePath,
+            WaterColor = new Vector4(definition.Red, definition.Green, definition.Blue, this.WaterColor.W),
+            EnvMapParms = new Vector4(definition.FresnelMinimum, definition.FresnelMaximum,
+                definition.FresnelExponent, this.EnvMapParms.W),
+            Surface = this.Surface,
+            GameFlags = this.GameFlags,
+            SurfaceTypeBits = this.SurfaceTypeBits
+        };
+    }
+
     internal bool IsWater => Water is not null;
     internal Vector4 WaterColor { get; init; }
     internal Vector4 EnvMapParms { get; init; }

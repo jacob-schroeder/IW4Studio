@@ -11,7 +11,7 @@ internal static partial class D3dbspGfxCodec
     private const int DiskSpatialTreeSize = 40;
     private const int DiskSpatialPortalSize = 44;
 
-    public static (byte[] Cells, byte[] RenderSpatial) EncodeRenderSpatial(GfxWorldAsset world)
+    internal static IReadOnlyList<ushort> GetSpatialSurfaceOrder(GfxWorldAsset world)
     {
         ArgumentNullException.ThrowIfNull(world);
         if (world.Dpvs.SModelCount != 0)
@@ -21,14 +21,13 @@ internal static partial class D3dbspGfxCodec
             world.Dpvs.SortedSurfIndex.Count != staticCount || world.Dpvs.SortedSurfIndex.Any(index => index >= staticCount))
             throw new InvalidDataException("Render spatial surface slots must address the world-model surface prefix.");
         var authoredIndices = world.Dpvs.AuthoredSurfaceIndexByRuntimeSlot;
-        IReadOnlyList<ushort> sortedSurfaces = authoredIndices.Count == 0 ? world.Dpvs.SortedSurfIndex :
+        return authoredIndices.Count == 0 ? world.Dpvs.SortedSurfIndex :
             world.Dpvs.SortedSurfIndex.Select(surface => checked((ushort)authoredIndices[surface])).ToArray();
-        return EncodeRenderSpatial(world.DpvsPlanes, world.Cells, world.CellTrees, sortedSurfaces, 0);
     }
 
     internal static (byte[] Cells, byte[] RenderSpatial) EncodeRenderSpatial(
         GfxWorldDpvsPlanes partition, IReadOnlyList<GfxCell> cells, IReadOnlyList<GfxCellTree> cellTrees,
-        IReadOnlyList<ushort> sortedSurfaces, int authoredModelCount)
+        IReadOnlyList<ushort> sortedSurfaces, int authoredModelCount, int[]? packedPrefix = null)
     {
         int cellCount = partition.CellCount;
         if (cellCount < 1 || cellCount >= ushort.MaxValue || cells.Count != cellCount || cellTrees.Count != cellCount)
@@ -78,7 +77,7 @@ internal static partial class D3dbspGfxCodec
             IReadOnlyList<GfxAabbTree> trees = cellTrees[index].AabbTrees;
             writer.Write(checked((uint)trees.Count));
             writer.Write(checked((uint)cell.Portals.Count));
-            WriteSpatialCellTrees(writer, trees, index, sortedSurfaces.Count, authoredModelCount);
+            WriteSpatialCellTrees(writer, trees, index, sortedSurfaces.Count, authoredModelCount, packedPrefix);
             foreach (GfxPortal portal in cell.Portals)
                 WriteSpatialPortal(writer, portal, index, cellCount);
         }
@@ -86,7 +85,7 @@ internal static partial class D3dbspGfxCodec
     }
 
     private static void WriteSpatialCellTrees(BinaryWriter writer, IReadOnlyList<GfxAabbTree> trees,
-        int cell, int surfaceCount, int authoredModelCount)
+        int cell, int surfaceCount, int authoredModelCount, int[]? packedPrefix)
     {
         if (trees.Count == 0)
             throw new InvalidDataException($"Render cell {cell} has no root AABB.");
@@ -104,7 +103,7 @@ internal static partial class D3dbspGfxCodec
             if (modelStarts[index] < 0 || tree.SModelIndexes.Count != tree.SModelIndexCount ||
                 tree.SModelIndexCount > GfxAabbTree.MaxIndexCount || tree.SurfaceCount > GfxAabbTree.MaxIndexCount)
                 throw new InvalidDataException($"{path} is unreachable or has invalid index counts.");
-            ValidateSlice(tree.StartSurfIndex, tree.SurfaceCount, surfaceCount, $"{path} surfaces");
+            ValidateSlice(tree.StartSurfIndex, tree.SurfaceCount, packedPrefix?.Length - 1 ?? surfaceCount, $"{path} surfaces");
             if (tree.ChildrenOffset % GfxAabbTree.SerializedSize != 0 ||
                 (tree.ChildCount == 0 ? tree.ChildrenOffset != 0 : tree.ChildrenOffset <= 0))
                 throw new InvalidDataException($"{path} has an invalid child offset.");
@@ -141,8 +140,15 @@ internal static partial class D3dbspGfxCodec
             GfxAabbTree tree = trees[index];
             WriteBounds(writer, tree.Bounds, $"Render cell {cell} AABB {index}");
             writer.Write(tree.ChildCount);
-            writer.Write(tree.SurfaceCount);
-            writer.Write(tree.StartSurfIndex);
+            int start = tree.StartSurfIndex;
+            int end = start + tree.SurfaceCount;
+            if (packedPrefix is not null)
+            {
+                start = packedPrefix[start];
+                end = packedPrefix[end];
+            }
+            writer.Write(checked((ushort)(end - start)));
+            writer.Write(checked((ushort)start));
             writer.Write(tree.SModelIndexCount);
             writer.Write(checked((uint)modelStarts[index]));
             writer.Write(checked((uint)(tree.ChildrenOffset / GfxAabbTree.SerializedSize)));

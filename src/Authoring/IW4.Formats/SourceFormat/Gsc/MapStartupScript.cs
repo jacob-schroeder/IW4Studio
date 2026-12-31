@@ -17,7 +17,7 @@ public static class MapStartupScript
 
     public static string Create(string scriptName, bool hasMapFxScript, bool hasMapMovingLightsScript,
         bool hasMapFogScript, MapFactionSettings factions, IReadOnlyList<string> destructiblePrecacheScripts,
-        string? waterScriptName = null, string? compassMaterial = null)
+        string? waterScriptName = null, string? compassMaterial = null, MapStartupHooks? hooks = null)
     {
         string scriptPrefix = scriptName[..^".gsc".Length];
         bool authoredAssault = factions.AlliesAssaultA is not null || factions.AxisAssaultA is not null;
@@ -30,6 +30,7 @@ public static class MapStartupScript
         string script =
             "main()\r\n" +
             "{\r\n" +
+            (hooks?.BeforeLoad is { } beforeLoad ? $"\t{beforeLoad}();\r\n" : "") +
             string.Concat(destructiblePrecacheScripts.Select(name =>
                 "\t" + name[..^".gsc".Length].Replace('/', '\\') + "::main();\r\n")) +
             (hasMapFxScript ? "\t" + ScriptStartup(scriptPrefix + "_fx.gsc") + "\r\n" : "") +
@@ -43,6 +44,7 @@ public static class MapStartupScript
             $"\tgame[\"axis\"] = \"{factions.Axis}\";\r\n" +
             "\tgame[\"attackers\"] = \"allies\";\r\n" +
             "\tgame[\"defenders\"] = \"axis\";\r\n" +
+            (hooks?.AfterTeams is { } afterTeams ? $"\t{afterTeams}();\r\n" : "") +
             appearancePrecache.ToString() +
             (authoredAssault ? "\tlevel.iw4radiant_originalOnStartGameType = level.onStartGameType;\r\n\tlevel.onStartGameType = ::iw4radiant_onStartGameType;\r\n" : "") +
             (waterScriptName is null ? "" : "\t" + ScriptStartup(waterScriptName) + "\r\n") +
@@ -63,6 +65,7 @@ public static class MapStartupScript
                 AppendRangersAssaultCallback(additions, "axis", axisAppearance);
             script += additions.ToString();
         }
+        if (hooks is not null) script += "\r\n" + hooks.Functions;
         return script;
     }
 

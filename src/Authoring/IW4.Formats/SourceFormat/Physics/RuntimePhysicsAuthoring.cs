@@ -18,8 +18,11 @@ public static class RuntimePhysicsAuthoring
         string? classname = properties.GetValueOrDefault("classname");
         if (classname is not (ClassName or "misc_model"))
             throw new NotSupportedException("Runtime physics conversion requires a misc_model or dyn_model entity.");
-        if (properties.GetValueOrDefault("model") != ModelName)
-            throw new NotSupportedException($"Runtime physics currently supports only the '{ModelName}' XModel.");
+        string? name = properties.GetValueOrDefault("model");
+        if (string.IsNullOrWhiteSpace(name))
+            throw new InvalidDataException("Runtime physics requires a model.");
+        if (classname == "misc_model" && name != ModelName)
+            throw new NotSupportedException($"Runtime physics conversion supports only the '{ModelName}' XModel.");
 
         foreach (string key in properties.Keys)
         {
@@ -49,7 +52,12 @@ public static class RuntimePhysicsAuthoring
         if (properties.GetValueOrDefault("classname") != ClassName)
             throw new InvalidDataException($"Only '{ClassName}' entities compile as runtime physics definitions.");
         ArgumentNullException.ThrowIfNull(model);
-        if (model.Name != ModelName || model.PhysPreset?.Name != PresetName || model.PhysCollmap is null)
+        if (model.Name != properties["model"] || model.PhysPreset is null)
+            throw new InvalidDataException($"Runtime physics requires XModel '{properties["model"]}' with a PhysPreset.");
+        // Native clutter can use a box body without a separate PhysCollmap.
+        if (model.Name != ModelName && (model.NumCollSurfs == 0 || (model.Contents & (int)CollisionContents.Solid) == 0))
+            throw new InvalidDataException($"Runtime physics XModel '{model.Name}' requires solid collision surfaces.");
+        if (model.Name == ModelName && (model.PhysPreset.Name != PresetName || model.PhysCollmap is null))
             throw new InvalidDataException(
                 $"Runtime physics XModel '{ModelName}' requires its native '{PresetName}' PhysPreset and PhysCollmap.");
 

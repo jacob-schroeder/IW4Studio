@@ -3,6 +3,7 @@ using IW4.Formats.SourceFormat.Character;
 using IW4.Formats.SourceFormat.Gsc;
 using IW4.Formats.SourceFormat.Material;
 using IW4.Formats.SourceFormat.Physics;
+using IW4.Gsc.Analysis;
 using IW4.Radiant.Desktop.Editing;
 using IW4.Radiant.Desktop.Materials;
 using IW4.Radiant.Desktop.MapSource;
@@ -27,7 +28,8 @@ internal static class MapBuildPipeline
         MapDocument expanded = PrefabLibrary.ExpandForCompilation(document, sourcePath);
         materials = Cod4BuildMaterials.Prepare(materials, cancellationToken);
         MapBuildReadiness.RequireReady(document, expanded, materials);
-        var bsp = MapCompiler.CompileExpanded(expanded, assetName, materials, models, cancellationToken, progress);
+        MapBuildSettings settings = MapBuildSettings.Read(sourcePath);
+        var bsp = MapCompiler.CompileExpanded(expanded, assetName, materials, models, settings, cancellationToken, progress);
         string temporary = Path.Combine(directory,
             $".{Path.GetFileName(destination)}.{Guid.NewGuid():N}.tmp");
         try
@@ -55,6 +57,7 @@ internal static class MapBuildPipeline
         outputFolder = Path.GetFullPath(outputFolder);
         if (!Directory.Exists(outputFolder)) throw new DirectoryNotFoundException("Choose an existing output folder.");
         string mapName = Path.GetFileNameWithoutExtension(sourcePath);
+        MapBuildSettings settings = MapBuildSettings.Read(sourcePath);
         if (string.IsNullOrWhiteSpace(emitterAssetDirectory) ||
             !Directory.Exists(emitterAssetDirectory))
             throw new DirectoryNotFoundException(
@@ -120,10 +123,26 @@ internal static class MapBuildPipeline
             string[] additionalModels = buildInputs.Entities
                 .Where(entity => entity.ClassName is "script_model" or "misc_turret")
                 .Select(entity => entity.Properties["model"]).Concat(presets.SelectMany(preset => preset.ModelNames))
+                .Concat(settings.Startup.Models)
                 .Distinct(StringComparer.Ordinal).ToArray();
+            MapFactionSettings factions = MapFactionAuthoring.Read(buildInputs.World.Properties);
+            if (settings.Startup.CompactPlayerPrecache && factions != MapFactionAuthoring.Default)
+                throw new InvalidDataException("Compact player precaching requires the default factions without appearance overrides.");
+            string? compassMaterial = MapStartupScript.FindCompassMaterial(mapName, emitterAssetDirectory,
+                buildInputs.Entities.Select(entity => entity.Properties));
             var dependencies = CreateDependencyRequest(buildInputs, sourcePath, emitterAssetDirectory, bootstrap,
-                emitters, presets, additionalModels, mapRawFiles, soundVariantPaths, materials, cancellationToken)
+                factions, compassMaterial,
+                emitters, presets, additionalModels, mapRawFiles, soundVariantPaths, materials, settings, cancellationToken)
                 with { MaterialSourceOverrides = materialRoots };
+            if (dependencies.StartupHooks is { } hooks)
+            {
+                string startup = MapStartupScript.Create($"maps/mp/{mapName}.gsc", emitters is not null,
+                    movingLights is not null, fog is not null, factions, precacheScripts,
+                    compassMaterial: compassMaterial, hooks: hooks);
+                GscAnalysisResult analysis = new GscAnalyzer().Analyze(startup, cancellationToken);
+                if (!analysis.IsValid)
+                    throw new InvalidDataException(string.Join(Environment.NewLine, analysis.Diagnostics));
+            }
             cancellationToken.ThrowIfCancellationRequested();
             using var buildCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             Task<FastFilePreparedSources> preflight = Task.Run(() =>
@@ -140,14 +159,14 @@ internal static class MapBuildPipeline
                     // With no prefabs, dependency preflight can run while we write and parse the build source.
                     string? serializedExpandedMap = null;
                     MapDocument snapshot = prefabSnapshot ?? MapFile.WriteSnapshot(document, savedSource, out serializedExpandedMap);
-                    string? cacheKey = MapBspBuildCache.CreateKey(snapshot, assetName, materials, models,
+                    string? cacheKey = MapBspBuildCache.CreateKey(snapshot, assetName, materials, models, settings,
                         buildCancellation.Token, serializedExpandedMap);
                     if (cacheKey is not null && MapBspBuildCache.TryRestore(cacheKey, bspPath, buildCancellation.Token))
                         progress.Report("Reused unchanged compiled geometry and lighting.");
                     else
                     {
                         progress.Report("Preparing materials…");
-                        var bsp = MapCompiler.CompileExpanded(snapshot, assetName, materials, models,
+                        var bsp = MapCompiler.CompileExpanded(snapshot, assetName, materials, models, settings,
                             buildCancellation.Token, progress);
                         buildCancellation.Token.ThrowIfCancellationRequested();
                         progress.Report("Writing compiled BSP…");
@@ -195,22 +214,22 @@ internal static class MapBuildPipeline
     }
 
     private static FastFileDependencyPreflightRequest CreateDependencyRequest(MapDocument document,
-        string sourcePath, string assetDirectory, string bootstrapDirectory, MapEmitterScripts? emitters,
+        string sourcePath, string assetDirectory, string bootstrapDirectory,
+        MapFactionSettings factions, string? compassMaterial, MapEmitterScripts? emitters,
         IReadOnlyList<DestructiblePreset> presets, IReadOnlyCollection<string> additionalModels,
         IReadOnlyList<(string Name, string Path)> rawFiles, IReadOnlyDictionary<string, string> soundVariants,
-        IReadOnlyDictionary<string, MaterialSource> materials,
+        IReadOnlyDictionary<string, MaterialSource> materials, MapBuildSettings settings,
         CancellationToken cancellationToken)
     {
         MapCompiler.ValidateVolumeMaterialUse(document);
         MapBrush[] glass = document.Brushes.Where(BrushGlass.IsGlass).ToArray();
-        string? compassMaterial = MapStartupScript.FindCompassMaterial(Path.GetFileNameWithoutExtension(sourcePath),
-            assetDirectory, document.Entities.Select(entity => entity.Properties));
         string[] materialNames = document.Entities.SelectMany(entity => entity.Brushes
                 .Where(brush => !BrushGlass.IsGlass(brush) && !MapCompiler.IsLowerableInfoVolumeBrush(entity, brush))
                 .SelectMany(brush => brush.Faces).Select(face => face.Material).Where(name => !SpatialBrushMaterial.IsSpatial(name)))
             .Concat(document.Terrains.Select(terrain => terrain.Material))
             .Concat(glass.SelectMany(BrushGlassCompiler.RequiredMaterialNames))
             .Concat(compassMaterial is null ? [] : new[] { compassMaterial })
+            .Concat(settings.Startup.Materials)
             .Where(name => !CaulkMaterial.IsCaulk(name) && !ClipBrushMaterial.IsCollisionOnly(name) &&
                 name != MapCompiler.TriggerMaterial)
             .Distinct(StringComparer.Ordinal).ToArray();
@@ -221,11 +240,15 @@ internal static class MapBuildPipeline
                 throw new InvalidDataException($"Material '{name}' cannot compile. {issue}");
             return source.Name;
         }
-        MapFactionSettings factions = MapFactionAuthoring.Read(document.World.Properties);
         return new FastFileDependencyPreflightRequest
         {
             AssetLibraryDirectory = Path.GetFullPath(assetDirectory),
             BootstrapDirectory = bootstrapDirectory,
+            AdditionalMaterialNames = settings.Startup.Materials,
+            LocalizedText = settings.Startup.LocalizedText,
+            StartupHooks = settings.Startup.ReadHooks(sourcePath),
+            CompactPlayerPrecache = settings.Startup.CompactPlayerPrecache,
+            ShareStaticWorldDrawBases = settings.PackWorldDraws,
             MaterialNames = materialNames.Select(SourceName).Distinct(StringComparer.Ordinal).ToArray(),
             ModelNames = document.Entities.Where(entity => entity.ClassName is "misc_model" or RuntimePhysicsAuthoring.ClassName)
                 .Select(entity => entity.Properties["model"]).Concat(additionalModels)
@@ -234,8 +257,10 @@ internal static class MapBuildPipeline
                     throw new InvalidDataException("Configure glass settings before building.")).PhysPreset)
                 .Distinct(StringComparer.Ordinal).ToArray(),
             FxNames = (emitters?.FxNames ?? []).Concat(presets.SelectMany(preset => preset.FxNames))
+                .Concat(settings.Startup.Effects)
                 .Distinct(StringComparer.Ordinal).ToArray(),
             SoundNames = (emitters?.SoundNames ?? []).Concat(presets.SelectMany(preset => preset.SoundNames))
+                .Concat(settings.Startup.Sounds)
                 .Distinct(StringComparer.Ordinal).ToArray(),
             XAnimNames = presets.SelectMany(preset => preset.AnimationNames).Distinct(StringComparer.Ordinal).ToArray(),
             RawFilePaths = rawFiles.ToDictionary(file => file.Name, file => Path.GetFullPath(file.Path), StringComparer.Ordinal),
@@ -251,4 +276,44 @@ internal static class MapBuildPipeline
         };
     }
 
+    internal static (Dictionary<string, MaterialSource> Materials, Dictionary<string, XModelSource> Models)
+        ResolveBuildAssets(MapDocument document, string? sourcePath, Func<string, XModelSource?> resolveModel,
+            Func<string, IReadOnlyDictionary<string, WaterMaterialDefinition>, MaterialSource?> resolveMaterial)
+    {
+        document = PrefabLibrary.ExpandForReading(document, sourcePath);
+        IReadOnlyDictionary<string, WaterMaterialDefinition> waterDefinitions =
+            WaterMaterialAuthoring.ReadDefinitions(document.World.Properties);
+        string[] shadowModelNames = document.Entities
+            .Where(entity => entity.ClassName == "misc_model" && MapModelCompiler.CastsShadow(entity))
+            .Select(entity => entity.Properties.GetValueOrDefault("model") ?? "")
+            .Distinct(StringComparer.Ordinal).ToArray();
+        bool hasPrimaryLocalLights = document.Entities.Any(entity => entity.ClassName == "light" &&
+            MapLight.TryCreate(entity, document.ResolveTargets(entity), out MapLight light, out _) && light.IsPrimary);
+        bool hasStages = document.Entities.Any(entity => entity.ClassName == "stage");
+        // Visibility bounds and primary-light assignment include models that cast no shadows.
+        bool hasPortals = document.Brushes.Any(SpatialBrushMaterial.IsPortal);
+        IEnumerable<string> modelNames = hasStages || hasPrimaryLocalLights || hasPortals
+            ? document.Entities.Where(entity => entity.ClassName == "misc_model")
+                .Select(entity => entity.Properties.GetValueOrDefault("model") ?? "").Distinct(StringComparer.Ordinal)
+            : shadowModelNames;
+        var models = new Dictionary<string, XModelSource>(StringComparer.Ordinal);
+        foreach (string name in modelNames)
+            models.Add(name, resolveModel(name) ??
+                throw new InvalidDataException($"Model '{name}' is unavailable. Check the selected model library."));
+        var materials = new Dictionary<string, MaterialSource>(StringComparer.Ordinal);
+        // Missing surface sources are reported together with map prerequisites by build readiness.
+        var surfaceNames = document.Brushes.SelectMany(brush => brush.Faces).Select(face => face.Material)
+            .Concat(document.Terrains.Select(terrain => terrain.Material)).ToHashSet(StringComparer.Ordinal);
+        var dependencies = shadowModelNames.SelectMany(name => models[name].Document.Materials).Select(material => material.Name)
+            .Concat(document.Brushes.Where(BrushGlass.IsGlass).SelectMany(BrushGlassCompiler.RequiredMaterialNames))
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (string name in surfaceNames.Union(dependencies, StringComparer.Ordinal))
+        {
+            if (SpatialBrushMaterial.IsSpatial(name) || ClipBrushMaterial.IsCollisionOnly(name) || CaulkMaterial.IsCaulk(name)) continue;
+            if (resolveMaterial(name, waterDefinitions) is { } material) materials.Add(name, material);
+            else if (dependencies.Contains(name))
+                throw new InvalidDataException($"Material '{name}' is unavailable. Check the selected asset library.");
+        }
+        return (materials, models);
+    }
 }

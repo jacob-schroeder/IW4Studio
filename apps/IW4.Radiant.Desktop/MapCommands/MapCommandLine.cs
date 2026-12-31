@@ -5,6 +5,7 @@ using IW4.Game.Assets.RawFile;
 using IW4.Linker.Packaging;
 using IW4.Game.Assets;
 using IW4.Game.Assets.GfxMap;
+using IW4.Radiant.Desktop.Compilation;
 using IW4.Radiant.Desktop.MapSource.Recovery;
 using IW4.Studio.D3dbsp;
 using IW4.Studio.Documents;
@@ -33,6 +34,14 @@ internal static class MapCommandLine
                     ToFastFile(d3dbsp, template, assetName, output, optionsAndDependencies),
                 ["build", string d3dbsp, string assetName, string output, .. string[] options] =>
                     ToFastFile(d3dbsp, Path.Combine(AppContext.BaseDirectory, "bootstrap", "ps3"), assetName, output, options, diskBuild: true),
+                ["build-map", string source, string library, string output] =>
+                    MapSourceBuildCommand.Build(source, library, output, fastCompression: false),
+                ["build-map", string source, string library, string output, "--fast-compression"] =>
+                    MapSourceBuildCommand.Build(source, library, output, fastCompression: true),
+                ["build-load-resident", string zone, string image, string bc1, string output, string preview] =>
+                    LoadZoneCommand.BuildResident(zone, image, bc1, output, preview, null),
+                ["build-load-resident", string zone, string image, string bc1, string output, string preview, string stock] =>
+                    LoadZoneCommand.BuildResident(zone, image, bc1, output, preview, stock),
                 ["build-load", string zoneName, string imageName, string library, string output] =>
                     BuildLoadZone(zoneName, imageName, library, output),
                 ["build-map-ui", string mapName, string preview, string library, string metadata, string output] =>
@@ -49,6 +58,7 @@ internal static class MapCommandLine
             ArgumentException or
             FormatException or
             InvalidOperationException or
+            MapBuildLocationException or
             InvalidDataException or
             NotSupportedException or
             IOException or
@@ -612,6 +622,8 @@ internal static class MapCommandLine
     static int Usage()
     {
         Console.Error.WriteLine("usage:");
+        Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker build-map <source.map> <raw-root> <output-folder> [--fast-compression]");
+        Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker build-load-resident <zone-name> <image-name> <payload.bc1> <output.ff> <readback.png> [stock-load.ff]");
         Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker build-load <zone-name> <resident-image-name> <raw-root> <output.ff>");
         Console.Error.WriteLine("  IW4.Radiant.Desktop --d3dbsp-linker build-map-ui <map-name> <preview-image-name> <raw-root> <metadata.json> <output.ff>");
         Console.Error.WriteLine("  --configstrings-mode <war|dom|sd> adds a PS3 gametype baseline alongside deathmatch.");

@@ -127,7 +127,7 @@ internal static class MapCompiler
 
     internal static D3dbspFile CompileExpanded(MapDocument document, string assetName,
         IReadOnlyDictionary<string, MaterialSource> materials, IReadOnlyDictionary<string, XModelSource> models,
-        CancellationToken cancellationToken, IProgress<string>? progress)
+        MapBuildSettings settings, CancellationToken cancellationToken, IProgress<string>? progress)
     {
         ValidateVolumeMaterialUse(document);
         foreach (MapEntity entity in document.Entities.Where(entity => entity.ClassName == "info_volume"))
@@ -176,6 +176,16 @@ internal static class MapCompiler
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .Select(name =>
             {
+                if (ClipBrushMaterial.IsMantle(name))
+                    return new ClipMaterial
+                    {
+                        Name = name,
+                        Contents = CollisionContents.Mantle,
+                        SurfaceFlags = (name == ClipBrushMaterial.MantleOn
+                            ? CollisionSurfaceFlags.MantleOn : CollisionSurfaceFlags.MantleOver) |
+                            CollisionSurfaceFlags.NoImpact | CollisionSurfaceFlags.NoMarks |
+                            CollisionSurfaceFlags.NoDraw | CollisionSurfaceFlags.NonSolid | CollisionSurfaceFlags.NoCastShadow
+                    };
                 if (ClipBrushMaterial.IsPlayerClip(name))
                     return new ClipMaterial { Name = name, Contents = (CollisionContents)ClipBrushMaterial.Contents,
                         SurfaceFlags = (CollisionSurfaceFlags)ClipBrushMaterial.SurfaceFlags };
@@ -233,7 +243,7 @@ internal static class MapCompiler
             document.World.Terrains.Where(terrain => !TerrainContents.ReadNonColliding(terrain)).ToArray());
         var primaryLights = BrushRenderCompiler.CompilePrimaryLights(document, assetName, stages);
         var graphics = BrushRenderCompiler.Compile(document, assetName, collision, primaryLights, materials, models, probeOrigins, stages,
-            portalOpenings, lightGridVolumes, cancellationToken, progress);
+            portalOpenings, lightGridVolumes, settings, cancellationToken, progress);
         progress?.Report("Compiling breakable glass…");
         FxGlassSystem glass = BrushGlassCompiler.Compile(document, materials, graphics.DpvsPlanes.CellCount);
         progress?.Report("Assembling compiled map and model placements…");
@@ -249,7 +259,8 @@ internal static class MapCompiler
                 }
             },
             new FxWorldAsset { Name = assetName, GlassSystem = glass }
-        ]), models, primaryLights.PrimaryLights, stages));
+        ], packWorldDrawsWithPaintMaterials: settings.PackWorldDraws ? settings.GroupPaintMaterials : null),
+            models, primaryLights.PrimaryLights, stages));
     }
 
     internal static string? GetWaterMaterialProfileIssue(MaterialSource material)
@@ -371,6 +382,10 @@ internal static class MapCompiler
                 throw new NotSupportedException("Apply clip_weap to every face of a weapon clip brush. Mixed weapon clip and other faces are not supported by compilation.");
             if (brush.Faces.Any(face => ClipBrushMaterial.IsLadder(face.Material)) && kind != BrushKind.Ladder)
                 throw new NotSupportedException("Apply ladder to every face of a ladder brush. Mixed ladder and other faces are not supported by compilation.");
+            if (brush.Faces.Any(face => ClipBrushMaterial.IsMantle(face.Material)) &&
+                (kind != BrushKind.Detail || owner != world || brush.Faces.Count != 6 ||
+                 brush.Faces.Any(face => face.Material != brush.Faces[0].Material)))
+                throw new InvalidDataException("Use either mantle_over or mantle_on on all six sides of a detail world brush.");
             if (kind == BrushKind.Ladder && owner != world)
                 throw new NotSupportedException("Ladder collision must belong to worldspawn before compilation.");
             bool anySky = brush.Faces.Any(face => materials.TryGetValue(face.Material, out var material) && material.IsSky);

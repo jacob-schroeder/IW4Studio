@@ -1,9 +1,7 @@
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
-using IW4.Formats.SourceFormat.Material;
 using IW4.Radiant.Desktop.Compilation;
 using IW4.Radiant.Desktop.Editing;
-using IW4.Radiant.Desktop.Materials;
 using IW4.Radiant.Desktop.MapSource;
 
 namespace IW4.Radiant.Desktop.Views;
@@ -38,7 +36,8 @@ public partial class MainWindow
                 throw new InvalidDataException("Choose a filename ending in .d3dbsp.");
             MapDocument sourceDocument = _session.Document;
             MapDocument document = sourceDocument.Clone();
-            var (materials, models) = ResolveBuildAssets(document);
+            var (materials, models) = MapBuildPipeline.ResolveBuildAssets(document, _session.FilePath,
+                Workspace.Models.ResolveModel, ResolveMaterial);
             Func<SelectionPath, bool> navigate = CreateBuildNavigator(sourceDocument);
             var dialog = new MapBuildWindow(document, path, materials, models, _session.FilePath, navigate);
             await _dialogs.ShowModalAsync(() => dialog.ShowDialog<object?>(this));
@@ -73,7 +72,8 @@ public partial class MainWindow
         {
             MapDocument sourceDocument = _session.Document;
             MapDocument document = sourceDocument.Clone();
-            var (materials, models) = ResolveBuildAssets(document);
+            var (materials, models) = MapBuildPipeline.ResolveBuildAssets(document, _session.FilePath,
+                Workspace.Models.ResolveModel, ResolveMaterial);
             string sourceFolder = Path.GetDirectoryName(sourcePath) ??
                 throw new InvalidDataException("The saved map has no containing directory.");
             string buildFolder = Path.Combine(sourceFolder, "map_build");
@@ -162,45 +162,5 @@ public partial class MainWindow
             SetStatus("Selected the object reported by the build error.");
             return true;
         };
-    }
-
-    private (Dictionary<string, MaterialSource> Materials, Dictionary<string, XModelSource> Models)
-        ResolveBuildAssets(MapDocument document)
-    {
-        document = PrefabLibrary.ExpandForReading(document, _session.FilePath);
-        IReadOnlyDictionary<string, WaterMaterialDefinition> waterDefinitions =
-            WaterMaterialAuthoring.ReadDefinitions(document.World.Properties);
-        string[] shadowModelNames = document.Entities
-            .Where(entity => entity.ClassName == "misc_model" && MapModelCompiler.CastsShadow(entity))
-            .Select(entity => entity.Properties.GetValueOrDefault("model") ?? "")
-            .Distinct(StringComparer.Ordinal).ToArray();
-        bool hasPrimaryLocalLights = document.Entities.Any(entity => entity.ClassName == "light" &&
-            MapLight.TryCreate(entity, document.ResolveTargets(entity), out MapLight light, out _) && light.IsPrimary);
-        bool hasStages = document.Entities.Any(entity => entity.ClassName == "stage");
-        // Visibility bounds and primary-light assignment include models that cast no shadows.
-        bool hasPortals = document.Brushes.Any(SpatialBrushMaterial.IsPortal);
-        IEnumerable<string> modelNames = hasStages || hasPrimaryLocalLights || hasPortals
-            ? document.Entities.Where(entity => entity.ClassName == "misc_model")
-                .Select(entity => entity.Properties.GetValueOrDefault("model") ?? "").Distinct(StringComparer.Ordinal)
-            : shadowModelNames;
-        var models = new Dictionary<string, XModelSource>(StringComparer.Ordinal);
-        foreach (string name in modelNames)
-            models.Add(name, Workspace.Models.ResolveModel(name) ??
-                throw new InvalidDataException($"Model '{name}' is unavailable. Load it in the model browser before building."));
-        var materials = new Dictionary<string, MaterialSource>(StringComparer.Ordinal);
-        // Missing surface sources are reported together with map prerequisites by build readiness.
-        var surfaceNames = document.Brushes.SelectMany(brush => brush.Faces).Select(face => face.Material)
-            .Concat(document.Terrains.Select(terrain => terrain.Material)).ToHashSet(StringComparer.Ordinal);
-        var dependencies = shadowModelNames.SelectMany(name => models[name].Document.Materials).Select(material => material.Name)
-            .Concat(document.Brushes.Where(BrushGlass.IsGlass).SelectMany(BrushGlassCompiler.RequiredMaterialNames))
-            .ToHashSet(StringComparer.Ordinal);
-        foreach (string name in surfaceNames.Union(dependencies, StringComparer.Ordinal))
-        {
-            if (SpatialBrushMaterial.IsSpatial(name) || ClipBrushMaterial.IsCollisionOnly(name) || CaulkMaterial.IsCaulk(name)) continue;
-            if (ResolveMaterial(name, waterDefinitions) is { } material) materials.Add(name, material);
-            else if (dependencies.Contains(name))
-                throw new InvalidDataException($"Material '{name}' is unavailable. Load it in the asset browser before building.");
-        }
-        return (materials, models);
     }
 }

@@ -188,7 +188,7 @@ internal static class OceanSurfaceGeometry
         }
     }
 
-    private static IEnumerable<MapPolygon> JoinEdges(IReadOnlyList<MapPolygon> tiles)
+    internal static IEnumerable<MapPolygon> JoinEdges(IReadOnlyList<MapPolygon> tiles)
     {
         // Refinement must not leave T-junctions: independently displaced coarse
         // and fine edges would open cracks as their GPU waves move.

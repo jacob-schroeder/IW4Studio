@@ -27,11 +27,12 @@ public static class D3dbspUnlinker
         };
         var tiles = AddLightmaps(lumps, gfx.WorldDraw);
         AddLightSources(lumps, gfx.WorldDraw, com);
-        AddRenderGeometry(lumps, gfx, clip, tiles);
+        AddRenderGeometry(lumps, D3dbspGfxCodec.EncodeUnlayeredGeometry(gfx, clip, tiles));
         return D3dbspFile.Create(lumps);
     }
 
-    public static D3dbspFile Unlink(IEnumerable<BaseAsset> assets)
+    public static D3dbspFile Unlink(IEnumerable<BaseAsset> assets,
+        IReadOnlyCollection<string>? packWorldDrawsWithPaintMaterials = null)
     {
         ArgumentNullException.ThrowIfNull(assets);
         BaseAsset[] detachedAssets = assets.ToArray();
@@ -97,9 +98,6 @@ public static class D3dbspUnlinker
         byte[] lightRegionAxes = D3dbspLightingCodec.EncodeLightRegionAxes(
             gfx.LightRegions,
             hasLightRegions);
-        (byte[]? renderCells, byte[]? renderSpatial) = gfx.DpvsPlanes.CellCount > 1
-            ? D3dbspGfxCodec.EncodeRenderSpatial(gfx)
-            : (null, null);
 
         var lumps = new List<(D3dbspLumpType Type, byte[] Data)>
         {
@@ -108,6 +106,22 @@ public static class D3dbspUnlinker
         AddIfNotEmpty(lumps, D3dbspLumpType.LightGridEntries, lightGridEntries);
         AddIfNotEmpty(lumps, D3dbspLumpType.LightGridColors, lightGridColors);
         var lightmapTiles = AddLightmaps(lumps, gfx.WorldDraw);
+        var geometry = D3dbspGfxCodec.EncodeUnlayeredGeometry(gfx, clip, lightmapTiles);
+        IReadOnlyList<ushort> slots = gfx.DpvsPlanes.CellCount > 1 || packWorldDrawsWithPaintMaterials is not null
+            ? D3dbspGfxCodec.GetSpatialSurfaceOrder(gfx) : [];
+        int[]? packedPrefix = null;
+        int? packedSurfaceCount = null;
+        if (packWorldDrawsWithPaintMaterials is not null)
+        {
+            geometry = D3dbspWorldDrawPacker.Pack(geometry, gfx, clip, packWorldDrawsWithPaintMaterials, slots,
+                out ushort[] packedSlots, out packedPrefix);
+            slots = packedSlots;
+            packedSurfaceCount = packedSlots.Length;
+        }
+        (byte[]? renderCells, byte[]? renderSpatial) = gfx.DpvsPlanes.CellCount > 1
+            ? D3dbspGfxCodec.EncodeRenderSpatial(gfx.DpvsPlanes, gfx.Cells, gfx.CellTrees, slots, 0, packedPrefix)
+            : (null, null);
+
         lumps.Add((D3dbspLumpType.Planes, D3dbspCollisionCodec.EncodePlanes(collisionExport.Planes)));
         lumps.Add((D3dbspLumpType.BrushSides, brushSides));
         lumps.Add((
@@ -122,7 +136,7 @@ public static class D3dbspUnlinker
             lumps.Add((D3dbspLumpType.Glass, glass));
         lumps.Add((
             D3dbspLumpType.UnlayeredAabbTrees,
-            D3dbspGfxCodec.EncodeCanonicalUnlayeredAabbTree(gfx)));
+            D3dbspGfxCodec.EncodeCanonicalUnlayeredAabbTree(gfx, packedSurfaceCount)));
         lumps.Add((D3dbspLumpType.Cells, renderCells ?? D3dbspGfxCodec.EncodeCanonicalCell(gfx)));
         AddIfNotEmpty(lumps, D3dbspLumpType.RenderSpatial, renderSpatial ?? []);
         lumps.Add((D3dbspLumpType.Nodes, D3dbspCollisionCodec.EncodeNodes(clip.Nodes, collisionExport.Planes)));
@@ -162,7 +176,7 @@ public static class D3dbspUnlinker
             lumps,
             D3dbspLumpType.CollisionAabbs,
             D3dbspCollisionCodec.EncodeCollisionAabbs(clip.AabbTrees));
-        lumps.Add((D3dbspLumpType.Models, D3dbspGfxCodec.EncodeModels(gfx, clip, collisionExport)));
+        lumps.Add((D3dbspLumpType.Models, D3dbspGfxCodec.EncodeModels(gfx, clip, collisionExport, packedSurfaceCount)));
         lumps.Add((
             D3dbspLumpType.Entities,
             D3dbspMapEntsCodec.EncodeEntityString(
@@ -173,7 +187,7 @@ public static class D3dbspUnlinker
         AddLightSources(lumps, gfx.WorldDraw, com);
         lumps.Add((D3dbspLumpType.LightGridHeader, D3dbspLightingCodec.EncodeLightGridHeader(gfx.LightGrid)));
         AddIfNotEmpty(lumps, D3dbspLumpType.LightGridRows, lightGridRows);
-        AddRenderGeometry(lumps, gfx, clip, lightmapTiles);
+        AddRenderGeometry(lumps, geometry);
         if (hasLightRegions)
             lumps.Add((D3dbspLumpType.LightRegions, lightRegions));
         AddIfNotEmpty(lumps, D3dbspLumpType.LightRegionHulls, lightRegionHulls);
@@ -199,10 +213,10 @@ public static class D3dbspUnlinker
     }
 
     private static void AddRenderGeometry(
-        ICollection<(D3dbspLumpType Type, byte[] Data)> lumps, GfxWorldAsset gfx, ClipMapAsset clip,
-        IReadOnlyList<D3dbspLightmapTile> tiles)
+        ICollection<(D3dbspLumpType Type, byte[] Data)> lumps,
+        (byte[] Triangles, byte[] DrawVerts, byte[] DrawIndices) geometry)
     {
-        var (triangles, vertices, indices) = D3dbspGfxCodec.EncodeUnlayeredGeometry(gfx, clip, tiles);
+        var (triangles, vertices, indices) = geometry;
         lumps.Add((D3dbspLumpType.UnlayeredTriangles, triangles));
         lumps.Add((D3dbspLumpType.UnlayeredDrawVerts, vertices));
         lumps.Add((D3dbspLumpType.UnlayeredDrawIndices, indices));

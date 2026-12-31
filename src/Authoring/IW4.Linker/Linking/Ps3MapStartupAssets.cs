@@ -79,6 +79,10 @@ public static class Ps3MapStartupAssets
     public static IReadOnlyList<string> XModelNames { get; } =
         [.. Rangers, .. Airborne, .. AlliesGhillie, .. AxisGhillie, .. CarePackages];
 
+    public static bool IsPlayerPrecacheModel(string name) =>
+        Rangers.Contains(name, StringComparer.Ordinal) || AlliesGhillie.Contains(name, StringComparer.Ordinal) ||
+        IsAirbornePrecacheModel(name);
+
     public static bool IsAirbornePrecacheModel(string name) =>
         Airborne.Contains(name, StringComparer.Ordinal) || AxisGhillie.Contains(name, StringComparer.Ordinal);
 

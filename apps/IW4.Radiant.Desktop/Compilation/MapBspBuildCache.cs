@@ -25,7 +25,7 @@ internal static class MapBspBuildCache
 
     internal static string? CreateKey(MapDocument expanded, string assetName,
         IReadOnlyDictionary<string, MaterialSource> materials,
-        IReadOnlyDictionary<string, XModelSource> models, CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, XModelSource> models, MapBuildSettings settings, CancellationToken cancellationToken,
         string? serializedExpandedMap = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -36,6 +36,7 @@ internal static class MapBspBuildCache
         AddText(hash, typeof(ImageExchange).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
         AddText(hash, typeof(GfxImageAsset).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
         AddText(hash, assetName);
+        AddJson(hash, settings);
         files.AddMapText(serializedExpandedMap ?? MapWriter.Serialize(expanded));
         var materialNames = expanded.Brushes.SelectMany(brush => brush.Faces.Select(face => face.Material))
             .Where(name => !SpatialBrushMaterial.IsSpatial(name))

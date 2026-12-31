@@ -28,12 +28,15 @@ public static class Ps3LoadZoneBuilder
         string targetZoneName,
         GfxImageAsset sourceImage,
         IReadOnlyList<ImageFileStreamLanguageReferences> imageStreamReferences,
-        RawFileAsset targetRawFile)
+        RawFileAsset targetRawFile,
+        string? targetImageName = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetZoneName);
         ArgumentNullException.ThrowIfNull(sourceImage);
         ArgumentNullException.ThrowIfNull(imageStreamReferences);
         ArgumentNullException.ThrowIfNull(targetRawFile);
+        targetImageName ??= $"loadscreen_{targetZoneName}";
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetImageName);
 
         if (!string.Equals(targetRawFile.Name, targetZoneName, StringComparison.Ordinal))
         {
@@ -113,7 +116,7 @@ public static class Ps3LoadZoneBuilder
         };
         GfxImageAsset targetImage = CloneImage(
             sourceImage,
-            $"loadscreen_{targetZoneName}");
+            targetImageName);
         MaterialAsset victoryBackdrop = CreateBackdropMaterial(
             VictoryBackdropMaterialName,
             0x8800180080000000,

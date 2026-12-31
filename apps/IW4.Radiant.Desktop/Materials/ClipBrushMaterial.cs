@@ -5,6 +5,8 @@ internal static class ClipBrushMaterial
     internal const string PlayerClip = "clip_player";
     internal const string WeaponClip = "clip_weap";
     internal const string Ladder = "ladder";
+    internal const string MantleOver = "mantle_over";
+    internal const string MantleOn = "mantle_on";
 
     // Native PS3 clip_player detail brushes: PLAYERCLIP|DETAIL and
     // NOMARKS|NODRAW|NONSOLID|NOCASTSHADOW, without shot or solid contents.
@@ -27,6 +29,8 @@ internal static class ClipBrushMaterial
     internal static bool IsLadder(string materialName) =>
         materialName.Equals(Ladder, StringComparison.Ordinal);
 
+    internal static bool IsMantle(string materialName) => materialName is MantleOver or MantleOn;
+
     internal static bool IsCollisionOnly(string materialName) =>
-        IsPlayerClip(materialName) || IsWeaponClip(materialName) || IsLadder(materialName);
+        IsPlayerClip(materialName) || IsWeaponClip(materialName) || IsLadder(materialName) || IsMantle(materialName);
 }

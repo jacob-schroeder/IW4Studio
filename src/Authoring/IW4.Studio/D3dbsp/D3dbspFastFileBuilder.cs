@@ -49,7 +49,7 @@ public static partial class D3dbspFastFileBuilder
             forceFullbright: false, useCompiledLighting: true, worldOnly: false,
             useSourceMaterials: true, stockBootstrap: false,
             dependencyFastFiles: [], providerFastFiles: [],
-            additionalXModelNames: additionalModels, additionalMaterialNames: [],
+            additionalXModelNames: additionalModels, additionalMaterialNames: request.AdditionalMaterialNames,
             additionalFxNames: request.FxNames.ToArray(), additionalXAnimNames: request.XAnimNames.ToArray(),
             additionalSoundNames: request.SoundNames.ToArray(), soundDefinitionPaths: request.SoundDefinitionPaths,
             assetLibraryDirectory: request.AssetLibraryDirectory, rawFilePaths: request.RawFilePaths,
@@ -57,7 +57,7 @@ public static partial class D3dbspFastFileBuilder
             staticScriptModelNames: new HashSet<string>(StringComparer.Ordinal),
             bootstrapDirectory: request.BootstrapDirectory,
             characterAssetsDirectory: request.CharacterAssetsDirectory,
-            preparedSources: prepared, cancellationToken: cancellationToken, progress: progress,
+            localizedText: request.LocalizedText, preparedSources: prepared, cancellationToken: cancellationToken, progress: progress,
             fastCompression: fastCompression);
     }
 
@@ -69,7 +69,8 @@ public static partial class D3dbspFastFileBuilder
             request.MaterialSourceOverrides);
         var models = new ModelSourceCompiler(request.AssetLibraryDirectory, materials, request.BootstrapDirectory);
         var bootstrapMaterials = new MaterialSourceCompiler(request.BootstrapDirectory);
-        var bootstrapModels = new ModelSourceCompiler(request.BootstrapDirectory, bootstrapMaterials);
+        var bootstrapModels = new ModelSourceCompiler(request.BootstrapDirectory, bootstrapMaterials,
+            coarsestLodOnly: request.CompactPlayerPrecache ? Ps3MapStartupAssets.IsPlayerPrecacheModel : null);
         CancellationToken cancellationToken = request.CancellationToken;
 
         foreach (string name in Ps3MapStartupAssets.XModelNames)
@@ -396,10 +397,11 @@ public static partial class D3dbspFastFileBuilder
                 throw new InvalidDataException("Runtime physics models require an asset library with native XModel sources.");
             foreach (IReadOnlyDictionary<string, string> entity in dynamicEntities)
                 RuntimePhysicsAuthoring.Validate(entity);
-            XModelAsset runtimeModel = modelSources.LoadModel(RuntimePhysicsAuthoring.ModelName);
-            availableXModels.Add(runtimeModel);
+            var runtimeModels = dynamicEntities.Select(entity => entity["model"]).Distinct(StringComparer.Ordinal)
+                .ToDictionary(name => name, name => modelSources.LoadModel(name), StringComparer.Ordinal);
+            availableXModels.AddRange(runtimeModels.Values);
             modelDefinitions = dynamicEntities
-                .Select(entity => RuntimePhysicsAuthoring.CreateDefinition(entity, runtimeModel))
+                .Select(entity => RuntimePhysicsAuthoring.CreateDefinition(entity, runtimeModels[entity["model"]]))
                 .ToArray();
         }
         var glassDependencies = D3dbspAssetLinker.ReadGlassDependencyNames(sourceBsp);
@@ -528,6 +530,7 @@ public static partial class D3dbspFastFileBuilder
                 availableXModels.DistinctBy(AssetKey.FromDefinition).ToArray())
             {
                 WorldOnly = worldOnly,
+                ShareStaticWorldDrawBases = preparedSources?.Request.ShareStaticWorldDrawBases == true,
                 SourceBsp = (sourceBsp, sourceBspChecksum),
                 UseSourceMaterials = useSourceMaterials,
                 UseCompiledLighting = useCompiledLighting,
@@ -648,7 +651,7 @@ public static partial class D3dbspFastFileBuilder
         RawFileAsset mapScript = rawFileOverrides.FirstOrDefault(rawFile =>
                 string.Equals(rawFile.Name, mapScriptName, StringComparison.Ordinal)) ??
             CreateMapScript(mapScriptName, waterScript, hasMapFxScript, hasMapMovingLightsScript,
-                hasMapFogScript, factions, destructiblePrecacheScripts, compassMaterial);
+                hasMapFogScript, factions, destructiblePrecacheScripts, compassMaterial, preparedSources?.Request.StartupHooks);
         if (destructiblePrecacheScripts.Length != 0 && rawFileOverrides.Contains(mapScript))
             Report("Destructible animations: the custom map script must call " +
                 string.Join(", ", destructiblePrecacheScripts.Select(name =>
@@ -690,7 +693,7 @@ public static partial class D3dbspFastFileBuilder
             templatePath,
             bootstrapXModelGraph.XModelSurfsCount,
             bootstrapXModelGraph.PhysPresetReferenceCount,
-            expectedModelSurfs: compactAirbornePrecache ? 72 : 105);
+            expectedModelSurfs: preparedSources?.Request.CompactPlayerPrecache == true ? 30 : compactAirbornePrecache ? 72 : 105);
         cancellationToken.ThrowIfCancellationRequested();
         string[] staticXModelNames = graph.DependencyReferences
             .Where(asset => asset.SerializedAssetType == XAssetType.XModel)
@@ -1328,12 +1331,12 @@ public static partial class D3dbspFastFileBuilder
 
     private static RawFileAsset CreateMapScript(string scriptName, RawFileAsset? waterScript,
         bool hasMapFxScript, bool hasMapMovingLightsScript, bool hasMapFogScript, MapFactionSettings factions,
-        IReadOnlyList<string> destructiblePrecacheScripts, string? compassMaterial)
+        IReadOnlyList<string> destructiblePrecacheScripts, string? compassMaterial, MapStartupHooks? hooks)
     {
         string? waterScriptName = waterScript is null ? null : waterScript.Name ??
             throw new InvalidDataException("Missing water script name.");
         string script = MapStartupScript.Create(scriptName, hasMapFxScript, hasMapMovingLightsScript,
-            hasMapFogScript, factions, destructiblePrecacheScripts, waterScriptName, compassMaterial);
+            hasMapFogScript, factions, destructiblePrecacheScripts, waterScriptName, compassMaterial, hooks);
         byte[] content = Encoding.ASCII.GetBytes(script);
         return EncodeRawFile(scriptName, content, compress: false);
     }

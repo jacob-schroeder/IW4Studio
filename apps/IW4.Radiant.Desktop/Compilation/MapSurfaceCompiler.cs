@@ -63,18 +63,18 @@ internal static class MapSurfaceCompiler
     }
 
     internal static MapRenderSurface[] Compile(MapDocument document, IReadOnlyDictionary<string, MaterialSource> materials,
-        MapStageLighting stages)
+        MapStageLighting stages, MapBuildSettings settings)
     {
         var shore = new WaterShoreGeometry(document, name => materials.GetValueOrDefault(name));
         var tints = CompileColorTints(document, materials);
-        var surfaces = CompileEntity(document.World, materials, tints, shore, stages);
+        var surfaces = CompileEntity(document.World, materials, tints, shore, stages, settings);
         int index = 0;
         foreach (MapEntity entity in MapCompiler.BrushEntities(document))
         {
             index++;
             if (entity.ClassName != "script_brushmodel") continue;
             int first = surfaces.Count;
-            surfaces.AddRange(CompileEntity(entity, materials, tints, null, stages).Select(surface => surface with
+            surfaces.AddRange(CompileEntity(entity, materials, tints, null, stages, settings).Select(surface => surface with
             {
                 ModelIndex = index, SourceIndex = surface.SourceIndex + first
             }));
@@ -83,9 +83,11 @@ internal static class MapSurfaceCompiler
     }
 
     private static List<MapRenderSurface> CompileEntity(MapEntity entity, IReadOnlyDictionary<string, MaterialSource> materials,
-        IReadOnlyDictionary<string, Vector3> tints, WaterShoreGeometry? shore, MapStageLighting stages)
+        IReadOnlyDictionary<string, Vector3> tints, WaterShoreGeometry? shore, MapStageLighting stages,
+        MapBuildSettings settings)
     {
         var surfaces = new List<MapRenderSurface>();
+        SharedSeaGeometry? sea = null;
         foreach (var (brush, contributesToLightGrid) in entity.Brushes.Where(brush => !BrushGlass.IsGlass(brush))
                      .Select(brush => (brush, BrushLighting.Read(brush))))
         foreach (MapPolygon boundary in brush.GetPolygons())
@@ -97,13 +99,25 @@ internal static class MapSurfaceCompiler
                 boundary.Vertices.Length;
             byte sunIndex = stages.SunIndexAt(boundaryCenter);
             OceanWaveSettings? ocean = material.Ocean;
-            var contacts = material.IsWater ? shore?.Contacts(boundary) ?? [] : [];
+            bool sharedSea = ocean is null && material.IsWater && settings.IsSharedSeaSurface(boundary);
+            if (sharedSea)
+            {
+                if (sea is not null) continue;
+                sea = new SharedSeaGeometry(entity, settings);
+                boundaryCenter = settings.SharedSeaProbe;
+                sunIndex = stages.SunIndexAt(boundaryCenter);
+            }
+            bool basin = !sharedSea && ocean is null && material.IsWater && settings.IsStillWaterBasin(boundary);
+            var contacts = material.IsWater && !sharedSea && !basin ? shore?.Contacts(boundary) ?? [] : [];
             Vector3 tint = tints.GetValueOrDefault(boundary.Face.Material, Vector3.One);
             // Every subdivided tile retains the boundary face and its projection.
             (Vector3 U, Vector3 V, Vector2 Offset) mapping = default;
             Vector3 normal = boundary.Face.Normal, tangent = default, binormal = default;
             bool projectionReady = false;
-            foreach (MapPolygon polygon in OceanSurfaceGeometry.Subdivide(boundary, ocean, contacts, shore))
+            IEnumerable<MapPolygon> polygons = sharedSea
+                ? sea?.Tiles ?? throw new InvalidDataException("Shared sea geometry was not initialized.")
+                : OceanSurfaceGeometry.Subdivide(boundary, ocean, contacts, shore);
+            foreach (MapPolygon polygon in polygons)
             {
                 if (!projectionReady)
                 {
@@ -130,7 +144,10 @@ internal static class MapSurfaceCompiler
                     uv[i] = new((float)(BrushGeometry.Dot(mapping.U, point) + mapping.Offset.X),
                         (float)(BrushGeometry.Dot(mapping.V, point) + mapping.Offset.Y));
                     Vector4 color = ocean is null ? Vector4.One : OceanSurfaceGeometry.VertexColor(boundary, ocean, point, shore);
-                    if (material.IsWater && ocean is null) color.W = WaterShoreGeometry.VertexAlpha(point, contacts);
+                    if (material.IsWater && ocean is null)
+                        color.W = sharedSea
+                            ? sea?.Alpha(point) ?? throw new InvalidDataException("Shared sea geometry was not initialized.")
+                            : basin ? settings.BasinOpacity : WaterShoreGeometry.VertexAlpha(point, contacts);
                     colors[i] = TintColor(color, tint);
                     normals[i] = normal;
                     tangents[i] = tangent;
@@ -185,6 +202,7 @@ internal static class MapSurfaceCompiler
                 binormals[i] = Unit(binormal - n * Vector3.Dot(binormal, n));
                 colors[i] = TintColor(terrain.Colors[index], tint);
             }
+            Vector3 center = (terrain.Vertices[a] + terrain.Vertices[b] + terrain.Vertices[c]) / 3;
             surfaces.Add(new(terrain.Material, [terrain.Vertices[a], terrain.Vertices[b], terrain.Vertices[c]],
                 normal, normals, tangents, binormals,
                 [terrain.TextureCoordinates[a], terrain.TextureCoordinates[b], terrain.TextureCoordinates[c]],
@@ -193,9 +211,10 @@ internal static class MapSurfaceCompiler
                 // MapTerrain.LightmapSize is authored world-units-per-secondary-luxel. Preserve it
                 // on every terrain render triangle; brush surfaces intentionally leave this null.
                 LightmapSize = terrain.LightmapSize,
-                SunPrimaryLightIndex = stages.SunIndexAt((terrain.Vertices[a] + terrain.Vertices[b] + terrain.Vertices[c]) / 3)
+                SunPrimaryLightIndex = settings.TerrainSunIndex(terrain, normal, stages.SunIndexAt(center))
             });
         }
+        if (settings.StitchLightmaps) Lighting.ShoreEdges.Smooth(surfaces, settings);
         return surfaces;
     }
 

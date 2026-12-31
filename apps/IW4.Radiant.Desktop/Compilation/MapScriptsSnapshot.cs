@@ -53,10 +53,11 @@ internal sealed record MapScriptsSnapshot(string MapName, IReadOnlyList<MapScrip
         MapFactionSettings factions = MapFactionAuthoring.Read(expanded.World.Properties);
         string? compassMaterial = MapStartupScript.FindCompassMaterial(mapName, assetLibrary,
             expanded.Entities.Select(entity => entity.Properties));
+        MapStartupHooks? hooks = MapBuildSettings.Read(sourcePath).Startup.ReadHooks(sourcePath);
         List<MapScriptSource> generated =
         [
             new("Main", mainName, MapStartupScript.Create(mainName, emitters is not null,
-                movingLights is not null, fog is not null, factions, precacheScripts, compassMaterial: compassMaterial))
+                movingLights is not null, fog is not null, factions, precacheScripts, compassMaterial: compassMaterial, hooks: hooks))
         ];
         if (emitters is not null)
         {
