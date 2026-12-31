@@ -190,8 +190,6 @@ public sealed class DbZoneLoader(DbRuntime? runtime = null)
         data.Skip(loadState.XFileDataOffset);
         var rows = lists.Read(data, context);
         IReadOnlyList<XAssetLoadResult> assets = dispatcher.LoadAll(data, rows, context);
-        if (rows.AssetCount != assets.Count)
-            throw new InvalidDataException($"DB_LoadXFile materialized {assets.Count} of {rows.AssetCount} XAssets; an incomplete XZone cannot be registered.");
 
         int end = checked(XFile.SerializedSize + (int)layout.Size);
         if (end != data.Offset)

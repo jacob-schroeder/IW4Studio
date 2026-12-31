@@ -186,6 +186,11 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     public ReadOnlyMemory<byte> LoadMemory(FastFileCursor cursor, int byteCount, out XBlockAddress address) =>
         Transfer(cursor, byteCount, false, out address, out _);
 
+    // Consume these bytes before advancing the source. The writable block copy
+    // can be patched independently of the serialized fields being decoded.
+    internal ReadOnlyMemory<byte> LoadBorrowed(FastFileCursor cursor, int byteCount, out XBlockAddress address) =>
+        Transfer(cursor, byteCount, false, out address, out _, borrow: true);
+
     // Only for leaf data that is never patched. TEMP is reused and RUNTIME can change
     // after registration. Captured zones already retain the original serialized bytes.
     internal ReadOnlyMemory<byte> LoadPayload(FastFileCursor cursor, int byteCount, bool retain = true)
@@ -218,7 +223,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
             if (CurrentBlock == XFileBlockType.TEMP && Dependency is { } dependency)
             {
                 // Shader programs also occupy a temporary staging range until the next pop.
-                LoadMemory(cursor, byteCount, out _);
+                LoadBorrowed(cursor, byteCount, out _);
                 return dependency.Payload(offset, byteCount);
             }
         }
@@ -247,7 +252,7 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
     }
 
     ReadOnlyMemory<byte> Transfer(FastFileCursor cursor, int byteCount, bool copy,
-        out XBlockAddress address, out byte[]? array)
+        out XBlockAddress address, out byte[]? array, bool borrow = false)
     {
         if (byteCount < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
         address = CurrentAddress;
@@ -263,7 +268,8 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
 
         int start = cursor.Offset;
         array = copy ? cursor.ReadBytes(byteCount) : null;
-        ReadOnlyMemory<byte> payload = copy ? array! : cursor.ReadMemory(byteCount);
+        ReadOnlyMemory<byte> payload = array is not null ? array :
+            borrow ? cursor.ReadBorrowedMemory(byteCount) : cursor.ReadMemory(byteCount);
         Write(payload.Span);
         CaptureBridge?.RecordLoad(cursor, start, byteCount, address, Current.TakeAlignment(), ZoneMaterializationKind.StreamCopy);
         return payload;
@@ -366,19 +372,40 @@ public sealed class DbStreamState : IXZoneRuntimeMemory
         CheckPointer(address, targetName, rawPointer, byteCount);
     }
 
-    public void ValidateMaterializedCString(XBlockAddress address, string targetName, int rawPointer) =>
-        CheckPointer(address, targetName, rawPointer, null);
+    internal int ReadAliasCell(XBlockAddress address, int raw, string? targetName = null)
+    {
+        var part = CheckPointer(address, targetName ?? "alias pointer cell", raw, sizeof(int), alias: targetName != null);
+        return BinaryPrimitives.ReadInt32BigEndian(part.View(address.Offset, sizeof(int)));
+    }
 
-    void CheckPointer(XBlockAddress address, string name, int raw, int? count)
+    public void ValidateMaterializedCString(XBlockAddress address, string targetName, int rawPointer) =>
+        ValidateCString(address, targetName, rawPointer);
+
+    internal string ReadValidatedCString(XBlockAddress address, string targetName, int rawPointer) =>
+        Encoding.Latin1.GetString(ValidateCString(address, targetName, rawPointer));
+
+    ReadOnlySpan<byte> ValidateCString(XBlockAddress address, string name, int raw)
     {
         var part = Lookup(address.BlockType);
         int start = address.Offset, limit = part.Length;
-        if (start < 0 || start > limit - (count ?? 1))
-        {
-            string range = count is int size ? $"; required range is 0x{start:X}..0x{(long)start + size:X}" : "";
-            throw new InvalidDataException($"Offset pointer 0x{raw:X8} to {name} targets {address}, but block {address.BlockType} only has 0x{limit:X} materialized byte(s){range}.");
-        }
-        if (!count.HasValue && !CStringTail(address).Contains((byte)0))
+        if (start < 0 || start >= limit)
+            throw new InvalidDataException($"Offset pointer 0x{raw:X8} to {name} targets {address}, but block {address.BlockType} only has 0x{limit:X} materialized byte(s).");
+        var tail = CStringTail(address);
+        int end = tail.IndexOf((byte)0);
+        if (end < 0)
             throw new InvalidDataException($"Offset pointer 0x{raw:X8} to {name} targets {address}, but no null terminator exists before the end of materialized block {address.BlockType} data at 0x{limit:X}.");
+        return tail[..end];
+    }
+
+    Block CheckPointer(XBlockAddress address, string name, int raw, int count, bool alias = false)
+    {
+        var part = Lookup(address.BlockType);
+        int start = address.Offset, limit = part.Length;
+        if (start < 0 || start > limit - count)
+        {
+            if (alias) name += " alias cell";
+            throw new InvalidDataException($"Offset pointer 0x{raw:X8} to {name} targets {address}, but block {address.BlockType} only has 0x{limit:X} materialized byte(s); required range is 0x{start:X}..0x{(long)start + count:X}.");
+        }
+        return part;
     }
 }

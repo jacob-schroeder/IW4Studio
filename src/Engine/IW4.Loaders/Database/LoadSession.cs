@@ -166,13 +166,14 @@ public sealed class DbLoadSession : IDisposable
         DB_LoadXZone(path, zoneInfo, captureZoneObject: true, shareBlockPayloads: false);
 
     internal LoadedXZone DB_LoadXZone(string path, XZoneInfo zoneInfo, bool captureZoneObject, bool shareBlockPayloads,
-        bool deferPayloads = false)
+        bool deferPayloads = false, bool retainAssetRows = true)
     {
         ValidatePath(path);
         ArgumentException.ThrowIfNullOrWhiteSpace(zoneInfo.Name);
         return FromDisk(path, zoneInfo.Name, captureZoneObject, (file, handle, context) =>
         {
             context.Blocks.ShareBlockPayloads = shareBlockPayloads;
+            context.RetainAssetRows = retainAssetRows;
             return loader.DB_LoadXZone(file, handle, zoneInfo, context, Runtime);
         }, deferPayloads);
     }

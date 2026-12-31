@@ -10,7 +10,7 @@ public static class DbLoadPlanExecutor
 {
     public static DbZonePlanExecutionResult Execute(DbZoneLoadPlan plan, DbLoadSession session,
         Action<DbZonePlanRequest, LoadedXZone>? onZoneLoaded = null, bool captureTargetZoneObject = true,
-        bool deferDependencyPayloads = false)
+        bool deferDependencyPayloads = false, bool retainDependencyRows = true)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(session);
@@ -56,7 +56,8 @@ public static class DbLoadPlanExecutor
                     var result = session.DB_LoadXZone(row.FastFilePath!, info,
                         captureZoneObject: capture,
                         shareBlockPayloads: !deferDependencyPayloads && !row.IsTarget && (info.AllocFlags & laterFreeFlags) == 0,
-                        deferPayloads: deferDependencyPayloads && !capture);
+                        deferPayloads: deferDependencyPayloads && !capture,
+                        retainAssetRows: row.IsTarget || retainDependencyRows);
                     zones.Add(result);
                     onZoneLoaded?.Invoke(row, result);
                     if (row.IsTarget) target = result;
@@ -77,7 +78,7 @@ public static class DbLoadPlanExecutor
                 {
                     var zone = zones[i];
                     if (zone.Zone.Flags == XZoneFlags.DB_ZONE_UI && zone.Zone.Memory.IsReleased &&
-                        !ReferenceEquals(zone, target) && zone.LoadedAssets.Count != 0)
+                        !ReferenceEquals(zone, target) && (!retainDependencyRows || zone.LoadedAssets.Count != 0))
                         zones[i] = session.ReleaseRetiredAssets(zone);
                 }
             }
@@ -208,7 +209,7 @@ public static class DbDefaultZoneDependencyLoader
         var candidate = planner.BuildWithTargetOverride(targetZoneName, candidatePath, DbZonePlanScope.StableRuntime);
         return DbLoadPlanExecutor.Execute(candidate, session,
             (_, zone) => ValidatePs3VertexShaderCapacity(session, zone.Zone.Name),
-            captureTargetZoneObject: false, deferDependencyPayloads: true).Target;
+            captureTargetZoneObject: false, deferDependencyPayloads: true, retainDependencyRows: false).Target;
     }
 
     public static void ValidatePs3VertexShaderCapacity(DbLoadSession session, string loadedZoneName)

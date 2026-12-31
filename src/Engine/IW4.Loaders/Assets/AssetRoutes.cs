@@ -162,9 +162,12 @@ public sealed class XAssetDispatcher
 
     public IReadOnlyList<XAssetLoadResult> LoadAll(FastFileCursor cursor, XAssetListSnapshot assetList, DbLoadContext context)
     {
-        var output = new List<XAssetLoadResult>(assetList.AssetCount);
+        // Save validation needs the target's memory breakdown and roots. Dependencies
+        // still go through every registration, fixup and row completion check.
+        var output = context.RetainAssetRows ? new List<XAssetLoadResult>(assetList.AssetCount) : null;
+        int completed = 0;
         Func<XFileBlockType, int> position = context.Blocks.GetPosition;
-        Ps3ZoneMemory previous = Ps3ZoneMemory.MeasurePersistent(position);
+        Ps3ZoneMemory previous = output is null ? default : Ps3ZoneMemory.MeasurePersistent(position);
         foreach (var row in assetList.Assets)
         {
             var type = row.Type;
@@ -189,9 +192,15 @@ public sealed class XAssetDispatcher
                     }
                     value = route(this, cursor, row.AssetPointer.Untyped, context);
                 }
-                Ps3ZoneMemory current = Ps3ZoneMemory.MeasurePersistent(position);
-                output.Add(new(index, value, scope.Complete(cursor.Offset)) { PersistentMemory = current - previous });
-                previous = current;
+                if (output is null)
+                    scope.CompleteWithoutResult(cursor.Offset);
+                else
+                {
+                    Ps3ZoneMemory current = Ps3ZoneMemory.MeasurePersistent(position);
+                    output.Add(new(index, value, scope.Complete(cursor.Offset)) { PersistentMemory = current - previous });
+                    previous = current;
+                }
+                completed++;
             }
             finally
             {
@@ -199,6 +208,8 @@ public sealed class XAssetDispatcher
                 context.EndAssetRowMaterialization(scope);
             }
         }
-        return output.AsReadOnly();
+        if (completed != assetList.AssetCount)
+            throw new InvalidDataException($"DB_LoadXFile materialized {completed} of {assetList.AssetCount} XAssets; an incomplete XZone cannot be registered.");
+        return output is null ? [] : output.AsReadOnly();
     }
 }

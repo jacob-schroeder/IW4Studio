@@ -17,7 +17,7 @@ public sealed class XAssetListReader
     public XAssetListSnapshot Read(FastFileCursor cursor, DbLoadContext context)
     {
         int origin = cursor.Offset;
-        var header = new FastFileCursor(cursor.ReadBytes(16), decodedTapeBaseOffset: origin);
+        var header = new FastFileCursor(cursor.ReadBorrowedMemory(16), decodedTapeBaseOffset: origin);
         var reader = context.PointerReader;
         int strings = header.ReadInt32();
         var names = reader.ReadCellWithCaptureHandle(header, XPointerResolutionMode.Direct);
@@ -60,7 +60,7 @@ public sealed class XAssetListReader
         }
         reader.BeginInlinePayload(field, alignment: 4);
         start = source.Offset;
-        var storage = db.Blocks.LoadMemory(source, checked(count * stride), out XBlockAddress address);
+        var storage = db.Blocks.LoadBorrowed(source, checked(count * stride), out XBlockAddress address);
         return new FastFileCursor(storage, address);
     }
 

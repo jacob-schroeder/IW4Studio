@@ -34,11 +34,10 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
         bool requireAsset)
     {
         int? aliasedRaw = ResolveAndPatchAliasCell(pointer, context);
-        context.PointerReader.ValidateOffsetPointerRange<MaterialAssetModel>(
-            pointer,
-            MaterialSize,
-            requireAsset ? XPointerNullability.Required : XPointerNullability.Nullable,
-            "Material");
+        // A non-null alias was already checked against the complete material header.
+        if (aliasedRaw is null or 0)
+            context.PointerReader.ValidateOffsetPointerRange<MaterialAssetModel>(pointer, MaterialSize,
+                requireAsset ? XPointerNullability.Required : XPointerNullability.Nullable, "Material");
         if (!requireAsset && aliasedRaw == 0)
             return null;
 
@@ -82,7 +81,7 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
         DbLoadExecutionContext context)
     {
         int offset = cursor.Offset;
-        byte[] rootBytes = context.Blocks.Load(cursor, MaterialSize, out XBlockAddress rootAddress);
+        var rootBytes = context.Blocks.LoadBorrowed(cursor, MaterialSize, out XBlockAddress rootAddress);
         if (rootAddress != targetAddress)
             throw new InvalidDataException($"Material pointer patched to {targetAddress}, but root loaded at {rootAddress}.");
 
@@ -262,7 +261,7 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
         }
 
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] textureBytes = context.Blocks.Load(cursor, checked(count * TextureDefSize), out XBlockAddress textureAddress);
+        var textureBytes = context.Blocks.LoadBorrowed(cursor, checked(count * TextureDefSize), out XBlockAddress textureAddress);
         var textureCursor = new FastFileCursor(textureBytes, textureAddress);
         Span<TextureDefRoot> roots = count <= 16 ? stackalloc TextureDefRoot[count] : new TextureDefRoot[count];
 
@@ -328,7 +327,7 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
         }
 
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] rootBytes = context.Blocks.Load(cursor, WaterSize, out XBlockAddress rootAddress);
+        var rootBytes = context.Blocks.LoadBorrowed(cursor, WaterSize, out XBlockAddress rootAddress);
         var rootCursor = new FastFileCursor(rootBytes, rootAddress);
 
         var writable = new MaterialWaterWritable(rootCursor.ReadUInt32());
@@ -401,7 +400,7 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
         }
 
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] bytes = context.Blocks.Load(cursor, byteCount, out XBlockAddress address);
+        var bytes = context.Blocks.LoadBorrowed(cursor, byteCount, out XBlockAddress address);
         var spectrumCursor = new FastFileCursor(bytes, address);
         var values = new float[elementCount];
         for (int i = 0; i < values.Length; i++)
@@ -433,7 +432,7 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
         }
 
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-        byte[] stateBytes = context.Blocks.Load(cursor, checked(count * GfxStateBitsSize), out XBlockAddress stateAddress);
+        var stateBytes = context.Blocks.LoadBorrowed(cursor, checked(count * GfxStateBitsSize), out XBlockAddress stateAddress);
         var stateCursor = new FastFileCursor(stateBytes, stateAddress);
         var stateBits = new GfxStateBits[count];
 
@@ -491,7 +490,7 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
         }
 
         context.PointerReader.PatchInlinePointerCell(pointer, alignment: 16);
-        byte[] bytes = context.Blocks.Load(cursor, byteCount, out XBlockAddress address);
+        var bytes = context.Blocks.LoadBorrowed(cursor, byteCount, out XBlockAddress address);
         var constantCursor = new FastFileCursor(bytes, address);
         var constants = new MaterialConstantDef[count];
 
@@ -547,15 +546,12 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
 
         if (pointer.Type == PointerType.Offset)
         {
-            context.PointerReader.ValidateOffsetPointerRange<byte[]>(
-                pointer,
-                byteCount,
-                "GfxStateBits.LoadBits");
+            int aliasedRaw = context.PointerReader.ReadValidatedAliasCellRaw<byte[]>(
+                pointer, byteCount, "GfxStateBits.LoadBits");
             IReadOnlyList<uint> aliased = context.ResolveGfxStateLoadBits(pointer);
             XBlockAddress destinationCell = pointer.CellAddress
                 ?? throw new InvalidDataException(
                     $"GfxStateBits loadBits alias 0x{unchecked((uint)pointer.Raw):X8} has no destination cell.");
-            int aliasedRaw = context.PointerReader.ReadAliasCellRaw(pointer);
             context.Blocks.WriteInt32(destinationCell, aliasedRaw);
             return RegisterGfxStateLoadBits(pointer, aliased, context);
         }
@@ -571,7 +567,7 @@ public sealed class MaterialLoader : XAssetLoader<MaterialAssetModel>
         try
         {
             XBlockAddress loadBitsAddress = context.PointerReader.PatchInlinePointerCell(pointer, alignment: 4);
-            byte[] bytes = context.Blocks.Load(cursor, byteCount);
+            var bytes = context.Blocks.LoadBorrowed(cursor, byteCount, out _);
             if (insertCell is { } cell)
                 context.Blocks.WriteInt32(cell, XPointerCodec.Encode(loadBitsAddress));
 

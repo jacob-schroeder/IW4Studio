@@ -63,7 +63,7 @@ internal sealed class MaterialShaderAssetLoader(MaterialShaderKind kind)
         int start = cursor.Offset;
         var header = OpenRoot(cursor, expectedRootAddress, context, out var bytes);
         var text = header.Direct<string>(context);
-        var program = new MaterialShaderProgram(bytes.AsSpan(header.Offset), kind);
+        var program = new MaterialShaderProgram(bytes.Span[header.Offset..], kind);
         var code = context.PointerReader.ReadCell(header, XPointerResolutionMode.AliasCell);
         uint size = program.LoadDef.ByteCount;
         var tail = program.LoadDefTail.ToArray();
@@ -95,10 +95,12 @@ internal sealed class MaterialShaderAssetLoader(MaterialShaderKind kind)
                 return AssetData.InlineBytes(db, source, code, length, 16, out _, retain: true);
             case PointerType.Offset:
                 var reader = db.PointerReader;
-                reader.ValidateOffsetPointerRange<MaterialShaderBytecode>(code, length, AssetName + "Bytecode");
                 if (code.ResolutionMode != XPointerResolutionMode.AliasCell)
+                {
+                    reader.ValidateOffsetPointerRange<MaterialShaderBytecode>(code, length, AssetName + "Bytecode");
                     return code.PackedAddress is { } address ? db.Blocks.ReadBytes(address, length) : (ReadOnlyMemory<byte>?)null;
-                int raw = reader.ReadAliasCellRaw(code);
+                }
+                int raw = reader.ReadValidatedAliasCellRaw<MaterialShaderBytecode>(code, length, AssetName + "Bytecode");
                 if (raw == 0) return null;
                 if (!XPointerCodec.TryDecodeBlockAddress(raw, out var target))
                     throw new InvalidDataException($"Shader bytecode alias cell resolved to non-block pointer 0x{raw:X8}.");
@@ -154,7 +156,7 @@ internal sealed class TechniqueReader(FastFileCursor input, DbLoadExecutionConte
     static readonly MaterialShaderLoader Shaders = new();
 
     FastFileCursor Table(int size, out XBlockAddress address) =>
-        new(db.Blocks.Load(input, size, out address), address);
+        new(db.Blocks.LoadBorrowed(input, size, out address), address);
 
     internal MaterialTechniqueAsset? Technique(XPointerReference cell)
     {

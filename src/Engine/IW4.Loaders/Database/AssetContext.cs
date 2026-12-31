@@ -203,7 +203,8 @@ public partial class DbLoadExecutionContext
     }
 
     protected virtual void OnAssetProviderRegistered(ProviderRegistrationOccurrence providerRegistration,
-        XAssetProviderMaterialization provider, XAssetProviderId activeProviderId) { }
+        XAssetType serializedType, string name, XAssetProviderContribution provider,
+        XAssetProviderId activeProviderId) { }
 
     protected XAssetPoolEntry RegisterAsset(XAssetType serializedType, XAssetType canonicalFamily, string? originalName,
         BaseAsset asset, XBlockAddress stagingAddress, ReadOnlySpan<byte> headerBytes,
@@ -213,17 +214,9 @@ public partial class DbLoadExecutionContext
         ArgumentNullException.ThrowIfNull(asset);
         var name = NormalizeLoadedAssetName(originalName ?? "");
         var result = AssetLoadSessionCore.RegisterAsset(canonicalFamily, name, asset, stagingAddress, headerBytes,
-            out added, out XAssetProviderId id, sourceBlocks, nativePoolCopyBytes, nativePoolCopyCapturedLength);
-
-        if (!AssetLoadSessionCore.AssetPool.TryGetSlot(result.Address, out XAssetSlot? slot) || slot is null)
-            throw new InvalidDataException($"DB_AddXAsset registered {canonicalFamily} '{name}', but its canonical slot cannot be recovered for provenance capture.");
-        var incoming = slot.Providers.SingleOrDefault(provider => provider.Id == id) ??
-            throw new InvalidDataException($"DB_AddXAsset registered provider {id}, but the canonical slot does not contain it.");
-        var disposition = incoming.IsReferencePlaceholder ? XAssetProviderRegistrationDisposition.ReferencePlaceholder :
-            XAssetProviderRegistrationDisposition.FullDefinition;
-        var identity = new XAssetStableIdentity(serializedType, canonicalFamily, name);
-        OnAssetProviderRegistered(providerRegistration,
-            new XAssetProviderMaterialization(incoming.Id, identity, name, asset, disposition), slot.ActiveProvider.Id);
+            out added, out var incoming, out var activeProviderId, sourceBlocks, nativePoolCopyBytes,
+            nativePoolCopyCapturedLength);
+        OnAssetProviderRegistered(providerRegistration, serializedType, name, incoming, activeProviderId);
         PatchProviderReference(providerRegistration, result.Address.RawValue);
         return result;
     }
@@ -231,15 +224,15 @@ public partial class DbLoadExecutionContext
     protected T? Lookup<T>(XPointerReference p, XAssetType type, Dictionary<XBlockAddress, T>? map = null)
         where T : BaseAsset
     {
+        if (p.Type is PointerType.Null or PointerType.Inline or PointerType.Insert) return null;
         var pool = AssetLoadSessionCore.AssetPool;
-        if (pool.TryResolve(p.Raw, type, out T? hit)) return hit;
-        if (map != null && p.PackedAddress is { } at && map.TryGetValue(at, out hit)) return hit;
-        if (p.Type != PointerType.Offset || p.ResolutionMode != XPointerResolutionMode.AliasCell ||
-            p.PackedAddress is not { } cell) return null;
+        if (p.PackedAddress is not { } cell)
+            return pool.TryResolve(p.Raw, type, out T? direct) ? direct : null;
+        if (map != null && map.TryGetValue(cell, out var hit)) return hit;
+        if (p.ResolutionMode != XPointerResolutionMode.AliasCell) return null;
         int raw = Blocks.ReadInt32(cell);
-        if (pool.TryResolve(raw, type, out hit)) return hit;
-        return map != null && XPointerCodec.TryDecodeBlockAddress(raw, out var target) ?
-            map.GetValueOrDefault(target) : null;
+        if (XPointerCodec.TryDecodeBlockAddress(raw, out var target)) return map?.GetValueOrDefault(target);
+        return XPointerCodec.GetType(raw) == PointerType.Offset && pool.TryResolve(raw, type, out T? alias) ? alias : null;
     }
 
     public TAsset? ResolveCanonicalAsset<TAsset>(XPointerReference pointer, XAssetType serializedType)

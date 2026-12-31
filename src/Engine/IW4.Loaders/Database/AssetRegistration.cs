@@ -134,9 +134,14 @@ public partial class DbLoadExecutionContext
             throw new InvalidDataException($"Weapon staging address {address} lies outside TEMP.");
 
         // The native weapon copy includes TEMP scratch bytes past the serialized root.
-        var window = new byte[WeaponAsset.NativePoolCopySize];
-        int length = Math.Min(temp.Length - address.Offset, window.Length);
-        temp.AsSpan(address.Offset, length).CopyTo(window);
+        int length = Math.Min(temp.Length - address.Offset, WeaponAsset.NativePoolCopySize);
+        ReadOnlySpan<byte> window = temp.AsSpan(address.Offset, length);
+        if (length < WeaponAsset.NativePoolCopySize)
+        {
+            var padded = new byte[WeaponAsset.NativePoolCopySize];
+            window.CopyTo(padded);
+            window = padded;
+        }
         const XAssetType type = XAssetType.Weapon;
         return (WeaponAsset)RegisterAsset(type, type, weapon.Name, weapon, address, root, providerRegistration,
             out _, Blocks, window, length).Asset;

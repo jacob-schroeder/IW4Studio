@@ -57,7 +57,9 @@ internal sealed class XAssetRowMaterializationScope
 {
     readonly XAssetListEntrySnapshot entry;
     readonly int start;
-    XAssetProviderMaterialization? root;
+    XAssetProviderContribution? rootProvider;
+    XAssetType rootSerializedType;
+    string? rootName;
     XAssetProviderId? active;
     int roots;
     bool registered, closed;
@@ -76,28 +78,57 @@ internal sealed class XAssetRowMaterializationScope
         if (closed) throw new InvalidOperationException("The XAsset row materialization scope is already closed.");
     }
 
-    public void RecordRegistration(XBlockAddress pointerCellAddress, XAssetProviderMaterialization provider,
-        XAssetProviderId activeProviderId)
+    public void RecordRegistration(XBlockAddress pointerCellAddress, XAssetType serializedType, string name,
+        XAssetProviderContribution provider, XAssetProviderId activeProviderId)
     {
         CheckOpen();
+        ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(provider);
+        if (provider.Id.IsNone) throw new ArgumentOutOfRangeException(nameof(provider));
         if (activeProviderId.IsNone) throw new ArgumentOutOfRangeException(nameof(activeProviderId));
         registered = true;
         if (pointerCellAddress != entry.AssetPointerCellAddress) return;
-        if (++roots == 1) (root, active) = (provider, activeProviderId);
+        if (++roots == 1)
+        {
+            rootProvider = provider;
+            rootSerializedType = serializedType;
+            rootName = name;
+            active = activeProviderId;
+        }
     }
 
     public XAssetRowMaterialization Complete(int sourceEndOffset) => Finish(sourceEndOffset, null);
+
+    public void CompleteWithoutResult(int sourceEndOffset)
+    {
+        Close(sourceEndOffset);
+        _ = Classify();
+    }
 
     public XAssetRowMaterialization Discard(int sourceEndOffset, bool unsupported = false) =>
         Finish(sourceEndOffset, unsupported ? Unsupported : FailedRolledBack);
 
     XAssetRowMaterialization Finish(int sourceEndOffset, XAssetMaterializationDisposition? failure)
     {
+        Close(sourceEndOffset);
+        return new(failure ?? Classify(), CreateRoot(), active);
+    }
+
+    void Close(int sourceEndOffset)
+    {
         CheckOpen();
         closed = true;
         if (sourceEndOffset < start) throw new ArgumentOutOfRangeException(nameof(sourceEndOffset));
-        return new(failure ?? Classify(), root, active);
+    }
+
+    XAssetProviderMaterialization? CreateRoot()
+    {
+        if (rootProvider is not { } provider) return null;
+        var disposition = provider.IsReferencePlaceholder ? XAssetProviderRegistrationDisposition.ReferencePlaceholder :
+            XAssetProviderRegistrationDisposition.FullDefinition;
+        var name = rootName ?? throw new InvalidDataException("Root XAsset registration has no original name.");
+        return new(provider.Id, new XAssetStableIdentity(rootSerializedType, provider.AssetType, name),
+            name, provider.Asset, disposition);
     }
 
     XAssetMaterializationDisposition Classify()
@@ -113,10 +144,10 @@ internal sealed class XAssetRowMaterializationScope
             throw new InvalidDataException($"XAsset row {entry.Index} {entry.Type} requires exactly one root registration at {entry.AssetPointerCellAddress}, but observed {roots}.");
         if (entry.AssetPointer.Type is not (PointerType.Inline or PointerType.Insert))
             throw new InvalidDataException($"XAsset row {entry.Index} has unsupported pointer disposition {entry.AssetPointer.Type}.");
-        if (root is null || !active.HasValue)
+        if (rootProvider is null || !active.HasValue)
             throw new InvalidDataException("Inline XAsset materialization has no root provider.");
-        if (root.Disposition is XAssetProviderRegistrationDisposition.ReferencePlaceholder)
-            return root.ProviderId == active.Value ? UnresolvedReference : ResolvedReference;
+        if (rootProvider.IsReferencePlaceholder)
+            return rootProvider.Id == active.Value ? UnresolvedReference : ResolvedReference;
         return FullDefinition;
     }
 }

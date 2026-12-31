@@ -10,7 +10,7 @@ namespace IW4.Runtime.Assets;
 public interface IXAssetProviderRegistrationSink
 {
     void RegisterProvider(
-        XAssetPool pool,
-        XAssetPoolAddress slotAddress,
-        XAssetProviderId providerId);
+        XAssetSlot slot,
+        XAssetProviderContribution incoming,
+        XAssetProviderId activeProviderId);
 }

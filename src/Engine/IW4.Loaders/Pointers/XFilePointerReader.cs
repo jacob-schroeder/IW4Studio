@@ -43,69 +43,67 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
             throw new InvalidDataException($"Required {Describe(type).Name} pointer at {pointer.CellAddress?.ToString() ?? "an unknown cell"} is null.");
     }
 
-    void PoolEntry(int raw, XAssetPoolEntry asset, Type? type, string? name, int? count)
+    static void CheckPoolHeader(int raw, XAssetSlot slot, Type? type, string? name, int? count)
     {
-        name ??= Describe(type).Name;
-        if (type != null && !type.IsAssignableFrom(asset.Asset.GetType()))
-            throw new InvalidDataException($"Runtime pointer 0x{raw:X8} resolves to {asset.Asset.GetType().Name} in the XAsset pool, not requested target {type.Name}.");
-        int length = asset.HeaderBytes.Length;
+        if (type != null && !type.IsAssignableFrom(slot.CanonicalAsset.GetType()))
+            throw new InvalidDataException($"Runtime pointer 0x{raw:X8} resolves to {slot.CanonicalAsset.GetType().Name} in the XAsset pool, not requested target {type.Name}.");
+        int length = slot.HeaderSpan.Length;
         int required = count ?? Describe(type).Size ?? length;
         if (required > length)
-            throw new InvalidDataException($"Runtime pointer 0x{raw:X8} resolves to canonical {asset.AssetType} header with 0x{length:X} bytes; requested 0x{required:X} bytes for {name}.");
+            throw new InvalidDataException($"Runtime pointer 0x{raw:X8} resolves to canonical {slot.AssetType} header with 0x{length:X} bytes; requested 0x{required:X} bytes for {name ?? Describe(type).Name}.");
     }
 
-    void Check(XPointerReference pointer, Type? type, int? byteCount = null, string? target = null,
+    int Check(XPointerReference pointer, Type? type, int? byteCount = null, string? target = null,
         XPointerNullability rule = Default, XPointerReadHandle? capture = null)
     {
         if (byteCount is < 0) throw new ArgumentOutOfRangeException(nameof(byteCount));
         if (rule != Default) CheckContract(rule);
+        Require(pointer, type, rule);
 
         int raw = pointer.Raw;
-        if (assetPool.TryResolve(raw, out XAssetPoolEntry? entry))
-        {
-            PoolEntry(raw, entry, type, target, byteCount);
-            return;
-        }
+        if (pointer.Type is PointerType.Null or PointerType.Inline or PointerType.Insert) return raw;
+        // Synthetic pool addresses start at 0x80010000, outside the XFile block range.
         if (pointer.PackedAddress is not { } address)
         {
-            if (pointer.Type == PointerType.Offset)
+            if (assetPool.FindSlot(raw) is not { } slot)
                 throw new InvalidDataException($"Runtime pointer 0x{raw:X8} is neither a registered XAsset-pool address nor an XBlockAddress.");
-            return;
+            CheckPoolHeader(raw, slot, type, target, byteCount);
+            return raw;
         }
 
         string name = target ?? Describe(type).Name;
         bool alias = pointer.ResolutionMode == XPointerResolutionMode.AliasCell;
         if (alias)
         {
-            blocks.ValidateMaterializedRange(address, 4, name + " alias cell", raw);
-            raw = blocks.ReadInt32(address);
+            raw = blocks.ReadAliasCell(address, raw, name);
             if (raw == 0)
             {
                 if (rule == XPointerNullability.Required)
                     throw new InvalidDataException($"Required {name} pointer at {pointer.CellAddress?.ToString() ?? "an unknown cell"} resolves through alias cell {address} to a null object pointer.");
-                return;
+                return raw;
             }
-            if (assetPool.TryResolve(raw, out entry))
+            if (XPointerCodec.GetType(raw) != PointerType.Offset) return raw;
+            if (!XPointerCodec.TryDecodeBlockAddress(raw, out address))
             {
-                PoolEntry(raw, entry, type, target, byteCount);
-                return;
+                if (assetPool.FindSlot(raw) is not { } slot)
+                    throw new InvalidDataException($"Runtime pointer 0x{raw:X8} is not an XBlockAddress encoding.");
+                CheckPoolHeader(raw, slot, type, target, byteCount);
+                return raw;
             }
-            if (XPointerCodec.GetType(raw) != PointerType.Offset) return;
-            address = XPointerCodec.Decode(raw);
         }
-        if (type is null && byteCount is null && target is null) return;
+        if (type is null && byteCount is null && target is null) return raw;
         if (type == typeof(string))
         {
             blocks.ValidateMaterializedCString(address, name, raw);
-            return;
+            return raw;
         }
         int extent = byteCount ?? Describe(type).Size ?? 1;
         if (extent != 0) blocks.ValidateMaterializedRange(address, extent, name, raw);
         // The relocation for an alias encodes the intermediary cell, not the final target.
         if (!alias && byteCount.HasValue)
             blocks.CaptureBridge?.BindValidatedTarget(pointer, address, extent, capture);
+        return raw;
     }
-
 
     public void ValidateOffsetPointerRange(XPointerReference pointer, int byteCount, string targetName) =>
         Check(pointer, null, byteCount, targetName);
@@ -124,8 +122,14 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
             throw new InvalidDataException($"Pointer 0x{pointer.Raw:X8} is not a packed alias-cell pointer.");
         var at = pointer.PackedAddress ??
             throw new InvalidDataException($"Alias-cell pointer 0x{pointer.Raw:X8} has no packed source cell.");
-        blocks.ValidateMaterializedRange(at, 4, "alias pointer cell", pointer.Raw);
-        return blocks.ReadInt32(at);
+        return blocks.ReadAliasCell(at, pointer.Raw);
+    }
+
+    internal int ReadValidatedAliasCellRaw<T>(XPointerReference pointer, int byteCount, string targetName)
+    {
+        if (pointer is not { Type: PointerType.Offset, ResolutionMode: XPointerResolutionMode.AliasCell, PackedAddress: not null })
+            throw new InvalidDataException($"Pointer 0x{pointer.Raw:X8} is not a packed alias-cell pointer.");
+        return Check(pointer, typeof(T), byteCount, targetName);
     }
 
     public XPointerReference FromRaw(int raw, XPointerResolutionMode resolutionMode = None, XBlockAddress? cellAddress = null)
@@ -140,9 +144,7 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
 
     public XPointer<T> FromRaw<T>(int raw, XPointerResolutionMode resolutionMode, XBlockAddress? cellAddress, XPointerNullability nullability)
     {
-        CheckContract(nullability);
         var pointer = XPointerReference.FromRaw(raw, resolutionMode, cellAddress);
-        Require(pointer, typeof(T), nullability);
         Check(pointer, typeof(T), rule: nullability);
         return new(raw, resolutionMode, cellAddress);
     }
@@ -153,15 +155,10 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
         if (deferred) CheckContract(rule);
         int offset = cursor.Offset;
         var bits = cursor.ReadInt32();
-        if (!deferred && rule != Default) CheckContract(rule);
         var pointer = XPointerReference.FromRaw(bits, mode, cursor.AddressAt(offset));
         if (deferred) Require(pointer, type, rule);
         long? id = blocks.CaptureBridge?.RecordPointer(cursor, offset, pointer.CellAddress, pointer.Raw, pointer.ResolutionMode);
-        if (!deferred)
-        {
-            Require(pointer, type, rule);
-            Check(pointer, type, rule: rule);
-        }
+        if (!deferred) Check(pointer, type, rule: rule);
         return new(pointer, id.HasValue ? new XPointerReadHandle(id.Value) : null);
     }
 
@@ -224,6 +221,8 @@ public sealed class XFilePointerReader(DbStreamState blocks, XAssetPool assetPoo
         {
             case PointerType.Null: return null;
             case PointerType.Offset:
+                if (pointer.ResolutionMode != XPointerResolutionMode.AliasCell && pointer.PackedAddress is { } direct)
+                    return blocks.ReadValidatedCString(direct, nameof(String), pointer.Raw);
                 Check(pointer, typeof(string));
                 return pointer.PackedAddress is { } address ? blocks.ReadCString(address) : null;
             default:

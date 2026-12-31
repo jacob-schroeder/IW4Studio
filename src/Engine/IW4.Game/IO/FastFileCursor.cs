@@ -34,8 +34,15 @@ public sealed class FastFileCursor(ReadOnlyMemory<byte> memory, XBlockAddress? b
 
     public ReadOnlyMemory<byte> ReadMemory(int length)
     {
+        var bytes = ReadBorrowedMemory(length);
+        return readWindow == null ? bytes : bytes.ToArray();
+    }
+
+    // A streaming window can be reused by the next read, including a skip.
+    internal ReadOnlyMemory<byte> ReadBorrowedMemory(int length)
+    {
         Require(length);
-        var chunk = Window(Offset, length);
+        var chunk = readWindow == null ? memory.Slice(Offset, length) : Borrow(Offset, length);
         Offset += length;
         return chunk;
     }

@@ -40,6 +40,7 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
     public ReadOnlyMemory<byte>? DecodedZoneBytes { get; internal set; }
     internal Dictionary<int, (int Offset, int Length, byte[] Digest)> PackedFrames { get; } = [];
     internal bool CaptureZoneObject { get; set; } = true;
+    internal bool RetainAssetRows { get; set; } = true;
     internal ZoneObjectCaptureBridge? ZoneObjectCapture { get; private set; }
     public string CurrentFastFileSourceName { get; set; } = "<current fastfile>";
 
@@ -89,13 +90,13 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
     }
 
     protected override void OnAssetProviderRegistered(ProviderRegistrationOccurrence providerRegistration,
-        XAssetProviderMaterialization provider, XAssetProviderId activeProviderId)
+        XAssetType serializedType, string name, XAssetProviderContribution provider, XAssetProviderId activeProviderId)
     {
-        currentRow?.RecordRegistration(providerRegistration.SourcePointerCell, provider, activeProviderId);
+        currentRow?.RecordRegistration(providerRegistration.SourcePointerCell, serializedType, name, provider, activeProviderId);
         if (ZoneObjectCapture is not { } trace) return;
         var address = provider.Asset.StagingAddress ?? throw new InvalidDataException(
             "Provider registration cannot be captured because its incoming asset has no staging materialization.");
-        trace.RecordProvider(providerRegistration, address, provider.ProviderId.Value, activeProviderId.Value, provider.Asset);
+        trace.RecordProvider(providerRegistration, address, provider.Id.Value, activeProviderId.Value, provider.Asset);
     }
 
     public override int SoundFileCount => Math.Max(checked((int)(Header?.LanguageCount ?? 1)), 1);
@@ -126,7 +127,8 @@ public sealed class DbLoadContext : DbLoadExecutionContext, IDbZoneLoadRuntimeCo
     public override GfxImageAsset DB_AddXAsset(GfxImageAsset image, ProviderRegistrationOccurrence providerRegistration)
     {
         var origin = Staging(image, "GfxImage");
-        var bytes = Blocks.ReadBytes(origin, GfxImageAsset.SerializedSize);
+        Span<byte> bytes = stackalloc byte[GfxImageAsset.SerializedSize];
+        Blocks.ReadSpan(origin, bytes.Length).CopyTo(bytes);
         var hooks = GfxImageRuntimeRegistrationHooks;
         var frames = GfxImageRegistrationPolicy.IsPictureFrames(image);
         GfxImageRegistrationPolicy.ApplyIncomingNullPayloadHeader(image, bytes, hooks);

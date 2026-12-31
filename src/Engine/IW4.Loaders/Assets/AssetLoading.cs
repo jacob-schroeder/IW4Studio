@@ -38,7 +38,7 @@ internal static class AssetData
         if (field.Type == PointerType.Insert)
             insert = db.Blocks.AllocateInsertPointerCell();
         start = db.PointerReader.PatchInlinePointerCell(field, alignment);
-        var data = retain ? db.Blocks.LoadPayload(input, size) : db.Blocks.LoadMemory(input, size, out _);
+        var data = retain ? db.Blocks.LoadPayload(input, size) : db.Blocks.LoadBorrowed(input, size, out _);
         if (insert is { } destination)
             db.Blocks.WriteInt32(destination, XPointerCodec.Encode(start));
         return data;
@@ -128,17 +128,28 @@ public abstract class XAssetLoader<TAsset> where TAsset : BaseAsset
     protected virtual TAsset RegisterAsset(TAsset asset, ProviderRegistrationOccurrence providerRegistration,
         DbLoadExecutionContext context) => context.DB_AddXAsset(AssetType, asset.SerializedAssetName, asset, providerRegistration);
 
-    internal FastFileCursor OpenRoot(FastFileCursor cursor, XBlockAddress address, DbLoadExecutionContext context, bool stream = false) =>
-        OpenRoot(cursor, address, context, out _, stream: stream);
+    // Decode the full root before loading its children. Readers that revisit the
+    // root after a child load use the overload with an owned snapshot.
+    internal FastFileCursor OpenRoot(FastFileCursor cursor, XBlockAddress address, DbLoadExecutionContext context, bool stream = false)
+    {
+        var bytes = context.Blocks.LoadBorrowed(cursor, SerializedSize, out var actual);
+        return RootCursor(bytes, address, actual, AssetName, stream);
+    }
 
     internal FastFileCursor OpenRoot(FastFileCursor cursor, XBlockAddress address, DbLoadExecutionContext context,
-        out byte[] bytes, string? label = null, bool stream = false)
+        out ReadOnlyMemory<byte> bytes, string? label = null)
     {
-        bytes = context.Blocks.Load(cursor, SerializedSize, out XBlockAddress actual);
+        bytes = context.Blocks.LoadMemory(cursor, SerializedSize, out var actual);
+        return RootCursor(bytes, address, actual, label ?? AssetName, false);
+    }
+
+    static FastFileCursor RootCursor(ReadOnlyMemory<byte> bytes, XBlockAddress address, XBlockAddress actual,
+        string label, bool stream)
+    {
         if (actual != address)
         {
             string detail = stream ? "Load_Stream wrote its root" : "root loaded";
-            throw new InvalidDataException($"{label ?? AssetName} pointer patched to {address}, but {detail} at {actual}.");
+            throw new InvalidDataException($"{label} pointer patched to {address}, but {detail} at {actual}.");
         }
         return new(bytes, actual);
     }

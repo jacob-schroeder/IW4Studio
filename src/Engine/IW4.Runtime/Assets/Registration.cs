@@ -35,20 +35,19 @@ namespace IW4.Runtime.Assets.Lifecycle
             Dispatcher = new(policies);
         }
 
-        public void RegisterProvider(XAssetPool pool, XAssetPoolAddress slotAddress, XAssetProviderId providerId)
+        public void RegisterProvider(XAssetSlot slot, XAssetProviderContribution incoming, XAssetProviderId activeProviderId)
         {
-            ArgumentNullException.ThrowIfNull(pool);
-            if (!pool.TryGetSlot(slotAddress, out var slot) || slot == null)
-                throw new InvalidOperationException($"Cannot register runtime state for missing slot {slotAddress}.");
-            var incoming = slot.Providers.SingleOrDefault(provider => provider.Id == providerId) ??
-                throw new InvalidOperationException($"Cannot register runtime state for missing provider {providerId} in {slotAddress}.");
-
-            bool head = providerId == slot.ActiveProvider.Id;
-            var key = head ? Key.ForStableSlot(slotAddress) : Key.ForProvider(slotAddress, providerId.Value);
+            ArgumentNullException.ThrowIfNull(slot);
+            ArgumentNullException.ThrowIfNull(incoming);
+            var slotAddress = slot.Address;
+            bool head = incoming.Id == activeProviderId;
+            var key = head ? Key.ForStableSlot(slotAddress) : Key.ForProvider(slotAddress, incoming.Id.Value);
             if (slot.AssetType is XAssetType.Image or XAssetType.XModel)
             {
-                if (head && slot.Providers.Where(provider => provider.Id != providerId).MinBy(provider => provider.RegistrationSequence) is {} prior)
+                // Insertion appends in registration order. A promotion displaces the first placeholder.
+                if (head && slot.Providers.Count > 1)
                 {
+                    var prior = slot.Providers[0];
                     var displaced = Key.ForProvider(slotAddress, prior.Id.Value);
                     if (slot.AssetType == XAssetType.XModel && XModelStreams.TryGet(key, out var stream))
                         XModelStreams.Set(displaced, stream);
@@ -100,11 +99,10 @@ namespace IW4.Runtime.Assets
         public static GfxImageAsset? ResolvePictureFramesRedirect(GfxImageAsset image, IGfxImageRuntimeRegistrationHooks? hooks) =>
             IsPictureFrames(image) && hooks != null && hooks.TryGetPictureFramesImage(out var redirect) ? redirect : null;
 
-        public static bool ApplyIncomingNullPayloadHeader(GfxImageAsset image, byte[] incomingHeader,
+        public static bool ApplyIncomingNullPayloadHeader(GfxImageAsset image, Span<byte> incomingHeader,
             IGfxImageRuntimeRegistrationHooks? hooks)
         {
             ArgumentNullException.ThrowIfNull(image);
-            ArgumentNullException.ThrowIfNull(incomingHeader);
             if (incomingHeader.Length < GfxImageAsset.SerializedSize)
                 throw new InvalidDataException("Incoming GfxImage header is shorter than 0x50 bytes.");
             if (image.PayloadPointer.Raw != 0 || IsPictureFrames(image)) return false;
@@ -112,7 +110,7 @@ namespace IW4.Runtime.Assets
             image.ApplyNullPayloadRuntimeHeader(offset);
             incomingHeader[14] = (byte)GfxImageMemoryLocation.Main;
             if (offset is not uint value) return false;
-            WriteUInt32BigEndian(incomingHeader.AsSpan(20), value);
+            WriteUInt32BigEndian(incomingHeader[20..], value);
             return true;
         }
     }

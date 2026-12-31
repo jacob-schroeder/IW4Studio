@@ -103,14 +103,16 @@ public sealed class XAssetSlot
     // Changes replace the provider sequence or projection, so rollback can share both.
     internal XAssetSlot Clone() => (XAssetSlot)MemberwiseClone();
 
-    internal void AddProvider(Provider provider)
+    internal bool AddProvider(Provider provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
-        if (AssetType != provider.AssetType || NormalizeLookupName(Name) != NormalizeLookupName(provider.Name))
-            throw new InvalidOperationException($"Provider {provider.Id} identity {provider.AssetType} '{provider.Name}' does not match slot {AssetType} '{Name}'.");
+        // The pool selects this slot with the provider's normalized identity before calling here.
         var before = ActiveProvider;
         Providers = [.. Providers, provider];
-        if (before.Id != ActiveProvider.Id) CopyActiveProviderToProjection();
+        // The first full definition wins, or the first placeholder if there is none.
+        if (!before.IsReferencePlaceholder || provider.IsReferencePlaceholder) return false;
+        head = XAssetCanonicalProjection.FromProvider(provider);
+        return true;
     }
 
     internal void RemoveProviders(DbZoneHandle owner)
@@ -126,9 +128,12 @@ public sealed class XAssetSlot
     internal void WriteHeader(int offset, ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> nativeBytes) =>
         head = head.WithHeaderWrite(offset, bytes, nativeBytes);
 
-    internal XAssetPoolEntry ToActiveEntry()
+    internal XAssetPoolEntry ToActiveEntry() => ToActiveEntry(out _);
+
+    internal XAssetPoolEntry ToActiveEntry(out XAssetProviderId activeProviderId)
     {
         var current = ActiveProvider;
+        activeProviderId = current.Id;
         return new(Address, AssetType, Name, head.Asset, current.StagingAddress, head.HeaderBytes,
             current.IsReferencePlaceholder, head.SourceBlocks)
         {
@@ -192,16 +197,18 @@ public sealed partial class XAssetPool
     public XAssetPoolEntry DB_AddXAsset(XAssetType assetType, string name, BaseAsset asset, XBlockAddress stagingAddress,
         ReadOnlySpan<byte> headerBytes, out bool added, IXAssetSourceMemory? sourceBlocks = null,
         ReadOnlySpan<byte> nativePoolCopyBytes = default, int? nativePoolCopyCapturedLength = null) =>
-        DB_AddXAsset(assetType, name, asset, stagingAddress, headerBytes, default, out added, out _,
+        DB_AddXAsset(assetType, name, CanonicalizeName(name), asset, stagingAddress, headerBytes, default,
+            out added, out _, out _, out _,
             sourceBlocks, nativePoolCopyBytes, nativePoolCopyCapturedLength);
 
-    public XAssetPoolEntry DB_AddXAsset(XAssetType assetType, string name, BaseAsset asset, XBlockAddress stagingAddress,
-        ReadOnlySpan<byte> headerBytes, DbZoneHandle owner, out bool added, out XAssetProviderId providerId,
+    internal XAssetPoolEntry DB_AddXAsset(XAssetType assetType, string name, string spelling,
+        BaseAsset asset, XBlockAddress stagingAddress,
+        ReadOnlySpan<byte> headerBytes, DbZoneHandle owner, out bool added, out Provider incoming,
+        out XAssetSlot slot, out XAssetProviderId activeProviderId,
         IXAssetSourceMemory? sourceBlocks = null, ReadOnlySpan<byte> nativePoolCopyBytes = default,
         int? nativePoolCopyCapturedLength = null)
     {
         ArgumentNullException.ThrowIfNull(asset);
-        string spelling = CanonicalizeName(name);
         var key = (assetType, NormalizeLookupName(spelling));
         byte[] root = headerBytes.ToArray();
         byte[] window = nativePoolCopyBytes.IsEmpty || nativePoolCopyBytes.SequenceEqual(root)
@@ -210,16 +217,16 @@ public sealed partial class XAssetPool
         if (length < 0 || length > window.Length)
             throw new ArgumentOutOfRangeException("requestedLength", length, $"Captured native pool bytes must be within 0..0x{window.Length:X}.");
 
-        var slot = names.GetValueOrDefault(key);
+        var existing = names.GetValueOrDefault(key);
         uint start = (cursor + 3) & ~3u;
-        var address = slot?.Address ?? Allocate(assetType, start);
-        providerId = new(nextId++);
-        var incoming = new Provider(providerId, owner, sequence++, assetType, spelling, asset, stagingAddress,
+        var address = existing?.Address ?? Allocate(assetType, start);
+        var providerId = new XAssetProviderId(nextId++);
+        incoming = new Provider(providerId, owner, sequence++, assetType, spelling, asset, stagingAddress,
             root, window, length, IsReferenceName(name), sourceBlocks);
         transaction?.TrackRuntimeAddress(asset, asset.RuntimeAddress);
         journal?.Track(asset, asset.RuntimeAddress);
         asset.SetCanonicalRuntimeAddress(address);
-        if (slot is null)
+        if (existing is null)
         {
             slot = new(address, assetType, spelling, incoming);
             names.Add(key, slot);
@@ -229,12 +236,11 @@ public sealed partial class XAssetPool
         }
         else
         {
-            var previous = slot.ActiveProvider.Id;
-            slot.AddProvider(incoming);
-            added = slot.ActiveProvider.Id != previous;
+            slot = existing;
+            added = slot.AddProvider(incoming);
         }
         ++revision;
-        return slot.ToActiveEntry();
+        return slot.ToActiveEntry(out activeProviderId);
     }
 
     XAssetPoolAddress Allocate(XAssetType type, uint offset)
@@ -250,17 +256,13 @@ public sealed partial class XAssetPool
 
     public bool TryGetSlot(XAssetPoolAddress address, out XAssetSlot? slot)
     {
-        slot = pointers.GetValueOrDefault(address.RawValue);
+        slot = FindSlot(address.RawValue);
         if (slot?.Address == address) return true;
         slot = null;
         return false;
     }
 
-    internal Provider GetProvider(XAssetPoolAddress address, XAssetProviderId providerId) =>
-        TryGetSlot(address, out var slot)
-            ? slot!.Providers.SingleOrDefault(provider => provider.Id == providerId) ??
-                throw new InvalidDataException($"XAsset pool slot {address} has no provider {providerId}.")
-            : throw new InvalidDataException($"XAsset pool address {address} has no registered slot.");
+    internal XAssetSlot? FindSlot(int rawPointer) => pointers.GetValueOrDefault(rawPointer);
 
     public bool TryGetEntry(BaseAsset asset, out XAssetPoolEntry entry)
     {
@@ -272,7 +274,7 @@ public sealed partial class XAssetPool
 
     public bool TryResolve(int rawPointer, out XAssetPoolEntry entry)
     {
-        entry = pointers.GetValueOrDefault(rawPointer)?.ToActiveEntry()!;
+        entry = FindSlot(rawPointer)?.ToActiveEntry()!;
         return entry != null;
     }
 

@@ -38,23 +38,15 @@ public sealed class DbZoneContributions
         ScriptStrings = Unique(scriptStrings);
     }
 
-    internal DbZoneContributions(DbZoneHandle zone, IReadOnlyCollection<XAssetProviderContribution> assetProviders,
-        IEnumerable<ScriptStringHandle> scriptStrings)
+    internal DbZoneContributions(DbZoneHandle zone,
+        OrderedDictionary<XAssetProviderId, XAssetProviderContribution> providers,
+        OrderedDictionary<ScriptStringHandle, byte> claims)
     {
-        Zone = Check(zone, assetProviders, scriptStrings);
-        var all = assetProviders.ToArray();
-        var seen = new HashSet<XAssetProviderId>();
-        var ids = new XAssetProviderId[all.Length];
-        for (int i = 0; i < all.Length; i++)
-        {
-            var item = all[i];
-            if (item is null || item.Owner != zone || !seen.Add(item.Id))
-                throw new InvalidDataException("An XZone contribution ledger contains a foreign, null, or duplicate asset provider.");
-            ids[i] = item.Id;
-        }
-        ProviderContributions = Array.AsReadOnly(all);
-        AssetProviders = Array.AsReadOnly(ids);
-        ScriptStrings = Unique(scriptStrings);
+        Zone = Check(zone, providers, claims);
+        // The builder checks ownership and uniqueness when inserting each provider.
+        ProviderContributions = Array.AsReadOnly(providers.Values.ToArray());
+        AssetProviders = Array.AsReadOnly(providers.Keys.ToArray());
+        ScriptStrings = Array.AsReadOnly(claims.Keys.ToArray());
     }
 
     static IReadOnlyList<T> Unique<T>(IEnumerable<T> items) => Array.AsReadOnly(items.Distinct().ToArray());
@@ -89,7 +81,8 @@ internal sealed class DbZoneContributionBuilder
         ArgumentNullException.ThrowIfNull(provider);
         if (Zone != provider.Owner)
             throw new InvalidDataException($"Provider {provider.Id} is owned by {provider.Owner}, not contribution zone {Zone}.");
-        providers.TryAdd(provider.Id, provider);
+        if (!providers.TryAdd(provider.Id, provider))
+            throw new InvalidDataException($"Provider {provider.Id} was added more than once to contribution zone {Zone}.");
     }
 
     public void Add(ScriptStringHandle scriptString)
@@ -104,7 +97,7 @@ internal sealed class DbZoneContributionBuilder
         published = true;
         // The published ledger owns the ordered snapshot. Keeping a second set of
         // references here would pin retired providers through the load context.
-        var contributions = new DbZoneContributions(Zone, providers.Values, claims.Keys);
+        var contributions = new DbZoneContributions(Zone, providers, claims);
         providers.Clear();
         providers.TrimExcess();
         claims.Clear();
@@ -151,29 +144,34 @@ public sealed class XAssetLoadSession
         return result;
     }
 
-    public XAssetPoolEntry RegisterAsset(XAssetType assetType, string name, BaseAsset asset,
+    internal XAssetPoolEntry RegisterAsset(XAssetType assetType, string name, BaseAsset asset,
         XBlockAddress stagingAddress, ReadOnlySpan<byte> headerBytes, out bool added,
-        IXAssetSourceMemory? sourceBlocks = null, ReadOnlySpan<byte> nativePoolCopyBytes = default,
-        int? nativePoolCopyCapturedLength = null) =>
-        RegisterAsset(assetType, name, asset, stagingAddress, headerBytes, out added, out _,
-            sourceBlocks, nativePoolCopyBytes, nativePoolCopyCapturedLength);
-
-    public XAssetPoolEntry RegisterAsset(XAssetType assetType, string name, BaseAsset asset,
-        XBlockAddress stagingAddress, ReadOnlySpan<byte> headerBytes, out bool added,
-        out XAssetProviderId providerId, IXAssetSourceMemory? sourceBlocks = null,
+        out XAssetProviderContribution incoming, out XAssetProviderId activeProviderId,
+        IXAssetSourceMemory? sourceBlocks = null,
         ReadOnlySpan<byte> nativePoolCopyBytes = default, int? nativePoolCopyCapturedLength = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(asset);
-        if (!string.IsNullOrWhiteSpace(name)) InternZoneString(XAssetPool.CanonicalizeName(name));
+        var spelling = XAssetPool.CanonicalizeName(name);
+        if (!string.IsNullOrWhiteSpace(name)) InternZoneString(spelling);
 
         var owner = ledger;
-        var result = AssetPool.DB_AddXAsset(assetType, name, asset, stagingAddress, headerBytes,
-            owner?.Zone ?? default, out added, out providerId, sourceBlocks, nativePoolCopyBytes, nativePoolCopyCapturedLength);
+        var result = AssetPool.DB_AddXAsset(assetType, name, spelling, asset, stagingAddress, headerBytes,
+            owner?.Zone ?? default, out added, out incoming, out var slot, out activeProviderId,
+            sourceBlocks, nativePoolCopyBytes, nativePoolCopyCapturedLength);
         if (owner != null)
         {
-            owner.Add(AssetPool.GetProvider(result.Address, providerId));
-            sink.RegisterProvider(AssetPool, result.Address, providerId);
+            owner.Add(incoming);
+            long revision = AssetPool.Revision;
+            sink.RegisterProvider(slot, incoming, activeProviderId);
+            if (AssetPool.Revision != revision)
+            {
+                // A reentrant lifecycle callback can retire or promote a provider.
+                if (!AssetPool.TryGetSlot(slot.Address, out var current) || current is null ||
+                    !current.Providers.Contains(incoming, ReferenceEqualityComparer.Instance))
+                    throw new InvalidDataException($"Registration callback removed provider {incoming.Id} from slot {slot.Address}.");
+                activeProviderId = current.ActiveProvider.Id;
+            }
         }
         return result;
     }
