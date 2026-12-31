@@ -153,6 +153,12 @@ public sealed class WeaponNativeExchange
         {
             throw new InvalidDataException($"Rumble RawFile '{rawFileName}' is not UTF-8.", exception);
         }
+
+        // Stock steady_l and steady_h have no suffix. PS3 MP 0x70268 opens rumble/%s as supplied.
+        int lineEnd = source.AsSpan().IndexOfAny('\r', '\n');
+        if (lineEnd >= 0 && source.AsSpan(0, lineEnd).SequenceEqual("RUMBLEGRAPHFILE"))
+            return [];
+
         string[] parts = source.Split('\\');
         if (parts.Length < 5 || parts.Length % 2 != 1 || parts[0] != "RUMBLE")
             throw new InvalidDataException($"Rumble RawFile '{rawFileName}' is not a complete RUMBLE info string.");
@@ -169,8 +175,8 @@ public sealed class WeaponNativeExchange
             if (!fields.TryGetValue(key, out string? graph))
                 throw new InvalidDataException($"Rumble RawFile '{rawFileName}' has no '{key}' field.");
             RequireSimpleName(graph, $"Rumble RawFile '{rawFileName}' {key}");
-            if (!graph.EndsWith(".rmb", StringComparison.Ordinal))
-                throw new InvalidDataException($"Rumble RawFile '{rawFileName}' {key} is not an .rmb graph.");
+            if (graph.Contains('.') && !graph.EndsWith(".rmb", StringComparison.Ordinal))
+                throw new InvalidDataException($"Rumble RawFile '{rawFileName}' {key} must be extensionless or end in .rmb.");
             return $"rumble/{graph}";
         }
         return [Graph("lowRumbleFile"), Graph("highRumbleFile")];
