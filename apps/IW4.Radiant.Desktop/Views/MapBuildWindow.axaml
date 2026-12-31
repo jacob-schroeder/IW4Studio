@@ -26,6 +26,11 @@
                     <Button Grid.Column="1" Content="Browse…" Click="BrowseOutput_Click" />
                 </Grid>
             </StackPanel>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <CheckBox x:Name="FastCompressionBox" Content="Fast compression" />
+                <TextBlock Grid.Column="1" Classes="caption" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Text="Reduces build time but can increase the .ff file size." />
+            </Grid>
         </StackPanel>
         <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="6">
             <TextBlock x:Name="BuildStatus" Text="Ready to build the saved map." FontSize="14"

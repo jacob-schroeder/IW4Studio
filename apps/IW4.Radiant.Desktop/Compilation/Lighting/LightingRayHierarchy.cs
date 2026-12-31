@@ -3,7 +3,7 @@ using IW4.Render.WebGpu;
 
 namespace IW4.Radiant.Desktop.Compilation.Lighting;
 
-// Immutable, preorder bounds tree for the bake's world faces and model triangles.
+// Immutable, preorder bounds tree for lighting surfaces, solid brushes and shadow models.
 internal sealed class LightingRayHierarchy
 {
     private const double BoundsRoundoff = 8.0 / 8388608.0;
@@ -33,16 +33,12 @@ internal sealed class LightingRayHierarchy
     }
 
     internal LightingRayHierarchy(IReadOnlyList<MapRenderSurface> surfaces, CancellationToken cancellationToken)
+        : this(SurfaceBounds(surfaces, cancellationToken), cancellationToken) { }
+
+    private static (Vector3 Minimum, Vector3 Maximum)[] SurfaceBounds(
+        IReadOnlyList<MapRenderSurface> surfaces, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        _surfaceNodes = new int[surfaces.Count];
-        if (surfaces.Count == 0)
-        {
-            _nodes = [];
-            return;
-        }
         var bounds = new (Vector3 Minimum, Vector3 Maximum)[surfaces.Count];
-        var indices = new int[surfaces.Count];
         for (int index = 0; index < surfaces.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -61,8 +57,21 @@ internal sealed class LightingRayHierarchy
                 maximum[axis] = MathF.BitIncrement((float)(maximum[axis] + padding));
             }
             bounds[index] = (minimum, maximum);
-            indices[index] = index;
         }
+        return bounds;
+    }
+
+    internal LightingRayHierarchy((Vector3 Minimum, Vector3 Maximum)[] bounds, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _surfaceNodes = new int[bounds.Length];
+        if (bounds.Length == 0)
+        {
+            _nodes = [];
+            return;
+        }
+        var indices = new int[bounds.Length];
+        for (int i = 0; i < indices.Length; i++) indices[i] = i;
         var comparers = new IComparer<int>[3];
         for (int axis = 0; axis < 3; axis++)
         {
@@ -75,7 +84,7 @@ internal sealed class LightingRayHierarchy
                 return position != 0 ? position : left.CompareTo(right);
             });
         }
-        _nodes = new Node[checked(surfaces.Count * 2 - 1)];
+        _nodes = new Node[checked(bounds.Length * 2 - 1)];
         int cursor = 0;
         Build(0, indices.Length);
 
@@ -107,11 +116,38 @@ internal sealed class LightingRayHierarchy
         }
     }
 
+    internal (Vector3 Minimum, Vector3 Maximum) RootBounds => (_nodes[0].Minimum, _nodes[0].Maximum);
+
     internal RayEnumerator Query(Vector3 origin, Vector3 direction, double maximumDistance,
         CancellationToken cancellationToken) => new(this, origin, direction, maximumDistance, cancellationToken);
 
+    // Point queries use the stored bounds directly. Only ray traversal needs
+    // extra roundoff padding for intersection distances and finite endpoints.
+    internal bool TryGetNextContaining(Vector3 point, ref int cursor, out int index, CancellationToken cancellationToken)
+    {
+        int visited = 0;
+        while (cursor < _nodes.Length)
+        {
+            if ((visited++ & 63) == 0) cancellationToken.ThrowIfCancellationRequested();
+            ref readonly Node node = ref _nodes[cursor++];
+            if (!Vector3.GreaterThanOrEqualAll(point, node.Minimum) ||
+                !Vector3.LessThanOrEqualAll(point, node.Maximum))
+            {
+                cursor = node.Escape;
+                continue;
+            }
+            if (node.Surface < 0) continue;
+            index = node.Surface;
+            return true;
+        }
+        index = -1;
+        return false;
+    }
+
     internal WebGpuRayTraversal? CreateGpuTraversal(CancellationToken cancellationToken)
     {
+        // Skip dispatch and readback when every face fits in a single result.
+        if (_surfaceNodes.Length < WebGpuRayTraversal.ResultStride) return null;
         var nodes = new LightingBoundsNode[_nodes.Length];
         for (int index = 0; index < nodes.Length; index++)
         {

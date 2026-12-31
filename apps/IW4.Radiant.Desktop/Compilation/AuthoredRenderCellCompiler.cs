@@ -259,7 +259,13 @@ internal static class AuthoredRenderCellCompiler
             if (BrushCrossesPlane(structuralBrushes[index], plane))
                 crossingBrushes.Add(structuralBrushes[index]);
         }
-        Winding[] coplanar = authored.Where(opening => Coplanar(plane, opening)).ToArray();
+        var coplanar = authored.Where(opening => Coplanar(plane, opening)).Select(opening =>
+        {
+            Vector3[] projected = opening.Vertices.Select(point =>
+                point + (plane.Distance - Vector3.Dot(point, plane.Normal)) * plane.Normal).ToArray();
+            if (Vector3.Dot(opening.Plane.Normal, plane.Normal) < 0) Array.Reverse(projected);
+            return (opening.AuthoredIndex, Projected: projected);
+        }).ToArray();
         var positives = new List<(int Cell, Vector3[] Polygon)>();
         var negatives = new List<(int Cell, Vector3[] Polygon)>();
         CollectFace(node.Positive, section, plane.Normal, planes, positives, cancellationToken);
@@ -272,13 +278,10 @@ internal static class AuthoredRenderCellCompiler
             if (Area(shared, plane.Normal) <= 0) continue;
             List<Vector3[]> free = SubtractSolids([shared], crossingBrushes, plane.Normal, cancellationToken);
             var bypass = new List<Vector3[]>(free);
-            foreach (Winding opening in coplanar)
+            foreach (var opening in coplanar)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Vector3[] projected = opening.Vertices.Select(point =>
-                    point + (plane.Distance - Vector3.Dot(point, plane.Normal)) * plane.Normal).ToArray();
-                if (Vector3.Dot(opening.Plane.Normal, plane.Normal) < 0) Array.Reverse(projected);
-                Vector3[] candidate = ClipToPolygon(shared, projected, plane.Normal);
+                Vector3[] candidate = ClipToPolygon(shared, opening.Projected, plane.Normal);
                 if (Area(candidate, plane.Normal) <= 0) continue;
                 List<Vector3[]> uncovered = SubtractSolids([candidate], crossingBrushes,
                     plane.Normal, cancellationToken);
@@ -287,20 +290,17 @@ internal static class AuthoredRenderCellCompiler
                 {
                     // Earlier authored openings take precedence where windings overlap.
                     var distinct = new List<Vector3[]> { fragment };
-                    foreach (Winding earlier in coplanar)
+                    foreach (var earlier in coplanar)
                     {
                         if (earlier.AuthoredIndex >= opening.AuthoredIndex) continue;
-                        Vector3[] earlierProjected = earlier.Vertices.Select(point =>
-                            point + (plane.Distance - Vector3.Dot(point, plane.Normal)) * plane.Normal).ToArray();
-                        if (Vector3.Dot(earlier.Plane.Normal, plane.Normal) < 0) Array.Reverse(earlierProjected);
-                        distinct = SubtractPolygon(distinct, earlierProjected, plane.Normal);
+                        distinct = SubtractPolygon(distinct, earlier.Projected, plane.Normal);
                     }
                     foreach (Vector3[] piece in distinct)
                     {
                         AddPair(piece, plane, negative.Cell, positive.Cell, cellPortals);
                     }
                 }
-                bypass = SubtractPolygon(bypass, projected, plane.Normal);
+                bypass = SubtractPolygon(bypass, opening.Projected, plane.Normal);
             }
             foreach (Vector3[] fragment in MergeConvex(bypass, plane.Normal))
                 AddPair(fragment, plane, negative.Cell, positive.Cell, cellPortals);

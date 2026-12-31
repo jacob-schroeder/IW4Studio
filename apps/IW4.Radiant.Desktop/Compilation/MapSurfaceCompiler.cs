@@ -67,7 +67,7 @@ internal static class MapSurfaceCompiler
     {
         var shore = new WaterShoreGeometry(document, name => materials.GetValueOrDefault(name));
         var tints = CompileColorTints(document, materials);
-        var surfaces = CompileEntity(document.World, materials, tints, shore, stages).ToList();
+        var surfaces = CompileEntity(document.World, materials, tints, shore, stages);
         int index = 0;
         foreach (MapEntity entity in MapCompiler.BrushEntities(document))
         {
@@ -82,7 +82,7 @@ internal static class MapSurfaceCompiler
         return surfaces.ToArray();
     }
 
-    private static MapRenderSurface[] CompileEntity(MapEntity entity, IReadOnlyDictionary<string, MaterialSource> materials,
+    private static List<MapRenderSurface> CompileEntity(MapEntity entity, IReadOnlyDictionary<string, MaterialSource> materials,
         IReadOnlyDictionary<string, Vector3> tints, WaterShoreGeometry? shore, MapStageLighting stages)
     {
         var surfaces = new List<MapRenderSurface>();
@@ -98,30 +98,46 @@ internal static class MapSurfaceCompiler
             byte sunIndex = stages.SunIndexAt(boundaryCenter);
             OceanWaveSettings? ocean = material.Ocean;
             var contacts = material.IsWater ? shore?.Contacts(boundary) ?? [] : [];
+            Vector3 tint = tints.GetValueOrDefault(boundary.Face.Material, Vector3.One);
+            // Every subdivided tile retains the boundary face and its projection.
+            (Vector3 U, Vector3 V, Vector2 Offset) mapping = default;
+            Vector3 normal = boundary.Face.Normal, tangent = default, binormal = default;
+            bool projectionReady = false;
             foreach (MapPolygon polygon in OceanSurfaceGeometry.Subdivide(boundary, ocean, contacts, shore))
             {
-                Vector3 normal = polygon.Face.Normal;
-                var mapping = SurfaceProjection.Parse(polygon.Face.Projection).GetMapping(normal);
-                Vector3 projectedU = mapping.U - normal * Vector3.Dot(normal, mapping.U);
-                Vector3 projectedV = mapping.V - normal * Vector3.Dot(normal, mapping.V);
-                Vector3 alongU = Vector3.Cross(projectedV, normal);
-                float determinant = Vector3.Dot(projectedU, alongU);
-                if (!float.IsFinite(determinant) || determinant == 0)
-                    throw new InvalidDataException("A brush face has a degenerate texture basis.");
-                Vector3 tangent = Vector3.Normalize(alongU / determinant);
-                Vector3 binormal = Vector3.Normalize(Vector3.Cross(normal, projectedU) / determinant);
+                if (!projectionReady)
+                {
+                    mapping = SurfaceProjection.Parse(polygon.Face.Projection).GetMapping(normal);
+                    Vector3 projectedU = mapping.U - normal * Vector3.Dot(normal, mapping.U);
+                    Vector3 projectedV = mapping.V - normal * Vector3.Dot(normal, mapping.V);
+                    Vector3 alongU = Vector3.Cross(projectedV, normal);
+                    float determinant = Vector3.Dot(projectedU, alongU);
+                    if (!float.IsFinite(determinant) || determinant == 0)
+                        throw new InvalidDataException("A brush face has a degenerate texture basis.");
+                    tangent = Vector3.Normalize(alongU / determinant);
+                    binormal = Vector3.Normalize(Vector3.Cross(normal, projectedU) / determinant);
+                    projectionReady = true;
+                }
                 int count = polygon.Vertices.Length;
-                Vector2[] uv = polygon.Vertices.Select(point => new Vector2(
-                    (float)(BrushGeometry.Dot(mapping.U, point) + mapping.Offset.X),
-                    (float)(BrushGeometry.Dot(mapping.V, point) + mapping.Offset.Y))).ToArray();
-                surfaces.Add(new(polygon.Face.Material, polygon.Vertices, normal,
-                    Enumerable.Repeat(normal, count).ToArray(), Enumerable.Repeat(tangent, count).ToArray(),
-                    Enumerable.Repeat(binormal, count).ToArray(), uv, polygon.Vertices.Select(point =>
-                    {
-                        Vector4 color = ocean is null ? Vector4.One : OceanSurfaceGeometry.VertexColor(boundary, ocean, point, shore);
-                        if (material.IsWater && ocean is null) color.W = WaterShoreGeometry.VertexAlpha(point, contacts);
-                        return TintColor(color, tints.GetValueOrDefault(polygon.Face.Material, Vector3.One));
-                    }).ToArray(), surfaces.Count)
+                var uv = new Vector2[count];
+                var colors = new Vector4[count];
+                var normals = new Vector3[count];
+                var tangents = new Vector3[count];
+                var binormals = new Vector3[count];
+                for (int i = 0; i < count; i++)
+                {
+                    Vector3 point = polygon.Vertices[i];
+                    uv[i] = new((float)(BrushGeometry.Dot(mapping.U, point) + mapping.Offset.X),
+                        (float)(BrushGeometry.Dot(mapping.V, point) + mapping.Offset.Y));
+                    Vector4 color = ocean is null ? Vector4.One : OceanSurfaceGeometry.VertexColor(boundary, ocean, point, shore);
+                    if (material.IsWater && ocean is null) color.W = WaterShoreGeometry.VertexAlpha(point, contacts);
+                    colors[i] = TintColor(color, tint);
+                    normals[i] = normal;
+                    tangents[i] = tangent;
+                    binormals[i] = binormal;
+                }
+                surfaces.Add(new(polygon.Face.Material, polygon.Vertices, normal, normals,
+                    tangents, binormals, uv, colors, surfaces.Count)
                 {
                     Displacement = ocean is not null && OceanSurfaceGeometry.IsTop(boundary) ? ocean.Height : 0,
                     ContributesToLightGrid = contributesToLightGrid,
@@ -136,10 +152,9 @@ internal static class MapSurfaceCompiler
         // Caulk collision patches have no render projection.
         MapTerrain[] meshes = entity.Terrains.Where(terrain => !CaulkMaterial.IsCaulk(terrain.Material))
             .Select(CompiledTerrain).ToArray();
-        var meshIndices = meshes.Select((terrain, index) => (terrain, index: index + surfaces.Count))
-            .ToDictionary(pair => pair.terrain, pair => pair.index);
+        int firstMesh = surfaces.Count;
         var terrainNormals = new TerrainNormals(meshes);
-        foreach (MapTerrain terrain in meshes)
+        foreach (var (meshIndex, terrain) in meshes.Index())
         foreach (var (a, b, c) in terrain.GetTriangles())
         {
             Vector3 edgeU = terrain.Vertices[b] - terrain.Vertices[a], edgeV = terrain.Vertices[c] - terrain.Vertices[a];
@@ -147,7 +162,6 @@ internal static class MapSurfaceCompiler
             // Native decal meshes use a repeated corner to encode a single triangle in a 2x2 grid.
             if (cross.LengthSquared() <= 0.00000001f) continue;
             Vector3 normal = Vector3.Normalize(cross);
-            int[] indices = [a, b, c];
             Vector2 uvU = terrain.TextureCoordinates[b] - terrain.TextureCoordinates[a];
             Vector2 uvV = terrain.TextureCoordinates[c] - terrain.TextureCoordinates[a];
             float determinant = uvU.X * uvV.Y - uvU.Y * uvV.X;
@@ -155,14 +169,26 @@ internal static class MapSurfaceCompiler
                 throw new InvalidDataException($"Terrain '{terrain.Material}' has a degenerate texture projection. Give the triangle distinct texture coordinates.");
             Vector3 tangent = (edgeU * uvV.Y - edgeV * uvU.Y) / determinant;
             Vector3 binormal = (edgeV * uvU.X - edgeU * uvV.X) / determinant;
-            Vector3[] normals = indices.Select(index => terrainNormals.At(terrain, index, normal)
-                ?? throw new InvalidDataException("Terrain has opposing normals. Split the mesh at the hard edge.")).ToArray();
-            surfaces.Add(new(terrain.Material, indices.Select(index => terrain.Vertices[index]).ToArray(), normal, normals,
-                normals.Select(n => Unit(tangent - n * Vector3.Dot(tangent, n))).ToArray(),
-                normals.Select(n => Unit(binormal - n * Vector3.Dot(binormal, n))).ToArray(),
-                indices.Select(index => terrain.TextureCoordinates[index]).ToArray(),
-                indices.Select(index => TintColor(terrain.Colors[index],
-                    tints.GetValueOrDefault(terrain.Material, Vector3.One))).ToArray(), meshIndices[terrain])
+            ReadOnlySpan<int> indices = [a, b, c];
+            var normals = new Vector3[3];
+            var tangents = new Vector3[3];
+            var binormals = new Vector3[3];
+            var colors = new Vector4[3];
+            Vector3 tint = tints.GetValueOrDefault(terrain.Material, Vector3.One);
+            for (int i = 0; i < 3; i++)
+            {
+                int index = indices[i];
+                Vector3 n = terrainNormals.At(terrain, index, normal)
+                    ?? throw new InvalidDataException("Terrain has opposing normals. Split the mesh at the hard edge.");
+                normals[i] = n;
+                tangents[i] = Unit(tangent - n * Vector3.Dot(tangent, n));
+                binormals[i] = Unit(binormal - n * Vector3.Dot(binormal, n));
+                colors[i] = TintColor(terrain.Colors[index], tint);
+            }
+            surfaces.Add(new(terrain.Material, [terrain.Vertices[a], terrain.Vertices[b], terrain.Vertices[c]],
+                normal, normals, tangents, binormals,
+                [terrain.TextureCoordinates[a], terrain.TextureCoordinates[b], terrain.TextureCoordinates[c]],
+                colors, firstMesh + meshIndex)
             {
                 // MapTerrain.LightmapSize is authored world-units-per-secondary-luxel. Preserve it
                 // on every terrain render triangle; brush surfaces intentionally leave this null.
@@ -170,7 +196,7 @@ internal static class MapSurfaceCompiler
                 SunPrimaryLightIndex = stages.SunIndexAt((terrain.Vertices[a] + terrain.Vertices[b] + terrain.Vertices[c]) / 3)
             });
         }
-        return surfaces.ToArray();
+        return surfaces;
     }
 
     private static Dictionary<string, Vector3> CompileColorTints(MapDocument document,

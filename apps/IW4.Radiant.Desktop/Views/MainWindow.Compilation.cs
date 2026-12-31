@@ -12,6 +12,7 @@ public partial class MainWindow
 {
     private string? _buildEmitterAssetsPath;
     private string? _buildOutputFolder;
+    private bool _buildFastCompression;
 
     private async void BuildD3dbsp_Click(object? sender, RoutedEventArgs e)
     {
@@ -80,7 +81,7 @@ public partial class MainWindow
             var dialog = new MapBuildWindow(document, sourcePath, materials, models,
                 _buildEmitterAssetsPath ?? Workspace.Materials.LibraryRoot ?? FindEmitterAssetDirectory(sourcePath) ?? "",
                 _buildOutputFolder ?? (Directory.Exists(buildFolder) ? buildFolder : sourceFolder),
-                navigate);
+                _buildFastCompression, navigate);
             await _dialogs.ShowModalAsync(() => dialog.ShowDialog<object?>(this));
             if (dialog.BuildAttempted)
             {
@@ -93,6 +94,7 @@ public partial class MainWindow
             if (dialog.CompletedDirectory is not { } completedDirectory) return;
             _buildEmitterAssetsPath = dialog.EmitterAssetDirectory;
             _buildOutputFolder = dialog.OutputFolder;
+            _buildFastCompression = dialog.FastCompression;
             string bspPath = Path.Combine(completedDirectory,
                 Path.GetFileNameWithoutExtension(sourcePath) + ".d3dbsp");
             RememberBuiltBsp(bspPath, sourceDocument);

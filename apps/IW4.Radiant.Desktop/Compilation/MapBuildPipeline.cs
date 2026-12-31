@@ -48,7 +48,7 @@ internal static class MapBuildPipeline
 
     internal static async Task<string> BuildAsync(MapDocument document, string sourcePath,
         IReadOnlyDictionary<string, MaterialSource> materials, IReadOnlyDictionary<string, XModelSource> models,
-        string emitterAssetDirectory, string outputFolder, IProgress<string> progress,
+        string emitterAssetDirectory, string outputFolder, bool fastCompression, IProgress<string> progress,
         CancellationToken cancellationToken)
     {
         sourcePath = Path.GetFullPath(sourcePath);
@@ -168,7 +168,7 @@ internal static class MapBuildPipeline
             }
             progress.Report("Compiling source assets and included startup assets; linking the PS3 fastfile…");
             await Task.Run(() => D3dbspFastFileBuilder.Build(preflight.Result, bspPath, assetName,
-                fastFilePath, additionalModels, cancellationToken, progress.Report), cancellationToken);
+                fastFilePath, additionalModels, fastCompression, cancellationToken, progress.Report), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (!File.Exists(fastFilePath) || new FileInfo(fastFilePath).Length == 0)
                 throw new InvalidDataException("Map linking completed without producing a fastfile.");

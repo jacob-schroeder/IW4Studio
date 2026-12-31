@@ -63,7 +63,7 @@ public partial class MapBuildWindow : Window
 
     internal MapBuildWindow(MapDocument document, string sourcePath,
         IReadOnlyDictionary<string, MaterialSource> materials, IReadOnlyDictionary<string, XModelSource> models,
-        string emitterAssetDirectory, string outputFolder,
+        string emitterAssetDirectory, string outputFolder, bool fastCompression,
         Func<SelectionPath, bool> navigate) : this(document, materials, models)
     {
         _navigate = navigate;
@@ -71,6 +71,7 @@ public partial class MapBuildWindow : Window
         SourceName.Text = Path.GetFileName(sourcePath);
         EmitterAssetDirectoryBox.Text = emitterAssetDirectory;
         OutputFolderBox.Text = outputFolder;
+        FastCompressionBox.IsChecked = fastCompression;
         BuildButton.IsEnabled = true;
     }
 
@@ -84,6 +85,7 @@ public partial class MapBuildWindow : Window
     internal SelectionPath? BuildErrorLocation => _errorLocation;
     internal string EmitterAssetDirectory => EmitterAssetDirectoryBox.Text?.Trim() ?? "";
     internal string OutputFolder => OutputFolderBox.Text?.Trim() ?? "";
+    internal bool FastCompression => FastCompressionBox.IsChecked == true;
 
     private async void BrowseOutput_Click(object? sender, RoutedEventArgs e)
     {
@@ -132,7 +134,7 @@ public partial class MapBuildWindow : Window
             }
             else if (_sourcePath is { } sourcePath)
                 CompletedDirectory = await MapBuildPipeline.BuildAsync(_document, sourcePath, _materials, _models,
-                    EmitterAssetDirectory, OutputFolder,
+                    EmitterAssetDirectory, OutputFolder, FastCompression,
                     progress, cancellation.Token);
             BuildStatus.Text = "Build complete";
             AppendProgress($"Build complete: {CompletedBspPath ?? CompletedDirectory}");

@@ -168,7 +168,14 @@ internal static class BrushRenderCompiler
         MergeCompatibleDraws(polygons, vertexCount, portalPlanes, ref surfaces, ref surfaceBounds, ref indices, ref surfaceModels);
         if (surfaces.Length > ushort.MaxValue)
             throw new InvalidDataException("Compilation supports at most 65535 native render surfaces after compatible draws are merged.");
-        int worldSurfaceCount = surfaceModels.Count(model => model == 0);
+        var modelRanges = new (int Start, int Count)[clip.NumSubModels];
+        for (int i = 0; i < surfaceModels.Length; i++)
+        {
+            ref var range = ref modelRanges[surfaceModels[i]];
+            if (range.Count == 0) range.Start = i;
+            range.Count++;
+        }
+        int worldSurfaceCount = modelRanges[0].Count;
 
         // The render world must enclose both the authored placements and
         // every stored surface (inline brush-model vertices are entity-local).
@@ -182,8 +189,9 @@ internal static class BrushRenderCompiler
         ushort[] surfaceIndices = Enumerable.Range(0, worldSurfaceCount).Select(index => checked((ushort)index)).ToArray();
         uint surfaceCount = checked((uint)worldSurfaceCount);
         uint surfaceWords = checked(4 * ((surfaceCount + 127) >> 7));
-        ushort[] shadowSurfaces = surfaceIndices.Where(index =>
-            (surfaces[index].Flags & GfxSurfaceFlags.CastsSunShadow) != 0).ToArray();
+        var shadowSurfaces = surfaceIndices.Where(index =>
+            (surfaces[index].Flags & GfxSurfaceFlags.CastsSunShadow) != 0)
+            .ToLookup(index => (int)surfaces[index].PrimaryLightIndex);
         byte[] cellProbes = Enumerable.Range(probes.Count > 1 ? 1 : 0, probes.Count > 1 ? probes.Count - 1 : 1)
             .Select(index => checked((byte)index)).ToArray();
         MapBrush[] structuralBrushes = portalOpenings.Count == 0 ? [] : document.World.Brushes.Where(brush =>
@@ -226,8 +234,7 @@ internal static class BrushRenderCompiler
             Models = Enumerable.Range(0, clip.NumSubModels).Select(index =>
             {
                 CModel collision = clip.CModels[index];
-                int[] owned = surfaceModels.Select((model, surface) => (model, surface))
-                    .Where(pair => pair.model == index).Select(pair => pair.surface).ToArray();
+                var range = modelRanges[index];
                 Bounds modelBounds = index == 0 ? bounds : new Bounds { MidPoint = collision.Mins, HalfSize = collision.Maxs };
                 return new GfxBrushModel
                 {
@@ -236,8 +243,8 @@ internal static class BrushRenderCompiler
                     WritableMins = [modelBounds.MidPoint.X, modelBounds.MidPoint.Y, modelBounds.MidPoint.Z],
                     WritableMaxs = [modelBounds.HalfSize.X, modelBounds.HalfSize.Y, modelBounds.HalfSize.Z],
                     Radius = collision.Radius,
-                    StartSurfIndex = owned.Length == 0 ? (ushort)0 : checked((ushort)owned[0]),
-                    SurfaceCount = checked((ushort)owned.Length)
+                    StartSurfIndex = checked((ushort)range.Start),
+                    SurfaceCount = checked((ushort)range.Count)
                 };
             }).ToArray(),
             Mins = [bounds.MidPoint.X, bounds.MidPoint.Y, bounds.MidPoint.Z],
@@ -245,7 +252,7 @@ internal static class BrushRenderCompiler
             Checksum = clip.Checksum,
             ShadowGeom = Enumerable.Range(0, checked((int)com.PrimaryLightCount)).Select(light =>
             {
-                ushort[] owned = shadowSurfaces.Where(index => surfaces[index].PrimaryLightIndex == light).ToArray();
+                ushort[] owned = shadowSurfaces[light].ToArray();
                 return new GfxShadowGeometry { SurfaceCount = checked((ushort)owned.Length), SortedSurfIndex = owned };
             }).ToArray(),
             // PS3 sphere/box selectors accept zero-hull rows after radius checks.

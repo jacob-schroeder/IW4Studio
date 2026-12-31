@@ -87,7 +87,7 @@ internal static class BrushGeometry
         return -1;
     }
 
-    internal static void Validate(MapBrush brush)
+    internal static IReadOnlyList<Vector3> Validate(MapBrush brush)
     {
         if (brush.Faces.Count < 4 || brush.Faces.Any(face => !IsFinite(face.A) || !IsFinite(face.B) ||
                 !IsFinite(face.C) || !IsFinite(face.Normal)))
@@ -106,17 +106,20 @@ internal static class BrushGeometry
             double distance = Dot(normal, polygon.Face.A);
             if (vertices.Any(point => Dot(normal, point) > distance + PlaneTolerance))
                 throw new ArgumentException("The edit would create a nonconvex brush.");
+            int start = FindVertex(vertices, polygon.Vertices[0]);
+            int current = start;
             for (int index = 0; index < polygon.Vertices.Length; index++)
             {
                 Vector3 point = polygon.Vertices[index];
                 if (Math.Abs(Dot(normal, point) - distance) > PlaneTolerance)
                     throw new ArgumentException("The edit would create a nonplanar face.");
-                int a = FindVertex(vertices, point), b = FindVertex(vertices, polygon.Vertices[(index + 1) % polygon.Vertices.Length]);
-                if (a == b)
+                int next = index + 1 == polygon.Vertices.Length ? start : FindVertex(vertices, polygon.Vertices[index + 1]);
+                if (current == next)
                     throw new ArgumentException("The edit would collapse a brush edge.");
-                var key = a < b ? (a, b) : (b, a);
+                var key = current < next ? (current, next) : (next, current);
                 edges.TryGetValue(key, out var edge);
-                edges[key] = (edge.Count + 1, edge.Direction + (a < b ? 1 : -1));
+                edges[key] = (edge.Count + 1, edge.Direction + (current < next ? 1 : -1));
+                current = next;
             }
             double area = 0;
             for (int index = 1; index < polygon.Vertices.Length - 1; index++)
@@ -134,6 +137,7 @@ internal static class BrushGeometry
         if (edges.Values.Any(edge => edge.Count != 2 || edge.Direction != 0) ||
             !double.IsFinite(volume) || volume <= 1e-6)
             throw new ArgumentException("The edit would create an open or zero-volume brush.");
+        return vertices;
     }
 
     internal static MapBrush ExtendToFace(MapBrush source, MapFace target)

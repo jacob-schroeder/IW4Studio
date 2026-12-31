@@ -50,13 +50,16 @@ internal static class BrushCollisionCompiler
         var brushes = new CBrush[sourceBrushes.Count];
         var bounds = new Bounds[sourceBrushes.Count];
         var contents = new uint[sourceBrushes.Count];
+        int worldCount = document.World.Brushes.Count;
+        var modelVertices = new IReadOnlyList<Vector3>[sourceBrushes.Count - worldCount];
         Vector3 worldMin = new(float.PositiveInfinity), worldMax = new(float.NegativeInfinity);
         uint combinedContents = 0;
         ushort glassPieceIndex = 0;
         for (int brushIndex = 0; brushIndex < sourceBrushes.Count; brushIndex++)
         {
             MapBrush source = sourceBrushes[brushIndex];
-            BrushGeometry.Validate(source);
+            var vertices = BrushGeometry.Validate(source);
+            if (brushIndex >= worldCount) modelVertices[brushIndex - worldCount] = vertices;
             IReadOnlyList<MapPolygon> polygons = source.GetPolygons();
             if (!baseMaterials.TryGetValue(polygons[0].Face.Material, out ClipMaterial? baseMaterial))
                 throw new InvalidDataException($"Brush {brushIndex} material '{polygons[0].Face.Material}' is missing.");
@@ -67,11 +70,11 @@ internal static class BrushCollisionCompiler
                     : throw new InvalidDataException($"Brush {brushIndex} material '{polygon.Face.Material}' is missing."))
                 .ToArray();
             contents[brushIndex] = unchecked((uint)brushContents);
-            if (brushIndex < document.World.Brushes.Count) combinedContents |= contents[brushIndex];
             (Vector3 min, Vector3 max) = source.GetBounds();
             bounds[brushIndex] = MakeBounds(min, max);
-            if (brushIndex < document.World.Brushes.Count)
+            if (brushIndex < worldCount)
             {
+                combinedContents |= contents[brushIndex];
                 worldMin = Vector3.Min(worldMin, min);
                 worldMax = Vector3.Max(worldMax, max);
             }
@@ -100,7 +103,7 @@ internal static class BrushCollisionCompiler
             if (nonAxialFaces.Count > byte.MaxValue - 5)
                 throw new NotSupportedException($"Brush {brushIndex} exceeds the byte-sized collision side range.");
 
-            byte[][] adjacency = BuildAdjacency(polygons, sideNumbers, brushIndex);
+            byte[][] adjacency = BuildAdjacency(polygons, vertices, sideNumbers, brushIndex);
             var localEdges = new List<byte>();
             var axialMaterials = new short[6];
             var axialOffsets = new byte[6];
@@ -156,7 +159,7 @@ internal static class BrushCollisionCompiler
             throw new InvalidDataException("The map bounds leave no finite position for its collision root plane.");
         CPlane rootPlane = MakePlane(Vector3.UnitX, splitDistance);
         planes.Add(rootPlane);
-        ushort[] leafBrushes = Enumerable.Range(0, document.World.Brushes.Count).Select(index => (ushort)index).ToArray();
+        ushort[] leafBrushes = Enumerable.Range(0, worldCount).Select(index => (ushort)index).ToArray();
         Bounds leafBounds = MakeBounds(worldMin - new Vector3(0.125f), worldMax + new Vector3(0.125f));
         Bounds modelBounds = MakeBounds(worldMin - Vector3.One, worldMax + Vector3.One);
         Vector3 modelExtent = Vector3.Max(Vector3.Abs(worldMin - Vector3.One), Vector3.Abs(worldMax + Vector3.One));
@@ -175,13 +178,24 @@ internal static class BrushCollisionCompiler
         };
         foreach (var (first, count) in modelBrushRanges.Skip(1))
         {
-            var vertices = sourceBrushes.Skip(first).Take(count).SelectMany(brush => brush.GetVertices()).ToArray();
-            Bounds model = MakeBounds(vertices.Aggregate(Vector3.Min), vertices.Aggregate(Vector3.Max));
-            int modelContents = unchecked((int)contents.Skip(first).Take(count).Aggregate(0u, (left, right) => left | right));
+            Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+            float radius = 0;
+            uint modelContents = 0;
+            for (int brushIndex = first; brushIndex < first + count; brushIndex++)
+            {
+                modelContents |= contents[brushIndex];
+                foreach (Vector3 point in modelVertices[brushIndex - worldCount])
+                {
+                    min = Vector3.Min(min, point);
+                    max = Vector3.Max(max, point);
+                    radius = MathF.Max(radius, point.Length());
+                }
+            }
+            Bounds model = MakeBounds(min, max);
             int node = brushNodes.Count;
             brushNodes.Add(new CLeafBrushNode
             {
-                LeafBrushCount = checked((short)count), Contents = modelContents,
+                LeafBrushCount = checked((short)count), Contents = unchecked((int)modelContents),
                 Data = new CLeafBrushNodeData
                 {
                     Brushes = Enumerable.Range(first, count).Select(index => checked((ushort)index)).ToArray(),
@@ -191,7 +205,7 @@ internal static class BrushCollisionCompiler
             models.Add(new CModel
             {
                 Mins = model.MidPoint, Maxs = model.HalfSize,
-                Radius = vertices.Max(point => point.Length()),
+                Radius = radius,
                 Leaf = new CLeaf { Mins = model.MidPoint, Maxs = model.HalfSize, BrushContents = (CollisionContents)modelContents, LeafBrushNode = node }
             });
         }
@@ -238,44 +252,37 @@ internal static class BrushCollisionCompiler
         };
     }
 
-    private static byte[][] BuildAdjacency(IReadOnlyList<MapPolygon> polygons, int[] sideNumbers, int brushIndex)
+    private static byte[][] BuildAdjacency(IReadOnlyList<MapPolygon> polygons, IReadOnlyList<Vector3> vertices,
+        int[] sideNumbers, int brushIndex)
     {
-        IReadOnlyList<Vector3> vertices = BrushGeometry.Vertices(polygons);
-        var owners = new Dictionary<(int, int), List<int>>();
-        var faceEdges = new (int, int)[polygons.Count][];
+        // Validation established two owners per edge using these same vertex indices.
+        var pending = new Dictionary<(int, int), (int Face, int Offset)>();
+        var adjacency = new byte[polygons.Count][];
         for (int face = 0; face < polygons.Count; face++)
         {
             Vector3[] points = polygons[face].Vertices;
             if (points.Length > byte.MaxValue)
                 throw new NotSupportedException($"Brush {brushIndex} has a face with more than 255 edges.");
-            faceEdges[face] = new (int, int)[points.Length];
+            adjacency[face] = new byte[points.Length];
+            int start = BrushGeometry.FindVertex(vertices, points[0]);
+            int first = start;
             for (int edge = 0; edge < points.Length; edge++)
             {
-                int first = BrushGeometry.FindVertex(vertices, points[edge]);
-                int second = BrushGeometry.FindVertex(vertices, points[(edge + 1) % points.Length]);
+                int second = edge + 1 == points.Length ? start : BrushGeometry.FindVertex(vertices, points[edge + 1]);
                 var key = first < second ? (first, second) : (second, first);
-                faceEdges[face][edge] = key;
-                if (!owners.TryGetValue(key, out List<int>? edgeOwners))
-                    owners.Add(key, edgeOwners = []);
-                edgeOwners.Add(face);
+                first = second;
+                // Native winding reconstruction is clockwise, opposite the editor order.
+                int offset = points.Length - 1 - edge;
+                if (pending.Remove(key, out var other))
+                {
+                    adjacency[face][offset] = checked((byte)sideNumbers[other.Face]);
+                    adjacency[other.Face][other.Offset] = checked((byte)sideNumbers[face]);
+                }
+                else pending.Add(key, (face, offset));
             }
         }
-
-        var adjacency = new byte[polygons.Count][];
-        for (int face = 0; face < polygons.Count; face++)
-        {
-            adjacency[face] = new byte[faceEdges[face].Length];
-            for (int edge = 0; edge < faceEdges[face].Length; edge++)
-            {
-                List<int> edgeOwners = owners[faceEdges[face][edge]];
-                if (edgeOwners.Count != 2)
-                    throw new InvalidDataException($"Brush {brushIndex} has an edge without exactly two collision faces.");
-                int adjacentFace = edgeOwners[0] == face ? edgeOwners[1] : edgeOwners[0];
-                // Native winding reconstruction uses PlaneFromPoints' clockwise
-                // order; editor polygons have the opposite orientation.
-                adjacency[face][faceEdges[face].Length - 1 - edge] = checked((byte)sideNumbers[adjacentFace]);
-            }
-        }
+        if (pending.Count != 0)
+            throw new InvalidDataException($"Brush {brushIndex} has an edge without exactly two collision faces.");
         return adjacency;
     }
 

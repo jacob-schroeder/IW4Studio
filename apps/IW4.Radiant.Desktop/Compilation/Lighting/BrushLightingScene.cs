@@ -22,13 +22,17 @@ internal sealed class BrushLightingScene
     // Keep direct sky and light-grid sampling at 24, but integrate bounce with
     // 32 antipodal hemisphere pairs' worth of coverage (32 rays per normal).
     private const int IndirectSampleCount = 64;
+    internal const int DirectRaysPerLuxel = 4 * (SkySampleCount / 2) + 16;
+    internal const int IndirectRaysPerLuxel = IndirectSampleCount / 2;
     private const int BounceLuxelStep = 4;
     private const float RayOffset = 0.0625f;
+    private const double SolidBoundaryTolerance = 0.0001;
     private readonly MaterialSource[] _materials;
     private readonly ImageSourceMipLevel[] _images;
     private readonly Vector3[] _skyDirections;
     private readonly Vector3[] _indirectDirections;
     private readonly (Vector3 Normal, Vector3 Anchor)[][] _solidBrushes;
+    private readonly LightingRayHierarchy _solidBounds;
     private readonly Vector3[] _lightGridNormals;
     private readonly float[] _lightGridSkyWeights;
     private readonly float[] _lightGridSkyWeightTotals;
@@ -36,7 +40,10 @@ internal sealed class BrushLightingScene
     private readonly Vector3[] _sunColors;
     private readonly Vector3[] _sunDirections;
     private readonly (MapLight Light, Vector3 LinearColor, byte PrimaryIndex)[] _localLights;
+    private readonly float[] _localLightCoverageCosines;
+    private readonly int[] _primaryLocalLightSlots;
     private readonly ShadowModel[] _shadowModels;
+    private readonly LightingRayHierarchy? _modelBounds;
     private readonly LightingRayHierarchy _worldRays;
     private readonly Comparison<SurfaceHit> _coincidentHitComparison;
     private readonly DirectFace?[] _directFaces;
@@ -122,6 +129,19 @@ internal sealed class BrushLightingScene
             localLights.Add((light, color, light.IsPrimary ? checked((byte)primaryIndex++) : (byte)0));
         }
         _localLights = localLights.ToArray();
+        _localLightCoverageCosines = new float[_localLights.Length];
+        _primaryLocalLightSlots = new int[byte.MaxValue + 1];
+        Array.Fill(_primaryLocalLightSlots, -1);
+        for (int index = 0; index < _localLights.Length; index++)
+        {
+            if (_localLights[index].Light.IsSpotlight)
+                _localLightCoverageCosines[index] = MathF.Cos(_localLights[index].Light.CoverageAngle);
+            if (_localLights[index].PrimaryIndex != 0)
+            {
+                HasPrimaryLocalLights = true;
+                _primaryLocalLightSlots[_localLights[index].PrimaryIndex] = index;
+            }
+        }
         _materials = new MaterialSource[polygons.Count];
         _directFaces = new DirectFace?[polygons.Count];
         _coincidentHitComparison = (a, b) =>
@@ -200,6 +220,7 @@ internal sealed class BrushLightingScene
             solidBrushes.Add(planes);
         }
         _solidBrushes = solidBrushes.ToArray();
+        _solidBounds = new LightingRayHierarchy(_solidBrushes.Select(SolidBounds).ToArray(), cancellationToken);
         var shadowModels = new List<ShadowModel>();
         foreach (MapEntity entity in document.Entities.Where(entity => entity.ClassName == "misc_model"))
         {
@@ -252,6 +273,9 @@ internal sealed class BrushLightingScene
                     new LightingRayHierarchy(triangles.Select(triangle => triangle.Item1).ToArray(), cancellationToken)));
         }
         _shadowModels = shadowModels.ToArray();
+        if (_shadowModels.Length > 0)
+            _modelBounds = new LightingRayHierarchy(_shadowModels.Select(model => model.Rays.RootBounds).ToArray(),
+                cancellationToken);
         _worldRays = new LightingRayHierarchy(polygons, cancellationToken);
         Minimum = minimum;
         Maximum = maximum;
@@ -287,7 +311,7 @@ internal sealed class BrushLightingScene
         primaryIndex > 0 && primaryIndex <= SunCount ? primaryIndex : SunIndexAt(point);
     internal bool IsSky(int face) => _materials[face].IsSky;
     internal bool IsWater(int face) => _materials[face].IsWater;
-    internal bool HasPrimaryLocalLights => _localLights.Any(light => light.PrimaryIndex != 0);
+    internal bool HasPrimaryLocalLights { get; }
 
     private static Vector3[] CreateAntipodalDirections(int sampleCount)
     {
@@ -309,27 +333,34 @@ internal sealed class BrushLightingScene
     internal byte PrimaryLightForFace(int face)
     {
         if (IsSky(face)) return 0;
-        if (IsWater(face)) return Polygons[face].SunPrimaryLightIndex;
+        if (!HasPrimaryLocalLights || IsWater(face)) return Polygons[face].SunPrimaryLightIndex;
         Vector3 minimum = Polygons[face].Vertices.Aggregate(Vector3.Min);
         Vector3 maximum = Polygons[face].Vertices.Aggregate(Vector3.Max);
         // Native selectors scan local primaries in ascending order. A face may
         // extend outside the radius: the native attenuation clips that portion.
-        foreach (var (light, _, index) in _localLights)
+        for (int slot = 0; slot < _localLights.Length; slot++)
+        {
+            var (light, _, index) = _localLights[slot];
             if (index != 0 && Vector3.DistanceSquared(light.Origin,
                     Vector3.Clamp(light.Origin, minimum, maximum)) < light.Radius * light.Radius &&
                 (!light.IsSpotlight || PrimaryLocalLightProfile.SpotIntersectsBounds(light.Origin,
-                    light.Direction, MathF.Cos(light.CoverageAngle), minimum, maximum)))
+                    light.Direction, _localLightCoverageCosines[slot], minimum, maximum)))
                 return index;
+        }
         return Polygons[face].SunPrimaryLightIndex;
     }
 
     internal byte PrimaryLightAt(Vector3 point)
     {
-        foreach (var (light, _, index) in _localLights)
+        if (!HasPrimaryLocalLights) return SunIndexAt(point);
+        for (int slot = 0; slot < _localLights.Length; slot++)
+        {
+            var (light, _, index) = _localLights[slot];
             if (index != 0 && Vector3.DistanceSquared(point, light.Origin) < light.Radius * light.Radius &&
                 (!light.IsSpotlight || Vector3.Dot(light.Direction,
-                    -DirectionToLight(point, light.Origin, out _)) > MathF.Cos(light.CoverageAngle)))
+                    -DirectionToLight(point, light.Origin, out _)) > _localLightCoverageCosines[slot]))
                 return index;
+        }
         return SunIndexAt(point);
     }
 
@@ -337,7 +368,7 @@ internal sealed class BrushLightingScene
     {
         if (primaryIndex > 0 && primaryIndex <= SunCount) return SunVisibility(point, normal, primaryIndex);
         if (primaryIndex == 0) return 0;
-        MapLight light = _localLights.First(value => value.PrimaryIndex == primaryIndex).Light;
+        MapLight light = PrimaryLocalLight(primaryIndex).Light;
         Vector3 origin = point + normal * RayOffset;
         if (IsInsideSolid(origin, 0)) return 0;
         Vector3 direction = DirectionToLight(origin, light.Origin, out double distance);
@@ -348,7 +379,7 @@ internal sealed class BrushLightingScene
     internal Vector3 SecondaryIrradiance(Vector3 point, Vector3 normal, Vector3 total, byte primaryIndex, byte sunIndex)
     {
         if (primaryIndex <= SunCount) return total;
-        var (light, color, _) = _localLights.First(value => value.PrimaryIndex == primaryIndex);
+        var (light, color, _) = PrimaryLocalLight(primaryIndex);
         Vector3 direct = LocalRadiance(point, point + normal * RayOffset, light, color, out Vector3 direction) *
             MathF.Max(0, Vector3.Dot(normal, direction));
         Vector3 sun = SunColor(sunIndex) * (MathF.Max(0, Vector3.Dot(normal, SunDirection(sunIndex))) *
@@ -380,12 +411,33 @@ internal sealed class BrushLightingScene
 
     internal void FreezeDirectFaces() => _directFacesFrozen = true;
 
+    private static (Vector3 Minimum, Vector3 Maximum) SolidBounds((Vector3 Normal, Vector3 Anchor)[] planes)
+    {
+        // Only exact axial half-spaces give guaranteed limits without relying on
+        // rounded winding vertices. Sloped sides still use the full plane test.
+        // Round out both the point-minus-anchor tolerance and the bound itself.
+        float padding = MathF.BitIncrement((float)SolidBoundaryTolerance);
+        Vector3 minimum = new(float.MinValue), maximum = new(float.MaxValue);
+        foreach (var (normal, anchor) in planes)
+        {
+            int side = BrushCollisionCompiler.GetAxialSide(normal);
+            if (side < 0) continue;
+            int axis = side / 2;
+            if ((side & 1) == 0)
+                minimum[axis] = MathF.BitDecrement(anchor[axis] - padding);
+            else
+                maximum[axis] = MathF.BitIncrement(anchor[axis] + padding);
+        }
+        return (minimum, maximum);
+    }
+
     internal bool IsInsideSolid(Vector3 point, float inset = RayOffset)
     {
-        foreach (var brush in _solidBrushes)
+        int cursor = 0;
+        while (_solidBounds.TryGetNextContaining(point, ref cursor, out int index, CancellationToken))
         {
             bool inside = true;
-            foreach (var (normal, anchor) in brush)
+            foreach (var (normal, anchor) in _solidBrushes[index])
                 if (!(BrushGeometry.Dot(normal, point - anchor) < -inset))
                 {
                     inside = false;
@@ -401,16 +453,16 @@ internal sealed class BrushLightingScene
         // Grid points are exact multiples of the native spacing and can lie
         // directly on brush planes. The CPU's double triangle predicate keeps
         // entering zero-distance contacts that a native t>=0 query may omit.
-        const double tolerance = 0.0001;
-        foreach (var brush in _solidBrushes)
+        int cursor = 0;
+        while (_solidBounds.TryGetNextContaining(point, ref cursor, out int index, CancellationToken))
         {
             bool nearFace = false;
             bool outside = false;
-            foreach (var (normal, anchor) in brush)
+            foreach (var (normal, anchor) in _solidBrushes[index])
             {
                 double distance = BrushGeometry.Dot(normal, point - anchor);
-                if (distance > tolerance) { outside = true; break; }
-                if (distance >= -tolerance) nearFace = true;
+                if (distance > SolidBoundaryTolerance) { outside = true; break; }
+                if (distance >= -SolidBoundaryTolerance) nearFace = true;
             }
             if (!outside && nearFace) return true;
         }
@@ -696,23 +748,26 @@ internal sealed class BrushLightingScene
     {
         const int directions = SkySampleCount;
         int samples = _lightGridNormals.Length;
+        if (traversal is null)
+        {
+            Parallel.For(0, count, parallelOptions, sample =>
+                DiffuseIrradianceDirections(points[sample], irradiance.AsSpan(sample * samples, samples),
+                    primaryIndices[sample]));
+            return;
+        }
         var rays = ArrayPool<LightingRay>.Shared.Rent(count * directions);
         var hits = ArrayPool<int>.Shared.Rent(count * directions * WebGpuRayTraversal.ResultStride);
         var cpuOnly = ArrayPool<bool>.Shared.Rent(count);
         try
         {
-            bool ready = false;
-            if (traversal is not null)
+            for (int sample = 0; sample < count; sample++)
             {
-                for (int sample = 0; sample < count; sample++)
-                {
-                    cpuOnly[sample] = IsOnSolidBoundary(points[sample]) || IsNearWorldSurface(points[sample]);
-                    for (int direction = 0; direction < directions; direction++)
-                        rays[sample * directions + direction] = new(points[sample], _skyDirections[direction]);
-                }
-                ready = traversal.TrySubmit(rays.AsSpan(0, count * directions),
-                    CancellationToken) && traversal.TryRead(hits, CancellationToken);
+                cpuOnly[sample] = IsOnSolidBoundary(points[sample]) || IsNearWorldSurface(points[sample]);
+                for (int direction = 0; direction < directions; direction++)
+                    rays[sample * directions + direction] = new(points[sample], _skyDirections[direction]);
             }
+            bool ready = traversal.TrySubmit(rays.AsSpan(0, count * directions),
+                CancellationToken) && traversal.TryRead(hits, CancellationToken);
             Parallel.For(0, count, parallelOptions, sample =>
                 DiffuseIrradianceDirections(points[sample], irradiance.AsSpan(sample * samples, samples),
                     primaryIndices[sample], ready && !cpuOnly[sample]
@@ -726,6 +781,13 @@ internal sealed class BrushLightingScene
             ArrayPool<int>.Shared.Return(hits);
             ArrayPool<LightingRay>.Shared.Return(rays);
         }
+    }
+
+    private (MapLight Light, Vector3 LinearColor, byte PrimaryIndex) PrimaryLocalLight(byte primaryIndex)
+    {
+        int slot = _primaryLocalLightSlots[primaryIndex];
+        if (slot < 0) throw new InvalidOperationException($"No local light has primary index {primaryIndex}.");
+        return _localLights[slot];
     }
 
     private Vector3 LocalRadiance(Vector3 point, Vector3 shadowOrigin, MapLight light, Vector3 color,
@@ -916,9 +978,11 @@ internal sealed class BrushLightingScene
 
     private bool ModelOccludes(Vector3 origin, Vector3 direction, double maximumDistance, HashSet<int>? excluded)
     {
-        for (int index = 0; index < _shadowModels.Length; index++)
+        if (_modelBounds is null) return false;
+        var models = _modelBounds.Query(origin, direction, maximumDistance, CancellationToken);
+        while (models.MoveNext())
         {
-            CancellationToken.ThrowIfCancellationRequested();
+            int index = models.Current;
             ShadowModel model = _shadowModels[index];
             if (excluded?.Contains(index) == true) continue;
             var candidates = model.Rays.Query(origin, direction, maximumDistance, CancellationToken);
@@ -947,10 +1011,11 @@ internal sealed class BrushLightingScene
 
     private HashSet<int>? ContainingModels(Vector3 point)
     {
+        if (_modelBounds is null) return null;
         HashSet<int>? containing = null;
-        for (int index = 0; index < _shadowModels.Length; index++)
+        int cursor = 0;
+        while (_modelBounds.TryGetNextContaining(point, ref cursor, out int index, CancellationToken))
         {
-            CancellationToken.ThrowIfCancellationRequested();
             ShadowModel model = _shadowModels[index];
             if (point.X < model.Minimum.X || point.Y < model.Minimum.Y || point.Z < model.Minimum.Z ||
                 point.X > model.Maximum.X || point.Y > model.Maximum.Y || point.Z > model.Maximum.Z) continue;

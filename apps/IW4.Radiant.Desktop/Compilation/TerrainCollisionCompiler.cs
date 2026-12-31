@@ -26,7 +26,9 @@ internal static class TerrainCollisionCompiler
         var indices = new List<ushort>();
         var normals = new List<Vector3>();
         var triangleMaterials = new List<ushort>();
-        var edges = new Dictionary<(ushort, ushort), List<(int Triangle, int Edge)>>();
+        // Store the native edge bit indices in first-seen order. A manifold
+        // edge has one or two owners, so it needs no separate collection.
+        var edges = new Dictionary<(ushort, ushort), (int First, int Second)>();
         Vector3 worldMin = new(float.PositiveInfinity), worldMax = new(float.NegativeInfinity);
         foreach (var bounds in source.LeafBrushes.Select(index => source.BrushBounds[index]))
         {
@@ -91,13 +93,17 @@ internal static class TerrainCollisionCompiler
                 {
                     (ushort first, ushort second) = GetEdge(indices, triangle, edge);
                     var key = first < second ? (first, second) : (second, first);
+                    int bit = triangle * 3 + edge;
                     if (!edges.TryGetValue(key, out var owners))
-                        edges.Add(key, owners = []);
-                    owners.Add((triangle, edge));
-                    if (owners.Count > 2)
+                    {
+                        edges.Add(key, (bit, -1));
+                        continue;
+                    }
+                    if (owners.Second >= 0)
                         throw new InvalidDataException("Solid terrain meshes share a nonmanifold edge. Remove overlapping collision surfaces.");
-                    if (owners.Count == 2 && GetEdge(indices, owners[0].Triangle, owners[0].Edge).First == first)
+                    if (GetEdge(indices, owners.First / 3, owners.First % 3).First == first)
                         throw new InvalidDataException("Solid terrain meshes share an inconsistently wound edge. Align their front faces or mark an overlay nonColliding.");
+                    edges[key] = (owners.First, bit);
                 }
             }
         }
@@ -110,24 +116,23 @@ internal static class TerrainCollisionCompiler
         {
             // The official PS3 collision graph marks both owners when either
             // incident triangle meets the engine's 0.7 walkable-normal threshold.
-            if (owners.Any(owner => normals[owner.Triangle].Z >= 0.7f))
-                foreach ((int triangle, int edge) in owners)
-                {
-                    int bit = triangle * 3 + edge;
-                    walkable[bit >> 3] |= (byte)(1 << (bit & 7));
-                }
-            var owner = owners[0];
-            Vector3 normal = normals[owner.Triangle];
-            (ushort first, ushort second) = GetEdge(indices, owner.Triangle, owner.Edge);
+            int triangle = owners.First / 3;
+            Vector3 normal = normals[triangle];
+            if (normal.Z >= 0.7f || owners.Second >= 0 && normals[owners.Second / 3].Z >= 0.7f)
+            {
+                walkable[owners.First >> 3] |= (byte)(1 << (owners.First & 7));
+                if (owners.Second >= 0) walkable[owners.Second >> 3] |= (byte)(1 << (owners.Second & 7));
+            }
+            (ushort first, ushort second) = GetEdge(indices, triangle, owners.First % 3);
             Vector3 start = vertices[first], end = vertices[second];
             Vector3 delta = end - start;
             float horizontalLength = new Vector2(delta.X, delta.Y).Length();
             if (horizontalLength == 0)
                 continue;
             Vector2 outward = new(-delta.Y / horizontalLength, delta.X / horizontalLength);
-            if (owners.Count == 2)
+            if (owners.Second >= 0)
             {
-                Vector3 other = normals[owners[1].Triangle];
+                Vector3 other = normals[owners.Second / 3];
                 if (normal.Z * other.Z > 0)
                     continue;
                 // Only a convex vertical silhouette needs the capsule's cylindrical
@@ -153,8 +158,8 @@ internal static class TerrainCollisionCompiler
                 Start = outward.Y * start.X - outward.X * start.Y,
                 Length = horizontalLength
             };
-            if (!triangleBorders.TryGetValue(owner.Triangle, out var borders))
-                triangleBorders.Add(owner.Triangle, borders = []);
+            if (!triangleBorders.TryGetValue(triangle, out var borders))
+                triangleBorders.Add(triangle, borders = []);
             borders.Add(border);
         }
 

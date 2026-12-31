@@ -41,7 +41,7 @@ public static partial class D3dbspFastFileBuilder
 {
     public static void Build(FastFilePreparedSources prepared, string bspPath,
         string assetName, string outputPath, IReadOnlyList<string> additionalModels,
-        CancellationToken cancellationToken, Action<string>? progress = null)
+        bool fastCompression, CancellationToken cancellationToken, Action<string>? progress = null)
     {
         FastFileDependencyPreflightRequest request = prepared.Request;
         cancellationToken.ThrowIfCancellationRequested();
@@ -57,7 +57,8 @@ public static partial class D3dbspFastFileBuilder
             staticScriptModelNames: new HashSet<string>(StringComparer.Ordinal),
             bootstrapDirectory: request.BootstrapDirectory,
             characterAssetsDirectory: request.CharacterAssetsDirectory,
-            preparedSources: prepared, cancellationToken: cancellationToken, progress: progress);
+            preparedSources: prepared, cancellationToken: cancellationToken, progress: progress,
+            fastCompression: fastCompression);
     }
 
     public static FastFilePreparedSources Prepare(FastFileDependencyPreflightRequest request)

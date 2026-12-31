@@ -29,7 +29,7 @@ internal static class BrushLightmapCompiler
         var faceLayouts = new List<FaceLayout>();
         var faceUvs = new Vector2[scene.Polygons.Count][];
         var faceIndices = new byte[scene.Polygons.Count];
-        float[] luxelSizes = ChooseLuxelSizes(scene, out AtlasPlacement?[] placements, out long totalLuxels);
+        float[] luxelSizes = ChooseLuxelSizes(scene, faceUvs, out AtlasPlacement?[] placements, out long totalLuxels);
         progress?.Report($"Direct lighting: 0/{totalLuxels} luxels completed.");
         long directLuxels = 0;
         int directBucket = 0;
@@ -49,7 +49,6 @@ internal static class BrushLightmapCompiler
             MapRenderSurface polygon = scene.Polygons[faceIndex];
             byte primaryLight = scene.PrimaryLightForFace(faceIndex);
             byte sunIndex = polygon.SunPrimaryLightIndex;
-            faceUvs[faceIndex] = new Vector2[polygon.Vertices.Length];
             // Water shaders use native spectra, lights and reflection probes, not lightmaps.
             // Subdivision must not turn every wave cell into an unused CPU lighting bake.
             if (scene.IsSky(faceIndex) || scene.IsWater(faceIndex))
@@ -60,7 +59,8 @@ internal static class BrushLightmapCompiler
             Vector3 normal = polygon.Normal, anchor = polygon.Vertices[0];
             Vector3 uAxis = Vector3.Normalize(polygon.Vertices[1] - anchor);
             Vector3 vAxis = Vector3.Normalize(Vector3.Cross(normal, uAxis));
-            var (coordinates, minimum, maximum) = Project(polygon);
+            Vector2[] coordinates = faceUvs[faceIndex];
+            Vector2 minimum = coordinates.Aggregate(Vector2.Min);
             float luxelSize = luxelSizes[faceIndex];
             AtlasPlacement placement = placements[faceIndex] ??
                 throw new InvalidOperationException($"Lightmap layout missing for face {faceIndex}.");
@@ -83,13 +83,14 @@ internal static class BrushLightmapCompiler
                 minimum - new Vector2(Border * luxelSize),
                 luxelSize, width, height);
             for (int vertex = 0; vertex < coordinates.Length; vertex++)
-                faceUvs[faceIndex][vertex] = new Vector2(
+                coordinates[vertex] = new Vector2(
                     (cursorX + Border + (coordinates[vertex].X - minimum.X) / luxelSize + 0.5f) / GfxLightmapCodec.SecondaryWidth,
                     (cursorY + Border + (coordinates[vertex].Y - minimum.Y) / luxelSize + 0.5f) / GfxLightmapCodec.SecondaryPlaneHeight);
 
-            if (traversal is null)
+            // Dispatch and readback dominate when a face cannot fill one ray batch.
+            if (traversal is null || width * height * BrushLightingScene.DirectRaysPerLuxel < WebGpuRayTraversal.MaximumRayCount)
             {
-                Parallel.For(0, height, parallelOptions, y => BakeRow(y, null, null, 0, 0));
+                Parallel.For(0, height, parallelOptions, y => BakeRow(y));
                 directLuxels += (long)width * height;
                 ReportProgress(progress, "Direct lighting", "luxels", directLuxels, totalLuxels, ref directBucket);
             }
@@ -152,8 +153,15 @@ internal static class BrushLightmapCompiler
                         if (sunSampleCount > 0)
                             scene.BakeSunSamples(sunPoints, normal, sunVisibility, sunSampleCount, sunIndex,
                                 traversal, parallelOptions);
-                        Parallel.For(firstRow, lastRow, parallelOptions,
-                            y => BakeRow(y, irradiances, sunVisibility, firstRow, sunRowOffsets[y - firstRow]));
+                        Parallel.For(firstRow, lastRow, parallelOptions, y =>
+                        {
+                            int start = (y - firstRow) * width * 4;
+                            int sunStart = sunRowOffsets[y - firstRow];
+                            int sunLength = NeedsSun(0, y) ? sunSamplesPerRow : 0;
+                            BakeRow(y, points.AsSpan(start, width * 4), normals.AsSpan(start, width * 4),
+                                irradiances.AsSpan(start, width * 4), sunPoints.AsSpan(sunStart, sunLength),
+                                sunVisibility.AsSpan(sunStart, sunLength));
+                        });
                         directLuxels += (long)(lastRow - firstRow) * width;
                         ReportProgress(progress, "Direct lighting", "luxels", directLuxels, totalLuxels, ref directBucket);
                     }
@@ -171,9 +179,12 @@ internal static class BrushLightmapCompiler
             bool NeedsSun(int x, int y) => primaryLight == sunIndex ||
                 recordDirect && BrushLightingScene.IsDirectCacheLuxel(x, y, width, height);
 
-            void BakeRow(int y, Vector3[]? baked, float[]? bakedSun, int firstRow, int sunOffset)
+            void BakeRow(int y, ReadOnlySpan<Vector3> points = default, ReadOnlySpan<Vector3> normals = default,
+                ReadOnlySpan<Vector3> baked = default, ReadOnlySpan<Vector3> sunPoints = default,
+                ReadOnlySpan<float> bakedSun = default)
             {
                 scene.CancellationToken.ThrowIfCancellationRequested();
+                int sunOffset = 0;
                 for (int x = 0; x < width; x++)
                 {
                     bool needsSun = NeedsSun(x, y);
@@ -181,11 +192,14 @@ internal static class BrushLightmapCompiler
                     for (int sy = 0; sy < 2; sy++)
                     for (int sx = 0; sx < 2; sx++)
                     {
-                        Vector3 point = Position(x + (sx - 0.5f) * 0.5f, y + (sy - 0.5f) * 0.5f);
-                        Vector3 sampleNormal = polygon.Sample(point).Normal;
-                        Vector3 direct = baked is not null
-                            ? baked[((y - firstRow) * width + x) * 4 + sy * 2 + sx]
-                            : scene.DiffuseIrradiance(point, sampleNormal, sunIndex);
+                        int index = x * 4 + sy * 2 + sx;
+                        Vector3 point = baked.IsEmpty
+                            ? Position(x + (sx - 0.5f) * 0.5f, y + (sy - 0.5f) * 0.5f)
+                            : points[index];
+                        Vector3 sampleNormal = baked.IsEmpty ? polygon.Sample(point).Normal : normals[index];
+                        Vector3 direct = baked.IsEmpty
+                            ? scene.DiffuseIrradiance(point, sampleNormal, sunIndex)
+                            : baked[index];
                         directForBounce += direct;
                         irradiance += scene.SecondaryIrradiance(point, sampleNormal, direct, primaryLight, sunIndex);
                     }
@@ -210,12 +224,14 @@ internal static class BrushLightmapCompiler
                         for (int sy = 0; sy < 2; sy++)
                         for (int sx = 0; sx < 2; sx++)
                         {
-                            Vector3 sample = Position(x + (px - 0.5f) * 0.5f + (sx - 0.5f) * 0.25f,
-                                y + (py - 0.5f) * 0.5f + (sy - 0.5f) * 0.25f);
+                            Vector3 sample = needsSun && !bakedSun.IsEmpty
+                                ? sunPoints[sunOffset]
+                                : Position(x + (px - 0.5f) * 0.5f + (sx - 0.5f) * 0.25f,
+                                    y + (py - 0.5f) * 0.5f + (sy - 0.5f) * 0.25f);
                             float sun = 0;
                             if (needsSun)
                             {
-                                sun = bakedSun is null ? scene.SunVisibility(sample, normal, sunIndex) : bakedSun[sunOffset++];
+                                sun = bakedSun.IsEmpty ? scene.SunVisibility(sample, normal, sunIndex) : bakedSun[sunOffset++];
                                 sunVisibility += sun;
                             }
                             visibility += primaryLight == sunIndex ? sun : scene.PrimaryVisibility(sample, normal, primaryLight);
@@ -241,7 +257,8 @@ internal static class BrushLightmapCompiler
         {
             scene.CancellationToken.ThrowIfCancellationRequested();
             byte[] page = rawPages[layout.Page].Secondary;
-            if (traversal is null)
+            if (traversal is null ||
+                layout.Width * layout.Height * BrushLightingScene.IndirectRaysPerLuxel < WebGpuRayTraversal.MaximumRayCount)
             {
                 Parallel.For(0, layout.Height, parallelOptions, y =>
                 {
@@ -354,75 +371,63 @@ internal static class BrushLightmapCompiler
 
     private readonly record struct AtlasPlacement(int Page, int X, int Y, int Width, int Height);
 
-    private static float[] ChooseLuxelSizes(BrushLightingScene scene, out AtlasPlacement?[] placements,
-        out long totalLuxels)
+    private static float[] ChooseLuxelSizes(BrushLightingScene scene, Vector2[][] faceUvs,
+        out AtlasPlacement?[] placements, out long totalLuxels)
     {
-        // Keep authored terrain density and the automatic 4-unit brush baseline where possible.
-        // Oversized individual faces are locally coarsened by AtlasCount; only then do automatic
-        // brush densities coarsen to fit the cap, with authored mesh density scaled as a last resort.
+        // Project once into the UV arrays. Baking normalizes them in place after placement.
         var spans = new Vector2[scene.Polygons.Count];
-        for (int faceIndex = 0; faceIndex < scene.Polygons.Count; faceIndex++)
+        for (int i = 0; i < spans.Length; i++)
         {
             scene.CancellationToken.ThrowIfCancellationRequested();
-            if (scene.IsSky(faceIndex) || scene.IsWater(faceIndex)) continue;
-            var (_, minimum, maximum) = Project(scene.Polygons[faceIndex]);
-            spans[faceIndex] = maximum - minimum;
+            MapRenderSurface polygon = scene.Polygons[i];
+            faceUvs[i] = new Vector2[polygon.Vertices.Length];
+            if (!scene.IsSky(i) && !scene.IsWater(i))
+                spans[i] = Project(polygon, faceUvs[i]);
         }
 
-        float brushLower = 1, brushUpper = 1;
-        float maximumBrushScale = MaximumScale(scene, spans, authored: false);
-        while (AtlasCount(scene, spans, brushUpper, 1, null) > LightmapLimit && brushUpper < maximumBrushScale)
-        {
-            brushLower = brushUpper;
-            brushUpper = MathF.Min(brushUpper * 2, maximumBrushScale);
-        }
-        float authoredScale = 1;
-        if (AtlasCount(scene, spans, brushUpper, authoredScale, null) <= LightmapLimit && brushUpper > 1)
-        {
-            // Preserve authored mesh density and find the finest automatic brush density that fits.
-            for (int iteration = 0; iteration < 24; iteration++)
-            {
-                float middle = brushLower + (brushUpper - brushLower) * 0.5f;
-                if (middle == brushLower || middle == brushUpper) break;
-                if (AtlasCount(scene, spans, middle, authoredScale, null) <= LightmapLimit) brushUpper = middle;
-                else brushLower = middle;
-            }
-        }
-        else if (AtlasCount(scene, spans, brushUpper, authoredScale, null) > LightmapLimit)
-        {
-            // Only a map whose authored meshes cannot fit after brushes reach minimum size
-            // needs its relative authored densities scaled together.
-            float authoredLower = 1, authoredUpper = 1;
-            float maximumAuthoredScale = MaximumScale(scene, spans, authored: true);
-            while (AtlasCount(scene, spans, brushUpper, authoredUpper, null) > LightmapLimit && authoredUpper < maximumAuthoredScale)
-            {
-                authoredLower = authoredUpper;
-                authoredUpper = MathF.Min(authoredUpper * 2, maximumAuthoredScale);
-            }
-            if (AtlasCount(scene, spans, brushUpper, authoredUpper, null) > LightmapLimit)
-                throw new NotSupportedException("The baked world exceeds the 31-lightmap v22 limit even at minimum lightmap density.");
-            for (int iteration = 0; iteration < 24; iteration++)
-            {
-                float middle = authoredLower + (authoredUpper - authoredLower) * 0.5f;
-                if (middle == authoredLower || middle == authoredUpper) break;
-                if (AtlasCount(scene, spans, brushUpper, middle, null) <= LightmapLimit) authoredUpper = middle;
-                else authoredLower = middle;
-            }
-            authoredScale = authoredUpper;
-        }
-
-        var result = new float[scene.Polygons.Count];
-        placements = PlanAtlas(scene, spans, brushUpper, authoredScale, result);
-        if (CountPages(placements) > LightmapLimit)
-            throw new NotSupportedException("The baked world exceeds the 31-lightmap v22 limit after atlas placement.");
+        var sizes = new float[spans.Length];
+        placements = new AtlasPlacement?[spans.Length];
+        if (PlanAtlas(scene, spans, 1, 1, sizes, placements) > LightmapLimit)
+            CoarsenAtlas(scene, spans, sizes, placements);
         totalLuxels = 0;
-        for (int faceIndex = 0; faceIndex < result.Length; faceIndex++)
+        foreach (var placement in placements)
+            if (placement is { } tile) totalLuxels += (long)tile.Width * tile.Height;
+        return sizes;
+    }
+
+    private static void CoarsenAtlas(BrushLightingScene scene, Vector2[] spans, float[] sizes, AtlasPlacement?[] tiles)
+    {
+        // Preserve authored terrain density until every brush is at its minimum resolution.
+        float brushScale = 1, authoredScale = 1;
+        if (!Fit(ref brushScale, authored: false) && !Fit(ref authoredScale, authored: true))
+            throw new NotSupportedException("The baked world exceeds the 31-lightmap v22 limit even at minimum lightmap density.");
+
+        bool Fit(ref float scale, bool authored)
         {
-            if (scene.IsSky(faceIndex) || scene.IsWater(faceIndex)) continue;
-            totalLuxels += (long)TileLength(spans[faceIndex].X, result[faceIndex]) *
-                TileLength(spans[faceIndex].Y, result[faceIndex]);
+            float maximum = MaximumScale(scene, spans, authored);
+            float lower = 1;
+            while (scale < maximum)
+            {
+                lower = scale;
+                scale = MathF.Min(scale * 2, maximum);
+                if (!Fits(scale)) continue;
+                bool lastFits = true;
+                for (int iteration = 0; iteration < 24; iteration++)
+                {
+                    float middle = lower + (scale - lower) * 0.5f;
+                    if (middle == lower || middle == scale) break;
+                    lastFits = Fits(middle);
+                    if (lastFits) scale = middle;
+                    else lower = middle;
+                }
+                // A failed trial overwrites the shared buffers with its own layout.
+                return lastFits || Fits(scale);
+            }
+            return false;
+
+            bool Fits(float candidate) => PlanAtlas(scene, spans,
+                authored ? brushScale : candidate, authored ? candidate : 1, sizes, tiles) <= LightmapLimit;
         }
-        return result;
     }
 
     private static void ReportProgress(IProgress<string>? progress, string stage, string unit,
@@ -449,16 +454,9 @@ internal static class BrushLightmapCompiler
         return result < float.MaxValue ? MathF.BitIncrement(result) : result;
     }
 
-    private static int AtlasCount(BrushLightingScene scene, Vector2[] spans, float brushScale, float authoredScale,
-        float[]? luxelSizes)
+    private static int PlanAtlas(BrushLightingScene scene, Vector2[] spans,
+        float brushScale, float authoredScale, float[] luxelSizes, AtlasPlacement?[] tiles)
     {
-        return CountPages(PlanAtlas(scene, spans, brushScale, authoredScale, luxelSizes));
-    }
-
-    private static AtlasPlacement?[] PlanAtlas(BrushLightingScene scene, Vector2[] spans,
-        float brushScale, float authoredScale, float[]? luxelSizes)
-    {
-        var tiles = new AtlasPlacement?[scene.Polygons.Count];
         int usableHeight = GfxLightmapCodec.SecondaryPlaneHeight - (scene.HasPrimaryLocalLights ? 1 : 0);
         for (int faceIndex = 0; faceIndex < scene.Polygons.Count; faceIndex++)
         {
@@ -473,24 +471,18 @@ internal static class BrushLightmapCompiler
             while (TileLength(spans[faceIndex].X, luxelSize) > GfxLightmapCodec.SecondaryWidth ||
                    TileLength(spans[faceIndex].Y, luxelSize) > usableHeight)
                 luxelSize = MathF.BitIncrement(luxelSize);
-            if (luxelSizes is not null) luxelSizes[faceIndex] = luxelSize;
+            luxelSizes[faceIndex] = luxelSize;
             tiles[faceIndex] = new AtlasPlacement(0, 0, 0, TileLength(spans[faceIndex].X, luxelSize),
                 TileLength(spans[faceIndex].Y, luxelSize));
         }
 
-        return PackTiles(tiles, usableHeight);
+        // Both packers preserve tile dimensions and overwrite only the placement.
+        int pages = PackShelf(tiles, usableHeight);
+        return pages <= LightmapLimit ? pages : PackSkyline(tiles, usableHeight);
     }
 
-    private static AtlasPlacement?[] PackTiles(AtlasPlacement?[] tiles, int usableHeight)
+    private static int PackShelf(AtlasPlacement?[] tiles, int usableHeight)
     {
-        AtlasPlacement?[] shelf = PackShelf(tiles, usableHeight);
-        if (CountPages(shelf) <= LightmapLimit) return shelf;
-        return PackSkyline(tiles, usableHeight);
-    }
-
-    private static AtlasPlacement?[] PackShelf(AtlasPlacement?[] tiles, int usableHeight)
-    {
-        var result = new AtlasPlacement?[tiles.Length];
         int page = 0, cursorX = 0, cursorY = 0, rowHeight = 0;
         for (int i = 0; i < tiles.Length; i++)
         {
@@ -504,80 +496,75 @@ internal static class BrushLightmapCompiler
             }
             if (cursorY + height > usableHeight)
             {
-                page++;
+                if (++page >= LightmapLimit) return page + 1;
                 cursorX = cursorY = rowHeight = 0;
             }
-            result[i] = new AtlasPlacement(page, cursorX, cursorY, width, height);
+            tiles[i] = new AtlasPlacement(page, cursorX, cursorY, width, height);
             cursorX += width;
             rowHeight = Math.Max(rowHeight, height);
         }
-        return result;
+        return page + 1;
     }
 
-    private static AtlasPlacement?[] PackSkyline(AtlasPlacement?[] tiles, int usableHeight)
+    private static int PackSkyline(AtlasPlacement?[] tiles, int usableHeight)
     {
-        var result = new AtlasPlacement?[tiles.Length];
         int page = 0;
         var heights = new int[GfxLightmapCodec.SecondaryWidth];
-        var deque = new int[GfxLightmapCodec.SecondaryWidth];
         for (int i = 0; i < tiles.Length; i++)
         {
             if (tiles[i] is not { } tile) continue;
-            int bestX = -1, bestY = int.MaxValue;
-            int head = 0, tail = 0;
-            for (int column = 0; column < tile.Width; column++)
+            int bestX = -1, bestY = usableHeight - tile.Height + 1;
+            for (int x = 0; x <= heights.Length - tile.Width;)
             {
-                while (tail > head && heights[deque[tail - 1]] <= heights[column]) tail--;
-                deque[tail++] = column;
-            }
-            for (int x = 0; x <= GfxLightmapCodec.SecondaryWidth - tile.Width; x++)
-            {
-                while (head < tail && deque[head] < x) head++;
-                int y = heights[deque[head]];
-                if (y + tile.Height <= usableHeight && y < bestY)
+                // Every start through the rightmost peak still covers it. Jump
+                // past that column to find the next strictly lower placement.
+                int y = -1, peak = x;
+                for (int column = x + tile.Width - 1; column >= x; column--)
+                {
+                    int height = heights[column];
+                    if (height <= y) continue;
+                    y = height;
+                    peak = column;
+                    if (y >= bestY) break;
+                }
+                if (y < bestY)
                 {
                     bestX = x;
                     bestY = y;
                     if (y == 0) break;
                 }
-                int next = x + tile.Width;
-                if (next < GfxLightmapCodec.SecondaryWidth)
-                {
-                    while (tail > head && heights[deque[tail - 1]] <= heights[next]) tail--;
-                    deque[tail++] = next;
-                }
+                x = peak + 1;
             }
             if (bestX < 0)
             {
-                page++;
+                if (++page >= LightmapLimit) return page + 1;
                 Array.Clear(heights);
                 bestX = bestY = 0;
             }
-            result[i] = new AtlasPlacement(page, bestX, bestY, tile.Width, tile.Height);
-            for (int column = bestX; column < bestX + tile.Width; column++) heights[column] = bestY + tile.Height;
+            tiles[i] = new AtlasPlacement(page, bestX, bestY, tile.Width, tile.Height);
+            heights.AsSpan(bestX, tile.Width).Fill(bestY + tile.Height);
         }
-        return result;
-    }
-
-    private static int CountPages(AtlasPlacement?[] placements)
-    {
-        int count = 0;
-        foreach (AtlasPlacement? placement in placements)
-            if (placement is { } tile) count = Math.Max(count, tile.Page + 1);
-        return Math.Max(count, 1);
+        return page + 1;
     }
 
     private static int TileLength(float span, float luxelSize) =>
         checked((int)MathF.Ceiling(span / luxelSize) + 1 + Border * 2);
 
-    private static (Vector2[] Coordinates, Vector2 Minimum, Vector2 Maximum) Project(MapRenderSurface polygon)
+    private static Vector2 Project(MapRenderSurface polygon, Vector2[] coordinates)
     {
         Vector3 anchor = polygon.Vertices[0];
         Vector3 uAxis = Vector3.Normalize(polygon.Vertices[1] - anchor);
         Vector3 vAxis = Vector3.Normalize(Vector3.Cross(polygon.Normal, uAxis));
-        Vector2[] coordinates = polygon.Vertices.Select(point => new Vector2(
-            Vector3.Dot(point - anchor, uAxis), Vector3.Dot(point - anchor, vAxis))).ToArray();
-        return (coordinates, coordinates.Aggregate(Vector2.Min), coordinates.Aggregate(Vector2.Max));
+        Vector2 minimum = new(float.PositiveInfinity), maximum = new(float.NegativeInfinity);
+        for (int i = 0; i < coordinates.Length; i++)
+        {
+            Vector3 relative = polygon.Vertices[i] - anchor;
+            Vector2 projected = new(Vector3.Dot(relative, uAxis), Vector3.Dot(relative, vAxis));
+            coordinates[i] = projected;
+            minimum = Vector2.Min(minimum, projected);
+            maximum = Vector2.Max(maximum, projected);
+        }
+        return maximum - minimum;
     }
 
     private static byte EncodeIrradiance(float value)

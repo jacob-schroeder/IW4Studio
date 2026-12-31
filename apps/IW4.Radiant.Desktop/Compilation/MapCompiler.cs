@@ -327,8 +327,6 @@ internal static class MapCompiler
     private static Vector3[] Validate(MapDocument document, string assetName, IReadOnlyDictionary<string, MaterialSource> materials)
     {
         var probeOrigins = new List<Vector3>();
-        var triggerBrushes = document.Entities.Where(entity => entity.ClassName.StartsWith("trigger_", StringComparison.Ordinal))
-            .SelectMany(entity => entity.Brushes).ToHashSet();
         if (!assetName.StartsWith("maps/mp/mp_", StringComparison.Ordinal) ||
             !assetName.EndsWith(".d3dbsp", StringComparison.Ordinal) ||
             assetName[8..^7].Any(character => character is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '_')))
@@ -340,19 +338,23 @@ internal static class MapCompiler
             throw new InvalidDataException("Create solid world brushes before building.");
         if (!document.Entities.Any(entity => entity.ClassName == "reflection_probe"))
             throw new InvalidDataException("Add a reflection_probe in Create → Gameplay entities → Lighting before building. It captures the map's reflections during compilation.");
-        foreach (MapBrush brush in document.Brushes)
+        MapEntity world = document.World;
+        var blockers = new List<(MapBrush Brush, bool CollisionOnly)>();
+        var validatedProjections = new HashSet<(string Projection, Vector3 Normal)>();
+        foreach (MapEntity owner in document.Entities)
+        foreach (MapBrush brush in owner.Brushes)
         {
             BrushGeometry.Validate(brush);
             _ = BrushLighting.Read(brush);
             BrushKind kind = BrushContents.ReadForCompilation(brush);
             if (brush.Faces.Any(face => face.Material == TriggerMaterial) &&
-                (!triggerBrushes.Contains(brush) || !brush.Faces.All(face => face.Material == TriggerMaterial) ||
+                (!owner.ClassName.StartsWith("trigger_", StringComparison.Ordinal) || !brush.Faces.All(face => face.Material == TriggerMaterial) ||
                  kind is not (BrushKind.Structural or BrushKind.Detail)))
                 throw new NotSupportedException("The trigger material requires every face of a trigger_* brush with no conflicting contents override.");
             var glassSettings = BrushGlass.Read(brush);
             if (kind == BrushKind.BreakableGlass)
             {
-                if (!document.World.Brushes.Contains(brush))
+                if (owner != world)
                     throw new NotSupportedException("Breakable glass must belong to worldspawn before compilation.");
                 if (glassSettings is null)
                     throw new InvalidDataException("Configure this pane with Brush type → Breakable glass before building.");
@@ -369,7 +371,7 @@ internal static class MapCompiler
                 throw new NotSupportedException("Apply clip_weap to every face of a weapon clip brush. Mixed weapon clip and other faces are not supported by compilation.");
             if (brush.Faces.Any(face => ClipBrushMaterial.IsLadder(face.Material)) && kind != BrushKind.Ladder)
                 throw new NotSupportedException("Apply ladder to every face of a ladder brush. Mixed ladder and other faces are not supported by compilation.");
-            if (kind == BrushKind.Ladder && !document.World.Brushes.Contains(brush))
+            if (kind == BrushKind.Ladder && owner != world)
                 throw new NotSupportedException("Ladder collision must belong to worldspawn before compilation.");
             bool anySky = brush.Faces.Any(face => materials.TryGetValue(face.Material, out var material) && material.IsSky);
             bool sky = brush.Faces.All(face => materials.TryGetValue(face.Material, out var material) && material.IsSky);
@@ -379,7 +381,7 @@ internal static class MapCompiler
                 throw new NotSupportedException("Apply sky materials to every face of a sky brush. Mixed sky and solid faces are not supported by compilation yet.");
             if (anyWater && !water)
                 throw new NotSupportedException("Apply native water materials to every face of a water brush. Mixed water and solid faces have no proven collision contents.");
-            if (water && !document.World.Brushes.Contains(brush))
+            if (water && owner != world)
                 throw new NotSupportedException("Native water is supported only on world brushes, not brush entities.");
             if (brush.Faces.Any(face => materials.TryGetValue(face.Material, out var material) && material.Ocean is not null) &&
                 !brush.GetPolygons().Any(OceanSurfaceGeometry.IsTop))
@@ -388,14 +390,18 @@ internal static class MapCompiler
                 throw new NotSupportedException("Native water already supplies its proven DETAIL|WATER contents. Remove the brush contents override.");
             if (sky && kind != BrushKind.Structural)
                 throw new NotSupportedException("Brush contents directives require visible, non-sky world materials. Sky already defines its native contents.");
+            if (owner == world && !sky && !water && BrushContents.BlocksPlayer(kind))
+                blockers.Add((brush, brush.Faces.All(face => ClipBrushMaterial.IsCollisionOnly(face.Material))));
             foreach (MapFace face in brush.Faces)
             {
+                Vector3 normal = face.Normal;
+                if (!validatedProjections.Add((face.Projection, normal))) continue;
                 var projection = SurfaceProjection.Parse(face.Projection);
-                _ = projection.GetMapping(face.Normal);
+                _ = projection.GetMapping(normal);
                 var suffix = MapTokenizer.Tokenize(projection.Suffix);
                 if (suffix.Count != 7 || suffix[0].Value != "lightmap_gray")
                     throw new NotSupportedException("Compilation requires the standard lightmap_gray face projection without extra face attributes.");
-                _ = SurfaceProjection.Parse(string.Join(' ', suffix.Skip(1).Select(token => token.Value))).GetMapping(face.Normal);
+                _ = SurfaceProjection.Parse(string.Join(' ', suffix.Skip(1).Select(token => token.Value))).GetMapping(normal);
             }
         }
         foreach (MapEntity entity in document.Entities)
@@ -403,7 +409,7 @@ internal static class MapCompiler
             ValidateDirectives(entity.Directives);
             if (entity.PreservedPrimitives.Count != 0)
                 throw new NotSupportedException("Compilation does not yet support preserved primitives.");
-            if (entity == document.World)
+            if (entity == world)
             {
                 foreach (MapTerrain terrain in entity.Terrains)
                 {
@@ -473,15 +479,17 @@ internal static class MapCompiler
             if (entity.ClassName == "light") ValidateLight(document, entity);
             if (entity.Properties.ContainsKey("model"))
                 throw new NotSupportedException($"Entity '{entity.ClassName}' has a model reference; use misc_model for compiled static models.");
-            foreach (MapBrush brush in document.World.Brushes.Where(_ => type.Category == "Spawns" || entity.ClassName == "reflection_probe"))
-                if (!brush.Faces.All(face => materials.TryGetValue(face.Material, out var material) && material.IsSky) &&
-                    !brush.Faces.All(face => materials.TryGetValue(face.Material, out var material) && material.IsWater) &&
-                    !(entity.ClassName == "reflection_probe" && brush.Faces.All(face => ClipBrushMaterial.IsCollisionOnly(face.Material))) &&
-                    (brush.Faces.All(face => ClipBrushMaterial.IsPlayerClip(face.Material)) ||
-                     BrushContents.BlocksPlayer(BrushContents.ReadForCompilation(brush))) &&
-                    brush.Faces.All(face => BrushGeometry.Dot(face.Normal, origin - face.A) <= BrushGeometry.PlaneTolerance))
-                    throw new InvalidDataException($"Entity '{entity.ClassName}' at {entity.Properties["origin"]} is inside a blocking brush. Move it into playable space.");
-            if (entity.ClassName == "reflection_probe")
+            bool probe = entity.ClassName == "reflection_probe";
+            if (type.Category == "Spawns" || probe)
+            {
+                foreach (var (brush, collisionOnly) in blockers)
+                {
+                    if (probe && collisionOnly) continue;
+                    if (ContainsPoint(brush, origin))
+                        throw new InvalidDataException($"Entity '{entity.ClassName}' at {entity.Properties["origin"]} is inside a blocking brush. Move it into playable space.");
+                }
+            }
+            if (probe)
             {
                 foreach (string key in entity.Properties.Keys)
                     if (key is not ("classname" or "origin" or "angles" or "angle"))
@@ -494,6 +502,13 @@ internal static class MapCompiler
         if (document.Entities.Any(entity => TeamSpawns.Contains(entity.ClassName)))
             foreach (string name in TeamSpawns) RequireEntity(name);
         return probeOrigins.ToArray();
+
+        static bool ContainsPoint(MapBrush brush, Vector3 point)
+        {
+            foreach (MapFace face in brush.Faces)
+                if (BrushGeometry.Dot(face.Normal, point - face.A) > BrushGeometry.PlaneTolerance) return false;
+            return true;
+        }
 
         void RequireEntity(string name)
         {

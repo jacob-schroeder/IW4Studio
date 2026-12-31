@@ -8,7 +8,8 @@
     "ff",
     "pak",
     "ps3",
-    "build"
+    "build",
+    "fast compression"
   ],
   "sections": [
     {
@@ -17,15 +18,19 @@
       "steps": [
         {
           "title": "Save and open build",
-          "text": "Choose Build → Build .ff. The editor applies valid pending fog values and saves the map before opening the build window."
+          "text": "Choose Build → Build PS3 map (.ff). The editor applies valid pending fog values and saves the map before opening the build window."
         },
         {
           "title": "Set inputs",
-          "text": "Confirm Asset library points to raw models, materials, textures, FX, and sounds. Choose an Output folder; the builder creates a folder containing the .ff and matching .pak."
+          "text": "Confirm Asset library points to raw models, materials, textures, FX, and sounds. Choose an Output folder for the .ff and matching .pak."
+        },
+        {
+          "title": "Choose compression",
+          "text": "Enable Fast compression for quicker builds. Leave it off for smaller .ff files. Radiant remembers your choice after a successful build until you close the editor."
         },
         {
           "title": "Run and review",
-          "text": "Choose Build PS3 fastfile. Read the build log and use Show in map if an error identifies a selectable object. After success, choose Preview compiled map for the generated .d3dbsp."
+          "text": "Choose Build PS3 map (.ff). Read the build log and use Show in map if an error identifies a selectable object. After success, choose Preview compiled map for the generated .d3dbsp."
         }
       ],
       "tips": [
