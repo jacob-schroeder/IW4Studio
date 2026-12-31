@@ -6,7 +6,9 @@ public sealed class ExpressionEntry
 {
     public const int SerializedSize = 0x0c;
 
-    public ExpressionEntry() => Operand = new Operand();
+    private Operand? operand;
+
+    public ExpressionEntry() { }
 
     internal ExpressionEntry(Operand operand)
     {
@@ -26,7 +28,13 @@ public sealed class ExpressionEntry
     public int OperatorTail { get; init; }
 
     /// <summary>Operand-only payload.  It is ignored for an operator entry.</summary>
-    public Operand Operand { get; init; }
+    public Operand Operand
+    {
+        // Operators have no operand on disk. Only create their per-entry default if a consumer reads it.
+        get => LazyInitializer.EnsureInitialized(ref operand, static () => new Operand());
+        init => operand = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
     public string? StringValue { get; set; }
     public Statement? FunctionStatement { get; set; }
     public bool IsOperator => Kind == ExpressionEntryKind.Operator;
