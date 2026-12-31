@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using IW4.Formats.SourceFormat.Image;
@@ -19,6 +18,7 @@ internal static class Cod4BuildMaterials
         if (!materials.Values.Any(material => material.Cod4SourcePath is not null)) return materials;
         var result = new Dictionary<string, MaterialSource>(materials, StringComparer.Ordinal);
         var converter = new Cod4MaterialConversion();
+        using var images = new Cod4BuildImageCache();
         var resolvers = new Dictionary<string, Func<string, (string ImagePath, string? IwdPath)?>>(StringComparer.Ordinal);
         var converted = new Dictionary<string, MaterialSource>(StringComparer.Ordinal);
         foreach (var (authoredName, source) in materials)
@@ -33,7 +33,7 @@ internal static class Cod4BuildMaterials
                         resolvers.Add(root, resolve = MaterialCatalog.CreatePcImageResolver(root));
                     // Re-read the game definition and its current IWD/loose image bindings on every build.
                     var game = PcMaterialReader.Read(path, source.Name, resolve);
-                    material = ConvertMaterial(game, converter, sourceRoots, token);
+                    material = ConvertMaterial(game, converter, images, sourceRoots, token);
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or
                     NotSupportedException or UnauthorizedAccessException or System.Text.Json.JsonException)
@@ -48,17 +48,16 @@ internal static class Cod4BuildMaterials
     }
 
     private static MaterialSource ConvertMaterial(MaterialSource source, Cod4MaterialConversion converter,
-        Dictionary<string, string>? sourceRoots, CancellationToken token)
+        Cod4BuildImageCache images, Dictionary<string, string>? sourceRoots, CancellationToken token)
     {
         string name = D3dbspAssetLinker.GetWorldMaterialName(source.Name);
         var inputs = new List<ImageInput>();
         byte[] json = converter.CreateMaterial(source, name, (imageName, semantic, srgb, binding) =>
         {
             token.ThrowIfCancellationRequested();
-            byte[] bytes = ReadImage(binding);
+            var (bytes, digest) = images.Read(binding.ImagePath, binding.IwdPath);
             // Content-addressed references prevent two SDK libraries or roles from giving
             // the linker different images under the same native name.
-            string digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
             string target = $"cod4/{(byte)semantic}{(srgb ? "s" : "l")}/{digest[..24]}";
             inputs.Add(new(imageName, target, semantic, srgb, bytes));
             return target;
@@ -103,28 +102,5 @@ internal static class Cod4BuildMaterials
         if (sourceRoots is not null)
             sourceRoots[$"techsets/{result.TechniqueSet}.techset.json"] = Path.Combine(AppContext.BaseDirectory, "bootstrap", "ps3");
         return result;
-    }
-
-    private static byte[] ReadImage(MaterialSource binding)
-    {
-        const int maxLength = 256 * 1024 * 1024;
-        if (binding.IwdPath is null)
-        {
-            using var stream = File.OpenRead(binding.ImagePath);
-            return Read(stream, stream.Length);
-        }
-        using var archive = ZipFile.OpenRead(binding.IwdPath);
-        var entry = archive.GetEntry(binding.ImagePath) ??
-            throw new FileNotFoundException($"Missing image '{binding.ImagePath}' in '{binding.IwdPath}'.");
-        using var content = entry.Open();
-        return Read(content, entry.Length);
-
-        byte[] Read(Stream stream, long length)
-        {
-            if (length > maxLength) throw new NotSupportedException($"Image '{binding.ImagePath}' exceeds the 256 MiB import limit.");
-            var bytes = new byte[checked((int)length)];
-            stream.ReadExactly(bytes);
-            return bytes;
-        }
     }
 }
