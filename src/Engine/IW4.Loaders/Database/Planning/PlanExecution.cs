@@ -215,7 +215,7 @@ public static class DbDefaultZoneDependencyLoader
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentException.ThrowIfNullOrWhiteSpace(loadedZoneName);
-        int total = session.AssetPool.CountFullProviders(XAssetType.VertexShader);
+        int total = session.AssetPool.CountFullVertexShaderProviders();
         if (total > 1024)
             throw new InvalidDataException($"PS3 vertex-shader asset capacity was exceeded after loading zone '{loadedZoneName}': {total} full providers are resident; the limit is 1024.");
     }

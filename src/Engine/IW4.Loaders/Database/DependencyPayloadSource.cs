@@ -15,6 +15,10 @@ internal sealed class DependencyPayloadSource(SysFileHandle file) : IDisposable
     private byte[]? page;
     private int current = -1;
 
+    // Several small leaves can reference the same frame far apart in the load.
+    // Keep at most 8 MiB of paired packed/decoded pages only during registration.
+    private (int Index, int Length, byte[]? Buffer)[]? recent = new (int, int, byte[]?)[64];
+
     internal bool HasPayloads { get; private set; }
 
     internal ReadOnlyMemory<byte> Payload(int offset, int length)
@@ -63,13 +67,10 @@ internal sealed class DependencyPayloadSource(SysFileHandle file) : IDisposable
         page ??= new byte[FullBlockSize];
         var frame = frames[index];
         stream.Position = frame.FileOffset;
-        uint checksum;
-        int length;
         if (frame.PackedLength == FullBlockSize)
         {
             stream.ReadExactly(page);
-            length = page.Length;
-            checksum = Deflate.Checksum(page);
+            Validate(index, page.Length, Deflate.Checksum(page));
         }
         else
         {
@@ -78,14 +79,53 @@ internal sealed class DependencyPayloadSource(SysFileHandle file) : IDisposable
             {
                 var bytes = packed.AsSpan(0, frame.PackedLength);
                 stream.ReadExactly(bytes);
-                length = Deflate.DecompressPs3HeaderlessZlib(bytes, page, decoder, out _, out checksum);
+                DecodePage(index, bytes, page, decoder);
             }
             finally { ArrayPool<byte>.Shared.Return(packed); }
         }
-        if (length != frame.Length || checksum != frame.Checksum)
-            throw new InvalidDataException($"Dependency frame at 0x{frame.FileOffset:X} changed after loading.");
         current = index;
         return page;
+    }
+
+    private void DecodePage(int index, ReadOnlySpan<byte> bytes, Span<byte> destination, DeflateDecoder decoder)
+    {
+        // Always compare the newly read bytes, including the trailer. A file can
+        // change in place while its original handle is still open.
+        var cached = recent?[index % recent.Length];
+        if (cached is { Buffer: { } buffer } hit && hit.Index == index &&
+            bytes.SequenceEqual(buffer.AsSpan(0, bytes.Length)))
+        {
+            var decoded = buffer.AsSpan(FullBlockSize, hit.Length);
+            Validate(index, decoded.Length, Deflate.Checksum(decoded));
+            decoded.CopyTo(destination);
+            return;
+        }
+
+        int length = Deflate.DecompressPs3HeaderlessZlib(bytes, destination, decoder, out _, out uint checksum);
+        Validate(index, length, checksum);
+        if (recent == null) return;
+        var pair = cached?.Buffer ?? ArrayPool<byte>.Shared.Rent(2 * FullBlockSize);
+        bytes.CopyTo(pair);
+        destination[..length].CopyTo(pair.AsSpan(FullBlockSize));
+        recent[index % recent.Length] = (index, length, pair);
+    }
+
+    private void Validate(int index, int length, uint checksum)
+    {
+        var frame = frames[index];
+        if (length != frame.Length || checksum != frame.Checksum)
+            throw new InvalidDataException($"Dependency frame at 0x{frame.FileOffset:X} changed after loading.");
+    }
+
+    internal void EndScan()
+    {
+        lock (gate)
+        {
+            if (recent == null) return;
+            foreach (var entry in recent)
+                if (entry.Buffer != null) ArrayPool<byte>.Shared.Return(entry.Buffer);
+            recent = null;
+        }
     }
 
     public void Dispose()

@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.IO.Compression;
 using IW4.Game.IO;
 using IW4.Game.Zone;
 using IW4.Loaders.IO;
@@ -12,8 +11,9 @@ namespace IW4.Loaders.Database;
 internal sealed class DependencyScan(SysFileHandle file, DependencyPayloadSource source, DbLoadContext context)
     : IDisposable
 {
-    private readonly byte[] decoded = new byte[FullBlockSize];
-    private readonly DeflateDecoder decoder = new();
+    private readonly DependencyFrame[] batch = new DependencyFrame[Math.Min(Environment.ProcessorCount * 2, 16)];
+    private ReadOnlyMemory<byte> decoded;
+    private int next, count;
     private FastFileCursor? input;
     private uint declaredSize;
     private int start, end;
@@ -33,15 +33,29 @@ internal sealed class DependencyScan(SysFileHandle file, DependencyPayloadSource
 
     private bool NextFrame()
     {
-        var cursor = input ?? throw new InvalidOperationException("Dependency header has not been read.");
-        int offset = cursor.Offset;
-        var bytes = ReadFrame(cursor, declaredSize, context.Diagnostics, end);
-        if (bytes.IsEmpty) return false;
-        int count = DecodeFrame(bytes, decoded, decoder, offset, context.Diagnostics, out uint checksum, out _);
+        if (next == count) ReadBatch();
+        if (!batch[next++].Consume(context.Diagnostics, source, end, out decoded)) return false;
         start = end;
-        end = checked(start + count);
-        source.Index(start, count, offset + sizeof(ushort), bytes.Length, checksum);
+        end = checked(start + decoded.Length);
         return true;
+    }
+
+    private void ReadBatch()
+    {
+        var cursor = input ?? throw new InvalidOperationException("Dependency header has not been read.");
+        next = count = 0;
+        // Framing distinguishes an empty stream from a missing final terminator.
+        // Decode through the first nonempty page before looking ahead.
+        int limit = end == 0 ? 1 : batch.Length;
+        int pages = 0;
+        while (count < limit)
+        {
+            var frame = batch[count++] ??= new DependencyFrame();
+            if (!frame.Read(cursor, declaredSize, end)) break;
+            pages++;
+        }
+        if (pages == 1) batch[0].Decode();
+        else if (pages > 1) Parallel.For(0, pages, i => batch[i].Decode());
     }
 
     private ReadOnlyMemory<byte> ReadDecoded(int offset, int length)
@@ -56,7 +70,7 @@ internal sealed class DependencyScan(SysFileHandle file, DependencyPayloadSource
         {
             if (!NextFrame()) throw Truncated(offset, length);
         }
-        var tail = decoded.AsMemory(offset - start, end - offset);
+        var tail = decoded[(offset - start)..];
         if (length <= tail.Length) return tail;
 
         // Grow on actual input rather than trusting a serialized array count.
@@ -66,7 +80,7 @@ internal sealed class DependencyScan(SysFileHandle file, DependencyPayloadSource
         {
             if (!NextFrame()) throw Truncated(offset, length);
             int take = Math.Min(end - start, length - bytes.WrittenCount);
-            bytes.Write(decoded.AsSpan(0, take));
+            bytes.Write(decoded.Span[..take]);
         }
         return bytes.WrittenMemory;
     }
@@ -78,11 +92,15 @@ internal sealed class DependencyScan(SysFileHandle file, DependencyPayloadSource
     {
         do
         {
-            if (decoded.AsSpan(offset - start, end - offset).ContainsAnyExcept((byte)0))
+            if (decoded.Span[(offset - start)..].ContainsAnyExcept((byte)0))
                 throw new InvalidDataException($"Decoded zone has non-zero unparsed tail bytes at 0x{offset:X}..0x{end:X}; an incomplete XZone cannot be registered.");
             offset = end;
         } while (NextFrame());
     }
 
-    public void Dispose() => decoder.Dispose();
+    public void Dispose()
+    {
+        source.EndScan();
+        foreach (var frame in batch) frame?.Dispose();
+    }
 }

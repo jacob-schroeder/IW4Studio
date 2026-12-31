@@ -391,16 +391,9 @@ public sealed class DbRuntime
 
     void RetireProviders(DbLoadedXZone[] removed, XAssetRuntimeLifecycleTransaction effects)
     {
-        // Planning is read-only. Only subsequent zones need to see prior promotions.
-        XAssetPool? preview = null;
-        if (removed.Length > 1)
-        {
-            preview = new XAssetPool();
-            preview.RestoreState(AssetPool.CaptureState());
-        }
-
-        List<XAssetProviderRetirementPlan> plans = [];
-        List<XAssetSlotChange> changes = [];
+        var owners = removed.Select(zone => zone.Handle).ToArray();
+        var plans = AssetPool.PlanProviderRetirements(owners);
+        List<XAssetSlotChange> changes = new(plans.Sum(plan => plan.Changes.Count));
         for (int i = 0; i < removed.Length; i++)
         {
             var item = removed[i];
@@ -411,12 +404,15 @@ public sealed class DbRuntime
             if (!ScriptStrings.GetZoneClaims(item.Handle).ToHashSet().SetEquals(owned.ScriptStrings))
                 throw new InvalidOperationException($"XZone '{zone.Name}' script-string ownership ledger does not match the global claim table.");
 
-            var step = (preview ?? AssetPool).PlanProviderRetirement(item.Handle);
-            var ids = step.Changes.SelectMany(change => change.RemovedProviders).Select(provider => provider.Id).ToHashSet();
+            var step = plans[i];
+            HashSet<XAssetProviderId> ids = new(step.Changes.Count);
+            foreach (var change in step.Changes)
+            {
+                var providers = change.RemovedProviders;
+                for (int j = 0; j < providers.Count; j++) ids.Add(providers[j].Id);
+            }
             if (!ids.SetEquals(owned.AssetProviders))
                 throw new InvalidOperationException($"XZone '{zone.Name}' asset-provider ownership ledger does not match the canonical pool.");
-            if (i + 1 < removed.Length) preview?.ApplyProviderRetirement(step);
-            plans.Add(step);
             changes.AddRange(step.Changes);
         }
 
@@ -445,6 +441,6 @@ public sealed class DbRuntime
         }
 
         foreach (var step in plans) AssetPool.ApplyProviderRetirement(step, replacements);
-        AssetPool.VerifyRetirement(removed.Select(zone => zone.Handle).ToHashSet());
+        AssetPool.VerifyRetirement(owners.ToHashSet());
     }
 }

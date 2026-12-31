@@ -11,7 +11,7 @@ public sealed partial class XAssetPool
     XAssetPoolTransaction? transaction;
     XAssetRuntimeAddressJournal? journal;
 
-    // Successful batches never need the two lookup indexes for the saved slots.
+    // Successful batches never need lookup indexes for the saved slots.
     internal XAssetPoolState CaptureState()
     {
         var slots = new XAssetSlot[pointers.Count];
@@ -25,13 +25,17 @@ public sealed partial class XAssetPool
         ArgumentNullException.ThrowIfNull(state);
         names.Clear();
         pointers.Clear();
+        bindings.Clear();
+        vertexShaders.Clear();
         names.EnsureCapacity(state.Slots.Length);
         pointers.EnsureCapacity(state.Slots.Length);
         foreach (var slot in state.Slots)
         {
             names.Add((slot.AssetType, XAssetStableIdentity.NormalizeLookupName(slot.Name)), slot);
-            pointers.Add(slot.Address.RawValue, slot);
+            IndexSlot(slot);
         }
+        // A snapshot follows dictionary enumeration, which can reuse retired slots.
+        bindings.Sort((left, right) => left.Address.Slot.CompareTo(right.Address.Slot));
         (ordinal, cursor, nextId, sequence, revision) = (state.NextSlot, state.NextOffset, state.NextProviderId,
             state.NextRegistrationSequence, state.Revision);
     }

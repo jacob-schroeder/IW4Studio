@@ -116,7 +116,8 @@ public sealed class XAssetSlot
     internal void RemoveProviders(DbZoneHandle owner)
     {
         if (owner.IsNone) throw new ArgumentOutOfRangeException(nameof(owner));
-        Providers = [.. Providers.Where(provider => provider.Owner != owner)];
+        if (Providers.Count == 1 && Providers[0].Owner == owner) Providers = [];
+        else Providers = [.. Providers.Where(provider => provider.Owner != owner)];
     }
 
     internal void CopyActiveProviderToProjection() => head = XAssetCanonicalProjection.FromProvider(ActiveProvider);
@@ -141,6 +142,8 @@ public sealed partial class XAssetPool
 {
     readonly Dictionary<(XAssetType, string), XAssetSlot> names = new(new XAssetIdentityComparer());
     readonly Dictionary<int, XAssetSlot> pointers = [];
+    readonly List<XAssetSlot> bindings = [];
+    readonly List<XAssetSlot> vertexShaders = [];
     uint cursor;
     int ordinal;
     long nextId = 1, sequence = 1, revision;
@@ -151,22 +154,29 @@ public sealed partial class XAssetPool
     public IReadOnlyCollection<XAssetPoolEntry> Entries => Array.AsReadOnly(Ordered.Select(slot => slot.ToActiveEntry()).ToArray());
     public IReadOnlyCollection<XAssetSlot> Slots => Array.AsReadOnly(Ordered.ToArray());
 
-    internal int CountFullProviders(XAssetType type)
+    // New slots are allocated in ascending order. A promotion keeps the same
+    // slot, so both views follow the canonical providers without recounting on writes.
+    void IndexSlot(XAssetSlot slot)
+    {
+        pointers.Add(slot.Address.RawValue, slot);
+        if (slot.AssetType is XAssetType.Material or XAssetType.GfxMap) bindings.Add(slot);
+        else if (slot.AssetType == XAssetType.VertexShader) vertexShaders.Add(slot);
+    }
+
+    internal int CountFullVertexShaderProviders()
     {
         int count = 0;
-        foreach (var slot in pointers.Values)
+        foreach (var slot in vertexShaders)
         {
-            if (slot.AssetType != type) continue;
-            foreach (var provider in slot.Providers)
-                if (!provider.IsReferencePlaceholder) count++;
+            var providers = slot.Providers;
+            for (int i = 0; i < providers.Count; i++)
+                if (!providers[i].IsReferencePlaceholder) count++;
         }
         return count;
     }
 
     internal IReadOnlyCollection<XAssetPoolEntry> CaptureBindingEntries() =>
-        Array.AsReadOnly(pointers.Values.Where(slot => slot.AssetType is XAssetType.Material or XAssetType.GfxMap)
-            .OrderBy(slot => slot.Address.Slot)
-            .Select(slot => slot.ToActiveEntry()).ToArray());
+        Array.AsReadOnly(bindings.Select(slot => slot.ToActiveEntry()).ToArray());
 
     internal void WriteCanonicalHeader(XAssetPoolAddress address, int offset, ReadOnlySpan<byte> bytes,
         ReadOnlySpan<byte> nativeBytes = default)
@@ -213,7 +223,7 @@ public sealed partial class XAssetPool
         {
             slot = new(address, assetType, spelling, incoming);
             names.Add(key, slot);
-            pointers.Add(address.RawValue, slot);
+            IndexSlot(slot);
             cursor = checked(start + (uint)Math.Max(4, window.Length));
             added = true;
         }
