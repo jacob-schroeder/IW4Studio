@@ -315,16 +315,10 @@ public sealed class TransactionalSaveAsService
                 TransactionalSaveFileSystem.ExistsForRecovery(path) &&
                 new FileInfo(path).Length == new FileInfo(source).Length)
             {
-                using var input = File.OpenRead(source);
-                var digest = SHA256.HashData(input);
-                if (TransactionalSaveFileSystem.OpenForRecovery(path) is { } existing)
+                if (TransactionalSaveFileSystem.OpenMatchingPackage(path, source) is { } existing)
                 {
-                    if (existing.ContentSha256.Span.SequenceEqual(digest))
-                    {
-                        unchangedPackages.Add(existing);
-                        return;
-                    }
-                    existing.Dispose();
+                    unchangedPackages.Add(existing);
+                    return;
                 }
             }
             sidecars.Add(new(kind, path, fs.WriteTemporaryCopy(directory, name, source)));

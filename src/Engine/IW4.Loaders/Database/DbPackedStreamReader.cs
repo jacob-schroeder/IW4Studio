@@ -37,11 +37,9 @@ public sealed class DbPackedStreamReader
 
         ReadOnlyMemory<byte> ReadPacked(int offset, int count)
         {
-            long position = origin + (long)offset;
-            if (stream.Position != position) stream.Position = position;
             // Only the serialized DB header can exceed one packed frame.
             var bytes = count > packed.Length ? new byte[count] : packed;
-            stream.ReadExactly(bytes.AsSpan(0, count));
+            file.ReadExactlyAt(offset, bytes.AsSpan(0, count));
             return bytes.AsMemory(0, count);
         }
     }

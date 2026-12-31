@@ -240,6 +240,34 @@ public sealed class TransactionalSaveFileSystem : ITransactionalSaveFileSystem
         }
     }
 
+    internal static TransactionalSaveFile? OpenMatchingPackage(string path, string source)
+    {
+        using var input = File.OpenRead(source);
+        TransactionalSaveFile? existing = null;
+        byte[]? digest = null;
+        try
+        {
+            // Compare independent streams concurrently. The destination stays
+            // leased and is checked again immediately before publication.
+            if (input.Length > Buffer)
+                Parallel.Invoke(() => digest = SHA256.HashData(input), () => existing = OpenForRecovery(path));
+            else
+            {
+                digest = SHA256.HashData(input);
+                existing = OpenForRecovery(path);
+            }
+        }
+        catch (AggregateException error)
+        {
+            existing?.Dispose();
+            throw new IOException($"Could not compare package '{path}': {error.Message}", error);
+        }
+
+        if (existing == null || existing.ContentSha256.Span.SequenceEqual(digest)) return existing;
+        existing.Dispose();
+        return null;
+    }
+
     internal static void CheckIdentity(TransactionalSaveFile file)
     {
         var path = file.Path;

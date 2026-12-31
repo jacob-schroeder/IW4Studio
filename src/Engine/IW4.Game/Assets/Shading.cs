@@ -169,16 +169,14 @@ namespace IW4.Game.Assets.Material
         public XPointerReference SubMaterialNamesPointer { get; init; }
         public IReadOnlyList<MaterialLayerName> SubMaterialNames { get; init; } = [];
 
-        internal void SetTechniqueSlotStateId(int slotIndex, int passIndex, ushort stateId)
+        internal void SetTechniqueSlotStateIds(int passIndex, ushort[] stateIds)
         {
-            if ((uint)slotIndex >= TechniqueSlotCount) throw new ArgumentOutOfRangeException(nameof(slotIndex));
             if ((uint)passIndex > 1) throw new ArgumentOutOfRangeException(nameof(passIndex));
-            ref var pass = ref (passIndex == 0 ? ref initial : ref runtime);
-            var copy = new ushort[TechniqueSlotCount];
-            int passCount = System.Math.Min(copy.Length, pass.Count);
-            for (int i = 0; i < passCount; ++i) copy[i] = pass[i];
-            copy[slotIndex] = stateId;
-            pass = Array.AsReadOnly(copy);
+            ArgumentNullException.ThrowIfNull(stateIds);
+            if (stateIds.Length != TechniqueSlotCount)
+                throw new ArgumentException($"Technique state table must contain {TechniqueSlotCount} slots.", nameof(stateIds));
+            if (passIndex == 0) initial = Array.AsReadOnly(stateIds);
+            else runtime = Array.AsReadOnly(stateIds);
         }
     }
 }

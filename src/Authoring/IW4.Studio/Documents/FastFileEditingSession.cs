@@ -29,7 +29,8 @@ namespace IW4.Studio.Documents;
 /// </summary>
 public sealed partial class FastFileEditingSession : IDisposable
 {
-    private static readonly TimeSpan LinkPreparationDelay = TimeSpan.FromSeconds(1);
+    // Leave time for an immediate revert, then get ahead of the desktop's memory calculation.
+    private static readonly TimeSpan LinkPreparationDelay = TimeSpan.FromMilliseconds(100);
     private readonly object _gate = new();
     private bool _requiresDependencyRootOrder;
     private LinkAssetPool? _targetBaseAssetsValue;
@@ -3075,7 +3076,9 @@ public sealed partial class FastFileEditingSession : IDisposable
     {
         // Called under _gate after applied state changes. A running freeze cannot
         // be cancelled, but every save joins the same immutable original pool.
-        if (_linkPreparationStarted)
+        // Later revisions still use the same original providers. Only reverting
+        // the entire change set should cancel a pending freeze.
+        if (_linkPreparationStarted || (!_changeSet.IsEmpty && _linkPreparationTask != null))
             return;
 
         _linkPreparationDelay?.Cancel();

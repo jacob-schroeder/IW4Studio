@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.ExceptionServices;
 using IW4.Game.IO;
 using IW4.Game.Zone;
 using IW4.Loaders.IO;
@@ -11,7 +12,11 @@ namespace IW4.Loaders.Database;
 internal sealed class DependencyScan(SysFileHandle file, DependencyPayloadSource source, DbLoadContext context)
     : IDisposable
 {
-    private readonly DependencyFrame[] batch = new DependencyFrame[Math.Min(Environment.ProcessorCount * 2, 16)];
+    private const int MaxBatchFrames = 16;
+    private DependencyFrame[] batch = new DependencyFrame[Math.Min(Environment.ProcessorCount * 2, MaxBatchFrames)];
+    private DependencyFrame[]? spareBatch;
+    private Task<(int Count, bool HasMore, ExceptionDispatchInfo? Error)>? lookahead;
+    private bool hasMore;
     private ReadOnlyMemory<byte> decoded;
     private int next, count;
     private FastFileCursor? input;
@@ -33,29 +38,79 @@ internal sealed class DependencyScan(SysFileHandle file, DependencyPayloadSource
 
     private bool NextFrame()
     {
-        if (next == count) ReadBatch();
+        if (next == count) AdvanceBatch();
         if (!batch[next++].Consume(context.Diagnostics, source, end, out decoded)) return false;
         start = end;
         end = checked(start + decoded.Length);
+        StartLookahead();
         return true;
     }
 
-    private void ReadBatch()
+    private void AdvanceBatch()
+    {
+        if (lookahead is { } pending)
+        {
+            var result = pending.GetAwaiter().GetResult();
+            lookahead = null;
+            result.Error?.Throw();
+            var ready = spareBatch ?? throw new InvalidOperationException("Dependency lookahead has no frame batch.");
+            (batch, spareBatch) = (ready, batch);
+            count = result.Count;
+            hasMore = result.HasMore;
+        }
+        else
+        {
+            (count, hasMore) = ReadBatch(batch, end);
+        }
+        next = 0;
+    }
+
+    private (int Count, bool HasMore) ReadBatch(DependencyFrame[] frames, int decodedLength)
     {
         var cursor = input ?? throw new InvalidOperationException("Dependency header has not been read.");
-        next = count = 0;
         // Framing distinguishes an empty stream from a missing final terminator.
         // Decode through the first nonempty page before looking ahead.
-        int limit = end == 0 ? 1 : batch.Length;
-        int pages = 0;
+        int limit = decodedLength == 0 ? 1 : frames.Length;
+        int count = 0;
+        bool hasMore = true;
         while (count < limit)
         {
-            var frame = batch[count++] ??= new DependencyFrame();
-            if (!frame.Read(cursor, declaredSize, end)) break;
-            pages++;
+            var frame = frames[count++] ??= new DependencyFrame();
+            if (frame.Read(cursor, declaredSize, decodedLength)) continue;
+            hasMore = false;
+            break;
         }
-        if (pages == 1) batch[0].Decode();
-        else if (pages > 1) Parallel.For(0, pages, i => batch[i].Decode());
+        int pages = hasMore ? count : count - 1;
+        if (pages == 1) frames[0].Decode();
+        else if (pages > 1) Parallel.For(0, pages, i => frames[i].Decode());
+        return (count, hasMore);
+    }
+
+    private void StartLookahead()
+    {
+        var cursor = input ?? throw new InvalidOperationException("Dependency header has not been read.");
+        // A short packed tail is cheaper to read synchronously at the next boundary.
+        if (!hasMore || lookahead != null || end == 0) return;
+        // For small fastfiles the second set of buffers and worker scheduling
+        // cost more than the overlap. Keep parallel decoding within each batch.
+        if (cursor.Length <= 2 * MaxBatchFrames * FullBlockSize || cursor.Remaining <= FullBlockSize) return;
+
+        // The worker owns the packed cursor until the next batch is requested.
+        var frames = spareBatch ??= new DependencyFrame[batch.Length];
+        int decodedLength = end;
+        lookahead = Task.Run(() =>
+        {
+            try
+            {
+                var result = ReadBatch(frames, decodedLength);
+                return (result.Count, result.HasMore, (ExceptionDispatchInfo?)null);
+            }
+            catch (Exception error)
+            {
+                // Surface unexpected read failures only after the current batch.
+                return (0, false, ExceptionDispatchInfo.Capture(error));
+            }
+        });
     }
 
     private ReadOnlyMemory<byte> ReadDecoded(int offset, int length)
@@ -100,7 +155,11 @@ internal sealed class DependencyScan(SysFileHandle file, DependencyPayloadSource
 
     public void Dispose()
     {
+        // The worker must finish using the cursor and pooled frames before release.
+        lookahead?.GetAwaiter().GetResult();
         source.EndScan();
         foreach (var frame in batch) frame?.Dispose();
+        if (spareBatch != null)
+            foreach (var frame in spareBatch) frame?.Dispose();
     }
 }

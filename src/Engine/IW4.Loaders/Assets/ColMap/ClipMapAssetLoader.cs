@@ -157,21 +157,31 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
             brushSides = ReadCBrushSideArray(cursor, brushSidesPointer.Untyped, numBrushSides, context, "clipMap_t.brushsides");
             brushEdges = ReadByteArray(cursor, brushEdgesPointer.Untyped, numBrushEdges, 1, context, "clipMap_t.brushEdges");
             nodes = ReadNodeArray(cursor, nodesPointer.Untyped, numNodes, context);
-            leafs = ReadLeafArray(cursor, leafsPointer.Untyped, numLeafs, context);
-            leafBrushes = ReadUInt16Array(cursor, leafBrushesPointer.Untyped, numLeafBrushes, 2, context, "clipMap_t.leafbrushes");
+            leafs = ReadPayload(cursor, leafsPointer.Untyped, numLeafs,
+                CLeaf.SerializedSize, 4, context, "clipMap_t.leafs", ReadLeaf);
+            leafBrushes = ReadPayload(cursor, leafBrushesPointer.Untyped, numLeafBrushes,
+                sizeof(ushort), 2, context, "clipMap_t.leafbrushes", static row => row.ReadUInt16());
             leafBrushNodes = ReadLeafBrushNodeArray(cursor, leafBrushNodesPointer.Untyped, leafBrushNodesCount, context);
-            leafSurfaces = ReadUInt32Array(cursor, leafSurfacesPointer.Untyped, numLeafSurfaces, 4, context, "clipMap_t.leafsurfaces");
-            verts = ReadVec3Array(cursor, vertsPointer.Untyped, vertCount, context, "clipMap_t.verts");
-            triIndices = ReadUInt16Array(cursor, triIndicesPointer.Untyped, checked(NonNegative(triCount, "triCount") * 3), 2, context, "clipMap_t.triIndices");
+            leafSurfaces = ReadPayload(cursor, leafSurfacesPointer.Untyped, numLeafSurfaces,
+                sizeof(uint), 4, context, "clipMap_t.leafsurfaces", static row => row.ReadUInt32());
+            verts = ReadPayload(cursor, vertsPointer.Untyped, vertCount,
+                0x0C, 4, context, "clipMap_t.verts", ReadVec3);
+            triIndices = ReadPayload(cursor, triIndicesPointer.Untyped, checked(NonNegative(triCount, "triCount") * 3),
+                sizeof(ushort), 2, context, "clipMap_t.triIndices", static row => row.ReadUInt16());
             triEdgeIsWalkable = ReadByteArray(cursor, triEdgeIsWalkablePointer.Untyped, TriEdgeWalkableByteCount(triCount), 1, context, "clipMap_t.triEdgeIsWalkable");
             borders = ReadCollisionBorderArray(cursor, bordersPointer.Untyped, borderCount, context, "clipMap_t.borders", allowOffset: false);
             partitions = ReadCollisionPartitionArray(cursor, partitionsPointer.Untyped, partitionCount, context);
-            aabbTrees = ReadCollisionAabbTreeArray(cursor, aabbTreesPointer.Untyped, aabbTreeCount, context);
-            cmodels = ReadCModelArray(cursor, cmodelsPointer.Untyped, numSubModels, context);
+            aabbTrees = ReadPayload(cursor, aabbTreesPointer.Untyped, aabbTreeCount,
+                CollisionAabbTree.SerializedSize, 16, context, "clipMap_t.aabbTrees", ReadCollisionAabbTree);
+            cmodels = ReadPayload(cursor, cmodelsPointer.Untyped, numSubModels,
+                CModel.SerializedSize, 4, context, "clipMap_t.cmodels", ReadCModel);
             brushes = ReadCBrushArray(cursor, brushesPointer.Untyped, numBrushes, context);
-            brushBounds = ReadBoundsArray(cursor, brushBoundsPointer.Untyped, numBrushes, 128, context, "clipMap_t.brushBounds");
-            brushContents = ReadUInt32Array(cursor, brushContentsPointer.Untyped, numBrushes, 4, context, "clipMap_t.brushContents");
-            smodelNodes = ReadSModelAabbNodeArray(cursor, smodelNodesPointer.Untyped, smodelNodeCount, context);
+            brushBounds = ReadPayload(cursor, brushBoundsPointer.Untyped, numBrushes,
+                0x18, 128, context, "clipMap_t.brushBounds", ReadBounds);
+            brushContents = ReadPayload(cursor, brushContentsPointer.Untyped, numBrushes,
+                sizeof(uint), 4, context, "clipMap_t.brushContents", static row => row.ReadUInt32());
+            smodelNodes = ReadPayload(cursor, smodelNodesPointer.Untyped, smodelNodeCount,
+                SModelAabbNode.SerializedSize, 4, context, "clipMap_t.smodelNodes", ReadSModelAabbNode);
             mapEnts = _mapEntsLoader.LoadFromPointer(
                 cursor,
                 mapEntsPointer.Untyped,
@@ -448,26 +458,6 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
         return rows;
     }
 
-    private static IReadOnlyList<CLeaf> ReadLeafArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
-    {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadArray<CLeaf[]>(cursor, pointer, count, CLeaf.SerializedSize, 4, context, "clipMap_t.leafs", allowOffset: false);
-        if (!hasPayload)
-            return [];
-
-        var rows = new CLeaf[count];
-        for (int i = 0; i < rows.Length; i++)
-            rows[i] = ReadLeaf(
-                new FastFileCursor(bytes, address).Slice(
-                    checked(i * CLeaf.SerializedSize),
-                    CLeaf.SerializedSize));
-
-        return rows;
-    }
-
     private static IReadOnlyList<CLeafBrushNode> ReadLeafBrushNodeArray(
         FastFileCursor cursor,
         XPointerReference pointer,
@@ -512,7 +502,8 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
         {
             XPointer<ushort[]> brushesPointer = ReadPointer<ushort[]>(rowCursor, context, XPointerResolutionMode.Direct);
             byte[] unionPad = rowCursor.ReadBytes(8);
-            IReadOnlyList<ushort> brushes = ReadUInt16Array(cursor, brushesPointer.Untyped, leafBrushCount, 2, context, "cLeafBrushNodeLeaf_t.brushes", allowOffset: true);
+            IReadOnlyList<ushort> brushes = ReadPayload(cursor, brushesPointer.Untyped, leafBrushCount,
+                sizeof(ushort), 2, context, "cLeafBrushNodeLeaf_t.brushes", static row => row.ReadUInt16(), allowOffset: true);
             return new CLeafBrushNodeData
             {
                 BrushesPointer = brushesPointer,
@@ -558,6 +549,7 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
             return [];
 
         var rows = new CollisionBorder[count];
+        var values = new FastFileCursor(bytes, address);
         for (int i = 0; i < rows.Length; i++)
         {
             XBlockAddress borderAddress = address.Add(checked(i * CollisionBorder.SerializedSize));
@@ -566,14 +558,12 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
                     out CollisionBorder? existing) &&
                 existing is not null)
             {
+                values.Skip(CollisionBorder.SerializedSize);
                 rows[i] = existing;
                 continue;
             }
 
-            CollisionBorder border = ReadCollisionBorder(
-                new FastFileCursor(bytes, address).Slice(
-                    checked(i * CollisionBorder.SerializedSize),
-                    CollisionBorder.SerializedSize));
+            CollisionBorder border = ReadCollisionBorder(values);
             rows[i] = context.RegisterMaterialized(
                 borderAddress,
                 border,
@@ -620,62 +610,22 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
         return rows;
     }
 
-    private static IReadOnlyList<CollisionAabbTree> ReadCollisionAabbTreeArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
+    private static CollisionAabbTree ReadCollisionAabbTree(FastFileCursor cursor) => new()
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadArray<CollisionAabbTree[]>(cursor, pointer, count, CollisionAabbTree.SerializedSize, 16, context, "clipMap_t.aabbTrees", allowOffset: false);
-        if (!hasPayload)
-            return [];
+        Origin = ReadVec3(cursor),
+        MaterialIndex = cursor.ReadUInt16(),
+        ChildCount = cursor.ReadUInt16(),
+        HalfSize = ReadVec3(cursor),
+        FirstChildOrPartitionIndex = cursor.ReadInt32()
+    };
 
-        var rows = new CollisionAabbTree[count];
-        for (int i = 0; i < rows.Length; i++)
-        {
-            var rowCursor = new FastFileCursor(bytes, address).Slice(
-                checked(i * CollisionAabbTree.SerializedSize),
-                CollisionAabbTree.SerializedSize);
-            rows[i] = new CollisionAabbTree
-            {
-                Origin = ReadVec3(rowCursor),
-                MaterialIndex = rowCursor.ReadUInt16(),
-                ChildCount = rowCursor.ReadUInt16(),
-                HalfSize = ReadVec3(rowCursor),
-                FirstChildOrPartitionIndex = rowCursor.ReadInt32()
-            };
-        }
-
-        return rows;
-    }
-
-    private static IReadOnlyList<CModel> ReadCModelArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
+    private static CModel ReadCModel(FastFileCursor cursor) => new()
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadArray<CModel[]>(cursor, pointer, count, CModel.SerializedSize, 4, context, "clipMap_t.cmodels", allowOffset: false);
-        if (!hasPayload)
-            return [];
-
-        var rows = new CModel[count];
-        for (int i = 0; i < rows.Length; i++)
-        {
-            var rowCursor = new FastFileCursor(bytes, address).Slice(
-                checked(i * CModel.SerializedSize),
-                CModel.SerializedSize);
-            rows[i] = new CModel
-            {
-                Mins = ReadVec3(rowCursor),
-                Maxs = ReadVec3(rowCursor),
-                Radius = rowCursor.ReadSingle(),
-                Leaf = ReadLeaf(rowCursor)
-            };
-        }
-
-        return rows;
-    }
+        Mins = ReadVec3(cursor),
+        Maxs = ReadVec3(cursor),
+        Radius = cursor.ReadSingle(),
+        Leaf = ReadLeaf(cursor)
+    };
 
     private static IReadOnlyList<CBrush> ReadCBrushArray(
         FastFileCursor cursor,
@@ -1000,32 +950,12 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
         return rows;
     }
 
-    private static IReadOnlyList<SModelAabbNode> ReadSModelAabbNodeArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context)
+    private static SModelAabbNode ReadSModelAabbNode(FastFileCursor cursor) => new()
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadArray<SModelAabbNode[]>(cursor, pointer, count, SModelAabbNode.SerializedSize, 4, context, "clipMap_t.smodelNodes", allowOffset: false);
-        if (!hasPayload)
-            return [];
-
-        var rows = new SModelAabbNode[count];
-        for (int i = 0; i < rows.Length; i++)
-        {
-            var rowCursor = new FastFileCursor(bytes, address).Slice(
-                checked(i * SModelAabbNode.SerializedSize),
-                SModelAabbNode.SerializedSize);
-            rows[i] = new SModelAabbNode
-            {
-                Bounds = ReadBounds(rowCursor),
-                FirstChild = rowCursor.ReadUInt16(),
-                ChildCount = rowCursor.ReadUInt16()
-            };
-        }
-
-        return rows;
-    }
+        Bounds = ReadBounds(cursor),
+        FirstChild = cursor.ReadUInt16(),
+        ChildCount = cursor.ReadUInt16()
+    };
 
     private static IReadOnlyList<CPlane> ReadCPlaneArray(
         FastFileCursor cursor,
@@ -1052,6 +982,7 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
             return [];
 
         var rows = new CPlane[count];
+        var values = new FastFileCursor(bytes, address);
         for (int i = 0; i < rows.Length; i++)
         {
             XBlockAddress planeAddress = address.Add(checked(i * CPlane.SerializedSize));
@@ -1060,14 +991,12 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
                     out CPlane? existing) &&
                 existing is not null)
             {
+                values.Skip(CPlane.SerializedSize);
                 rows[i] = existing;
                 continue;
             }
 
-            FastFileCursor rowCursor = new FastFileCursor(bytes, address).Slice(
-                checked(i * CPlane.SerializedSize),
-                CPlane.SerializedSize);
-            CPlane plane = ReadCPlane(rowCursor);
+            CPlane plane = ReadCPlane(values);
             context.RegisterClipPlane(planeAddress, plane);
             rows[i] = plane;
         }
@@ -1131,95 +1060,18 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
         };
     }
 
-    private static IReadOnlyList<ModelBounds> ReadBoundsArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
+    // Only fixed-size values with no nested pointers or registration side effects
+    // can be materialized on demand. Packed references still read the prior block.
+    private static IReadOnlyList<T> ReadPayload<T>(FastFileCursor cursor, XPointerReference pointer,
+        int count, int stride, int alignment, DbLoadExecutionContext context, string memberName,
+        Func<FastFileCursor, T> read, bool allowOffset = false)
     {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadArray<ModelBounds[]>(cursor, pointer, count, 0x18, alignment, context, memberName, allowOffset: false);
-        if (!hasPayload)
-            return [];
-
-        var rows = new ModelBounds[count];
-        for (int i = 0; i < rows.Length; i++)
-            rows[i] = ReadBounds(
-                new FastFileCursor(bytes, address).Slice(
-                    checked(i * 0x18),
-                    0x18));
-
-        return rows;
-    }
-
-    private static IReadOnlyList<ModelVec3> ReadVec3Array(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadArray<ModelVec3[]>(cursor, pointer, count, 0x0C, 4, context, memberName, allowOffset: false);
-        if (!hasPayload)
-            return [];
-
-        var rows = new ModelVec3[count];
-        for (int i = 0; i < rows.Length; i++)
-            rows[i] = ReadVec3(
-                new FastFileCursor(bytes, address).Slice(
-                    checked(i * 0x0C),
-                    0x0C));
-
-        return rows;
-    }
-
-    private static IReadOnlyList<uint> ReadUInt32Array(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName)
-    {
-        (byte[] bytes, _, bool hasPayload) = LoadArray<uint[]>(cursor, pointer, count, sizeof(uint), alignment, context, memberName, allowOffset: false);
-        if (!hasPayload)
-            return [];
-
-        var valueCursor = new FastFileCursor(bytes);
-        var values = new uint[count];
-        for (int i = 0; i < values.Length; i++)
-            values[i] = valueCursor.ReadUInt32();
-
-        return values;
-    }
-
-    private static IReadOnlyList<ushort> ReadUInt16Array(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName,
-        bool allowOffset = false)
-    {
-        (byte[] bytes, XBlockAddress address, bool hasPayload) = LoadArray<ushort[]>(cursor, pointer, count, sizeof(ushort), alignment, context, memberName, allowOffset);
-        if (!hasPayload && pointer.Type == PointerType.Offset)
-        {
-            bytes = context.Blocks.ReadBytes(
-                address,
-                checked(NonNegative(count, memberName) * sizeof(ushort)));
-            hasPayload = true;
-        }
-        if (!hasPayload)
-            return [];
-
-        var valueCursor = new FastFileCursor(bytes);
-        var values = new ushort[count];
-        for (int i = 0; i < values.Length; i++)
-            values[i] = valueCursor.ReadUInt16();
-
-        return values;
+        var (address, length) = BeginArray<T[]>(pointer, count, stride, alignment, context, memberName, allowOffset);
+        if (pointer.Type == PointerType.Null) return [];
+        ReadOnlyMemory<byte> bytes = pointer.Type == PointerType.Offset
+            ? context.Blocks.ReadBytes(address, length)
+            : context.Blocks.LoadPayload(cursor, length);
+        return DependencyArray<T>.Read(bytes, count, read);
     }
 
     private static IReadOnlyList<byte> ReadByteArray(
@@ -1234,19 +1086,6 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
         return hasPayload ? bytes : [];
     }
 
-    private static (byte[] Bytes, XBlockAddress Address, bool HasPayload) LoadArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int stride,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName,
-        bool allowOffset)
-    {
-        return LoadArray(cursor, pointer, count, stride, alignment, context, memberName, allowOffset, targetType: null);
-    }
-
     private static (byte[] Bytes, XBlockAddress Address, bool HasPayload) LoadArray<T>(
         FastFileCursor cursor,
         XPointerReference pointer,
@@ -1257,19 +1096,13 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
         string memberName,
         bool allowOffset)
     {
-        return LoadArray(cursor, pointer, count, stride, alignment, context, memberName, allowOffset, typeof(T));
+        var (address, length) = BeginArray<T>(pointer, count, stride, alignment, context, memberName, allowOffset);
+        if (pointer.Type is PointerType.Null or PointerType.Offset) return ([], address, false);
+        return (context.Blocks.Load(cursor, length), address, true);
     }
 
-    private static (byte[] Bytes, XBlockAddress Address, bool HasPayload) LoadArray(
-        FastFileCursor cursor,
-        XPointerReference pointer,
-        int count,
-        int stride,
-        int alignment,
-        DbLoadExecutionContext context,
-        string memberName,
-        bool allowOffset,
-        Type? targetType)
+    private static (XBlockAddress Address, int Length) BeginArray<T>(XPointerReference pointer, int count,
+        int stride, int alignment, DbLoadExecutionContext context, string memberName, bool allowOffset)
     {
         count = NonNegative(count, memberName);
         int byteCount = checked(count * stride);
@@ -1279,7 +1112,7 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
             if (count != 0)
                 throw new InvalidDataException($"{memberName} is null with non-zero count {count}.");
 
-            return ([], context.Blocks.CurrentAddress, HasPayload: false);
+            return (context.Blocks.CurrentAddress, 0);
         }
 
         if (pointer.Type == PointerType.Offset)
@@ -1287,12 +1120,8 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
             if (!allowOffset)
                 throw new InvalidDataException($"{memberName} pointer 0x{pointer.Raw:X8} is packed, but the PS3 loader path only proves null/non-null inline loading.");
 
-            if (targetType is null)
-                context.PointerReader.ValidateOffsetPointerRange(pointer, byteCount, memberName);
-            else
-                context.PointerReader.ValidateOffsetPointerRange(pointer, targetType, byteCount, memberName);
-
-            return ([], pointer.PackedAddress ?? context.Blocks.CurrentAddress, HasPayload: false);
+            context.PointerReader.ValidateOffsetPointerRange<T>(pointer, byteCount, memberName);
+            return (pointer.PackedAddress ?? context.Blocks.CurrentAddress, byteCount);
         }
 
         if (allowOffset && pointer.Type != PointerType.Inline)
@@ -1302,11 +1131,10 @@ internal sealed class ClipMapAssetLoader : XAssetLoader<ClipMapAsset>
             throw new InvalidDataException($"{memberName} pointer 0x{pointer.Raw:X8} is not null/inline/insert.");
 
         XBlockAddress targetAddress = context.PointerReader.PatchInlinePointerCell(pointer, alignment);
-        byte[] bytes = context.Blocks.Load(cursor, byteCount, out XBlockAddress loadedAddress);
-        if (loadedAddress != targetAddress)
-            throw new InvalidDataException($"{memberName} pointer patched to {targetAddress}, but data loaded at {loadedAddress}.");
+        if (context.Blocks.CurrentAddress != targetAddress)
+            throw new InvalidDataException($"{memberName} pointer patched to {targetAddress}, but data loaded at {context.Blocks.CurrentAddress}.");
 
-        return (bytes, targetAddress, HasPayload: true);
+        return (targetAddress, byteCount);
     }
 
     private static T ReadRuntimeArray<T>(DbLoadExecutionContext context, Func<T> read)

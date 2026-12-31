@@ -28,11 +28,11 @@ internal sealed class MaterialEntryComparer : IComparer<XAssetPoolEntry>
         var lit = graph.GetTechnique(material, LitTechniqueSlot);
         var emissive = graph.GetTechnique(material, EmissiveTechniqueSlot);
         var pass = (lit ?? emissive)?.Passes.FirstOrDefault();
-        var args = MaterialStableArgumentResolver.GetStableArguments(pass);
+        var (codeIndices, pixelConstants) = new MaterialStableArgumentResolver(material).Resolve(pass);
         return keys[item] = new(material, lit != null, emissive != null, GetStandardPrepassSortKey(material, graph),
             (material.StateFlags & MaterialStateFlags.WritesDepth) != 0, pass?.PixelShader?.Name ?? "",
             pass?.VertexShader?.Name ?? "", graph.GetTechniqueSet(material)?.Name ?? "",
-            MaterialStableArgumentResolver.GetCodePixelConstantIndices(args), MaterialStableArgumentResolver.ResolvePixelConstants(material, args));
+            codeIndices, pixelConstants);
     }
 
     public int Compare(XAssetPoolEntry? x, XAssetPoolEntry? y)

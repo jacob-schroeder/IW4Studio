@@ -81,22 +81,35 @@ internal sealed class MaterialGraphResolver
     {
         MaterialTechniqueSetAsset? techset = GetTechniqueSet(material);
         if (techset is null) return null;
-        var slots = techset.TechniqueSlots;
-        for (int i = 0; i < slots.Count; i++)
-        {
-            var slot = slots[i];
-            if (slot.Index != slotIndex) continue;
-            if (techset.RuntimeAddress?.AssetPoolAddress is not { } address ||
-                !_assetPool!.TryGetSlot(address, out var owner) ||
-                owner?.SourceBlocks is not { } blocks)
-                return slot.Technique;
+        return GetTechnique(techset, slotIndex, orderedSlots: false);
+    }
 
-            if (slot.Technique is not { } direct)
-                return ResolveTechnique(blocks, slot);
-            HydrateTechniqueShaders(direct, blocks);
-            return direct;
+    internal MaterialTechniqueAsset? GetTechnique(MaterialTechniqueSetAsset techset, int slotIndex, bool orderedSlots)
+    {
+        var slots = techset.TechniqueSlots;
+        if (orderedSlots)
+        {
+            if ((uint)slotIndex >= (uint)slots.Count) return null;
+            return ResolveSlot(techset, slots[slotIndex]);
         }
+
+        for (int i = 0; i < slots.Count; i++)
+            if (slots[i].Index == slotIndex)
+                return ResolveSlot(techset, slots[i]);
         return null;
+    }
+
+    private MaterialTechniqueAsset? ResolveSlot(MaterialTechniqueSetAsset techset, MaterialTechniqueSlot slot)
+    {
+        if (techset.RuntimeAddress?.AssetPoolAddress is not { } address ||
+            !_assetPool!.TryGetSlot(address, out var owner) ||
+            owner?.SourceBlocks is not { } blocks)
+            return slot.Technique;
+
+        if (slot.Technique is not { } direct)
+            return ResolveTechnique(blocks, slot);
+        HydrateTechniqueShaders(direct, blocks);
+        return direct;
     }
 
     internal IReadOnlyList<MaterialTechniqueSlot> ResolveTechniqueSlots(

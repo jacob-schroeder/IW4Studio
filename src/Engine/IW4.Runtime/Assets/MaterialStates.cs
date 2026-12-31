@@ -48,15 +48,14 @@ internal static class MaterialTechniqueStateKeyBuilder
         return result ^ uint.MaxValue;
     }
 
-    public static Description Build(MaterialAsset material, MaterialPassAsset pass, int techniqueSlot, int passIndex)
+    public static Description Build(MaterialAsset material, MaterialStableArgumentResolver argumentResolver,
+        MaterialPassAsset pass, int techniqueSlot, int passIndex)
     {
         ArgumentNullException.ThrowIfNull(material);
         ArgumentNullException.ThrowIfNull(pass);
         var name = pass.PixelShader?.Name ??
             throw new InvalidDataException($"Material '{material.Info.Name}' technique slot {techniqueSlot} pass {passIndex} has no materialized pixel-shader name for state-key generation.");
-        var args = MaterialStableArgumentResolver.GetStableArguments(pass, requireComplete: true);
-        var ids = MaterialStableArgumentResolver.GetCodePixelConstantIndices(args);
-        var values = MaterialStableArgumentResolver.ResolvePixelConstants(material, args, requireResolved: true);
+        var (ids, values) = argumentResolver.Resolve(pass, requireComplete: true, requireResolved: true);
         return new(techniqueSlot, passIndex, ComputeCrc32(BuildKey(name, ids, values)), Array.AsReadOnly(ids), Array.AsReadOnly(values));
     }
 
@@ -131,17 +130,24 @@ public sealed class MaterialTechniqueStateCache
             throw new InvalidDataException("Canonical Material pool copy is shorter than 0xA8 bytes.");
 
         var graph = new MaterialGraphResolver(assetPool);
-        if (graph.GetTechniqueSet(material) == null)
+        var techniqueSet = graph.GetTechniqueSet(material);
+        if (techniqueSet == null)
             throw new InvalidDataException($"Material '{material.Info.Name}' has no resolved technique set for state assignment.");
+        var slots = techniqueSet.TechniqueSlots;
+        bool orderedSlots = slots.Count == MaterialAsset.TechniqueSlotCount;
+        for (int index = 0; orderedSlots && index < slots.Count; index++)
+            orderedSlots = slots[index].Index == index;
+        var argumentResolver = new MaterialStableArgumentResolver(material);
         List<Description> passes = [];
         for (int slot = 0; slot < MaterialAsset.TechniqueSlotCount; ++slot)
         {
-            var technique = graph.GetTechnique(material, slot);
+            var technique = graph.GetTechnique(techniqueSet, slot, orderedSlots);
             if (technique == null) continue;
             if (technique.PassCount == 0 || technique.Passes.Count != technique.PassCount)
                 throw new InvalidDataException($"Material '{material.Info.Name}' technique slot {slot} declares {technique.PassCount} pass(es), but {technique.Passes.Count} are materialized.");
             for (int passIndex = 0; passIndex < (technique.PassCount == 2 ? 2 : 1); passIndex++)
-                passes.Add(MaterialTechniqueStateKeyBuilder.Build(material, technique.Passes[passIndex], slot, passIndex));
+                passes.Add(MaterialTechniqueStateKeyBuilder.Build(material, argumentResolver,
+                    technique.Passes[passIndex], slot, passIndex));
         }
 
         var owner = new Owner(passes.AsReadOnly());
@@ -150,17 +156,18 @@ public sealed class MaterialTechniqueStateCache
         Span<byte> nativeIds = stackalloc byte[2 * MaterialAsset.TechniqueSlotCount];
         entry.HeaderBytes.Span.Slice(stateOffset, headerIds.Length).CopyTo(headerIds);
         entry.NativePoolCopyBytes.Span.Slice(stateOffset, nativeIds.Length).CopyTo(nativeIds);
-        bool hasInlineStateIds = false;
+        ushort[]? inlineStateIds = null;
+        ushort[]? runtimeStateIds = null;
         foreach (var pass in passes)
         {
             ushort id = Locate(owner, pass);
-            material.SetTechniqueSlotStateId(pass.TechniqueSlot, pass.PassIndex, id);
             int relative = 2 * pass.TechniqueSlot;
             if (pass.PassIndex == 0)
             {
+                inlineStateIds ??= CopyStateIds(material.InlineTechniqueSlotStateBits);
+                inlineStateIds[pass.TechniqueSlot] = id;
                 WriteUInt16BigEndian(headerIds[relative..], id);
                 WriteUInt16BigEndian(nativeIds[relative..], id);
-                hasInlineStateIds = true;
             }
             else
             {
@@ -170,9 +177,21 @@ public sealed class MaterialTechniqueStateCache
                 if (!XPointerCodec.TryDecodeBlockAddress(raw, out XBlockAddress pointer))
                     throw new InvalidDataException($"Material '{entry.Name}' has a two-pass technique but +0x90 is not a materialized runtime table pointer (0x{unchecked((uint)raw):X8}).");
                 blocks.WriteUInt16(pointer.Add(relative), id);
+                runtimeStateIds ??= CopyStateIds(material.RuntimeTechniqueSlotStateBits);
+                runtimeStateIds[pass.TechniqueSlot] = id;
             }
         }
-        if (hasInlineStateIds) assetPool.WriteCanonicalHeader(entry.Address, stateOffset, headerIds, nativeIds);
+        if (inlineStateIds is not null) material.SetTechniqueSlotStateIds(0, inlineStateIds);
+        if (runtimeStateIds is not null) material.SetTechniqueSlotStateIds(1, runtimeStateIds);
+        if (inlineStateIds is not null) assetPool.WriteCanonicalHeader(entry.Address, stateOffset, headerIds, nativeIds);
+    }
+
+    private static ushort[] CopyStateIds(IReadOnlyList<ushort> source)
+    {
+        var copy = new ushort[MaterialAsset.TechniqueSlotCount];
+        for (int index = 0; index < Math.Min(copy.Length, source.Count); index++)
+            copy[index] = source[index];
+        return copy;
     }
 
     internal MaterialTechniqueStateCacheState CaptureState() => new(table[..], Count);

@@ -36,7 +36,7 @@ internal sealed class DependencyPayloadSource(SysFileHandle file) : IDisposable
     {
         lock (gate)
         {
-            var stream = file.Handle;
+            _ = file.Handle; // Reject reads after disposal even on a cached page.
             int low = 0, high = frames.Count;
             while (low < high)
             {
@@ -53,23 +53,22 @@ internal sealed class DependencyPayloadSource(SysFileHandle file) : IDisposable
                 var frame = frames[index];
                 int start = offset + written - frame.Start;
                 int count = Math.Min(frame.Length - start, length - written);
-                ReadPage(stream, index, decoder).Slice(start, count).CopyTo(result.AsSpan(written));
+                ReadPage(index, decoder).Slice(start, count).CopyTo(result.AsSpan(written));
                 written += count;
             }
             return result;
         }
     }
 
-    private ReadOnlySpan<byte> ReadPage(Stream stream, int index, DeflateDecoder decoder)
+    private ReadOnlySpan<byte> ReadPage(int index, DeflateDecoder decoder)
     {
         if (index == current) return page;
         current = -1;
         page ??= new byte[FullBlockSize];
         var frame = frames[index];
-        stream.Position = frame.FileOffset;
         if (frame.PackedLength == FullBlockSize)
         {
-            stream.ReadExactly(page);
+            file.ReadExactlyAt(frame.FileOffset, page);
             Validate(index, page.Length, Deflate.Checksum(page));
         }
         else
@@ -78,7 +77,7 @@ internal sealed class DependencyPayloadSource(SysFileHandle file) : IDisposable
             try
             {
                 var bytes = packed.AsSpan(0, frame.PackedLength);
-                stream.ReadExactly(bytes);
+                file.ReadExactlyAt(frame.FileOffset, bytes);
                 DecodePage(index, bytes, page, decoder);
             }
             finally { ArrayPool<byte>.Shared.Return(packed); }
